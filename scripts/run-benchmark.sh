@@ -480,6 +480,9 @@ write_run_metadata() {
   GEOBENCH_GEOSERVER_GSR_ENABLED="${GEOSERVER_GSR_ENABLED:-0}" \
   GEOBENCH_GEOSERVER_MAX_CONNECTIONS="${GEOSERVER_MAX_CONNECTIONS:-6}" \
   GEOBENCH_GEOSERVER_MIN_CONNECTIONS="${GEOSERVER_MIN_CONNECTIONS:-3}" \
+  GEOBENCH_GEOSERVER_PREPARED_STATEMENTS="${GEOSERVER_PREPARED_STATEMENTS:-true}" \
+  GEOBENCH_GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS="${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:-50}" \
+  GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS="${GEOSERVER_EXTRA_JAVA_OPTS:--Xms2g -Xmx2g -XX:+UseG1GC}" \
   GEOBENCH_HONUA_IMAGE="${HONUA_IMAGE:-ghcr.io/honua-io/honua-server:nightly-aot}" \
   GEOBENCH_GEOSERVER_IMAGE="${GEOSERVER_IMAGE:-docker.osgeo.org/geoserver:3.0.1}" \
   GEOBENCH_QGIS_IMAGE="${QGIS_IMAGE:-qgis/qgis-server:3.38}" \
@@ -624,6 +627,9 @@ metadata = {
             "gsr_enabled": env_bool("GEOBENCH_GEOSERVER_GSR_ENABLED"),
             "max_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_CONNECTIONS", "6")),
             "min_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MIN_CONNECTIONS", "3")),
+            "prepared_statements": env_bool("GEOBENCH_GEOSERVER_PREPARED_STATEMENTS", True),
+            "max_open_prepared_statements": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS", "50")),
+            "extra_java_opts": os.environ.get("GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS", "-Xms2g -Xmx2g -XX:+UseG1GC"),
         },
     },
     "tests": test_metadata,

@@ -32,6 +32,7 @@ def point_records(path):
 def summarize(path, duration, phase="measurement"):
     counts = Counter()
     latencies = []
+    http_durations = []
     requests = Counter()
     seen = set()
     for entry in point_records(path):
@@ -55,9 +56,13 @@ def summarize(path, duration, phase="measurement"):
             counts[tags.get("phase", "unknown")] += value
         if metric == "feature_invalid":
             counts["invalid"] += value
+        if metric == "feature_validated_full" and tags.get("phase") == phase:
+            counts["validated_full"] += value
         if metric == "feature_latency" and tags.get("phase") == phase and tags.get("valid") == "true":
             latencies.append(value)
             requests[tags["request"]] += 1
+        if metric == "feature_http_req_duration" and tags.get("phase") == phase and tags.get("valid") == "true":
+            http_durations.append(value)
     counts["cancelled"] = counts["started"] - counts["completed"]
     failures = []
     required = {"feature_started", "feature_completed", "feature_latency", "feature_invalid"}
@@ -71,8 +76,11 @@ def summarize(path, duration, phase="measurement"):
         failures.append("invalid responses or cancelled requests")
     if counts[phase] != len(latencies):
         failures.append("completion/latency evidence mismatch")
-    return {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
-            "latency_ms": distribution(latencies), "failures": failures}
+    summary = {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
+               "latency_ms": distribution(latencies), "failures": failures}
+    if http_durations:
+        summary["http_req_duration_ms"] = distribution(http_durations)
+    return summary
 
 
 def calibration_sample_failures(row):
@@ -166,12 +174,14 @@ def report(directory, manifest, attempts):
                 if "source_plans" in source_receipt:
                     plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "
                                        f"{source_receipt['parallel_source_plans']} with parallel workers")
+                if source_receipt.get("bounded_count_probes"):
+                    plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
             except (OSError, ValueError, KeyError, TypeError):
                 failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
             for scenario, row in attempt.get("rows", {}).items():
                 try:
                     raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
-                    if raw["failures"] or any(raw[key] != row[key] for key in ("counts", "requests", "throughput", "latency_ms")):
+                    if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
                         failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
                 except (OSError, ValueError, KeyError, TypeError):
                     failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")
@@ -191,16 +201,29 @@ def report(directory, manifest, attempts):
                 for metric in ("throughput", "p50", "p95", "p99"):
                     values = [r[metric] if metric == "throughput" else r["latency_ms"][metric] for r in rows]
                     summary[metric] = {"median": statistics.median(values), "min": min(values), "max": max(values)}
+                if all(r.get("http_req_duration_ms") for r in rows):
+                    for metric in ("p50", "p95", "p99"):
+                        values = [r["http_req_duration_ms"][metric] for r in rows]
+                        summary[f"http_req_duration_{metric}"] = {
+                            "median": statistics.median(values), "min": min(values), "max": max(values)
+                        }
             by_scenario[scenario][server] = {"repetitions": rows, "summary_of_repetitions": summary}
         for rep in range(1, manifest["repetitions"] + 1):
             rows = {a["server"]: a["rows"][scenario] for a in attempts if a.get("status") == "passed"
                     and a["repetition"] == rep and scenario in a.get("rows", {})}
             if set(rows) == {"honua", "geoserver"}:
                 h, g = rows["honua"], rows["geoserver"]
-                pairs.append({"scenario": scenario, "repetition": rep,
-                              "honua_over_geoserver_throughput": h["throughput"] / g["throughput"],
-                              **{f"honua_over_geoserver_{p}": h["latency_ms"][p] / g["latency_ms"][p] if g["latency_ms"][p] else None
-                                 for p in ("p50", "p95", "p99")}})
+                pair = {"scenario": scenario, "repetition": rep,
+                        "honua_over_geoserver_throughput": h["throughput"] / g["throughput"],
+                        **{f"honua_over_geoserver_{p}": h["latency_ms"][p] / g["latency_ms"][p] if g["latency_ms"][p] else None
+                           for p in ("p50", "p95", "p99")}}
+                if h.get("http_req_duration_ms") and g.get("http_req_duration_ms"):
+                    for p in ("p50", "p95", "p99"):
+                        pair[f"honua_over_geoserver_http_req_duration_{p}"] = (
+                            h["http_req_duration_ms"][p] / g["http_req_duration_ms"][p]
+                            if g["http_req_duration_ms"][p] else None
+                        )
+                pairs.append(pair)
     # Require matching DB content/index/settings fingerprints and count contracts across products.
     evidence = [a for a in attempts if a.get("status") == "passed"]
     for key in ("database_fingerprint", "response_contract"):
@@ -229,12 +252,17 @@ def report(directory, manifest, attempts):
     lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
     if plan_shapes:
         lines += ["", "Preflight query plans (auto_explain, diagnostic):"] + [f"- {shape}" for shape in plan_shapes]
-    lines += ["", "| Scenario | Server | Repetition | Offered req/s | Valid req/s | p50 ms | p95 ms | p99 ms | Late | Dropped |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines += ["", "| Scenario | Server | Repetition | Offered req/s | Valid req/s | p50 ms | p95 ms | p99 ms | HTTP p50 ms | HTTP p95 ms | HTTP p99 ms | Late | Dropped |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for scenario, servers in by_scenario.items():
         for server, data in servers.items():
             for row in data["repetitions"]:
                 latency = row["latency_ms"]
-                lines.append(f"| {scenario} | {server} | {row['repetition']} | {row.get('offered_rate') or 'closed loop'} | {row['throughput']:.2f} | {latency['p50']:.2f} | {latency['p95']:.2f} | {latency['p99']:.2f} | {row['counts'].get('drain', 0)} | {row['counts'].get('dropped', 0)} |")
+                http_dur = row.get("http_req_duration_ms")
+                http_cols = (
+                    f"{http_dur['p50']:.2f} | {http_dur['p95']:.2f} | {http_dur['p99']:.2f}"
+                    if http_dur else "n/a | n/a | n/a"
+                )
+                lines.append(f"| {scenario} | {server} | {row['repetition']} | {row.get('offered_rate') or 'closed loop'} | {row['throughput']:.2f} | {latency['p50']:.2f} | {latency['p95']:.2f} | {latency['p99']:.2f} | {http_cols} | {row['counts'].get('drain', 0)} | {row['counts'].get('dropped', 0)} |")
     lines += ["", "Per-repetition medians, ranges, paired ratios, failures and warmup/drain accounting are in report.json. No combined percentile or cross-protocol winner is computed."]
     (directory / "report.md").write_text("\n".join(lines) + "\n")
     return result

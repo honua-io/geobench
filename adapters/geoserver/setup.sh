@@ -16,6 +16,8 @@ WCS_COVERAGE_NAME="${WCS_COVERAGE_ID#*:}"
 WCS_STORE_NAME="${GEOSERVER_WCS_STORE:-${WCS_COVERAGE_NAME}}"
 GEOSERVER_MAX_CONNECTIONS="${GEOSERVER_MAX_CONNECTIONS:-6}"
 GEOSERVER_MIN_CONNECTIONS="${GEOSERVER_MIN_CONNECTIONS:-3}"
+GEOSERVER_PREPARED_STATEMENTS="${GEOSERVER_PREPARED_STATEMENTS:-true}"
+GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS="${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:-50}"
 ENABLE_WMTS=0
 ENABLE_WCS=0
 
@@ -61,6 +63,8 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores" \
           {"@key": "Expose primary keys", "$": "true"},
           {"@key": "Estimated extends", "$": "true"},
           {"@key": "encode functions", "$": "true"},
+          {"@key": "preparedStatements", "$": "'${GEOSERVER_PREPARED_STATEMENTS}'"},
+          {"@key": "Max open prepared statements", "$": "'${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS}'"},
           {"@key": "max connections", "$": "'${GEOSERVER_MAX_CONNECTIONS}'"},
           {"@key": "min connections", "$": "'${GEOSERVER_MIN_CONNECTIONS}'"}
         ]
