@@ -232,6 +232,14 @@ const rules = {allowedCountry: 'US', allowedCategory: '', maskedFields: ['descri
 assert.equal(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'US', category: 'park'}}]}, rules), null);
 assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'JP'}}]}, rules).includes('RLS leak'));
 assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'US', description: 'secret'}}]}, rules).includes('field masking leak'));
+
+// 7. applyEdits updateResults/deleteResults validation rejects HTTP 200 error payloads
+const rwCtx = evalModule('src/tests/mixed-read-write.js', {SERVER: 'honua'}, {...stub, exec: {vu: {idInTest: 1}, scenario: {iterationInTest: 0}}, buildItemsUrl: () => ({url: 'http://honua'}), CATEGORIES: ['park'], ogcChecks: () => ({}), randomBbox: () => '0,0,1,1'});
+assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults: [{objectId: 1, success: true}]})}, 'updateResults'), true);
+assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: [{objectId: 1, success: true}]})}, 'deleteResults'), true);
+assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({error: {code: 400, message: 'denied'}})}, 'updateResults'), false);
+assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults: [{objectId: 1, success: false}]})}, 'updateResults'), false);
+assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: []})}, 'deleteResults'), false);
 """], cwd=ROOT, check=True)
 
     def test_campaign_runner_v2_corpus_omit_count_and_sql_evidence(self):
@@ -246,7 +254,17 @@ assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 
         with patch.object(runner, "command", return_value=json.dumps(original)):
             composed = runner.make_compose("owned", "honua", {}, number_matched_policy="OmitWhenExpensive", corpus_key="v2")
         self.assertEqual("OmitWhenExpensive", composed["services"]["honua"]["environment"]["OgcFeatures__NumberMatchedPolicy"])
-        self.assertTrue(composed["services"]["postgis-honua"]["volumes"][0]["source"].endswith("data/complex/init.sql"))
+        mounts = {v["target"]: v["source"] for v in composed["services"]["postgis-honua"]["volumes"]}
+        self.assertTrue(mounts["/docker-entrypoint-initdb.d/01-init.sql"].endswith("data/small/init.sql"))
+        self.assertTrue(mounts["/docker-entrypoint-initdb.d/02-complex.sql"].endswith("data/complex/init.sql"))
+
+        # GeoServer GSR v2 uses distinct layer IDs per table and fails closed when missing
+        corpus = json.loads((ROOT / CORPORA["v2"]).read_text())
+        for table, expected_layer in (("bench_parcels", "1"), ("bench_roads", "2"), ("bench_admin_boundaries", "3")):
+            url = request_url("geoserver", "gsr", {"table": table}, "http://geoserver:8080", corpus=corpus)
+            self.assertIn(f"/FeatureServer/{expected_layer}/query", url)
+        with self.assertRaisesRegex(ValueError, "Missing geoserver_gsr_layer"):
+            request_url("geoserver", "gsr", {"table": "bench_parcels"}, "http://geoserver:8080", corpus={"tables": {"bench_parcels": {}}})
 
         # SQL evidence accepts multi-table v2 reads and OmitWhenExpensive (0 counts)
         v2_trace = (
@@ -267,12 +285,24 @@ assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 
         self.assertIn("bench_roads", fp_sql)
         self.assertIn("bench_admin_boundaries", fp_sql)
 
-    def test_fairness_audit_recognizes_honua_parity_for_new_and_raster_tracks(self):
+    def test_fairness_audit_and_benchmark_config_recognize_honua_parity_and_env_forwarding(self):
         audit = load_module("scripts/audit-fairness.py", "audit_9795")
+        cfg = load_module("scripts/benchmark_config.py", "cfg_9795")
         for test_name in ("wcs", "wmts", "wms-getfeatureinfo", "mvt-tiles", "geoservices-pbf", "cog-export", "mixed-read-write", "rbac-rls"):
-            self.assertTrue(audit.supports_test("honua", test_name), f"Expected Honua to support {test_name}")
-        for test_name in ("wcs", "wmts", "wms-getfeatureinfo", "mvt-tiles", "geoservices-pbf", "cog-export"):
-            self.assertTrue(audit.supports_test("geoserver", test_name), f"Expected GeoServer to support {test_name}")
+            self.assertTrue(audit.supports_test("honua", test_name), f"Expected audit Honua to support {test_name}")
+            self.assertTrue(cfg.supports_test("honua", test_name), f"Expected benchmark_config Honua to support {test_name}")
+        for test_name in ("wcs", "wmts", "wms-getfeatureinfo", "mvt-tiles", "cog-export"):
+            self.assertTrue(audit.supports_test("geoserver", test_name), f"Expected audit GeoServer to support {test_name}")
+            self.assertTrue(cfg.supports_test("geoserver", test_name), f"Expected benchmark_config GeoServer to support {test_name}")
+        self.assertFalse(cfg.supports_test("geoserver", "geoservices-pbf", geoserver_gsr=False))
+        self.assertTrue(cfg.supports_test("geoserver", "geoservices-pbf", geoserver_gsr=True))
+        self.assertFalse(cfg.supports_test("geoserver", "mixed-read-write"))
+        self.assertFalse(cfg.supports_test("qgis", "wmts"))
+
+        runner_sh = (ROOT / "scripts/run-benchmark.sh").read_text()
+        for var in ("MVT_DURATION", "GEOSERVICES_PBF_DURATION", "COG_EXPORT_DURATION",
+                    "MIXED_RW_DURATION", "WRITE_PROTOCOL", "RBAC_READER_TOKEN", "HONUA_WCS_COVERAGE", "HONUA_WMTS_PATH"):
+            self.assertIn(var, runner_sh)
 
 
 if __name__ == "__main__":

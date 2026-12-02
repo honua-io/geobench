@@ -184,6 +184,28 @@ function runOgcPart4Cycle(seq) {
   writeLatency.add(totalMs);
 }
 
+export function applyEditsSucceeded(response, resultKey) {
+  if (!response || response.status !== 200) {
+    return false;
+  }
+  var body;
+  try {
+    body = response.json();
+  } catch (_) {
+    return false;
+  }
+  if (!body || typeof body !== "object" || body.error) {
+    return false;
+  }
+  var results = body[resultKey];
+  if (!Array.isArray(results) || results.length === 0) {
+    return false;
+  }
+  return results.every(function (item) {
+    return item && item.success === true;
+  });
+}
+
 function runApplyEditsCycle(seq) {
   var editsUrl = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) +
     "/FeatureServer/" + encodeURIComponent(collectionId) + "/applyEdits";
@@ -191,20 +213,19 @@ function runApplyEditsCycle(seq) {
     headers: authHeaders("application/x-www-form-urlencoded"),
     tags: { name: "applyEdits:add", workload: "write" },
   });
+  var addOk = applyEditsSucceeded(addRes, "addResults");
   var oid = null;
-  if (addRes.status === 200) {
+  if (addOk) {
     try {
       var addBody = addRes.json();
-      if (addBody && Array.isArray(addBody.addResults) && addBody.addResults[0] && addBody.addResults[0].success) {
-        oid = addBody.addResults[0].objectId;
-      }
+      oid = addBody.addResults[0].objectId;
     } catch (_) {}
   }
   var ok = check(addRes, {
-    "applyEdits add succeeded": function () { return addRes.status === 200 && oid !== null; },
+    "applyEdits add succeeded": function () { return addOk && oid !== null && oid !== undefined; },
   });
   var totalMs = addRes.timings.duration;
-  if (oid !== null) {
+  if (oid !== null && oid !== undefined) {
     var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), {
       headers: authHeaders("application/x-www-form-urlencoded"),
       tags: { name: "applyEdits:update", workload: "write" },
@@ -216,9 +237,9 @@ function runApplyEditsCycle(seq) {
     });
     totalMs += delRes.timings.duration;
     ok = ok && check(updRes, {
-      "applyEdits update succeeded": function () { return updRes.status === 200; },
+      "applyEdits update succeeded": function () { return applyEditsSucceeded(updRes, "updateResults"); },
     }) && check(delRes, {
-      "applyEdits delete succeeded": function () { return delRes.status === 200; },
+      "applyEdits delete succeeded": function () { return applyEditsSucceeded(delRes, "deleteResults"); },
     });
   }
   writeErrorRate.add(!ok);

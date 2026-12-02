@@ -157,9 +157,17 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
             service["command"] = ["postgres", "-c", "max_connections=200",
                                   "-c", "shared_preload_libraries=auto_explain"]
             if corpus_key == "v2":
-                for volume in service.get("volumes", []):
-                    if isinstance(volume, dict) and volume.get("target") == "/docker-entrypoint-initdb.d/01-init.sql":
-                        volume["source"] = str(ROOT / "data/complex/init.sql")
+                # Keep 01-init.sql (bench_points) so both adapters' base layer and
+                # sequential collection/GSR IDs stay intact, and mount complex tables as 02-complex.sql.
+                volumes = list(service.get("volumes", []))
+                if not any(isinstance(v, dict) and v.get("target") == "/docker-entrypoint-initdb.d/02-complex.sql" for v in volumes):
+                    volumes.append({
+                        "type": "bind",
+                        "source": str(ROOT / "data/complex/init.sql"),
+                        "target": "/docker-entrypoint-initdb.d/02-complex.sql",
+                        "read_only": True,
+                    })
+                service["volumes"] = volumes
         if name == "k6":
             service["user"] = f"{os.getuid()}:{os.getgid()}"
     # Compare the same exact count-metadata policy unless OmitWhenExpensive is explicitly selected.
@@ -696,10 +704,18 @@ def main():
     if not scenarios or len(set(scenarios)) != len(scenarios) or not set(scenarios) <= valid:
         parser.error("Unknown or duplicate scenarios")
     images = resolve_images(args)
-    dataset = ROOT / ("data/complex/init.sql" if corpus_key == "v2" else "data/small/init.sql")
-    if not dataset.exists():
-        gen_script = "data/complex/generate.py" if corpus_key == "v2" else "data/small/generate.py"
-        subprocess.run([sys.executable, gen_script], check=True)
+    small_dataset = ROOT / "data/small/init.sql"
+    if not small_dataset.exists():
+        subprocess.run([sys.executable, "data/small/generate.py"], check=True)
+    dataset_hashes = {"data/small/init.sql": hashlib.sha256(small_dataset.read_bytes()).hexdigest()}
+    if corpus_key == "v2":
+        complex_dataset = ROOT / "data/complex/init.sql"
+        if not complex_dataset.exists():
+            subprocess.run([sys.executable, "data/complex/generate.py"], check=True)
+        dataset_hashes["data/complex/init.sql"] = hashlib.sha256(complex_dataset.read_bytes()).hexdigest()
+        dataset_sha256 = fingerprint(dataset_hashes)
+    else:
+        dataset_sha256 = dataset_hashes["data/small/init.sql"]
     sut_bind_ip = isolated_generator["sut_bind_ip"] if isolated_generator else "127.0.0.1"
     extra_allowed_host = isolated_allowed_hosts(isolated_generator)
     profile_prefix = {"ogc": "stable-ogc", "gsr": "community-gsr", "wms": "oracle-wms"}[args.protocol]
@@ -716,7 +732,7 @@ def main():
                 "seed": args.seed, "images": images, "corpus": corpus,
                 "host_identity": host_identity(),
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
-                "dataset_sha256": hashlib.sha256(dataset.read_bytes()).hexdigest(),
+                "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
                 "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key) for s in args.servers}}
     if isolated_generator:
