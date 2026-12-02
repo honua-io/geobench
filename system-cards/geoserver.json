@@ -26,7 +26,7 @@
     "memory": "4g"
   },
   "configTier": "bounded-baseline",
-  "jvmFlags": "GeoServer image defaults",
+  "jvmFlags": "-Xms2g -Xmx2g -XX:+UseG1GC",
   "extensions": {
     "stable": [
       "ogcapi-features"
@@ -37,7 +37,8 @@
     "minConnections": 3,
     "maxConnections": 6,
     "looseBbox": false,
-    "preparedStatements": false,
+    "preparedStatements": true,
+    "maxOpenPreparedStatements": 50,
     "encodeFunctions": true
   },
   "spatialIndex": "GiST (PostGIS)",

@@ -12,6 +12,10 @@ ARRIVAL_RATES = (10, 30, 60, 120, 240)
 CONCURRENCY = (1, 10, 50, 100)
 DRAIN_SECONDS = 35
 BUDGET = {"cpus": 4, "memory_bytes": 4 * 1024**3, "source_connections": 6}
+DEFAULT_VALIDATION_SAMPLE_RATE = 100
+GEOSERVER_BASELINE_VERSION = "3.0.1"
+GEOSERVER_EXTRA_JAVA_OPTS = "-Xms2g -Xmx2g -XX:+UseG1GC"
+GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS = 50
 _EXPLICIT_HONUA_PROFILES = {
     "baseline": {},
     "count-jit-off": {"Database__DisableJitForSourceSpatialCounts": "true"},
@@ -74,6 +78,13 @@ def generator_budget(cpus=BUDGET["cpus"]):
     if type(cpus) is not int or cpus <= 0:
         raise ValueError("Generator CPUs must be a positive integer")
     return {"cpus": cpus, "memory_bytes": BUDGET["memory_bytes"]}
+
+
+def validation_sample_rate(value=DEFAULT_VALIDATION_SAMPLE_RATE):
+    """Positive integer N: 1-in-N timed requests run full JSON oracle validation."""
+    if type(value) is not int or value <= 0:
+        raise ValueError("Validation sample rate must be a positive integer")
+    return value
 
 
 def immutable_image(image):

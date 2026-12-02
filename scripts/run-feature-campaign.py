@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import random
+import shlex
 import shutil
 import signal
 import subprocess
@@ -23,7 +24,10 @@ from feature_contract import (
     ARRIVAL_RATES,
     BUDGET,
     CONCURRENCY,
+    DEFAULT_VALIDATION_SAMPLE_RATE,
     DRAIN_SECONDS,
+    GEOSERVER_EXTRA_JAVA_OPTS,
+    GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS,
     HONUA_PROFILES,
     MODES,
     fingerprint,
@@ -32,6 +36,7 @@ from feature_contract import (
     oracle,
     request_url,
     validate_plugin_jars,
+    validation_sample_rate,
 )
 from feature_evidence import (
     HOST_MEASUREMENT_LOCK,
@@ -113,7 +118,7 @@ def resolve_images(args):
     return images
 
 
-def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost"):
+def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None):
     load_budget = generator_budget(generator_cpus)
     if control_host not in CONTROL_HOSTS:
         raise ValueError(f"Unknown control host: {control_host}")
@@ -123,6 +128,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
            "HONUA_ADAPTIVE_ADMISSION_ENABLED": "false", "HONUA_ANONYMOUS_PRESSURE_ADMISSION_ENABLED": "false",
            "HONUA_MAX_CONCURRENT_QUERIES": "6",
            "HONUA_MAX_CONNECTION_POOL_SIZE": "6", "HONUA_MIN_CONNECTION_POOL_SIZE": "3",
+           "GEOSERVER_EXTRA_JAVA_OPTS": GEOSERVER_EXTRA_JAVA_OPTS,
            "GEOSERVER_INSTALL_EXTENSIONS": "false", "GEOSERVER_STABLE_EXTENSIONS": "",
            "GEOSERVER_COMMUNITY_EXTENSIONS": "", "POSTGIS_LOG_MIN_DURATION_STATEMENT": "-1"}
     original = json.loads(command("docker", "compose", "-f", str(ROOT / "docker-compose.yml"),
@@ -138,7 +144,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         budget = load_budget if name == "k6" else BUDGET
         service["deploy"] = {"resources": {"limits": {"cpus": str(budget["cpus"]), "memory": str(budget["memory_bytes"])}}}
         if name == server:
-            service["ports"] = [{"target": 8080, "host_ip": "127.0.0.1", "published": "0", "protocol": "tcp"}]
+            service["ports"] = [{"target": 8080, "host_ip": sut_bind_ip, "published": "0", "protocol": "tcp"}]
         if name.startswith("postgis-"):
             # auto_explain defaults to silent (-1); the traced preflight window enables it
             # with ALTER SYSTEM, which a command-line value would override.
@@ -151,8 +157,16 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         services[server]["environment"]["OgcFeatures__NumberMatchedPolicy"] = "Exact"
         # Owned, isolated databases use production connection reset behavior.
         services[server]["environment"]["HONUA_TEST_SCHEMA_HEADERS"] = "false"
-        if control_host == "host.docker.internal":
-            services[server]["environment"]["HostValidation__AllowedHosts__2"] = control_host
+        next_host_index = 2
+        seen_hosts = {"localhost", "honua"}
+        for host in ([control_host] if control_host == "host.docker.internal" else []) + (
+            list(extra_allowed_host) if isinstance(extra_allowed_host, (list, tuple, set))
+            else ([extra_allowed_host] if extra_allowed_host else [])
+        ):
+            if host and host not in seen_hosts:
+                services[server]["environment"][f"HostValidation__AllowedHosts__{next_host_index}"] = host
+                seen_hosts.add(host)
+                next_host_index += 1
         services[server]["environment"].update(HONUA_PROFILES[honua_profile])
     return {"services": services,
             "volumes": {f"pgdata-{server}": {"labels": labels}},
@@ -177,7 +191,7 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
                         "cpus": info["HostConfig"]["NanoCpus"] / 1e9,
                         "memory": info["HostConfig"]["Memory"],
                         "environment": [e for e in info["Config"].get("Env", [])
-                                        if e.partition("=")[0] in planner_keys or e.startswith(("Limits__", "Cache__", "OgcFeatures__", "INSTALL_EXTENSIONS=", "STABLE_EXTENSIONS=", "COMMUNITY_EXTENSIONS=", "ASPNETCORE_ENVIRONMENT=", "HONUA_TEST_SCHEMA_HEADERS=", "HostValidation__AllowedHosts__"))]}
+                                        if e.partition("=")[0] in planner_keys or e.startswith(("Limits__", "Cache__", "OgcFeatures__", "EXTRA_JAVA_OPTS=", "JAVA_OPTS=", "INSTALL_EXTENSIONS=", "STABLE_EXTENSIONS=", "COMMUNITY_EXTENSIONS=", "ASPNETCORE_ENVIRONMENT=", "HONUA_TEST_SCHEMA_HEADERS=", "HostValidation__AllowedHosts__"))]}
         if name == "honua":
             schema_entries = [e for e in result[name]["environment"]
                               if e.partition("=")[0] == "HONUA_TEST_SCHEMA_HEADERS"]
@@ -210,6 +224,12 @@ def geoserver_store(base, password):
         raise ValueError("GeoServer effective source pool differs from bounded profile")
     if str(params.get("Expose primary keys", "")).lower() != "true":
         raise ValueError("GeoServer must expose the id property for explicit query ordering")
+    if str(params.get("Loose bbox", "")).lower() != "false":
+        raise ValueError("GeoServer must keep Loose bbox disabled for exact boundary parity")
+    if str(params.get("preparedStatements", "")).lower() != "true":
+        raise ValueError("GeoServer must enable JDBC preparedStatements for baseline parity")
+    if int(params.get("Max open prepared statements", 0)) != GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:
+        raise ValueError("GeoServer Max open prepared statements differs from baseline profile")
     return {key: value for key, value in params.items() if key not in {"passwd", "password", "user"}}
 
 
@@ -223,6 +243,73 @@ def preflight_results(log):
         if message.startswith("PREFLIGHT "):
             return json.loads(message[len("PREFLIGHT "):])
     raise ValueError("Missing semantic preflight receipt")
+
+
+def ssh_base_args(remote):
+    args = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+    if remote.get("ssh_port"):
+        args.extend(["-p", str(remote["ssh_port"])])
+    if remote.get("ssh_key"):
+        args.extend(["-i", str(remote["ssh_key"])])
+    return args
+
+
+def scp_base_args(remote):
+    args = ["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+    if remote.get("ssh_port"):
+        args.extend(["-P", str(remote["ssh_port"])])
+    if remote.get("ssh_key"):
+        args.extend(["-i", str(remote["ssh_key"])])
+    return args
+
+
+def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name):
+    """Execute pinned k6 on a dedicated same-VPC generator VM over SSH."""
+    config_file = directory / (name + "-input.json")
+    output = directory / (name + ".jsonl")
+    log_file = directory / (name + ".log")
+    write(config_file, config)
+    host = remote["generator_host"]
+    work_dir = f"/tmp/geobench-remote-{uuid.uuid4().hex[:12]}"
+    ssh = ssh_base_args(remote)
+    scp = scp_base_args(remote)
+    try:
+        subprocess.run([*ssh, host, f"mkdir -p {shlex.quote(work_dir + '/tests')} {shlex.quote(work_dir + '/results')}"],
+                       check=True, timeout=30)
+        subprocess.run([*scp, str(tests_dir / "feature-campaign.js"), str(tests_dir / "feature-validation.js"),
+                        f"{host}:{work_dir}/tests/"], check=True, timeout=60)
+        subprocess.run([*scp, str(config_file), f"{host}:{work_dir}/results/{config_file.name}"], check=True, timeout=60)
+        docker_cmd = " ".join([
+            "docker", "run", "--rm", "--pull=never",
+            "--user", '"$(id -u):$(id -g)"',
+            f"--cpus={int(load_budget['cpus'])}",
+            f"--memory={int(load_budget['memory_bytes'])}",
+            "-v", shlex.quote(f"{work_dir}/tests:/tests:ro"),
+            "-v", shlex.quote(f"{work_dir}/results:/results"),
+            shlex.quote(k6_image),
+            "run", "--quiet", "--log-format", "json",
+            "--out", shlex.quote(f"json=/results/{output.name}"),
+            "--env", shlex.quote(f"CAMPAIGN_INPUT=/results/{config_file.name}"),
+            "/tests/feature-campaign.js",
+        ])
+        with log_file.open("w") as log:
+            process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
+                                     timeout=config["duration"] + DRAIN_SECONDS + 180)
+        subprocess.run([*scp, f"{host}:{work_dir}/results/{output.name}", str(output)], check=False, timeout=120)
+    finally:
+        subprocess.run([*ssh, host, f"rm -rf {shlex.quote(work_dir)}"], check=False, timeout=30)
+    checks = preflight_results(log_file.read_text())
+    write(directory / (name + "-preflight.json"), checks)
+    expected_ids = {r["id"] for r in config["requests"] + config.get("preflight_requests", [])}
+    observed_ids = [row["id"] for row in checks]
+    if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
+        raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
+    if process.returncode or any(row["failure"] for row in checks):
+        if config["protocol"] == "gsr":
+            write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
+                  for r in checks if r["failure"]])
+        raise ValueError(f"{name}: semantic preflight/load failed; see retained log")
+    return output, checks
 
 
 def run_k6(ids, directory, config, name):
@@ -255,6 +342,23 @@ def wait_ready(compose, server, log):
                    stdout=log, stderr=subprocess.STDOUT, timeout=360)
 
 
+def provisioning_host(control_host, sut_bind_ip="127.0.0.1"):
+    """Return the reachable host address for SUT adapter setup and REST checks."""
+    if sut_bind_ip in ("0.0.0.0", "::", "127.0.0.1"):
+        return control_host
+    return f"[{sut_bind_ip}]" if ":" in sut_bind_ip else sut_bind_ip
+
+
+def isolated_allowed_hosts(isolated):
+    if not isolated:
+        return None
+    hosts = [isolated["sut_host"]]
+    bind_ip = isolated.get("sut_bind_ip", "0.0.0.0")
+    if bind_ip not in ("0.0.0.0", "::", "127.0.0.1") and bind_ip not in hosts:
+        hosts.append(bind_ip)
+    return hosts
+
+
 def execute_attempt(directory, manifest, attempt, save, calibration_workload=None):
     verify_snapshot(directory, manifest)
     generator_cpus = manifest.get("generator_budget", generator_budget())["cpus"]
@@ -266,7 +370,12 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     path = directory / attempt["id"]
     path.mkdir()
     compose_file = path / "compose.json"
-    composition = make_compose(owner, server, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("control_host", "localhost"))
+    isolated = manifest.get("isolated_generator")
+    sut_bind_ip = isolated["sut_bind_ip"] if isolated else "127.0.0.1"
+    extra_allowed_host = isolated_allowed_hosts(isolated)
+    composition = make_compose(owner, server, manifest["images"], manifest.get("honua_profile", "baseline"),
+                               generator_cpus, manifest.get("control_host", "localhost"),
+                               sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host)
     for volume in composition["services"]["k6"]["volumes"]:
         if volume.get("target") == "/tests":
             volume["source"] = str(directory / "harness" / "src/tests")
@@ -298,13 +407,15 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             if fixture and (runtime != fixture["runtime"] or fingerprint(sql(ids["postgis-" + server], DB_FINGERPRINT_SQL)) != fixture["database_fingerprint"]):
                 raise ValueError("Reused fixture runtime/database fingerprint changed")
             port = inspect(ids[server])["NetworkSettings"]["Ports"]["8080/tcp"][0]["HostPort"]
-            base = f"http://{manifest.get('control_host', 'localhost')}:{port}"
+            base = f"http://{provisioning_host(manifest.get('control_host', 'localhost'), sut_bind_ip)}:{port}"
             env = {**os.environ, "COMPOSE_PROJECT_NAME": owner, "COMPOSE_FILE": str(compose_file),
                    "HONUA_URL": base, "GS_URL": base, "HONUA_STORAGE_PROFILE": "source",
                    "HONUA_API_KEY": composition["services"][server]["environment"].get("HONUA_ADMIN_PASSWORD", "GeoBench-Admin-Key-2026!"),
                    "GS_PASS": composition["services"][server]["environment"].get("GEOSERVER_ADMIN_PASSWORD", "geoserver"),
                    "HONUA_RESTART_ON_VERIFY_FAIL": "0", "GEOBENCH_TESTS": "attribute-filter",
-                   "GEOSERVER_MAX_CONNECTIONS": "6", "GEOSERVER_MIN_CONNECTIONS": "3"}
+                   "GEOSERVER_MAX_CONNECTIONS": "6", "GEOSERVER_MIN_CONNECTIONS": "3",
+                   "GEOSERVER_PREPARED_STATEMENTS": "true",
+                   "GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS": str(GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS)}
             if not fixture:
                 subprocess.run(["bash", str(directory / "harness" / "adapters" / server / "setup.sh")], env=env, cwd=ROOT,
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
@@ -327,17 +438,27 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         # is ignored. This reverse-order probe is preflight-only for both servers.
         probe_corpus = {**manifest["corpus"], "requests": [{"id": "ordering-desc", "order": "desc"}]}
         expected["preflight_requests"] = oracle(probe_corpus, lambda statement: sql(db, statement))["requests"]
+        traffic_base = f"http://{isolated['sut_host']}:{port}" if isolated else f"http://{server}:8080"
         for request in expected["requests"] + expected["preflight_requests"]:
-            request["url"] = request_url(server, manifest["protocol"], request, f"http://{server}:8080", expected["limit"])
+            request["url"] = request_url(server, manifest["protocol"], request, traffic_base, expected["limit"])
         write(path / "oracle.json", expected)
+        timed_sample_rate = manifest.get("validation_sample_rate", DEFAULT_VALIDATION_SAMPLE_RATE)
+        load_budget = manifest.get("generator_budget", generator_budget(generator_cpus))
+        tests_dir = directory / "harness" / "src/tests"
+
+        def execute_k6(run_config, run_name):
+            if isolated:
+                return run_remote_k6(isolated, manifest["images"]["k6"]["reference"], load_budget, tests_dir, path, run_config, run_name)
+            return run_k6(ids, path, run_config, run_name)
+
         config = {**expected, "protocol": manifest["protocol"], "duration": 1, "drain": DRAIN_SECONDS,
-                  "phase": "warmup", "scenario": "equality", "vus": 1}
+                  "phase": "warmup", "scenario": "equality", "vus": 1, "validation_sample_rate": 1}
         # Separate SQL diagnostic pass: inspect actual reads, then disable tracing before warmup.
         for statement in ("ALTER SYSTEM SET log_min_duration_statement=0",
                           "ALTER SYSTEM SET auto_explain.log_min_duration=0", "SELECT pg_reload_conf()"):
             command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         since = datetime.now(UTC).isoformat()
-        _, checks = run_k6(ids, path, config, "preflight")
+        _, checks = execute_k6(config, "preflight")
         trace = command("docker", "logs", "--since", since, db, stderr=subprocess.STDOUT)
         (path / "source-query.log").write_text(trace)
         for statement in ("ALTER SYSTEM SET log_min_duration_statement=-1",
@@ -347,9 +468,9 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         write(path / "source-query.json", validate_source_trace(trace, profile))
         attempt["response_contract"] = [{k: v for k, v in row.items() if k != "failure"} for row in checks]
         # Pressure probe is diagnostic traffic before any timed comparison.
-        config.update({"duration": 6, "vus": 10, "phase": "warmup"})
+        config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
         with Observer(path, list(ids.values()), db) as pressure_observer:
-            run_k6(ids, path, config, "pressure-probe")
+            execute_k6(config, "pressure-probe")
         pressure_receipt = pressure_observer.summary()
         write(path / "pressure-probe.json", pressure_receipt)
         pressure = pressure_receipt["max_database_pressure"]
@@ -370,17 +491,18 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 for scenario in manifest["scenarios"]:
                     parts = scenario.split(":")
                     config.update({"scenario": parts[0], "vus": int(parts[2]) if len(parts) == 3 and parts[1] == "vus" else 10,
-                                   "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None})
+                                   "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None,
+                                   "validation_sample_rate": timed_sample_rate})
                     print(f"{attempt['id']} {scenario}: warmup, measurement, drain", flush=True)
                     observer.activity = scenario + ":warmup-and-drain"
                     config.update({"phase": "warmup", "duration": manifest["warmup"]})
-                    warm_path, _ = run_k6(ids, path, config, scenario + "-warmup")
+                    warm_path, _ = execute_k6(config, scenario + "-warmup")
                     warm = summarize(warm_path, manifest["warmup"], "warmup")
                     if warm["failures"]:
                         raise ValueError(f"Warmup failed: {warm['failures']}")
                     observer.activity = scenario + ":measurement-and-drain"
                     config.update({"phase": "measurement", "duration": manifest["measurement"]})
-                    measured_path, _ = run_k6(ids, path, config, scenario + "-measurement")
+                    measured_path, _ = execute_k6(config, scenario + "-measurement")
                     row = summarize(measured_path, manifest["measurement"])
                     row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
                     required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
@@ -452,8 +574,18 @@ def main():
                         help="Separate explicit database-planner controls from automatic bounded planning")
     parser.add_argument("--generator-cpus", type=int, default=BUDGET["cpus"],
                         help="Positive integer k6 CPU budget, equal for both products; server/database budgets stay fixed")
+    parser.add_argument("--validation-sample-rate", type=int, default=DEFAULT_VALIDATION_SAMPLE_RATE,
+                        help="Run full JSON oracle validation on 1-in-N timed requests (preflight always validates 100%%)")
     parser.add_argument("--control-host", choices=CONTROL_HOSTS, default="localhost",
                         help="Host for provisioning HTTP only; Docker Desktop coordinators use host.docker.internal")
+    parser.add_argument("--generator-host",
+                        help="Optional SSH target (user@host) for an isolated same-VPC load-generator VM")
+    parser.add_argument("--sut-host",
+                        help="Private VPC IP or hostname the isolated generator VM uses to reach this SUT")
+    parser.add_argument("--sut-bind-ip", default="0.0.0.0",
+                        help="Interface IP to bind the ephemeral SUT port when --generator-host is set (default 0.0.0.0)")
+    parser.add_argument("--ssh-key", help="Optional SSH private key path for --generator-host")
+    parser.add_argument("--ssh-port", type=int, help="Optional SSH port for --generator-host")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--prepare-only", action="store_true", help="Write immutable inputs and calibration binding without starting stacks")
@@ -468,8 +600,22 @@ def main():
     args = parser.parse_args()
     try:
         load_budget = generator_budget(args.generator_cpus)
+        sample_rate = validation_sample_rate(args.validation_sample_rate)
     except ValueError as exc:
         parser.error(str(exc))
+    if bool(args.generator_host) != bool(args.sut_host):
+        parser.error("--generator-host and --sut-host must be specified together")
+    isolated_generator = None
+    if args.generator_host:
+        isolated_generator = {
+            "generator_host": args.generator_host,
+            "sut_host": args.sut_host,
+            "sut_bind_ip": args.sut_bind_ip,
+        }
+        if args.ssh_key:
+            isolated_generator["ssh_key"] = args.ssh_key
+        if args.ssh_port:
+            isolated_generator["ssh_port"] = args.ssh_port
     if len(set(args.servers)) != len(args.servers) or (args.mode == "comparison" and set(args.servers) != {"honua", "geoserver"}):
         parser.error("Comparison requires both servers; duplicate servers are invalid")
     if args.reuse_fixture and args.mode != "diagnostic":
@@ -490,9 +636,12 @@ def main():
     dataset = ROOT / "data/small/init.sql"
     if not dataset.exists():
         subprocess.run([sys.executable, "data/small/generate.py"], check=True)
+    sut_bind_ip = isolated_generator["sut_bind_ip"] if isolated_generator else "127.0.0.1"
+    extra_allowed_host = isolated_allowed_hosts(isolated_generator)
     manifest = {"schema": 1, "mode": args.mode, "protocol": args.protocol,
                 "reuse_fixture": args.reuse_fixture, "control_host": args.control_host,
                 "honua_profile": args.honua_profile,
+                "validation_sample_rate": sample_rate,
                 "profile": ("stable-ogc" if args.protocol == "ogc" else "community-gsr") + "-source-bounded",
                 **MODES[args.mode], "scenarios": scenarios, "servers": args.servers,
                 "budget": BUDGET, "generator_budget": load_budget,
@@ -501,11 +650,15 @@ def main():
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
                 "dataset_sha256": hashlib.sha256(dataset.read_bytes()).hexdigest(),
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
-                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host) for s in args.servers}}
+                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host) for s in args.servers}}
+    if isolated_generator:
+        manifest["isolated_generator"] = isolated_generator
     if args.honua_profile != "baseline":
         manifest["profile"] += "-honua-" + args.honua_profile
     if args.generator_cpus != BUDGET["cpus"]:
         manifest["profile"] += f"-generator-{args.generator_cpus}cpu"
+    if sample_rate != DEFAULT_VALIDATION_SAMPLE_RATE:
+        manifest["profile"] += f"-valsample-{sample_rate}"
     if "honua" in args.servers and manifest["honua_compilation"] != "native-aot":
         manifest["profile"] += "-honua-jit-or-unverified-diagnostic"
     if args.smoke:

@@ -13,10 +13,27 @@ Point coordinate tolerance is 1e-7 degrees, tighter than dataset precision.
 
 The source SQL pass creates full expected ID sequences, values and geometries.
 No oracle SQL runs during timed traffic. The same pure JavaScript validator
-runs before traffic and on **every** response, including empty responses.
+runs on **100% of corpus and reverse-order probes** during preflight, and on a
+sampled subset of timed requests (default 1-in-100 via `--validation-sample-rate`,
+distributed evenly across every mixed query slot; set `--validation-sample-rate 1`
+to validate every timed response). Every non-sampled timed response is still
+checked for HTTP 200, identity `Content-Encoding`, JSON/GeoJSON `Content-Type`,
+and non-empty / non-truncated byte length against its preflight baseline while
+reading the full response body in binary mode so k6's Goja JS VM does not cap
+high-throughput runs. Reports record both end-to-end `feature_latency` and pure
+server `http_req_duration` (`feature_http_req_duration`) in `report.json` and
+`report.md`.
 Missing/malformed payloads, ignored filters, duplicates, wrong order, incomplete
 pages and wrong geometries fail. The OGC profile requires exact `numberMatched`; returned counts must agree with
 the oracle. Count-metadata presence is also compared across products.
+
+GeoServer baselines standardize on stable GeoServer `3.0.1` with explicit JVM
+sizing (`EXTRA_JAVA_OPTS="-Xms2g -Xmx2g -XX:+UseG1GC"` inside the 4 GiB container
+limit) and JDBC prepared statements enabled (`preparedStatements=true`,
+`Max open prepared statements=50`) while keeping `Loose bbox=false` for exact
+boundary oracle parity. The SQL diagnostic also records GeoServer's bounded
+`gt_limited_` count probes (`bounded_count_probes`) in `source-query.json` when
+present.
 
 Fresh GeoServer fixtures expose the primary-key attribute and explicitly enable
 OGC sorting in their WFS service metadata. The campaign verifies both persisted
@@ -392,8 +409,31 @@ Hashes and reported throughput/p95 must match the raw custom metrics; duplicate
 artifacts cannot count as separate repetitions. All throughput and
 p95 median differences, including observer-on/off, must be at most 5%. Missing
 calibration or a larger difference marks the campaign unsuitable for publication;
-local diagnostic results are still useful. The harness validates supplied
-calibration receipts; it does not provision a remote generator host.
+local diagnostic results are still useful.
+
+To provision a dedicated same-VPC load-generator VM and collect the
+`isolated_generator` calibration runs (and assemble a validated
+`calibration-receipt.json`), use:
+
+```bash
+scripts/provision-generator-vm.sh \
+  --subnet-id <private-subnet-id> \
+  --security-group-id <vpc-sg-id> \
+  --key-name <ssh-key-name> \
+  --ami-id <ubuntu-24.04-ami> \
+  --k6-image "${K6_IMAGE}"
+
+python3 scripts/run-isolated-generator.py \
+  --campaign results/<prepared-campaign> \
+  --generator-host ubuntu@<generator-private-ip> \
+  --sut-host <sut-private-vpc-ip> \
+  --observer-report results/<prepared-campaign>/observer-<id>-report.json
+```
+
+You can also pass `--generator-host` and `--sut-host` directly to
+`scripts/run-feature-campaign.py` to drive comparison traffic from the dedicated
+same-VPC generator VM. Tear down the temporary VM with
+`scripts/provision-generator-vm.sh --teardown <instance-id>`.
 
 Run verification with `python3 -m unittest discover -s tests -p 'test_*.py'`,
 `ruff check scripts`, and the JavaScript/ShellCheck checks in CI. No performance

@@ -181,7 +181,7 @@ def source_plan_shapes(trace):
 def validate_source_trace(trace, honua_profile=None):
     source = ('public', 'bench_points')
     geometry_functions = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt'}
-    feature_queries = source_counts = change_feed_reads = 0
+    feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
     observed = set()
     for statement in executed_statements(trace):
         tokens = query_tokens(statement)
@@ -202,11 +202,15 @@ def validate_source_trace(trace, honua_profile=None):
             observed.update(tables)
         if 'count' in functions and tables == {source}:
             source_counts += 1
+            if any(value == 'gt_limited_' for _, value in tokens):
+                bounded_count_probes += 1
     if not feature_queries or not source_counts:
         raise ValueError('SQL trace requires executed source feature projections and source counts')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,
               'feature_relations': sorted('.'.join(table) for table in observed),
               'scope': 'Executed geometry-encoding SELECT statements in the pinned source-backed profiles'}
+    if bounded_count_probes:
+        result['bounded_count_probes'] = bounded_count_probes
     if change_feed_reads:
         result['background_change_feed_reads'] = change_feed_reads
     plans, parallel = source_plan_shapes(trace)

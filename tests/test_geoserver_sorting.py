@@ -106,7 +106,13 @@ class GeoServerSortingTests(unittest.TestCase):
     def test_hidden_primary_key_is_rejected_by_effective_store_check(self):
         runner = runner_module()
         for exposed in [None, 'false', 'true']:
-            values = {'max connections': '6', 'min connections': '3'}
+            values = {
+                'max connections': '6',
+                'min connections': '3',
+                'Loose bbox': 'false',
+                'preparedStatements': 'true',
+                'Max open prepared statements': '50',
+            }
             if exposed is not None:
                 values['Expose primary keys'] = exposed
             body = {'dataStore': {'connectionParameters': {'entry': [{'@key': k, '$': v} for k, v in values.items()]}}}
