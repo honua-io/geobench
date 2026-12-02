@@ -327,6 +327,61 @@ for (const bad of [
             self.assertEqual([], reasons)
             self.assertEqual(remote_id, receipt["isolated_generator_identity"])
 
+    def test_remote_k6_runs_as_remote_owner_and_provisioning_uses_bind_ip(self):
+        runner = load_script("run-feature-campaign")
+        self.assertEqual("localhost", runner.provisioning_host("localhost", "0.0.0.0"))
+        self.assertEqual("localhost", runner.provisioning_host("localhost", "127.0.0.1"))
+        self.assertEqual("10.0.1.5", runner.provisioning_host("localhost", "10.0.1.5"))
+        self.assertEqual("[fd00::5]", runner.provisioning_host("localhost", "fd00::5"))
+        self.assertEqual(["sut.internal", "10.0.1.5"], runner.isolated_allowed_hosts(
+            {"sut_host": "sut.internal", "sut_bind_ip": "10.0.1.5"}
+        ))
+        self.assertEqual(["10.0.1.5"], runner.isolated_allowed_hosts(
+            {"sut_host": "10.0.1.5", "sut_bind_ip": "10.0.1.5"}
+        ))
+
+        original = {"services": {name: {"environment": {}} for name in ("honua", "postgis-honua", "k6")}}
+        with patch.object(runner, "command", return_value=json.dumps(original)):
+            composed = runner.make_compose(
+                "owned", "honua", {},
+                sut_bind_ip="10.0.1.5",
+                extra_allowed_host=["sut.internal", "10.0.1.5"],
+            )
+        env = composed["services"]["honua"]["environment"]
+        self.assertEqual("sut.internal", env["HostValidation__AllowedHosts__2"])
+        self.assertEqual("10.0.1.5", env["HostValidation__AllowedHosts__3"])
+
+        seen_cmds = []
+
+        def fake_run(cmd, **kwargs):
+            seen_cmds.append(cmd)
+            if kwargs.get("stdout") is not None:
+                kwargs["stdout"].write(json.dumps({"msg": 'PREFLIGHT [{"id":"equality","failure":null}]'}) + "\n")
+                kwargs["stdout"].flush()
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            tests_dir = base / "tests"
+            tests_dir.mkdir()
+            (tests_dir / "feature-campaign.js").write_text("")
+            (tests_dir / "feature-validation.js").write_text("")
+            out_dir = base / "out"
+            out_dir.mkdir()
+            with patch.object(runner.subprocess, "run", side_effect=fake_run):
+                runner.run_remote_k6(
+                    {"generator_host": "ubuntu@10.0.1.9"},
+                    "grafana/k6@sha256:" + "a" * 64,
+                    {"cpus": 4, "memory_bytes": 4 * 1024**3},
+                    tests_dir,
+                    out_dir,
+                    {"requests": [{"id": "equality"}], "duration": 1, "protocol": "ogc"},
+                    "preflight",
+                )
+        docker_invocations = [c[-1] for c in seen_cmds if c[0] == "ssh" and "docker run" in c[-1]]
+        self.assertEqual(1, len(docker_invocations))
+        self.assertIn('--user "$(id -u):$(id -g)"', docker_invocations[0])
+
     def test_provision_generator_vm_dry_run_has_no_hardcoded_secrets(self):
         proc = subprocess.run(
             [

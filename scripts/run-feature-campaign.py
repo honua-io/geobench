@@ -158,11 +158,15 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         # Owned, isolated databases use production connection reset behavior.
         services[server]["environment"]["HONUA_TEST_SCHEMA_HEADERS"] = "false"
         next_host_index = 2
-        if control_host == "host.docker.internal":
-            services[server]["environment"][f"HostValidation__AllowedHosts__{next_host_index}"] = control_host
-            next_host_index += 1
-        if extra_allowed_host:
-            services[server]["environment"][f"HostValidation__AllowedHosts__{next_host_index}"] = extra_allowed_host
+        seen_hosts = {"localhost", "honua"}
+        for host in ([control_host] if control_host == "host.docker.internal" else []) + (
+            list(extra_allowed_host) if isinstance(extra_allowed_host, (list, tuple, set))
+            else ([extra_allowed_host] if extra_allowed_host else [])
+        ):
+            if host and host not in seen_hosts:
+                services[server]["environment"][f"HostValidation__AllowedHosts__{next_host_index}"] = host
+                seen_hosts.add(host)
+                next_host_index += 1
         services[server]["environment"].update(HONUA_PROFILES[honua_profile])
     return {"services": services,
             "volumes": {f"pgdata-{server}": {"labels": labels}},
@@ -277,6 +281,7 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
         subprocess.run([*scp, str(config_file), f"{host}:{work_dir}/results/{config_file.name}"], check=True, timeout=60)
         docker_cmd = " ".join([
             "docker", "run", "--rm", "--pull=never",
+            "--user", '"$(id -u):$(id -g)"',
             f"--cpus={int(load_budget['cpus'])}",
             f"--memory={int(load_budget['memory_bytes'])}",
             "-v", shlex.quote(f"{work_dir}/tests:/tests:ro"),
@@ -337,6 +342,23 @@ def wait_ready(compose, server, log):
                    stdout=log, stderr=subprocess.STDOUT, timeout=360)
 
 
+def provisioning_host(control_host, sut_bind_ip="127.0.0.1"):
+    """Return the reachable host address for SUT adapter setup and REST checks."""
+    if sut_bind_ip in ("0.0.0.0", "::", "127.0.0.1"):
+        return control_host
+    return f"[{sut_bind_ip}]" if ":" in sut_bind_ip else sut_bind_ip
+
+
+def isolated_allowed_hosts(isolated):
+    if not isolated:
+        return None
+    hosts = [isolated["sut_host"]]
+    bind_ip = isolated.get("sut_bind_ip", "0.0.0.0")
+    if bind_ip not in ("0.0.0.0", "::", "127.0.0.1") and bind_ip not in hosts:
+        hosts.append(bind_ip)
+    return hosts
+
+
 def execute_attempt(directory, manifest, attempt, save, calibration_workload=None):
     verify_snapshot(directory, manifest)
     generator_cpus = manifest.get("generator_budget", generator_budget())["cpus"]
@@ -350,7 +372,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     compose_file = path / "compose.json"
     isolated = manifest.get("isolated_generator")
     sut_bind_ip = isolated["sut_bind_ip"] if isolated else "127.0.0.1"
-    extra_allowed_host = isolated["sut_host"] if isolated else None
+    extra_allowed_host = isolated_allowed_hosts(isolated)
     composition = make_compose(owner, server, manifest["images"], manifest.get("honua_profile", "baseline"),
                                generator_cpus, manifest.get("control_host", "localhost"),
                                sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host)
@@ -385,7 +407,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             if fixture and (runtime != fixture["runtime"] or fingerprint(sql(ids["postgis-" + server], DB_FINGERPRINT_SQL)) != fixture["database_fingerprint"]):
                 raise ValueError("Reused fixture runtime/database fingerprint changed")
             port = inspect(ids[server])["NetworkSettings"]["Ports"]["8080/tcp"][0]["HostPort"]
-            base = f"http://{manifest.get('control_host', 'localhost')}:{port}"
+            base = f"http://{provisioning_host(manifest.get('control_host', 'localhost'), sut_bind_ip)}:{port}"
             env = {**os.environ, "COMPOSE_PROJECT_NAME": owner, "COMPOSE_FILE": str(compose_file),
                    "HONUA_URL": base, "GS_URL": base, "HONUA_STORAGE_PROFILE": "source",
                    "HONUA_API_KEY": composition["services"][server]["environment"].get("HONUA_ADMIN_PASSWORD", "GeoBench-Admin-Key-2026!"),
@@ -615,7 +637,7 @@ def main():
     if not dataset.exists():
         subprocess.run([sys.executable, "data/small/generate.py"], check=True)
     sut_bind_ip = isolated_generator["sut_bind_ip"] if isolated_generator else "127.0.0.1"
-    extra_allowed_host = isolated_generator["sut_host"] if isolated_generator else None
+    extra_allowed_host = isolated_allowed_hosts(isolated_generator)
     manifest = {"schema": 1, "mode": args.mode, "protocol": args.protocol,
                 "reuse_fixture": args.reuse_fixture, "control_host": args.control_host,
                 "honua_profile": args.honua_profile,
