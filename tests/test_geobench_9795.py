@@ -304,6 +304,43 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults
                     "MIXED_RW_DURATION", "WRITE_PROTOCOL", "RBAC_READER_TOKEN", "HONUA_WCS_COVERAGE", "HONUA_WMTS_PATH"):
             self.assertIn(var, runner_sh)
 
+    def test_report_parser_and_geoserver_adapter_support_all_expanded_tracks(self):
+        rep = load_module("scripts/generate-report.py", "report_9795")
+        for track in ("mvt-tiles", "geoservices-pbf", "cog-export", "mixed-read-write", "rbac-rls"):
+            self.assertEqual(("honua", track, "run1"), rep.parse_result_filename(f"honua-{track}-run1.json"))
+            self.assertIn(track, rep.TEST_DEFINITIONS)
+
+        # End-to-end report generation for a standalone expanded track (mvt-tiles)
+        with tempfile.TemporaryDirectory() as temp:
+            d = Path(temp)
+            (d / "benchmark-metadata.json").write_text(json.dumps({
+                "servers": ["honua"],
+                "runs": 1,
+                "tests": {"mvt-tiles": {"selected_scenarios": ["z4"]}},
+            }))
+            (d / "honua-mvt-tiles-run1.json").write_text(json.dumps({
+                "metrics": {
+                    "http_reqs": {"count": 100, "rate": 10.0},
+                    "checks": {"value": 1.0, "passes": 300, "fails": 0},
+                    "errors": {"value": 0.0},
+                    "http_req_failed": {"value": 0.0},
+                    "http_req_duration": {"min": 1.0, "med": 2.0, "p(95)": 4.0, "p(99)": 5.0, "max": 6.0},
+                    "http_reqs{tile_level:z4}": {"count": 100, "rate": 10.0},
+                    "http_req_duration{tile_level:z4}": {"min": 1.0, "med": 2.0, "p(95)": 4.0, "p(99)": 5.0, "max": 6.0},
+                    "errors{tile_level:z4}": {"value": 0.0},
+                    "http_req_failed{tile_level:z4}": {"value": 0.0},
+                }
+            }))
+            rep.generate_report(temp, str(d / "report.md"), 1, ["honua"])
+            summary = json.loads((d / "report.json").read_text())
+            self.assertTrue(summary["valid"], f"Expected valid mvt-tiles report: {summary}")
+            self.assertIn("MVT Vector Tiles", (d / "report.md").read_text())
+
+        gs_setup = (ROOT / "adapters/geoserver/setup.sh").read_text()
+        self.assertIn('*" mvt-tiles "*)', gs_setup)
+        self.assertIn('ENABLE_GWC=1', gs_setup)
+        self.assertIn('*" wcs "*|*" cog-export "*)', gs_setup)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,14 +18,19 @@ GEOSERVER_MAX_CONNECTIONS="${GEOSERVER_MAX_CONNECTIONS:-6}"
 GEOSERVER_MIN_CONNECTIONS="${GEOSERVER_MIN_CONNECTIONS:-3}"
 GEOSERVER_PREPARED_STATEMENTS="${GEOSERVER_PREPARED_STATEMENTS:-true}"
 GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS="${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:-50}"
+ENABLE_GWC=0
 ENABLE_WMTS=0
 ENABLE_WCS=0
 
 case " ${GEOBENCH_TESTS} " in
   *" wmts "*)
     ENABLE_WMTS=1
+    ENABLE_GWC=1
     ;;&
-  *" wcs "*)
+  *" mvt-tiles "*)
+    ENABLE_GWC=1
+    ;;&
+  *" wcs "*|*" cog-export "*)
     ENABLE_WCS=1
     ;;
 esac
@@ -200,13 +205,15 @@ PY2
   rm -rf "${TMPDIR}"
 fi
 
-if [ "${ENABLE_WMTS}" = "1" ]; then
+if [ "${ENABLE_GWC}" = "1" ]; then
   echo "[5/6] Keeping GeoWebCache enabled for bench_points..."
-  echo "  WMTS cache policy: ${WMTS_CACHE_POLICY}"
-  if [ "${WMTS_CACHE_POLICY}" != "warm" ]; then
-    echo "ERROR: unsupported WMTS cache policy '${WMTS_CACHE_POLICY}'" >&2
-    echo "  Supported values: warm" >&2
-    exit 1
+  if [ "${ENABLE_WMTS}" = "1" ]; then
+    echo "  WMTS cache policy: ${WMTS_CACHE_POLICY}"
+    if [ "${WMTS_CACHE_POLICY}" != "warm" ]; then
+      echo "ERROR: unsupported WMTS cache policy '${WMTS_CACHE_POLICY}'" >&2
+      echo "  Supported values: warm" >&2
+      exit 1
+    fi
   fi
 else
   echo "[5/6] Disabling GeoWebCache for bench_points..."
