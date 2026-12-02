@@ -14,6 +14,13 @@ const selected = config.scenario === 'mixed' ? config.mixed : [config.scenario];
 const requests = Object.fromEntries(config.requests.map(r => [r.id, r]));
 const validationSampleRate = Number.isInteger(config.validation_sample_rate) && config.validation_sample_rate > 0
   ? config.validation_sample_rate : 100;
+const compressionPolicy = String(config.compression || 'identity').toLowerCase();
+const allowedEncodings = new Set(
+  compressionPolicy === 'identity'
+    ? ['identity', '']
+    : ['identity', '', ...compressionPolicy.split(',').map(s => s.trim()).filter(Boolean)]
+);
+const requireExactCount = config.require_exact_count !== false;
 const scenario = config.rate ? {
   executor: 'constant-arrival-rate', rate: config.rate, timeUnit: '1s',
   preAllocatedVUs: 100, maxVUs: 100,
@@ -56,18 +63,20 @@ function shouldFullValidate(iteration) {
 
 function query(request, fullValidate, expectedBytes) {
   const response = http.get(request.url, {headers: {'Accept': 'application/geo+json, application/json',
-    'Accept-Encoding': 'identity'}, timeout: '30s', responseType: fullValidate ? 'text' : 'binary', redirects: 0});
+    'Accept-Encoding': compressionPolicy}, timeout: '30s', responseType: fullValidate ? 'text' : 'binary', redirects: 0});
   let failure = response.status !== 200 ? 'HTTP ' + response.status : null;
-  const encoding = headerValue(response.headers, 'Content-Encoding');
-  if (encoding && encoding !== 'identity') failure = failure || 'unexpected compression';
+  const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
+  if (!allowedEncodings.has(encoding)) failure = failure || 'unexpected compression';
   const contentType = headerValue(response.headers, 'Content-Type');
   let payload;
   const bytes = responseByteLength(response);
+  const requestFields = request.fields || config.fields;
   if (fullValidate) {
     if (contentType && !isJsonContentType(contentType)) failure = failure || 'unexpected content-type';
     if (!failure) {
       try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
-      failure = failure || validateFeatureResponse(payload, request.expected, config.protocol, config.fields);
+      failure = failure || validateFeatureResponse(payload, request.expected, config.protocol, requestFields,
+        {outputCrs: request.output_crs, requireExactCount});
     }
   } else if (!failure) {
     if (!isJsonContentType(contentType)) failure = 'unexpected content-type';

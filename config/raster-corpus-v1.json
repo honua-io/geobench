@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "dataset": "small-100k-points-seed42",
+  "width": 256,
+  "height": 256,
+  "requests": [
+    {"id": "wms-getmap-small", "operation": "GetMap", "crs": "CRS:84", "bbox": [139.64, 35.64, 139.74, 35.74]},
+    {"id": "wms-getmap-medium", "operation": "GetMap", "crs": "CRS:84", "bbox": [137.19, 33.19, 142.19, 38.19]},
+    {"id": "wms-getmap-large", "operation": "GetMap", "crs": "CRS:84", "bbox": [124.69, 20.69, 154.69, 50.69]},
+    {"id": "wms-reprojection-small", "operation": "GetMap", "crs": "EPSG:3857", "bbox": [15544653.0, 4251223.0, 15555785.0, 4264912.0]},
+    {"id": "wms-reprojection-medium", "operation": "GetMap", "crs": "EPSG:3857", "bbox": [15271923.0, 3920566.0, 15828520.0, 4606381.0]},
+    {"id": "wms-reprojection-large", "operation": "GetMap", "crs": "EPSG:3857", "bbox": [13880430.0, 2354845.0, 17220013.0, 6566746.0]},
+    {"id": "wms-getfeatureinfo-small", "operation": "GetFeatureInfo", "crs": "CRS:84", "bbox": [139.64, 35.64, 139.74, 35.74], "i": 128, "j": 128, "feature_count": 10},
+    {"id": "wms-getfeatureinfo-medium", "operation": "GetFeatureInfo", "crs": "CRS:84", "bbox": [137.19, 33.19, 142.19, 38.19], "i": 128, "j": 128, "feature_count": 10},
+    {"id": "wms-getfeatureinfo-large", "operation": "GetFeatureInfo", "crs": "CRS:84", "bbox": [124.69, 20.69, 154.69, 50.69], "i": 128, "j": 128, "feature_count": 10}
+  ],
+  "mixed": [
+    "wms-getmap-small",
+    "wms-getmap-medium",
+    "wms-getmap-large",
+    "wms-reprojection-small",
+    "wms-reprojection-medium",
+    "wms-getfeatureinfo-small",
+    "wms-getfeatureinfo-medium"
+  ]
+}

@@ -16,6 +16,15 @@ DEFAULT_VALIDATION_SAMPLE_RATE = 100
 GEOSERVER_BASELINE_VERSION = "3.0.1"
 GEOSERVER_EXTRA_JAVA_OPTS = "-Xms2g -Xmx2g -XX:+UseG1GC"
 GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS = 50
+NUMBER_MATCHED_POLICIES = ("Exact", "OmitWhenExpensive")
+COMPRESSION_POLICIES = ("identity", "gzip", "br", "gzip,br")
+SOURCE_TABLES = ("bench_points", "bench_parcels", "bench_roads", "bench_admin_boundaries")
+CORPORA = {
+    "v1": "config/feature-corpus-v1.json",
+    "v2": "config/feature-corpus-v2.json",
+    "raster": "config/raster-corpus-v1.json",
+}
+_SAFE_POLYGON_WKT = re.compile(r"^POLYGON\(\(\s*(?:-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s*,\s*){3,}-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s*\)\)$")
 _EXPLICIT_HONUA_PROFILES = {
     "baseline": {},
     "count-jit-off": {"Database__DisableJitForSourceSpatialCounts": "true"},
@@ -98,52 +107,193 @@ def order_direction(request):
     return direction.upper()
 
 
+def crs_srid(crs_value):
+    normalized = str(crs_value or "EPSG:4326").upper()
+    if normalized in ("EPSG:4326", "CRS:84", "OGC:CRS84") or normalized.endswith(("/4326", "/CRS84")):
+        return 4326
+    if normalized == "EPSG:3857" or normalized.endswith("/3857"):
+        return 3857
+    raise ValueError(f"Unsupported CRS: {crs_value}")
+
+
+def crs_ogc_uri(crs_value):
+    srid = crs_srid(crs_value)
+    if srid == 3857:
+        return "http://www.opengis.net/def/crs/EPSG/0/3857"
+    return "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+
+def _validate_polygon_wkt(wkt):
+    cleaned = str(wkt or "").strip()
+    if not _SAFE_POLYGON_WKT.fullmatch(cleaned):
+        raise ValueError(f"Unsupported or unsafe polygon WKT: {wkt!r}")
+    return cleaned
+
+
+def _wkt_polygon_to_esri_json(wkt):
+    cleaned = _validate_polygon_wkt(wkt)
+    inner = cleaned[len("POLYGON(("):-2]
+    ring = [[float(part) for part in pair.strip().split()] for pair in inner.split(",")]
+    return json.dumps({"rings": [ring], "spatialReference": {"wkid": 4326}}, separators=(",", ":"))
+
+
 def oracle(corpus, sql):
     """sql executes against the isolated source database and returns JSON."""
+    default_table = corpus.get("table", "bench_points")
+    tables_meta = corpus.get("tables", {})
     requests = []
     for original in corpus["requests"]:
         request = dict(original)
+        table = request.get("table", default_table)
+        if table not in SOURCE_TABLES:
+            raise ValueError(f"Unsupported source table: {table}")
         if "boundary_id" in request:
-            x, y = sql(f"SELECT json_build_array(ST_X(geom),ST_Y(geom)) FROM public.bench_points WHERE id={int(request['boundary_id'])}")
+            x, y = sql(f"SELECT json_build_array(ST_X(geom),ST_Y(geom)) FROM public.{table} WHERE id={int(request['boundary_id'])}")
             request["bbox"] = [x, y, x + 0.000001, y + 0.000001]
         direction = order_direction(request)
         where = request.get("filter", "TRUE")
         if "bbox" in request:
             coords = ",".join(str(float(v)) for v in request["bbox"])
-            where += f" AND ST_Intersects(geom,ST_MakeEnvelope({coords},4326))"
-        fields = ",".join(corpus["fields"])
+            bbox_srid = crs_srid(request.get("bbox_crs", "EPSG:4326"))
+            envelope = (
+                f"ST_Transform(ST_MakeEnvelope({coords},3857),4326)"
+                if bbox_srid == 3857 else f"ST_MakeEnvelope({coords},4326)"
+            )
+            where += f" AND ST_Intersects(geom,{envelope})"
+        predicate = request.get("spatial_predicate")
+        if predicate:
+            pred_type = predicate.get("type")
+            if pred_type == "polygon_intersects":
+                wkt = _validate_polygon_wkt(predicate.get("wkt"))
+                where += f" AND ST_Intersects(geom,ST_GeomFromText('{wkt}',4326))"
+            elif pred_type == "dwithin":
+                lon, lat = (float(v) for v in predicate["point"])
+                dist = float(predicate["distance_deg"])
+                if dist <= 0:
+                    raise ValueError("dwithin distance_deg must be positive")
+                where += f" AND ST_DWithin(geom,ST_SetSRID(ST_MakePoint({lon},{lat}),4326),{dist})"
+            else:
+                raise ValueError(f"Unsupported spatial predicate: {pred_type}")
+        req_fields = (tables_meta.get(table) or {}).get("fields") or corpus["fields"]
+        request["fields"] = req_fields
+        fields = ",".join(req_fields)
+        output_srid = crs_srid(request.get("output_crs", "EPSG:4326"))
+        geom_expr = (
+            "ST_AsGeoJSON(ST_Transform(geom,3857),3)::jsonb"
+            if output_srid == 3857 else "ST_AsGeoJSON(geom,9)::jsonb"
+        )
+        req_limit = int(request.get("limit", corpus["limit"]))
         # Corpus is repository-owned SQL, never user-supplied request text.
         query = f"""WITH selected AS (
-          SELECT id,{fields},ST_AsGeoJSON(geom,9)::jsonb AS geometry
-          FROM public.bench_points WHERE {where} ORDER BY id {direction}
-          LIMIT {int(corpus['limit'])} OFFSET {int(request.get('offset', 0))}
+          SELECT id,{fields},{geom_expr} AS geometry
+          FROM public.{table} WHERE {where} ORDER BY id {direction}
+          LIMIT {req_limit} OFFSET {int(request.get('offset', 0))}
         ) SELECT json_build_object('features',COALESCE(jsonb_agg(to_jsonb(selected) ORDER BY id {direction}),'[]'::jsonb),
-          'matched',(SELECT count(*) FROM public.bench_points WHERE {where})) FROM selected"""
+          'matched',(SELECT count(*) FROM public.{table} WHERE {where})) FROM selected"""
         request["expected"] = sql(query)
         requests.append(request)
     return {**corpus, "requests": requests}
 
 
-def request_url(server, protocol, request, base, limit=100):
+def request_url(server, protocol, request, base, limit=100, corpus=None):
+    if protocol == "wms":
+        operation = request.get("operation", "GetMap")
+        width = int(request.get("width", (corpus or {}).get("width", 256)))
+        height = int(request.get("height", (corpus or {}).get("height", 256)))
+        layer = "bench_points" if server == "honua" else "geobench:bench_points"
+        path = "/ogc/services/default/wms" if server == "honua" else "/geoserver/wms"
+        params = {
+            "SERVICE": "WMS",
+            "VERSION": "1.3.0",
+            "REQUEST": operation,
+            "LAYERS": layer,
+            "STYLES": "",
+            "CRS": request.get("crs", "CRS:84"),
+            "BBOX": ",".join(map(str, request["bbox"])),
+            "WIDTH": width,
+            "HEIGHT": height,
+        }
+        if operation == "GetFeatureInfo":
+            params.update({
+                "QUERY_LAYERS": layer,
+                "INFO_FORMAT": "application/json",
+                "I": int(request.get("i", width // 2)),
+                "J": int(request.get("j", height // 2)),
+                "FEATURE_COUNT": int(request.get("feature_count", 10)),
+            })
+        else:
+            params.update({"FORMAT": "image/png", "TRANSPARENT": "true"})
+        return base + path + "?" + urlencode(params)
+
     direction = order_direction(request)
+    table = request.get("table", (corpus or {}).get("table", "bench_points"))
+    table_meta = ((corpus or {}).get("tables") or {}).get(table, {})
+    req_limit = int(request.get("limit", limit))
+    output_srid = crs_srid(request.get("output_crs", "EPSG:4326"))
+    bbox_srid = crs_srid(request.get("bbox_crs", "EPSG:4326"))
+    predicate = request.get("spatial_predicate")
+
     if protocol == "ogc":
-        path = ("/ogc/features/collections/1/items" if server == "honua" else
-                "/geoserver/ogc/features/v1/collections/geobench:bench_points/items")
-        params = {"f": "json", "limit": limit, "sortby": "id" if direction == "ASC" else "-id",
+        honua_col = table_meta.get("honua_collection", "1")
+        gs_layer = table_meta.get("geoserver_layer", f"geobench:{table}")
+        path = (f"/ogc/features/collections/{honua_col}/items" if server == "honua" else
+                f"/geoserver/ogc/features/v1/collections/{gs_layer}/items")
+        params = {"f": "json", "limit": req_limit, "sortby": "id" if direction == "ASC" else "-id",
                   "offset" if server == "honua" else "startIndex": request.get("offset", 0)}
+        cql_parts = []
         if request.get("filter"):
-            params.update({"filter": request["filter"], "filter-lang": "cql2-text"})
+            cql_parts.append(request["filter"])
+        if predicate:
+            pred_type = predicate.get("type")
+            if pred_type == "polygon_intersects":
+                cql_parts.append(f"S_INTERSECTS(geom,{_validate_polygon_wkt(predicate.get('wkt'))})")
+            elif pred_type == "dwithin":
+                lon, lat = (float(v) for v in predicate["point"])
+                dist = float(predicate["distance_deg"])
+                cql_parts.append(f"DWITHIN(geom,POINT({lon} {lat}),{dist},degrees)")
+            else:
+                raise ValueError(f"Unsupported spatial predicate: {pred_type}")
+        if cql_parts:
+            params.update({"filter": " AND ".join(cql_parts), "filter-lang": "cql2-text"})
         if "bbox" in request:
             params["bbox"] = ",".join(map(str, request["bbox"]))
+            if bbox_srid != 4326:
+                params["bbox-crs"] = crs_ogc_uri(request["bbox_crs"])
+        if output_srid != 4326:
+            params["crs"] = crs_ogc_uri(request["output_crs"])
     elif protocol == "gsr":
-        path = ("/rest/services/default/FeatureServer/1/query" if server == "honua" else
-                "/geoserver/gsr/services/geobench/FeatureServer/0/query")
+        honua_col = table_meta.get("honua_collection", "1")
+        gs_layer_id = table_meta.get("geoserver_gsr_layer", "0")
+        path = (f"/rest/services/default/FeatureServer/{honua_col}/query" if server == "honua" else
+                f"/geoserver/gsr/services/geobench/FeatureServer/{gs_layer_id}/query")
         params = {"f": "json", "where": request.get("filter", "1=1"), "outFields": "*",
-                  "returnGeometry": "true", "outSR": 4326, "orderByFields": "id " + direction,
-                  "resultRecordCount": limit, "resultOffset": request.get("offset", 0)}
+                  "returnGeometry": "true", "outSR": output_srid, "orderByFields": "id " + direction,
+                  "resultRecordCount": req_limit, "resultOffset": request.get("offset", 0)}
         if "bbox" in request:
-            params.update({"geometry": ",".join(map(str, request["bbox"])), "inSR": 4326,
+            params.update({"geometry": ",".join(map(str, request["bbox"])), "inSR": bbox_srid,
                            "geometryType": "esriGeometryEnvelope", "spatialRel": "esriSpatialRelIntersects"})
+        elif predicate:
+            pred_type = predicate.get("type")
+            if pred_type == "polygon_intersects":
+                params.update({
+                    "geometry": _wkt_polygon_to_esri_json(predicate.get("wkt")),
+                    "inSR": 4326,
+                    "geometryType": "esriGeometryPolygon",
+                    "spatialRel": "esriSpatialRelIntersects",
+                })
+            elif pred_type == "dwithin":
+                lon, lat = (float(v) for v in predicate["point"])
+                dist = float(predicate["distance_deg"])
+                params.update({
+                    "geometry": json.dumps({"x": lon, "y": lat, "spatialReference": {"wkid": 4326}}, separators=(",", ":")),
+                    "inSR": 4326,
+                    "geometryType": "esriGeometryPoint",
+                    "distance": dist,
+                    "units": "esriSRUnit_DecimalDegree",
+                    "spatialRel": "esriSpatialRelIntersects",
+                })
+            else:
+                raise ValueError(f"Unsupported spatial predicate: {pred_type}")
     else:
         raise ValueError(f"Unknown protocol: {protocol}")
     return base + path + "?" + urlencode(params)

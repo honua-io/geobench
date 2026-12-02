@@ -92,7 +92,7 @@ export var options = {
   }, scenarioThresholds),
 };
 
-function runGetFeatureInfo(sizeDeg, salt) {
+function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
   var req = buildGetFeatureInfoRequest(SERVER_NAME, {
     bbox: buildBbox(sizeDeg, salt),
     width: 256,
@@ -104,30 +104,42 @@ function runGetFeatureInfo(sizeDeg, salt) {
     featureCount: 10,
   });
 
-  var res = http.get(req.url, { tags: { name: req.name } });
+  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var ok = check(res, {
     "status is 200": function () {
       return res.status === 200;
     },
-    "body is present": function () {
-      return (res.body || "").length > 0;
+    "content-type is json": function () {
+      return contentType.indexOf("json") !== -1;
+    },
+    "body is valid feature info json": function () {
+      if (!res.body || res.body.length === 0) {
+        return false;
+      }
+      try {
+        var parsed = res.json();
+        return parsed !== null && typeof parsed === "object" && Array.isArray(parsed.features);
+      } catch (_) {
+        return false;
+      }
     },
   });
 
-  errorRate.add(!ok);
-  responseTime.add(res.timings.duration);
+  errorRate.add(!ok, { bbox_size: bboxSize });
+  responseTime.add(res.timings.duration, { bbox_size: bboxSize });
 }
 
 export function smallGetFeatureInfo() {
-  runGetFeatureInfo(RASTER_SIZES.small, 0x901);
+  runGetFeatureInfo(RASTER_SIZES.small, 0x901, "small");
 }
 
 export function mediumGetFeatureInfo() {
-  runGetFeatureInfo(RASTER_SIZES.medium, 0x902);
+  runGetFeatureInfo(RASTER_SIZES.medium, 0x902, "medium");
 }
 
 export function largeGetFeatureInfo() {
-  runGetFeatureInfo(RASTER_SIZES.large, 0x903);
+  runGetFeatureInfo(RASTER_SIZES.large, 0x903, "large");
 }
 
 export function warmupWmsGetFeatureInfo() {

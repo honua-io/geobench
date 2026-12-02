@@ -1,0 +1,279 @@
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from feature_contract import CORPORA, oracle, request_url
+from feature_runtime import db_fingerprint_sql
+from feature_sql_evidence import validate_source_trace
+
+
+def load_module(rel_path, name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class GeoBench9795Tests(unittest.TestCase):
+    def test_complex_generator_is_deterministic_and_covers_polygons_lines_multipolygons(self):
+        gen = load_module("data/complex/generate.py", "complex_gen")
+        self.assertGreaterEqual(sum(gen.PRESETS["medium"].values()), 1_000_000)
+        self.assertGreaterEqual(sum(gen.PRESETS["large"].values()), 5_000_000)
+        with tempfile.TemporaryDirectory() as temp:
+            p1 = Path(temp) / "a.sql"
+            p2 = Path(temp) / "b.sql"
+            stats = gen.generate(str(p1), parcels=10, roads=5, boundaries=3, parcel_vertices=128, road_vertices=100, boundary_vertices=64)
+            gen.generate(str(p2), parcels=10, roads=5, boundaries=3, parcel_vertices=128, road_vertices=100, boundary_vertices=64)
+            self.assertEqual(18, stats["total"])
+            self.assertEqual(
+                hashlib.sha256(p1.read_bytes()).hexdigest(),
+                hashlib.sha256(p2.read_bytes()).hexdigest(),
+            )
+            sql_text = p1.read_text()
+            for marker in (
+                "CREATE TABLE bench_parcels",
+                "GEOMETRY(Polygon, 4326)",
+                "CREATE TABLE bench_roads",
+                "GEOMETRY(LineString, 4326)",
+                "CREATE TABLE bench_admin_boundaries",
+                "GEOMETRY(MultiPolygon, 4326)",
+                "SRID=4326;POLYGON((",
+                "SRID=4326;LINESTRING(",
+                "SRID=4326;MULTIPOLYGON(((",
+                "CREATE INDEX idx_bench_parcels_geom",
+                "ANALYZE bench_admin_boundaries;",
+            ):
+                self.assertIn(marker, sql_text)
+
+    def test_corpus_v2_oracle_and_urls_support_complex_tables_reprojection_predicates_and_limit_1000(self):
+        corpus = json.loads((ROOT / CORPORA["v2"]).read_text())
+        statements = []
+
+        def fake_sql(stmt):
+            statements.append(stmt)
+            return {"features": [], "matched": 0}
+
+        result = oracle(corpus, fake_sql)
+        self.assertEqual(len(corpus["requests"]), len(result["requests"]))
+        by_id = {req["id"]: (req, stmt) for req, stmt in zip(result["requests"], statements)}
+
+        self.assertIn("FROM public.bench_parcels", by_id["parcel-page-1000"][1])
+        self.assertIn("LIMIT 1000 OFFSET 0", by_id["parcel-page-1000"][1])
+        self.assertIn("FROM public.bench_roads", by_id["road-bbox-medium"][1])
+        self.assertIn("FROM public.bench_admin_boundaries", by_id["boundary-bbox-large"][1])
+        self.assertIn("ST_AsGeoJSON(ST_Transform(geom,3857),3)", by_id["reproject-3857"][1])
+        self.assertIn("ST_Transform(ST_MakeEnvelope(", by_id["reproject-bbox-3857-to-4326"][1])
+        self.assertIn("ST_GeomFromText('POLYGON(", by_id["polygon-intersects"][1])
+        self.assertIn("ST_DWithin(geom,ST_SetSRID(ST_MakePoint(", by_id["buffer-distance"][1])
+
+        # OGC & GSR URL generation
+        ogc_reproj = request_url("honua", "ogc", by_id["reproject-3857"][0], "http://honua:8080", corpus=corpus)
+        qs = parse_qs(urlsplit(ogc_reproj).query)
+        self.assertEqual(["http://www.opengis.net/def/crs/EPSG/0/3857"], qs["crs"])
+        self.assertIn("/collections/2/items", ogc_reproj)
+
+        ogc_poly = request_url("geoserver", "ogc", by_id["polygon-intersects"][0], "http://geoserver:8080", corpus=corpus)
+        self.assertIn("S_INTERSECTS", parse_qs(urlsplit(ogc_poly).query)["filter"][0])
+
+        ogc_buf = request_url("honua", "ogc", by_id["buffer-distance"][0], "http://honua:8080", corpus=corpus)
+        self.assertIn("DWITHIN", parse_qs(urlsplit(ogc_buf).query)["filter"][0])
+        self.assertIn("/collections/3/items", ogc_buf)
+
+        gsr_reproj = request_url("honua", "gsr", by_id["reproject-bbox-3857-to-4326"][0], "http://honua:8080", corpus=corpus)
+        gsr_qs = parse_qs(urlsplit(gsr_reproj).query)
+        self.assertEqual(["3857"], gsr_qs["inSR"])
+        self.assertEqual(["4326"], gsr_qs["outSR"])
+
+        gsr_poly = request_url("honua", "gsr", by_id["polygon-intersects"][0], "http://honua:8080", corpus=corpus)
+        self.assertEqual(["esriGeometryPolygon"], parse_qs(urlsplit(gsr_poly).query)["geometryType"])
+
+        # Reject unsafe WKT and unknown tables
+        with self.assertRaises(ValueError):
+            oracle({"limit": 10, "fields": [], "requests": [{"id": "bad", "table": "evil_table"}]}, fake_sql)
+        with self.assertRaises(ValueError):
+            oracle({"limit": 10, "fields": [], "requests": [
+                {"id": "bad", "spatial_predicate": {"type": "polygon_intersects", "wkt": "POLYGON((0 0)); DROP TABLE x"}}
+            ]}, fake_sql)
+
+    def test_wms_raster_corpus_urls_and_campaign_script(self):
+        corpus = json.loads((ROOT / CORPORA["raster"]).read_text())
+        by_id = {req["id"]: req for req in corpus["requests"]}
+        honua_map = request_url("honua", "wms", by_id["wms-reprojection-small"], "http://honua:8080", corpus=corpus)
+        self.assertIn("/ogc/services/default/wms?", honua_map)
+        self.assertEqual(["EPSG:3857"], parse_qs(urlsplit(honua_map).query)["CRS"])
+        gs_gfi = request_url("geoserver", "wms", by_id["wms-getfeatureinfo-small"], "http://geoserver:8080", corpus=corpus)
+        self.assertIn("/geoserver/wms?", gs_gfi)
+        self.assertEqual(["GetFeatureInfo"], parse_qs(urlsplit(gs_gfi).query)["REQUEST"])
+        self.assertEqual(["application/json"], parse_qs(urlsplit(gs_gfi).query)["INFO_FORMAT"])
+
+    def test_feature_validation_supports_complex_geometries_reprojection_and_omit_count(self):
+        subprocess.run(["node", "--input-type=module", "-e", r"""
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+
+const src = fs.readFileSync('src/tests/feature-validation.js');
+const {validateFeatureResponse: validate} = await import('data:text/javascript;base64,' + src.toString('base64'));
+
+// Polygon with reversed ring winding (RFC 7946 normalization)
+const ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+const reversedRing = [...ring].reverse();
+const polyExpected = {features: [{id: 10, category: 'residential', geometry: {type: 'Polygon', coordinates: [ring]}}], matched: 1};
+const polyPayload = {
+  type: 'FeatureCollection',
+  numberMatched: 1,
+  features: [{type: 'Feature', id: 'bench_parcels.10', properties: {category: 'residential'}, geometry: {type: 'Polygon', coordinates: [reversedRing]}}],
+};
+assert.equal(validate(polyPayload, polyExpected, 'ogc', ['category']), null);
+
+// LineString in EPSG:3857
+const lineExpected = {features: [{id: 5, geometry: {type: 'LineString', coordinates: [[15500000.0, 4250000.0], [15500100.0, 4250100.0]]}}], matched: 1};
+const linePayload = {
+  type: 'FeatureCollection',
+  numberMatched: 1,
+  crs: {properties: {name: 'http://www.opengis.net/def/crs/EPSG/0/3857'}},
+  features: [{type: 'Feature', id: 'bench_roads.5', properties: {}, geometry: {type: 'LineString', coordinates: [[15500000.005, 4250000.004], [15500100.0, 4250100.0]]}}],
+};
+assert.equal(validate(linePayload, lineExpected, 'ogc', [], {outputCrs: 'EPSG:3857'}), null);
+
+// MultiPolygon in GSR
+const mpExpected = {features: [{id: 2, geometry: {type: 'MultiPolygon', coordinates: [[ring]]}}], matched: 1};
+const mpGsr = {spatialReference: {wkid: 4326}, features: [{attributes: {id: 2}, geometry: {rings: [reversedRing]}}]};
+assert.equal(validate(mpGsr, mpExpected, 'gsr', []), null);
+
+// OmitWhenExpensive mode allows omitted numberMatched, but still rejects wrong numberMatched if present
+const omitted = {type: 'FeatureCollection', features: polyPayload.features};
+assert.ok(validate(omitted, polyExpected, 'ogc', ['category'], {requireExactCount: true}));
+assert.equal(validate(omitted, polyExpected, 'ogc', ['category'], {requireExactCount: false}), null);
+assert.ok(validate({...omitted, numberMatched: 99}, polyExpected, 'ogc', ['category'], {requireExactCount: false}));
+"""], cwd=ROOT, check=True)
+
+    def test_honua_wcs_wmts_mvt_pbf_cog_and_rbac_helpers_in_node(self):
+        subprocess.run(["node", "--input-type=module", "-e", r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+function evalModule(path, env = {}, extra = {}) {
+  let code = fs.readFileSync(path, 'utf8')
+    .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, '')
+    .replaceAll('export function ', 'function ')
+    .replaceAll('export var ', 'var ')
+    .replaceAll('export const ', 'const ');
+  const ctx = {
+    __ENV: env,
+    encodeURIComponent,
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    Uint8Array,
+    ArrayBuffer,
+    ...extra,
+  };
+  vm.runInNewContext(code, ctx);
+  return ctx;
+}
+
+// 1. Honua + GeoServer WMTS & WCS URL generation
+const wmsCtx = evalModule('src/tests/wms-helpers.js', {});
+const honuaWmts = wmsCtx.buildWmtsGetTileRequest('honua', {level: 2, tileCol: 0, tileRow: 1});
+assert.ok(honuaWmts.url.includes('/ogc/services/default/wmts?'));
+assert.ok(honuaWmts.url.includes('TILEMATRIXSET=WebMercatorQuad'));
+assert.ok(honuaWmts.url.includes('TILEMATRIX=2'));
+
+const gsWmts = wmsCtx.buildWmtsGetTileRequest('geoserver', {level: 2, tileCol: 0, tileRow: 1});
+assert.ok(gsWmts.url.includes('TILEMATRIX=EPSG%3A900913%3A2'));
+
+const honuaWcs = wmsCtx.buildWcsGetCoverageRequest('honua', {coverage: 'bench_raster', bbox: '0,0,1,1', width: 256, height: 256});
+assert.ok(honuaWcs.url.includes('/ogc/services/default/wcs?'));
+assert.ok(honuaWcs.url.includes('COVERAGE=bench_raster'));
+
+// 2. wcs.js and wmts.js accept SERVER=honua without throwing
+class FakeMetric { add() {} }
+const stub = {Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
+evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
+
+// 3. MVT tile coordinate math and URLs
+const mvtCtx = evalModule('src/tests/mvt-tiles.js', {SERVER: 'honua'}, {...stub, deterministicChoice: arr => arr[0]});
+const tile = mvtCtx.lonLatToTile(139.69, 35.69, 12);
+assert.equal(tile.z, 12);
+assert.ok(tile.x > 0 && tile.y > 0);
+assert.ok(mvtCtx.buildMvtRequest('honua', tile).url.includes('/VectorTileServer/tile/12/'));
+assert.ok(mvtCtx.buildMvtRequest('geoserver', tile).url.includes('/geoserver/gwc/service/tms/1.0.0/'));
+
+// 4. GeoServices PBF URL
+const pbfCtx = evalModule('src/tests/geoservices-pbf.js', {SERVER: 'honua'}, {...stub, GEOSERVICES_QUERY_SIZES: {small: 0.25, medium: 0.5, large: 1.0}, randomGeoservicesBbox: () => '0,0,1,1'});
+const pbfReq = pbfCtx.buildGeoservicesPbfRequest({bbox: '0,0,1,1', limit: 1000});
+assert.ok(pbfReq.url.includes('f=pbf'));
+assert.ok(pbfReq.url.includes('resultRecordCount=1000'));
+
+// 5. COG / ImageServer exportImage URL
+const cogCtx = evalModule('src/tests/cog-export.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
+const cogReq = cogCtx.buildCogExportRequest('honua', {bbox: '0,0,1,1', width: 512, height: 512, format: 'png'});
+assert.ok(cogReq.url.includes('/ImageServer/exportImage'));
+assert.ok(cogReq.url.includes('size=512,512'));
+
+// 6. RBAC/RLS + field masking validation
+const rbacCtx = evalModule('src/tests/rbac-rls.js', {SERVER: 'honua', RBAC_READER_TOKEN: 'tok'}, {...stub, buildItemsUrl: () => ({url: 'http://honua'}), randomBbox: () => '0,0,1,1'});
+const rules = {allowedCountry: 'US', allowedCategory: '', maskedFields: ['description', 'population']};
+assert.equal(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'US', category: 'park'}}]}, rules), null);
+assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'JP'}}]}, rules).includes('RLS leak'));
+assert.ok(rbacCtx.validateRlsAndMasking({features: [{properties: {country_code: 'US', description: 'secret'}}]}, rules).includes('field masking leak'));
+"""], cwd=ROOT, check=True)
+
+    def test_campaign_runner_v2_corpus_omit_count_and_sql_evidence(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795")
+        original = {
+            "services": {
+                "honua": {"environment": {}},
+                "postgis-honua": {"volumes": [{"target": "/docker-entrypoint-initdb.d/01-init.sql", "source": "./data/small/init.sql"}]},
+                "k6": {"volumes": []},
+            }
+        }
+        with patch.object(runner, "command", return_value=json.dumps(original)):
+            composed = runner.make_compose("owned", "honua", {}, number_matched_policy="OmitWhenExpensive", corpus_key="v2")
+        self.assertEqual("OmitWhenExpensive", composed["services"]["honua"]["environment"]["OgcFeatures__NumberMatchedPolicy"])
+        self.assertTrue(composed["services"]["postgis-honua"]["volumes"][0]["source"].endswith("data/complex/init.sql"))
+
+        # SQL evidence accepts multi-table v2 reads and OmitWhenExpensive (0 counts)
+        v2_trace = (
+            '2026-12-02 12:00:00.000 UTC [42] LOG:  duration: 1.0 ms  execute S_1: '
+            'SELECT id, ST_AsBinary(geom) FROM "public"."bench_parcels" LIMIT 100\n'
+            '2026-12-02 12:00:00.001 UTC [42] LOG:  duration: 1.0 ms  execute S_2: '
+            'SELECT id, ST_AsBinary(geom) FROM "public"."bench_roads" LIMIT 100\n'
+        )
+        v2_tables = {("public", "bench_parcels"), ("public", "bench_roads"), ("public", "bench_admin_boundaries")}
+        receipt = validate_source_trace(v2_trace, allowed_tables=v2_tables, require_counts=False)
+        self.assertEqual(2, receipt["feature_queries"])
+        self.assertEqual(0, receipt["source_count_queries"])
+        self.assertEqual(["public.bench_parcels", "public.bench_roads"], receipt["feature_relations"])
+
+        # Multi-table DB fingerprint SQL
+        fp_sql = db_fingerprint_sql(["bench_parcels", "bench_roads", "bench_admin_boundaries"])
+        self.assertIn("bench_parcels", fp_sql)
+        self.assertIn("bench_roads", fp_sql)
+        self.assertIn("bench_admin_boundaries", fp_sql)
+
+    def test_fairness_audit_recognizes_honua_parity_for_new_and_raster_tracks(self):
+        audit = load_module("scripts/audit-fairness.py", "audit_9795")
+        for test_name in ("wcs", "wmts", "wms-getfeatureinfo", "mvt-tiles", "geoservices-pbf", "cog-export", "mixed-read-write", "rbac-rls"):
+            self.assertTrue(audit.supports_test("honua", test_name), f"Expected Honua to support {test_name}")
+        for test_name in ("wcs", "wmts", "wms-getfeatureinfo", "mvt-tiles", "geoservices-pbf", "cog-export"):
+            self.assertTrue(audit.supports_test("geoserver", test_name), f"Expected GeoServer to support {test_name}")
+
+
+if __name__ == "__main__":
+    unittest.main()

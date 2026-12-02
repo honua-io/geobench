@@ -436,6 +436,30 @@ same-VPC generator VM. Tear down the temporary VM with
 `scripts/provision-generator-vm.sh --teardown <instance-id>`.
 
 Run verification with `python3 -m unittest discover -s tests -p 'test_*.py'`,
-`ruff check scripts`, and the JavaScript/ShellCheck checks in CI. No performance
-claim from this dataset extends to lines, polygons, rendering, tiles or larger
-datasets. Memory leaks require their own load/idle investigation.
+`ruff check scripts`, and the JavaScript/ShellCheck checks in CI.
+
+## Expanded production workloads (`feature-corpus-v2`, raster campaigns, and operational tracks)
+
+Beyond the 100K-point uncompressed `v1` baseline, GeoBench includes:
+
+- **Complex geometries & 1M–5M+ row corpus** (`data/complex/generate.py` + `config/feature-corpus-v2.json`):
+  Generate deterministic multi-hundred-vertex polygons (`bench_parcels`), polylines
+  (`bench_roads`), and multipolygons (`bench_admin_boundaries`) with
+  `python3 data/complex/generate.py --preset medium` (1M rows) or `--preset large` (5M rows),
+  then run `python3 scripts/run-feature-campaign.py --corpus v2 --limit 1000 --compression gzip,br`.
+  The v2 corpus exercises WKB decoding, ring-winding normalization, on-the-fly CRS
+  reprojection (`EPSG:4326 <-> EPSG:3857`), and non-bbox spatial predicates
+  (`polygon-intersects` and `buffer-distance`).
+- **Oracle-validated WMS raster campaigns** (`--protocol wms` with `config/raster-corpus-v1.json`):
+  Brings `wms-getmap`, `wms-reprojection`, and `wms-getfeatureinfo` into the paired
+  campaign runner with strict PNG IHDR dimension and JSON FeatureCollection preflight checks.
+- **Honua viewport count policy** (`--number-matched-policy OmitWhenExpensive`):
+  Measures Honua's default viewport mode in a separately fingerprinted `-omit-count`
+  profile alongside strict `--number-matched-policy Exact` cross-product parity.
+- **Additional k6 workload suites**:
+  `src/tests/mvt-tiles.js` (MVT vector tiles), `src/tests/geoservices-pbf.js` (`f=pbf` + `limit=1000`),
+  `src/tests/cog-export.js` (native COG / ImageServer `exportImage`), `src/tests/wcs.js` and
+  `src/tests/wmts.js` (now supporting both Honua and GeoServer), `src/tests/mixed-read-write.js`
+  (concurrent read + `applyEdits` / OGC Part 4 Transactions), and `src/tests/rbac-rls.js`
+  (authenticated RBAC/RLS + field masking verification).
+Memory leaks require their own load/idle investigation.

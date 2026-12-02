@@ -16,8 +16,9 @@ __pycache__/
 # Docker
 pgdata/
 
-# Generated data (regenerate with: python3 data/small/generate.py)
+# Generated data (regenerate with: python3 data/small/generate.py or data/complex/generate.py)
 data/small/init.sql
+data/complex/init.sql
 
 # Environment overrides
 .env

@@ -96,6 +96,27 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgi
   }' \
   -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (feature type may already exist)"
 
+# Optional: publish complex geometry feature types for feature-corpus-v2
+if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
+  echo "[optional] Publishing complex geometry feature types..."
+  for tbl in bench_parcels bench_roads bench_admin_boundaries; do
+    curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes" \
+      ${AUTH} \
+      -H "Content-Type: application/json" \
+      -d '{
+        "featureType": {
+          "name": "'"${tbl}"'",
+          "nativeName": "'"${tbl}"'",
+          "title": "GeoBench '"${tbl}"'",
+          "srs": "EPSG:4326",
+          "nativeBoundingBox": {"minx": -180, "maxx": 180, "miny": -90, "maxy": 90, "crs": "EPSG:4326"},
+          "latLonBoundingBox": {"minx": -180, "maxx": 180, "miny": -90, "maxy": 90, "crs": "EPSG:4326"}
+        }
+      }' \
+      -o /dev/null -w "  ${tbl}: HTTP %{http_code}\n" || echo "  (${tbl} may already exist)"
+  done
+fi
+
 # Step 4: Upload and bind explicit benchmark style
 echo "[4/6] Uploading benchmark point style..."
 curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/styles" \

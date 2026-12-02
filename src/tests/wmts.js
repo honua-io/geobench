@@ -1,6 +1,8 @@
 // GeoBench: WMTS GetTile benchmark.
 //
-// Usage: k6 run --env SERVER=geoserver wmts.js
+// Usage:
+//   k6 run --env SERVER=honua wmts.js
+//   k6 run --env SERVER=geoserver wmts.js
 
 import http from "k6/http";
 import { check } from "k6";
@@ -25,9 +27,9 @@ var selectedScenarios = (__ENV.WMTS_SCENARIOS || "z0,z1,z2")
 
 function supportedServerName() {
   var name = (__ENV.SERVER || "geoserver").toLowerCase();
-  if (name !== "geoserver") {
+  if (name !== "geoserver" && name !== "honua") {
     throw new Error(
-      "WMTS suite currently supports geoserver only in this harness; got " + name
+      "WMTS suite supports honua and geoserver only in this harness; got " + name
     );
   }
   return name;
@@ -125,8 +127,8 @@ function runTile(scenario) {
     },
   });
 
-  errorRate.add(!ok);
-  responseTime.add(res.timings.duration);
+  errorRate.add(!ok, { tile_level: scenario.id });
+  responseTime.add(res.timings.duration, { tile_level: scenario.id });
 }
 
 export function z0Tile() {

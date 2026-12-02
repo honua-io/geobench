@@ -20,10 +20,15 @@ SPATIAL_CACHE_SENSITIVE_TESTS = {
     "wms-getfeatureinfo",
     "wms-filtered",
     "wcs",
+    "cog-export",
+    "mvt-tiles",
     "geoservices-query",
+    "geoservices-pbf",
     "geoservices-query-diagnostics",
     "geoservices-export",
     "geoservices-identify",
+    "mixed-read-write",
+    "rbac-rls",
 }
 
 SERVER_CARD_FILES = {
@@ -40,11 +45,11 @@ def supports_test(server: str, test: str) -> bool:
         return server in {"honua", "geoserver"}
     if test in {"wms-getmap", "wms-reprojection", "wms-getfeatureinfo"}:
         return server in {"honua", "geoserver", "qgis"}
-    if test in {"wmts", "wcs"}:
-        return server == "geoserver"
+    if test in {"wmts", "wcs", "mvt-tiles", "cog-export", "geoservices-pbf"}:
+        return server in {"honua", "geoserver"}
     if test in {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify"}:
         return server in {"honua", "geoserver"}
-    if test == "geoservices-export":
+    if test in {"geoservices-export", "mixed-read-write", "rbac-rls"}:
         return server == "honua"
     return False
 
