@@ -549,6 +549,11 @@ TEST_PROFILES = {
     "geoservices-query-diagnostics": ("GEOSERVICES_DIAG_DURATION", "20s", "GEOSERVICES_DIAG_WARMUP", "15s", None, None, "GEOSERVICES_DIAG_VARIANTS", "medium-full-1vu,medium-full-10vu,medium-attrs-10vu,medium-geom-oid-10vu,large-full-1vu,large-full-10vu,large-attrs-10vu,large-geom-oid-10vu"),
     "geoservices-export": ("GEOSERVICES_EXPORT_DURATION", "120s", "GEOSERVICES_EXPORT_WARMUP", "60s", "GEOSERVICES_EXPORT_VUS", "10", "GEOSERVICES_EXPORT_SCENARIOS", "small,medium,large"),
     "geoservices-identify": ("GEOSERVICES_IDENTIFY_DURATION", "120s", "GEOSERVICES_IDENTIFY_WARMUP", "60s", "GEOSERVICES_IDENTIFY_VUS", "10", "GEOSERVICES_IDENTIFY_SCENARIOS", "small,medium,large"),
+    "geoservices-pbf": ("GEOSERVICES_PBF_DURATION", "120s", "GEOSERVICES_PBF_WARMUP", "60s", "GEOSERVICES_PBF_VUS", "10", "GEOSERVICES_PBF_SCENARIOS", "small,medium,large,page1000"),
+    "mvt-tiles": ("MVT_DURATION", "120s", "MVT_WARMUP", "60s", "MVT_VUS", "10", "MVT_SCENARIOS", "z4,z8,z12,z14"),
+    "cog-export": ("COG_EXPORT_DURATION", "120s", "COG_EXPORT_WARMUP", "60s", "COG_EXPORT_VUS", "10", "COG_EXPORT_SCENARIOS", "small,medium,large,hd512"),
+    "mixed-read-write": ("MIXED_RW_DURATION", "120s", "MIXED_RW_WARMUP", "30s", None, None, None, None),
+    "rbac-rls": ("RBAC_RLS_DURATION", "120s", "RBAC_RLS_WARMUP", "30s", "RBAC_RLS_VUS", "10", None, None),
 }
 
 tests = os.environ.get("GEOBENCH_TESTS", "").split()
@@ -622,6 +627,7 @@ metadata = {
             "adaptive_admission_update_interval_ms": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_UPDATE_INTERVAL_MS", "1000")),
             "response_caching_enabled": False,
             "rate_limiting_enabled": False,
+            "number_matched_policy": os.environ.get("HONUA_NUMBER_MATCHED_POLICY", "OmitWhenExpensive"),
         },
         "geoserver": {
             "gsr_enabled": env_bool("GEOBENCH_GEOSERVER_GSR_ENABLED"),

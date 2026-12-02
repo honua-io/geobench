@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "dataset": "complex-geometries-seed42",
+  "table": "bench_parcels",
+  "limit": 100,
+  "crs": "OGC:CRS84",
+  "compression": "identity",
+  "fields": ["feature_name", "category", "status", "priority", "area_sqm", "assessed_value", "created_at", "updated_at", "country_code", "description"],
+  "tables": {
+    "bench_parcels": {
+      "geometry_type": "Polygon",
+      "honua_collection": "2",
+      "geoserver_layer": "geobench:bench_parcels",
+      "fields": ["feature_name", "category", "status", "priority", "area_sqm", "assessed_value", "created_at", "updated_at", "country_code", "description"]
+    },
+    "bench_roads": {
+      "geometry_type": "LineString",
+      "honua_collection": "3",
+      "geoserver_layer": "geobench:bench_roads",
+      "fields": ["feature_name", "category", "status", "priority", "length_m", "speed_limit_kph", "created_at", "updated_at", "country_code", "description"]
+    },
+    "bench_admin_boundaries": {
+      "geometry_type": "MultiPolygon",
+      "honua_collection": "4",
+      "geoserver_layer": "geobench:bench_admin_boundaries",
+      "fields": ["feature_name", "category", "status", "priority", "area_sqkm", "population", "created_at", "updated_at", "country_code", "description"]
+    }
+  },
+  "requests": [
+    {"id": "parcel-equality", "table": "bench_parcels", "filter": "category = 'residential'"},
+    {"id": "parcel-bbox-medium", "table": "bench_parcels", "bbox": [137.19, 33.19, 142.19, 38.19]},
+    {"id": "parcel-page-1000", "table": "bench_parcels", "bbox": [137.19, 33.19, 142.19, 38.19], "limit": 1000},
+    {"id": "road-bbox-medium", "table": "bench_roads", "bbox": [137.19, 33.19, 142.19, 38.19]},
+    {"id": "road-page-1000", "table": "bench_roads", "bbox": [137.19, 33.19, 142.19, 38.19], "limit": 1000},
+    {"id": "boundary-bbox-large", "table": "bench_admin_boundaries", "bbox": [114.69, 10.69, 164.69, 60.69]},
+    {"id": "reproject-3857", "table": "bench_parcels", "bbox": [139.0, 35.0, 140.5, 36.5], "output_crs": "EPSG:3857"},
+    {"id": "reproject-bbox-3857-to-4326", "table": "bench_parcels", "bbox": [15473409.0, 4163881.0, 15640388.0, 4369694.0], "bbox_crs": "EPSG:3857", "output_crs": "EPSG:4326"},
+    {
+      "id": "polygon-intersects",
+      "table": "bench_parcels",
+      "spatial_predicate": {
+        "type": "polygon_intersects",
+        "wkt": "POLYGON((139.2 35.3,140.1 35.3,140.3 35.9,139.6 36.2,139.1 35.8,139.2 35.3))"
+      }
+    },
+    {
+      "id": "buffer-distance",
+      "table": "bench_roads",
+      "spatial_predicate": {
+        "type": "dwithin",
+        "point": [139.69, 35.69],
+        "distance_deg": 0.25
+      }
+    },
+    {"id": "empty", "table": "bench_parcels", "filter": "category = 'does-not-exist'"}
+  ],
+  "mixed": [
+    "parcel-bbox-medium",
+    "parcel-bbox-medium",
+    "parcel-equality",
+    "parcel-page-1000",
+    "road-bbox-medium",
+    "road-bbox-medium",
+    "boundary-bbox-large",
+    "reproject-3857",
+    "polygon-intersects",
+    "buffer-distance"
+  ]
+}

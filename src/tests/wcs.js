@@ -1,12 +1,14 @@
 // GeoBench: WCS GetCoverage benchmark.
 //
-// Usage: k6 run --env SERVER=geoserver wcs.js
+// Usage:
+//   k6 run --env SERVER=honua wcs.js
+//   k6 run --env SERVER=geoserver wcs.js
 
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox } from "./raster-helpers.js";
+import { buildBbox, toBytes } from "./raster-helpers.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -14,7 +16,6 @@ var responseTime = new Trend("wcs_response_time", true);
 var scenarioDuration = __ENV.WCS_DURATION || "120s";
 var warmupDuration = __ENV.WCS_WARMUP || "60s";
 var scenarioVus = parseInt(__ENV.WCS_VUS || "10", 10);
-var coverageId = __ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster";
 var selectedScenarios = (__ENV.WCS_SCENARIOS || "small,medium,large")
   .split(",")
   .map(function (value) {
@@ -26,11 +27,29 @@ var selectedScenarios = (__ENV.WCS_SCENARIOS || "small,medium,large")
 
 var SERVER_NAME = (function () {
   var name = (__ENV.SERVER || "geoserver").toLowerCase();
-  if (name !== "geoserver") {
-    throw new Error("WCS suite currently supports geoserver only in this harness; got " + name);
+  if (name !== "geoserver" && name !== "honua") {
+    throw new Error("WCS suite supports honua and geoserver only in this harness; got " + name);
   }
   return name;
 }());
+
+var coverageId = SERVER_NAME === "honua"
+  ? (__ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster")
+  : (__ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster");
+
+var defaultFormat = SERVER_NAME === "honua"
+  ? (__ENV.HONUA_WCS_FORMAT || __ENV.WCS_FORMAT || "image/tiff")
+  : (__ENV.WCS_FORMAT || "GeoTIFF");
+
+function hasTiffSignature(body) {
+  var bytes = toBytes(body);
+  if (bytes.length < 4) {
+    return false;
+  }
+  var littleEndian = bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00;
+  var bigEndian = bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b);
+  return littleEndian || bigEndian;
+}
 
 var COVERAGE_SIZES = {
   small: 0.1,
@@ -112,7 +131,7 @@ function runCoverage(scenario) {
     bbox: buildBbox(COVERAGE_SIZES[scenario.id], scenario.salt),
     width: scenario.width,
     height: scenario.height,
-    format: __ENV.WCS_FORMAT || "GeoTIFF",
+    format: defaultFormat,
   });
 
   var res = http.get(req.url, {
@@ -131,10 +150,13 @@ function runCoverage(scenario) {
     "content-type is not xml": function () {
       return contentType.indexOf("xml") === -1;
     },
+    "body is valid tiff": function () {
+      return hasTiffSignature(res.body);
+    },
   });
 
-  errorRate.add(!ok);
-  responseTime.add(res.timings.duration);
+  errorRate.add(!ok, { bbox_size: scenario.id });
+  responseTime.add(res.timings.duration, { bbox_size: scenario.id });
 }
 
 export function smallCoverage() {

@@ -321,6 +321,49 @@ api PUT "/api/v1/admin/services/${SERVICE_NAME}/access-policy" '{"allowAnonymous
   | jq -r '.success // "failed"' 2>/dev/null || echo "  failed"
 api POST "/api/v1/admin/cache/invalidate" '{"scope":"all"}' >/dev/null 2>&1 || true
 
+# Optional: publish complex geometry layers for feature-corpus-v2
+if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
+  echo "[optional] Publishing complex geometry layers (parcels, roads, admin boundaries)..."
+  for spec in \
+    "bench_parcels:Polygon:area_sqm,assessed_value" \
+    "bench_roads:LineString:length_m,speed_limit_kph" \
+    "bench_admin_boundaries:MultiPolygon:area_sqkm,population"
+  do
+    IFS=':' read -r tbl gtype extra_fields <<< "${spec}"
+    IFS=',' read -r f1 f2 <<< "${extra_fields}"
+    api POST "/api/v1/admin/connections/${CONNECTION_ID}/layers" '{
+      "schema": "public",
+      "table": "'"${tbl}"'",
+      "layerName": "'"${tbl}"'",
+      "description": "GeoBench complex geometry layer ('"${tbl}"')",
+      "geometryColumn": "geom",
+      "geometryType": "'"${gtype}"'",
+      "srid": 4326,
+      "primaryKey": "id",
+      "fields": [
+        "id","feature_name","category","status","priority",
+        "'"${f1}"'","'"${f2}"'","created_at","updated_at","country_code","description"
+      ],
+      "serviceName": "'"${SERVICE_NAME}"'",
+      "enabled": true
+    }' >/dev/null || echo "  (${tbl} may already be published)"
+  done
+fi
+
+# Optional: register a self-contained COG/GeoTIFF raster for WCS and cog-export tracks
+case " ${GEOBENCH_TESTS:-} " in
+  *" wcs "*|*" cog-export "*)
+    if [ -n "${HONUA_COG_URL:-}" ]; then
+      echo "[optional] Registering COG raster from ${HONUA_COG_URL}..."
+      api POST "/api/v1/admin/cloud-rasters" '{
+        "name": "'"${HONUA_WCS_COVERAGE:-bench_raster}"'",
+        "url": "'"${HONUA_COG_URL}"'",
+        "serviceName": "'"${SERVICE_NAME}"'"
+      }' >/dev/null || echo "  (COG raster may already be registered)"
+    fi
+    ;;
+esac
+
 # Step 8: Verify benchmark path
 echo "[8/8] Verifying anonymous OGC items query..."
 VERIFY="$(wait_for_public_items 5 2 || true)"

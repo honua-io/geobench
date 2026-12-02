@@ -29,8 +29,11 @@ context, but use `results/20260428-192053/` for current headline claims.
 | Secondary Standards | `wfs-getfeature` | Honua, GeoServer | Complete | `results/20260329-094824/report.md` | Fresh rerun pinned to merged Honua trunk image `honua-geobench:trunk-20260329`; Honua leads on base, small, medium, and large |
 | Secondary Standards | `wfs-filtered` | Honua, GeoServer | Complete | `results/20260331-214615/report.md` | Honua-GeoServer filtered query rerun (equality, range, like) |
 | Secondary Standards | `wms-filtered` | Honua, GeoServer | Pending | — | Added suite and harness support |
-| Secondary Standards | `wmts` | GeoServer | Pending | — | Added suite and harness support as an explicit warm-tile-cache row |
-| Secondary Standards | `wcs` | GeoServer | Runnable | `warm_service` | Self-contained coverage is now provisioned by the GeoServer adapter; short smoke pass validated |
+| Secondary Standards | `wmts` | Honua, GeoServer | Runnable | — | Both Honua (`/ogc/services/default/wmts`, `WebMercatorQuad`) and GeoServer (`gwc/service/wmts`) wired into `src/tests/wmts.js` |
+| Secondary Standards | `wcs` | Honua, GeoServer | Runnable | — | Both Honua (`/ogc/services/default/wcs`) and GeoServer (`/geoserver/wcs`) wired into `src/tests/wcs.js` with GeoTIFF signature validation |
+| Secondary Standards | `wms-getfeatureinfo` | Honua, GeoServer, QGIS | Runnable | — | Re-enabled against current Honua with strict JSON FeatureCollection checks and oracle-validated `--protocol wms` campaign support |
+| Modern Transfer & Raster | `mvt-tiles`, `geoservices-pbf`, `cog-export` | Honua, GeoServer where supported | Runnable | — | Added MVT (`/{z}/{x}/{y}.pbf`/`.mvt`), GeoServices PBF (`f=pbf`, `limit=1000`), and native COG/ImageServer `exportImage` suites |
+| Production Workloads | `feature-corpus-v2`, `mixed-read-write`, `rbac-rls` | Honua, GeoServer where supported | Runnable | — | Complex polygons/polylines/multipolygons (`data/complex/generate.py`, 1M–5M+ rows), CRS reprojection (`4326 <-> 3857`), polygon intersects & distance predicates, concurrent read+write (`applyEdits` / OGC Part 4), RBAC/RLS + field masking, and Honua `OmitWhenExpensive` viewport mode |
 | Supplemental Native Protocols | `geoservices-query` large seed sweep | Honua, GeoServer GSR | Complete | `results/20260329-104204-geoservices-query-sweep/report.md` | Three-salt large-bbox sweep on the pinned merged-trunk image; GeoServer retains the better median and p95, and the row is strongly seed-sensitive |
 | Supplemental Native Protocols | `geoservices-export` | Honua | Complete | `results/20260331-222523/report.md` | Fresh Honua-only rerun on the current deterministic harness |
 | Supplemental Native Protocols | `geoservices-identify` | Honua, GeoServer GSR | Pending | — | Added suite and harness support |
@@ -52,7 +55,7 @@ context, but use `results/20260428-192053/` for current headline claims.
 | Row | Status | Notes |
 | --- | --- | --- |
 | `geoservices-query-diagnostics` | Diagnostic only | Useful for optimization work, not for the publishable matrix |
-| `wms-getfeatureinfo` | Implemented, but blocked on Honua | Reran in `results/20260331-220126/report.md`; Honua returns HTTP 405 (`Method Not Allowed`) for `GetFeatureInfo`, so this row is not currently comparable |
+| `wms-getfeatureinfo` | Re-enabled for current Honua | Previously blocked in March (`results/20260331-220126/report.md`, HTTP 405); now re-enabled in both `src/tests/wms-getfeatureinfo.js` and oracle-validated `--protocol wms` campaigns |
 
 ## Discarded Runs
 

@@ -178,8 +178,9 @@ def source_plan_shapes(trace):
     return len(plans), sum(1 for plan in plans if GATHER.search(plan))
 
 
-def validate_source_trace(trace, honua_profile=None):
-    source = ('public', 'bench_points')
+def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True):
+    sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
+    source_names = {table[-1] for table in sources}
     geometry_functions = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt'}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
     observed = set()
@@ -188,23 +189,23 @@ def validate_source_trace(trace, honua_profile=None):
         if not tokens or tokens[0] != ('word', 'select'):
             continue
         tables = relations(tokens)
-        if HONUA_CHANGE_FEED in tables and source not in tables:
+        if HONUA_CHANGE_FEED in tables and not (tables & sources):
             change_feed_reads += 1
             continue
-        if any(table[-1] == 'features' or (table[-1] == 'bench_points' and table != source) for table in tables):
+        if any(table[-1] == 'features' or (table[-1] in source_names and table not in sources) for table in tables):
             raise ValueError(f'Unexpected feature storage in SQL trace: {sorted(tables)}')
         functions = {token[1] for index, token in enumerate(tokens[:-1])
                      if token[0] in {'word', 'identifier'} and tokens[index + 1] == ('punct', '(')}
         if functions & geometry_functions:
-            if tables != {source}:
-                raise ValueError(f'Feature projection did not read only public.bench_points: {sorted(tables)}')
+            if not tables or not tables <= sources:
+                raise ValueError(f'Feature projection did not read only allowed source tables: {sorted(tables)}')
             feature_queries += 1
             observed.update(tables)
-        if 'count' in functions and tables == {source}:
+        if 'count' in functions and tables and tables <= sources:
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
                 bounded_count_probes += 1
-    if not feature_queries or not source_counts:
+    if not feature_queries or (require_counts and not source_counts):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,
               'feature_relations': sorted('.'.join(table) for table in observed),

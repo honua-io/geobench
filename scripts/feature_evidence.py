@@ -169,7 +169,11 @@ def report(directory, manifest, attempts):
             try:
                 source_receipt = json.loads((Path(directory) / attempt["id"] / "source-query.json").read_text())
                 profile = manifest.get("honua_profile", "baseline") if attempt["server"] == "honua" else None
-                if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile) != source_receipt:
+                corpus = manifest.get("corpus") or {}
+                corpus_tables = {("public", name) for name in corpus.get("tables", {})} or {("public", corpus.get("table", "bench_points"))}
+                require_counts = manifest.get("protocol", "ogc") != "wms" and manifest.get("number_matched_policy", "Exact") == "Exact"
+                if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile,
+                                         allowed_tables=corpus_tables, require_counts=require_counts) != source_receipt:
                     failures.append(f"attempt {attempt['id']}: source-query evidence mismatch")
                 if "source_plans" in source_receipt:
                     plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "

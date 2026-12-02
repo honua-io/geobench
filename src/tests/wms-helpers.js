@@ -9,6 +9,19 @@ var SERVERS = {
     layer: __ENV.HONUA_WMS_LAYER || "bench_points",
     wmsFilterParam: "FILTER",
     wmsFilterDialect: "fes20",
+    wmts: {
+      path: __ENV.HONUA_WMTS_PATH || "/ogc/services/default/wmts",
+      layer: __ENV.HONUA_WMTS_LAYER || "bench_points",
+      tileMatrixSet: __ENV.HONUA_WMTS_TILE_MATRIX_SET || "WebMercatorQuad",
+      tileMatrixPrefix: __ENV.HONUA_WMTS_TILE_MATRIX_PREFIX || "",
+      tileFormat: "image/png",
+    },
+    wcs: {
+      path: __ENV.HONUA_WCS_PATH || "/ogc/services/default/wcs",
+      coverage: __ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster",
+      format: __ENV.HONUA_WCS_FORMAT || "image/tiff",
+      crs: "EPSG:4326",
+    },
   },
   geoserver: {
     baseUrl: __ENV.GEOSERVER_URL || "http://geoserver:8080",
@@ -220,7 +233,10 @@ export function buildWmtsGetTileRequest(serverName, params) {
 
   params = params || {};
   var tileMatrixSet = params.tileMatrixSet || server.config.wmts.tileMatrixSet;
-  var tileMatrix = params.tileMatrix || String(tileMatrixSet) + ":" + (params.level || 0);
+  var matrixPrefix = server.config.wmts.tileMatrixPrefix !== undefined
+    ? server.config.wmts.tileMatrixPrefix
+    : String(tileMatrixSet) + ":";
+  var tileMatrix = params.tileMatrix || (matrixPrefix + (params.level || 0));
   var tileCol = params.tileCol || 0;
   var tileRow = params.tileRow || 0;
   var layer = params.layer || server.config.wmts.layer;
