@@ -263,7 +263,15 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
             params["crs"] = crs_ogc_uri(request["output_crs"])
     elif protocol == "gsr":
         honua_col = table_meta.get("honua_collection", "1")
-        gs_layer_id = table_meta.get("geoserver_gsr_layer", "0")
+        if server == "geoserver":
+            if table == "bench_points":
+                gs_layer_id = table_meta.get("geoserver_gsr_layer", "0")
+            else:
+                gs_layer_id = table_meta.get("geoserver_gsr_layer")
+                if gs_layer_id is None:
+                    raise ValueError(f"Missing geoserver_gsr_layer mapping for table: {table}")
+        else:
+            gs_layer_id = table_meta.get("geoserver_gsr_layer", "0")
         path = (f"/rest/services/default/FeatureServer/{honua_col}/query" if server == "honua" else
                 f"/geoserver/gsr/services/geobench/FeatureServer/{gs_layer_id}/query")
         params = {"f": "json", "where": request.get("filter", "1=1"), "outFields": "*",

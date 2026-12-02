@@ -24,8 +24,10 @@ def configured_scenarios(path):
                 for level in entry.get("concurrent_levels", [])
                 for workload in entry.get("concurrent_workloads", [])}
     tag = {"attribute-filter": "query_type", "wfs-filtered": "query_type",
-           "wms-filtered": "query_type", "pagination": "page_depth",
-           "wmts": "tile_level", "geoservices-query-diagnostics": "variant"}.get(test, "bbox_size")
+           "wms-filtered": "query_type", "mixed-read-write": "query_type",
+           "rbac-rls": "query_type", "pagination": "page_depth",
+           "wmts": "tile_level", "mvt-tiles": "tile_level",
+           "geoservices-query-diagnostics": "variant"}.get(test, "bbox_size")
     return {frozenset({("query_type" if test == "wfs-getfeature" and scenario == "base" else tag,
                         str(scenario))}) for scenario in entry.get("selected_scenarios", [])}
 

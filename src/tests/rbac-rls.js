@@ -81,14 +81,17 @@ export var options = {
       vus: scenarioVus,
       duration: scenarioDuration,
       exec: "runAuthenticatedQuery",
-      tags: { workload: "rbac_rls" },
+      tags: { workload: "rbac_rls", query_type: "rbac_rls" },
       startTime: String(warmupSeconds) + "s",
     },
   },
   thresholds: {
     errors: ["rate<=0"],
     security_leaks: ["rate<=0"],
-    "http_req_duration{workload:rbac_rls}": ["max>=0"],
+    "http_req_duration{query_type:rbac_rls}": ["max>=0"],
+    "http_reqs{query_type:rbac_rls}": ["count>=0"],
+    "errors{query_type:rbac_rls}": ["rate<=0"],
+    "http_req_failed{query_type:rbac_rls}": ["rate<=0"],
   },
 };
 

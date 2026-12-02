@@ -48,10 +48,15 @@ SPATIAL_CACHE_SENSITIVE_TESTS = {
     "wms-getfeatureinfo",
     "wms-filtered",
     "wcs",
+    "cog-export",
+    "mvt-tiles",
     "geoservices-query",
+    "geoservices-pbf",
     "geoservices-query-diagnostics",
     "geoservices-export",
     "geoservices-identify",
+    "mixed-read-write",
+    "rbac-rls",
 }
 TEST_DEFINITIONS = {
     "attribute-filter": {
@@ -221,12 +226,64 @@ TEST_DEFINITIONS = {
             {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
         ],
     },
+    "geoservices-pbf": {
+        "group": "Supplemental Native Protocols",
+        "heading": "### GeoServices REST FeatureServer/query (PBF)",
+        "first_column": "Scenario",
+        "scenarios": [
+            {"id": "small", "label": "small", "tag_key": "bbox_size", "tag_value": "small"},
+            {"id": "medium", "label": "medium", "tag_key": "bbox_size", "tag_value": "medium"},
+            {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
+            {"id": "page1000", "label": "page1000", "tag_key": "bbox_size", "tag_value": "page1000"},
+        ],
+    },
+    "mvt-tiles": {
+        "group": "Modern Transfer & Raster",
+        "heading": "### MVT Vector Tiles",
+        "first_column": "Zoom Level",
+        "scenarios": [
+            {"id": "z4", "label": "z4", "tag_key": "tile_level", "tag_value": "z4"},
+            {"id": "z8", "label": "z8", "tag_key": "tile_level", "tag_value": "z8"},
+            {"id": "z12", "label": "z12", "tag_key": "tile_level", "tag_value": "z12"},
+            {"id": "z14", "label": "z14", "tag_key": "tile_level", "tag_value": "z14"},
+        ],
+    },
+    "cog-export": {
+        "group": "Modern Transfer & Raster",
+        "heading": "### COG / ImageServer Export",
+        "first_column": "BBox Size",
+        "scenarios": [
+            {"id": "small", "label": "small", "tag_key": "bbox_size", "tag_value": "small"},
+            {"id": "medium", "label": "medium", "tag_key": "bbox_size", "tag_value": "medium"},
+            {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
+            {"id": "hd512", "label": "hd512", "tag_key": "bbox_size", "tag_value": "hd512"},
+        ],
+    },
+    "mixed-read-write": {
+        "group": "Production Operational Workloads",
+        "heading": "### Mixed Concurrent Read + Write",
+        "first_column": "Operation",
+        "scenarios": [
+            {"id": "read", "label": "read", "tag_key": "query_type", "tag_value": "read"},
+            {"id": "write", "label": "write", "tag_key": "query_type", "tag_value": "write"},
+        ],
+    },
+    "rbac-rls": {
+        "group": "Production Operational Workloads",
+        "heading": "### Authenticated RBAC / RLS + Field Masking",
+        "first_column": "Workload",
+        "scenarios": [
+            {"id": "rbac_rls", "label": "rbac_rls", "tag_key": "query_type", "tag_value": "rbac_rls"},
+        ],
+    },
 }
 REPORT_GROUPS = [
     ("Common Standards: Feature", ["attribute-filter", "spatial-bbox", "pagination", "concurrent"]),
     ("Common Standards: Raster", ["wms-getmap", "wms-reprojection"]),
     ("Secondary Standards", ["wfs-getfeature", "wfs-filtered", "wms-getfeatureinfo", "wms-filtered", "wmts", "wcs"]),
-    ("Supplemental Native Protocols", ["geoservices-query", "geoservices-query-diagnostics", "geoservices-export", "geoservices-identify"]),
+    ("Modern Transfer & Raster", ["mvt-tiles", "cog-export"]),
+    ("Supplemental Native Protocols", ["geoservices-query", "geoservices-pbf", "geoservices-query-diagnostics", "geoservices-export", "geoservices-identify"]),
+    ("Production Operational Workloads", ["mixed-read-write", "rbac-rls"]),
 ]
 SERVER_LABELS = {
     "honua": "Honua Server",

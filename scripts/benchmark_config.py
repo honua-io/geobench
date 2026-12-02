@@ -9,8 +9,10 @@ CORE_TRACKS = ("attribute-filter", "spatial-bbox", "concurrent")
 COMMON_TRACKS = {*CORE_TRACKS, "pagination", "wfs-getfeature", "wms-getmap",
                  "wms-reprojection", "wms-getfeatureinfo"}
 FILTERED_TRACKS = {"wfs-filtered", "wms-filtered"}
-GSR_TRACKS = {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify"}
-KNOWN_TRACKS = COMMON_TRACKS | FILTERED_TRACKS | GSR_TRACKS | {"wmts", "wcs", "geoservices-export"}
+DUAL_SERVER_TRACKS = {"wmts", "wcs", "mvt-tiles", "cog-export"}
+GSR_TRACKS = {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify", "geoservices-pbf"}
+HONUA_ONLY_TRACKS = {"geoservices-export", "mixed-read-write", "rbac-rls"}
+KNOWN_TRACKS = COMMON_TRACKS | FILTERED_TRACKS | DUAL_SERVER_TRACKS | GSR_TRACKS | HONUA_ONLY_TRACKS
 
 
 def supports_test(server, test, geoserver_gsr=False):
@@ -18,13 +20,11 @@ def supports_test(server, test, geoserver_gsr=False):
         raise ValueError(f"Unknown server/test pair: {server}/{test}")
     if test in COMMON_TRACKS:
         return True
-    if test in FILTERED_TRACKS:
+    if test in FILTERED_TRACKS or test in DUAL_SERVER_TRACKS:
         return server in {"honua", "geoserver"}
     if test in GSR_TRACKS:
         return server == "honua" or (server == "geoserver" and geoserver_gsr)
-    if test in {"wmts", "wcs"}:
-        return server == "geoserver"
-    return server == "honua"  # geoservices-export
+    return server == "honua"  # HONUA_ONLY_TRACKS
 
 
 def resolve_workflow_image(env):

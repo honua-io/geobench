@@ -249,13 +249,14 @@ class EvidenceTests(unittest.TestCase):
     def test_report_requires_wholly_missing_optional_tracks(self):
         report = load_script("generate-report")
         cases = [
-            (["honua"], "wms-getmap", False, "honua"),
-            (["honua", "geoserver"], "wmts", False, "geoserver"),
-            (["honua", "geoserver"], "geoservices-query", False, "honua"),
-            (["geoserver"], "geoservices-query", True, "geoserver"),
+            (["honua"], "wms-getmap", False, ("honua",)),
+            (["honua", "geoserver"], "wmts", False, ("honua", "geoserver")),
+            (["qgis", "geoserver"], "wmts", False, ("geoserver",)),
+            (["honua", "geoserver"], "geoservices-query", False, ("honua",)),
+            (["geoserver"], "geoservices-query", True, ("geoserver",)),
         ]
-        for servers, track, gsr, expected_server in cases:
-            with self.subTest(track=track, gsr=gsr), tempfile.TemporaryDirectory() as temp:
+        for servers, track, gsr, expected_servers in cases:
+            with self.subTest(servers=servers, track=track, gsr=gsr), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 (directory / "benchmark-metadata.json").write_text(json.dumps({
                     "servers": servers, "tests": {track: {}},
@@ -265,7 +266,7 @@ class EvidenceTests(unittest.TestCase):
                 data = json.loads((directory / "report.json").read_text())
                 self.assertFalse(data["valid"])
                 self.assertEqual(
-                    {f"{expected_server}-{track}-run{run}.json" for run in range(1, 4)},
+                    {f"{server}-{track}-run{run}.json" for server in expected_servers for run in range(1, 4)},
                     set(data["invalid_runs"]),
                 )
 
@@ -335,9 +336,9 @@ class EvidenceTests(unittest.TestCase):
             resolve_workflow_image({**config, "GEOSERVER_IMAGE": "docker.osgeo.org/geoserver:3.0.1"})
 
     def test_workflow_rejects_unknown_or_unsupported_selections(self):
-        for tracks in ("wmts", "attribute-filter unknown-track"):
-            with self.subTest(tracks=tracks), self.assertRaises(ValueError):
-                resolve_workflow_image({"EVIDENCE_ONLY": "true", "SERVERS": "honua", "TESTS": tracks})
+        for server, tracks in (("qgis", "wmts"), ("honua", "attribute-filter unknown-track")):
+            with self.subTest(server=server, tracks=tracks), self.assertRaises(ValueError):
+                resolve_workflow_image({"EVIDENCE_ONLY": "true", "SERVERS": server, "TESTS": tracks})
 
 
 if __name__ == "__main__":
