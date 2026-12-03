@@ -241,7 +241,7 @@ This is a single-server regression gate, not a cross-server comparison.
 baseline contain approximately 99.5% failed requests and are invalid performance
 evidence. The corrected report excludes those rows. A fresh reproduction
 confirmed HTTP 429 throttling from Honua's loaded security configuration. The
-isolated benchmark profile now explicitly disables application rate limiting,
+isolated benchmark profile runs with the server's general request limiting off,
 validates every run, and records actual image identities and resource limits.
 See [the refresh investigation](docs/refresh-2026-09-26.md).
 
