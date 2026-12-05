@@ -103,7 +103,15 @@ trap 'exit 143' TERM
 # Publish the layer using the pinned image's native entry point as in the original run.
 export PERF_ENTRYPOINT=/app/Honua.Server PERF_CONTENT_ROOT=/app
 "${compose[@]}" up -d --wait --wait-timeout 240 honua
+# Route the adapter's psql through the private network on every host.
+# shellcheck disable=SC2317  # Called by the child Bash process.
+psql() {
+  shift
+  docker compose --profile honua exec -T postgis-honua psql -X -U geobench -d geobench "$@"
+}
+export -f psql
 bash adapters/honua/setup.sh >"$out/setup.log" 2>&1
+unset -f psql
 unset PERF_ENTRYPOINT PERF_CONTENT_ROOT
 "${compose[@]}" exec -T honua /usr/share/dotnet/dotnet --list-runtimes >>"$out/provenance.txt"
 
