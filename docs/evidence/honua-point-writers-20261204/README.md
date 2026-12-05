@@ -35,6 +35,23 @@ dotnet test tests/dotnet/Honua.Protocols.OgcApi.UnitTests/Honua.Protocols.OgcApi
   --filter 'FullyQualifiedName~OgcFeaturesRawGeoJsonTests|FullyQualifiedName~OgcFeaturesGeometryServicesTests'
 ```
 
+## Matched HTTP contract probe
+
+The probe runs the baseline and combined managed publishes in succession against one disposable PostGIS 17 catalog on the same loopback port. The three-row source uses a bigint storage key, a separate public string ID, native numeric and timestamp fields, nulls, and a hidden field. Provisioning uses an admin API key to enable anonymous reads, set the display alias `Exact amount` on `amount`, and mark `secret_marker` hidden across the entire layer. All item and conditional item requests are anonymous. The probe covers layer-wide field metadata for anonymous readers. Role- and claim-specific access were outside its scope. The fixture assigns the logical primary-ID role to the string field in the private metadata snapshot and restarts the server before capture. [SQL fixture](http-edge-seed.sql) · [Provisioning and HTTP assertions](http-edge.py) · [Baseline](https://github.com/honua-io/honua-server/commit/50f4db394ada0525e179295a8ed4205fe253805c) · [Combined](https://github.com/honua-io/honua-server/commit/a1b94023db1d2ef744de2260f92df6de40d5d36f)
+
+Both arms run with exact response caching disabled and `OmitWhenExpensive` as the `numberMatched` policy. The client requests the same two points by bbox and by CQL2 equality, both with and without explicit `properties=id,amount,observed_at,note`. An unprojected bbox can use the raw-point property projection. The CQL and explicit-property cases exercise paged requests. For each shape the probe makes two independent GETs and a conditional GET after each one. It compares the complete GeoJSON documents across repeats and builds after dropping the changing collection `timeStamp`. [Runner](run-http-edge.sh)
+
+All 16 ordinary GETs returned 200, and all 16 conditional GETs returned 304 with empty bodies. Each request shape produced identical response bytes across repeats and builds after replacing only the value of the collection timestamp. The weak ETags also matched. The top-level feature IDs were `007-alpha` and `σ-042`. Both builds preserved nulls, omitted `secret_marker` and used the property name `amount` with the display alias configured. [Matched HTTP results and binary hashes](http-edge-results.json)
+
+Both builds preserved every digit of `12345678901234567890123.0123456789` on the wire. On the unprojected bbox request they sent it as a JSON string and emitted the public ID only at the feature level. On the other three requests they sent the amount as a JSON number and also included `id` in the properties. The bbox timestamp used `2023-07-01T08:30:00.123456+00:00`. The other shapes returned the same instant as `2023-07-01T08:30:00.1234560Z`. The results include the original decimal text and JSON type for each shape. [Per-shape responses](http-edge-results.json)
+
+To reproduce, provide the two managed publish directories, an external Docker volume holding their shared .NET runtime, a free loopback port, and a new output directory. Use the host's shared build slot. The runner removes its private database and containers on exit.
+
+```bash
+with-build-lock bash "$evidence/run-http-edge.sh" "$base_publish" "$candidate_publish" \
+  "$runtime_volume" 54783 /tmp/honua-point-contract-results
+```
+
 ## Environment and reproduction
 
 Measurements ran on a shared Linux x86_64 host with 64 logical CPUs and an AMD EPYC 7R32. The stable SQL run began on December 5, 2026 at 07:31:03 UTC, with one-minute host load 34.05. The earlier SQL and writer runs began at 07:27:40 UTC with host load 41.57, ending at 27.09. The SQL container had one CPU and 512 MiB, with PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2), PostGIS image tag 18-3.6 and the image digest below. The writer used SDK 11.0.100, runtime .NET 11.0.0 and a Release build. Alternating paired samples on one shared host describe these fixtures only.
