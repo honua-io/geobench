@@ -4,6 +4,8 @@ The first change to test is to let PostgreSQL plan a bounded, ID-ordered point q
 
 Subsequent PostGIS probes measured two additional opportunities in feature-property serialization and vector tile retries. [Output and concurrency follow-up](honua-output-20261204/README.md) A fixed-arrival follow-up compared source connection limits, replica counts and database CPU quotas, and recorded executed plans for three name prefixes. [Admission, database CPU and prefix results](honua-admission-20261204/README.md)
 
+The implementation follow-up compares the scoped planner, feature output, dense tile and outbox changes against their common server baseline. [Implementation and verification results](honua-verified-20261204/README.md)
+
 ## Where Honua lost throughput
 
 The November 27 and December 2 candidate jobs used GeoBench `7c0fe4c`. The December 3 and 4 jobs used `99e5d4b` and repeated the December 2 Honua image. All used 100,000 seed-42 points, the baseline cache policy, six source connections, fixed admission, and `OmitWhenExpensive` for OGC counts. Each value below is the reported median of three 60-second measurements. Honua, PostgreSQL and k6 shared a four-vCPU runner. [November 27](https://github.com/honua-io/geobench/actions/runs/46054944490) · [December 2](https://github.com/honua-io/geobench/actions/runs/46831459650) · [December 3](https://github.com/honua-io/geobench/actions/runs/47101796812) · [December 4](https://github.com/honua-io/geobench/actions/runs/47397265958)

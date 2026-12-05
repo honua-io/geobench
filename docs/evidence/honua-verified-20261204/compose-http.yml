@@ -15,6 +15,7 @@ services:
     entrypoint: ${PERF_ENTRYPOINT:-/usr/share/dotnet/dotnet /candidate/Honua.Server.dll}
     working_dir: ${PERF_CONTENT_ROOT:-/candidate}
     environment:
+      Database__ForceCustomPlanForPointViewports:
       DOTNET_ROOT: /usr/share/dotnet
       ASPNETCORE_CONTENTROOT: ${PERF_CONTENT_ROOT:-/candidate}
       OgcFeatures__NumberMatchedPolicy: ${PERF_COUNT_POLICY:-OmitWhenExpensive}

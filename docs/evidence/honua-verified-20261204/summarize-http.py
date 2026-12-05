@@ -20,10 +20,13 @@ CLASSES = ("bbox", "equality", "range", "like")
 ROUNDS = (1, 2, 3)
 
 
-def normalize_run(raw, arm, repeat, track):
+def normalize_run(raw, arm, repeat, track, *, isolated_level=None):
     run = f"{arm}{repeat}" + (f"-{track}" if track != "mixed" else "")
-    summary = json.loads((raw / f"{run}.json").read_text())
     levels, seconds, classes = ((1, 10, 50, 100), 20, CLASSES) if track == "mixed" else ((5,), 12, (track,))
+    if isolated_level is not None:
+        run = f"{arm}{repeat}-{isolated_level}"
+        levels = (isolated_level,)
+    summary = json.loads((raw / f"{run}.json").read_text())
     expected = [frozenset((("concurrency", str(level)), ("workload", name))) for level in levels for name in classes]
     failures = validation_failures(summary, expected)
     if failures:
@@ -73,15 +76,25 @@ def normalize_run(raw, arm, repeat, track):
             "cpu_seconds": round(usage / 1e6, 5), "cpu_ms_per_response": round(usage / total / 1e3, 5),
             "throttled_seconds": round(throttled / 1e6, 5),
         })
+        if isolated_level is not None:
+            cpu[-1]["clients"] = isolated_level
     return samples, cpu
 
 
-def normalize_pages(raw):
+def original_page_runs():
     expected = {f"{arm}{repeat}": "seed-omit" for arm in ARMS for repeat in ROUNDS}
     for arm in ("base", "candidate"):
         expected[f"{arm}-exact"] = "seed-exact"
         expected[f"clustered-{arm}"] = "clustered-omit"
         expected[f"clustered-{arm}-exact"] = "clustered-exact"
+    expected["clustered-planner"] = "clustered-omit"
+    for arm in ARMS:
+        for repeat in (2, 3):
+            expected[f"clustered-{arm}{repeat}"] = "clustered-omit"
+    return expected
+
+
+def normalize_pages(raw, expected):
     found = {path.name.removesuffix("-pages.json") for path in raw.glob("*-pages.json")}
     if found != expected.keys():
         raise ValueError(f"Page runs differ: missing={sorted(expected.keys() - found)}, extra={sorted(found - expected.keys())}")
@@ -103,7 +116,7 @@ def normalize_pages(raw):
                     or not isinstance(page["matches"], int) or page["matches"] < 0
                     or not re.fullmatch(r"[0-9a-f]{64}", page["sha256"])):
                 raise ValueError(f"{run}/{case}: incomplete or invalid page samples")
-            signature[case] = {field: page[field] for field in ("sha256", "matches")}
+            signature[case] = {field: page[field] for field in ("sha256", "matches", "etag")}
             records.append({
                 "arm": run, "fixture_policy": policy, "case": case, "matches": page["matches"],
                 "median_ms": page["median_ms"], "etag": page["etag"], "samples_ms": "/".join(map(str, elapsed)),
@@ -126,15 +139,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path, help="raw k6 exports, CPU snapshots, and page audits")
     parser.add_argument("output", type=Path, help="destination for k6.csv, cpu.csv, pages.csv and page-fingerprints.json")
+    parser.add_argument("--viewport-policy", action="store_true", help="summarize the separate default/opt-in policy replay")
     args = parser.parse_args()
     samples, cpu = [], []
-    for arm in ARMS:
-        for repeat in ROUNDS:
-            for track in (("mixed",) if arm == "planner" else ("mixed", "equality", "range", "like")):
-                run_samples, run_cpu = normalize_run(args.raw, arm, repeat, track)
-                samples.extend(run_samples)
-                cpu.extend(run_cpu)
-    pages, fingerprints = normalize_pages(args.raw)
+    if args.viewport_policy:
+        arms = ("base", "auto", "forced")
+        expected_pages = {f"{arm}{repeat}": "seed-omit" for arm in arms for repeat in ROUNDS}
+        runs = [(arm, repeat, "mixed", level) for arm in arms for repeat in ROUNDS for level in (10, 100)]
+        runs.extend((arm, repeat, "like", None) for arm in ("base", "auto") for repeat in ROUNDS)
+    else:
+        expected_pages = original_page_runs()
+        runs = [(arm, repeat, track, None) for arm in ARMS for repeat in ROUNDS
+                for track in (("mixed",) if arm == "planner" else ("mixed", "equality", "range", "like"))]
+    for arm, repeat, track, level in runs:
+        run_samples, run_cpu = normalize_run(args.raw, arm, repeat, track, isolated_level=level)
+        if args.viewport_policy and track == "like":
+            for row in run_cpu:
+                row["clients"] = 5
+        samples.extend(run_samples)
+        cpu.extend(run_cpu)
+    pages, fingerprints = normalize_pages(args.raw, expected_pages)
     args.output.mkdir(exist_ok=True, parents=True)
     write_csv(args.output / "k6.csv", samples)
     write_csv(args.output / "cpu.csv", cpu)

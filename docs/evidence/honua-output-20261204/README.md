@@ -2,6 +2,8 @@
 
 Two PostGIS probes found avoidable work after the query planner has chosen which features to read. Generating point properties directly as JSON reduced median database execution time by 23–27% on one populated page. A dense point tile exceeded its byte budget and five successive simplifications produced identical bytes. The earlier viewport experiment measured HTTP latency and mixed throughput. These two follow-ups measure database behavior. [Viewport and replica measurements](../honua-feature-scaling-20261204.md)
 
+The implementation follow-up compares the scoped planner, feature output, dense tile and outbox changes against their common server baseline. [Implementation and verification results](../honua-verified-20261204/README.md)
+
 ## Feature properties on typed source columns
 
 For mapped columns in the captured raw-point query, Honua calls `jsonb_build_object` and casts the result to text. The .NET writer parses that text to select schema properties and assemble each GeoJSON feature. A small first change would use `row_to_json` over the authorized columns with their public field aliases. It can keep the current reader and writer contracts. [Captured query](../honua-feature-scaling-20261204.json) · [Point reader](https://github.com/honua-io/honua-server/blob/50f4db394ada0525e179295a8ed4205fe253805c/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.RawPoint.cs#L80-L106) · [GeoJSON writer](https://github.com/honua-io/honua-server/blob/50f4db394ada0525e179295a8ed4205fe253805c/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.CollectionETag.cs#L161-L194)
