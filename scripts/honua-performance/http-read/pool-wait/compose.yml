@@ -1,0 +1,8 @@
+services:
+  honua:
+    environment:
+      DOTNET_STARTUP_HOOKS: /listener/PoolWaitProbe.dll
+      HONUA_POOL_PROBE_PATH: /probe-output
+    volumes:
+      - ${PROBE_LISTENER:?compiled hook directory required}:/listener:ro
+      - ${PROBE_OUTPUT:?private marker directory required}:/probe-output

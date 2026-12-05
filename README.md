@@ -135,6 +135,8 @@ WMTS_CACHE_POLICY=warm TESTS="wmts" SERVERS="geoserver" ./scripts/run-benchmark.
 GEOSERVER_WCS_COVERAGE="geobench:points" TESTS="wcs" SERVERS="geoserver" ./scripts/run-benchmark.sh
 ```
 
+The [Honua performance investigation](docs/honua-performance.md) documents the source-backed read, tile, edit and connection-pool probes with their measurements.
+
 For targeted investigation, set `DIAGNOSTICS=1`. Diagnostics mode enables
 PostGIS statement-duration logging and writes per-server artifacts under
 `results/<timestamp>/diagnostics/`: output shape samples, server and PostGIS

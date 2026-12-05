@@ -1,0 +1,30 @@
+# Combine with GeoBench's root docker-compose.yml. Supply absolute publish and fixture paths.
+services:
+  postgis-honua:
+    ports: !reset []
+    volumes: !override
+      - pgdata-honua:/var/lib/postgresql/data
+      - ${TILE_FIXTURE}:/docker-entrypoint-initdb.d/01-init.sql:ro
+    deploy:
+      resources:
+        limits: {cpus: '1', memory: 768m}
+  honua:
+    ports: !override ['127.0.0.1::8080']
+    entrypoint: ['/usr/share/dotnet/dotnet', '/candidate/Honua.Server.dll']
+    working_dir: /candidate
+    environment:
+      DOTNET_ROOT: /usr/share/dotnet
+      ASPNETCORE_CONTENTROOT: /candidate
+      Limits__Connections__RequestTimeout: '00:04:00'
+      Limits__Tiles__MaxTileSize: "${TILE_BUDGET:-512000}"
+      Limits__Tiles__MaxFeaturesPerTile: '50000'
+    volumes:
+      - ${PERF_PUBLISH}:/candidate:ro
+      - tile-runtime:/usr/share/dotnet:ro
+    deploy:
+      resources:
+        limits: {cpus: '1', memory: 1g}
+volumes:
+  tile-runtime:
+    external: true
+    name: ${TILE_RUNTIME_VOLUME}
