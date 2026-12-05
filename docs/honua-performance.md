@@ -2,6 +2,8 @@
 
 This campaign evaluates five Honua Server changes against revision `50f4db394a` and tests how the existing server scales with admission and replica count. It covers source-backed point queries, dense vector tiles, transactional edits and fixed database admission. The earlier investigations identified candidate optimizations using a released image and database probes. [Viewport investigation](honua-viewport-planning.md) · [Output and write-path investigation](../scripts/honua-performance/output/README.md)
 
+A follow-up measures the remaining opportunities in dense line and polygon tiles, viewport planning and repeat policy reads. [Follow-up experiments](honua-performance-follow-up.md)
+
 ## What to use
 
 - On the final candidate with default settings, median mixed throughput rose 31% at 10 clients and 29% at 100. Throughput increased and p95 fell in all three paired rounds at each level. These figures apply to the original 100,000-point fixture and the managed server build. [Final HTTP replay](#final-default-and-opt-in-replay)

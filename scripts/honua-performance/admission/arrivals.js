@@ -57,10 +57,14 @@ function params(workload, index) {
   return { filterSpec: { type: "prefix", field: "feature_name", prefix } };
 }
 
-export default function () {
-  const index = exec.scenario.iterationInTest;
+export function arrival(index) {
   const workload = order[index % order.length];
-  const request = buildItemsUrl(params(workload, index));
+  return { workload, query: params(workload, index) };
+}
+
+export default function () {
+  const { workload, query } = arrival(exec.scenario.iterationInTest);
+  const request = buildItemsUrl(query);
   const result = http.get(request.url, { tags: { name: request.name, workload }, responseType: "text" });
   let collection;
   if (result.status === 200) {
