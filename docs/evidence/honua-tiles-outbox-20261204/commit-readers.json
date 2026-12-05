@@ -1,0 +1,83 @@
+{
+  "image": "postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6",
+  "server_schema_revision": "50f4db394ada0525e179295a8ed4205fe253805c",
+  "versions": "PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit|3.5.2",
+  "runs": [
+    {
+      "arm": "sequential",
+      "commits": 3488,
+      "writer_p95_ms": 3.901,
+      "commits_per_second": 387.861665,
+      "overlapping_reads": 889,
+      "reader_p95_ms_including_schedule_lag": 2.276
+    },
+    {
+      "arm": "batched",
+      "commits": 4054,
+      "writer_p95_ms": 3.597,
+      "commits_per_second": 450.742736,
+      "overlapping_reads": 891,
+      "reader_p95_ms_including_schedule_lag": 2.437
+    },
+    {
+      "arm": "batched",
+      "commits": 3851,
+      "writer_p95_ms": 3.766,
+      "commits_per_second": 428.021195,
+      "overlapping_reads": 890,
+      "reader_p95_ms_including_schedule_lag": 2.938
+    },
+    {
+      "arm": "sequential",
+      "commits": 3127,
+      "writer_p95_ms": 5.014,
+      "commits_per_second": 347.751625,
+      "overlapping_reads": 888,
+      "reader_p95_ms_including_schedule_lag": 5.073
+    },
+    {
+      "arm": "batched",
+      "commits": 4685,
+      "writer_p95_ms": 2.899,
+      "commits_per_second": 520.720103,
+      "overlapping_reads": 885,
+      "reader_p95_ms_including_schedule_lag": 1.348
+    },
+    {
+      "arm": "sequential",
+      "commits": 4089,
+      "writer_p95_ms": 3.444,
+      "commits_per_second": 454.489779,
+      "overlapping_reads": 889,
+      "reader_p95_ms_including_schedule_lag": 1.6
+    },
+    {
+      "arm": "sequential",
+      "commits": 3178,
+      "writer_p95_ms": 4.22,
+      "commits_per_second": 353.241261,
+      "overlapping_reads": 890,
+      "reader_p95_ms_including_schedule_lag": 2.383
+    },
+    {
+      "arm": "batched",
+      "commits": 3728,
+      "writer_p95_ms": 3.953,
+      "commits_per_second": 414.268114,
+      "overlapping_reads": 889,
+      "reader_p95_ms_including_schedule_lag": 2.789
+    }
+  ],
+  "median_by_arm": {
+    "sequential": {
+      "writer_p95_ms": 4.060499999999999,
+      "commits_per_second": 370.551463,
+      "reader_p95_ms_including_schedule_lag": 2.3295
+    },
+    "batched": {
+      "writer_p95_ms": 3.6814999999999998,
+      "commits_per_second": 439.3819655,
+      "reader_p95_ms_including_schedule_lag": 2.613
+    }
+  }
+}

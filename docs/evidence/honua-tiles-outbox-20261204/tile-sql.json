@@ -1,0 +1,166 @@
+{
+  "postgis": "3.5.2",
+  "postgresql": "17.5",
+  "encodes": [
+    {
+      "features": 10000,
+      "stage": 0,
+      "scale": 1,
+      "bytes": 1583244,
+      "sha256": "1d6acdf54faa117d75bef2564b153275eb11841d386587cb028efdd6ba3acc67"
+    },
+    {
+      "features": 10000,
+      "stage": 1,
+      "scale": 0,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 10000,
+      "stage": 2,
+      "scale": 4,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 10000,
+      "stage": 3,
+      "scale": 8,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 10000,
+      "stage": 4,
+      "scale": 16,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 10000,
+      "stage": 5,
+      "scale": 32,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 10000,
+      "stage": 6,
+      "scale": 64,
+      "bytes": 209621,
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "features": 30000,
+      "stage": 0,
+      "scale": 1,
+      "bytes": 4796162,
+      "sha256": "3c3ac537b139f1fba2a26f18d4b6e5fd0f39e14a504b62c68db841e72a794b6d"
+    },
+    {
+      "features": 30000,
+      "stage": 1,
+      "scale": 0,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    },
+    {
+      "features": 30000,
+      "stage": 2,
+      "scale": 4,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    },
+    {
+      "features": 30000,
+      "stage": 3,
+      "scale": 8,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    },
+    {
+      "features": 30000,
+      "stage": 4,
+      "scale": 16,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    },
+    {
+      "features": 30000,
+      "stage": 5,
+      "scale": 32,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    },
+    {
+      "features": 30000,
+      "stage": 6,
+      "scale": 64,
+      "bytes": 656154,
+      "sha256": "6483269fe311dbc8a7941e4b3b6eb0be475394fb871505eebd578d22aea18d10"
+    }
+  ],
+  "timing": [
+    {
+      "profile": "prior",
+      "elapsed_ms": 1930.44,
+      "total_encoded_bytes": 8733086
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 521.27,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 464.66,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "prior",
+      "elapsed_ms": 1869.76,
+      "total_encoded_bytes": 8733086
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 313.12,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "prior",
+      "elapsed_ms": 2089.24,
+      "total_encoded_bytes": 8733086
+    },
+    {
+      "profile": "prior",
+      "elapsed_ms": 2376.11,
+      "total_encoded_bytes": 8733086
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 637.53,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "prior",
+      "elapsed_ms": 2048.81,
+      "total_encoded_bytes": 8733086
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 364.93,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "candidate",
+      "elapsed_ms": 363.42,
+      "total_encoded_bytes": 5452316
+    },
+    {
+      "profile": "prior",
+      "elapsed_ms": 1749.92,
+      "total_encoded_bytes": 8733086
+    }
+  ]
+}
