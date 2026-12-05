@@ -27,7 +27,7 @@ Baseline `50f4db394a` and integrated candidate `0accc85aebf2e7fce03f98dab01ae18c
 
 ## Transactional edits with concurrent readers
 
-The candidate puts the outbox INSERT and the matching change-log UPDATE in one Npgsql batch in their existing transaction. It checks the number of rows affected by the UPDATE before signaling. Server integration tests cover transaction visibility, rollback, and detailed errors for both zero and two matched change rows. [Server commit and regression tests](https://github.com/honua-io/honua-server/commit/123e862aa8182d796b99e42d0c58a6432d5e42f0)
+The candidate puts the outbox INSERT and the matching change-log UPDATE in one Npgsql batch in their existing transaction. It checks the number of rows affected by the UPDATE before signaling. Server integration tests cover transaction visibility, rollback, and errors for both zero and two matched change rows. The two-match test exercises the error paths with and without the event ID uniqueness constraint. [Outbox implementation](https://github.com/honua-io/honua-server/commit/123e862aa8182d796b99e42d0c58a6432d5e42f0) · [Corrected cardinality regression test](https://github.com/honua-io/honua-server/commit/f05d62c6a3132f715e3426e93798433189516279)
 
 | Median of four runs per arm | Separate exchanges | Batched exchange | Change |
 | --- | ---: | ---: | ---: |
