@@ -8,6 +8,8 @@
 
 The two probes measure separate OGC request paths. A bbox point query can use the SQL property projection. An eligible paged attribute query can use the direct GeoJSON writer. The measurements exclude HTTP latency, service throughput and concurrent request behavior. [Candidate server](https://github.com/honua-io/honua-server/commit/873562f6f1de133e49c4d910f6448b013aa592cd) · [Server baseline](https://github.com/honua-io/honua-server/commit/50f4db394ada0525e179295a8ed4205fe253805c)
 
+A later experiment measures property-name reuse in the two raw OGC collection writers across stable, irregular and short pages. [Raw GeoJSON property names](raw-properties/README.md)
+
 ## PostgreSQL property projection
 
 The SQL fixture materializes 101 synthetic rows with eleven published fields matching the GeoBench points schema. Both statements read those rows in the same PostgreSQL session. The baseline constructs a JSONB object from field-name/value pairs. The candidate converts a record containing the aliased fields with `pg_catalog.to_jsonb`. Both return canonical JSONB text. Before timing, the fixture checks byte-for-byte equality of the returned texts including each row’s ID. After five warm-up pairs, 30 measured pairs alternate arm order. Each uses `EXPLAIN (ANALYZE, TIMING OFF, SERIALIZE BINARY, FORMAT JSON)`, with JIT disabled and the session time zone set to UTC. The reported execution time includes PostgreSQL result serialization. [Fixture](record-projection.sql) · [Paired SQL measurements](https://github.com/honua-io/geobench/blob/c2de78396d6406074eb3aa6d5348a873cbd746eb/docs/evidence/honua-point-writers-20261204/record-projection.csv)
@@ -45,12 +47,16 @@ All 16 ordinary GETs returned 200, and all 16 conditional GETs returned 304 with
 
 Both builds preserved every digit of `12345678901234567890123.0123456789` on the wire. On the unprojected bbox request they sent it as a JSON string and emitted the public ID only at the feature level. On the other three requests they sent the amount as a JSON number and also included `id` in the properties. The bbox timestamp used `2023-07-01T08:30:00.123456+00:00`. The other shapes returned the same instant as `2023-07-01T08:30:00.1234560Z`. The results include the original decimal text and JSON type for each shape. [Per-shape responses](https://github.com/honua-io/geobench/blob/c2de78396d6406074eb3aa6d5348a873cbd746eb/docs/evidence/honua-point-writers-20261204/http-edge-results.json)
 
-To reproduce, provide the two managed publish directories, an external Docker volume holding their shared .NET runtime, a free loopback port, and a new output directory. Use the host's shared build slot. The runner removes its private database and containers on exit.
+The current runner also requests an unprojected bbox covering all three points, checking the third point’s negative decimal, timestamp, note and category. The linked December 4 results cover the original four request shapes.
+
+To reproduce with current managed builds, provide the two publish directories, an external Docker volume holding their shared .NET runtime, a free loopback port, a new output directory, and the Honua Server checkout's disposable KMS helper. The helper runs LocalStack on the fixture's Docker network and supplies two distinct AWS KMS keys. The baseline provisions the catalog in the `Production` environment, and both arms read it with the same keys. The runner removes its private database, KMS container and network on exit.
 
 ```bash
 with-build-lock bash "$evidence/run-http-edge.sh" "$base_publish" "$candidate_publish" \
-  "$runtime_volume" 54783 /tmp/honua-point-contract-results
+  "$runtime_volume" 54783 /tmp/honua-point-contract-results "$server/scripts/ci/start-test-kms.sh"
 ```
+
+For builds from the December 4 archive, omit the KMS helper to provision with the original pinned image.
 
 ## Environment and reproduction
 

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -112,35 +113,48 @@ def setup(out):
 
 def check_page(document, case):
     projected = case.endswith("_projected")
-    raw_bbox = case == "bbox"
-    require(document["type"] == "FeatureCollection" and document["numberReturned"] == 2, document)
+    raw_bbox = case in ("bbox", "bbox_all")
+    ids = [IDS[0], "outside", IDS[1]] if case == "bbox_all" else IDS
+    coordinates = {IDS[0]: [-157.85, 21.3], IDS[1]: [-157.75, 21.25], "outside": [10, 10]}
+    require(document["type"] == "FeatureCollection" and document["numberReturned"] == len(ids), document)
     features = document["features"]
-    require([f.get("id") for f in features] == IDS, features)
-    for feature, xy in zip(features, [[-157.85, 21.3], [-157.75, 21.25]], strict=True):
+    require([f.get("id") for f in features] == ids, features)
+    for feature in features:
+        xy = coordinates[feature["id"]]
         require(feature["type"] == "Feature" and feature["geometry"] == {"type": "Point", "coordinates": xy}, feature)
-    left, right = [f["properties"] for f in features]
-    require("secret_marker" not in left and "secret_marker" not in right, features)
-    require("Exact amount" not in left and "Exact amount" not in right, features)
+        properties = feature["properties"]
+        public_id = feature["id"]
+        require("secret_marker" not in properties and "Exact amount" not in properties, feature)
+        require("id" not in properties if raw_bbox else properties["id"] == public_id, feature)
+        if projected:
+            require(set(properties) == set(SELECTION), feature)
+        else:
+            require(properties["category"] == ("other" if public_id == "outside" else "edge"), feature)
+    by_id = {feature["id"]: feature["properties"] for feature in features}
+    left, right = (by_id[public_id] for public_id in IDS)
     require(left["amount"] == (AMOUNT if raw_bbox else float(AMOUNT)) and right["amount"] is None, features)
     require(left["note"] is None and right["note"] == 'a "quote" & ü', features)
     require(datetime.fromisoformat(left["observed_at"]) == datetime.fromisoformat("2023-07-01T08:30:00.123456+00:00")
             and right["observed_at"] is None, features)
-    for properties, public_id in zip([left, right], IDS, strict=True):
-        require("id" not in properties if raw_bbox else properties["id"] == public_id, features)
-        require(("category" not in properties if projected else properties["category"] == "edge"), features)
-        if projected:
-            require(set(properties) == set(SELECTION), features)
+    if case == "bbox_all":
+        third = by_id["outside"]
+        require(isinstance(third["amount"], str) and Decimal(third["amount"]) == Decimal("-4.125"), third)
+        require(datetime.fromisoformat(third["observed_at"]) == datetime.fromisoformat("2024-02-01T00:00:01+00:00")
+                and third["note"] == "excluded", third)
 
 
 def capture(out, arm):
     fixture = json.loads((out / "fixture.json").read_text())
     layer = fixture["layer_id"]
     summary = {"display_alias": fixture["display_alias"], "hidden_field": fixture["hidden_field"], "queries": {}}
-    for name, query in [
-        ("bbox", {"bbox": "-158,21,-157,22"}),
-        ("cql", {"filter": "category = 'edge'", "filter-lang": "cql2-text"}),
+    summary["environment"] = os.environ["PERF_HTTP_ENVIRONMENT"]
+    summary["key_provider"] = os.environ["PERF_KEY_PROVIDER"]
+    for name, query, projections in [
+        ("bbox", {"bbox": "-158,21,-157,22"}, (False, True)),
+        ("cql", {"filter": "category = 'edge'", "filter-lang": "cql2-text"}, (False, True)),
+        ("bbox_all", {"bbox": "-159,9,11,22"}, (False,)),
     ]:
-        for projected in (False, True):
+        for projected in projections:
             case = name + ("_projected" if projected else "")
             params = {"f": "json", "limit": 100, **query}
             if projected:
@@ -193,8 +207,9 @@ def compare(out):
     base = arms["baseline"]["results"]
     require(base == arms["candidate"]["results"], "Baseline and candidate differ; inspect arm JSON files")
     for case, query in base["queries"].items():
+        require(wire_hashes[case]["baseline"] == wire_hashes[case]["candidate"], (case, wire_hashes[case]))
         features = query.pop("body")["features"]
-        left, right = [f["properties"] for f in features]
+        left, right = [f["properties"] for f in features[:2]]
         query["first_amount_json_type"] = "string" if isinstance(left["amount"], str) else "number"
         query["first_observed_at"] = left["observed_at"]
         query["second_note"] = right["note"]

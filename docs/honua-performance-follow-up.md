@@ -1,8 +1,8 @@
 # Honua performance follow-up
 
-These experiments investigate three costs that remained after the [verified Honua changes](honua-performance.md). They use the GeoBench point fixture, mapped tile fixtures and warm public OGC Features requests. The SQL comparisons run inside one PostgreSQL instance on a shared host. Only the metadata trace uses the HTTP endpoint. [Recorded measurements](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
+These experiments follow the [verified Honua changes](honua-performance.md). The tile and viewport comparisons use SQL against one PostgreSQL instance on a shared host. The metadata trace measures warm public OGC Features requests. The raw GeoJSON experiment measures both collection writers and checks the public endpoint separately. [SQL and metadata measurements](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
 
-The strongest candidate for a server change is reusing geometry when a dense vector tile needs several encoding attempts. For broad point viewports, the existing planner switch is the first option to test against deployment traffic. Combining two field-mask reads is worth testing where a round trip to PostgreSQL is expensive.
+In the SQL experiments, reusing geometry saved the most time when a dense vector tile needed several encoding attempts. For broad point viewports, the existing planner switch is the first option to test against deployment traffic. Combining two field-mask reads is worth testing where a round trip to PostgreSQL is expensive.
 
 ## Vector tiles that exceed their byte budget
 
@@ -66,6 +66,12 @@ A private Honua instance served 98 verified 100-feature pages for each of three 
 SQL times are mean planning plus execution time inside PostgreSQL. They exclude pool waits, network round trips and client processing. HTTP medians use the 96 requests per shape that reused a connection. The trace used an anonymous caller, an empty policy set and a managed server build.
 
 The next experiment would combine the two field-mask reads during request validation. PostgreSQL can return the masks in scope with a Boolean indicating which ones match the caller. Validation would apply the existing fallback rules to those rows and keep the fresh policy check immediately before feature execution. This could save one database round trip per page. A paired HTTP replay should cover active policies, a populated mask catalog and representative database latency, and verify identical access decisions before comparing timings.
+
+## Repeated property names in raw GeoJSON
+
+Honua's raw OGC collection writers decoded every attribute name on every row. The candidate remembers the first eligible UTF-8 name at each position for the duration of a page. A byte match reuses the decoded name while the normal lookup handles reordered keys, escapes and case-insensitive duplicates. Pages with at most two features skip this work.
+
+On regular 100-feature pages with ten attributes, both writers saved 44,584 allocated bytes per page, a 45.2% reduction for the XY point writer and 40.6% for the raw geometry writer. Pages with reordered, missing and duplicate keys saved 23,504 bytes (23.6% and 21.3%). Both independent runs reproduced those savings. On regular pages, median paired encoding time fell 4.6–9.1% for raw geometry. For XY points, the first run took 2.1% longer and the second took 8.5% less time. These timings cover collection encoding with rows already in memory. [Measurements, controls and reproduction](../scripts/honua-performance/point-writers/raw-properties/README.md)
 
 ## Reproduce the coverage calculation
 

@@ -1,0 +1,4 @@
+services:
+  honua:
+    env_file:
+      - ${PERF_KMS_ENV_FILE:?fixture KMS environment file required}
