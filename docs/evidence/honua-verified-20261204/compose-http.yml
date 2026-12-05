@@ -1,0 +1,33 @@
+# Overlay for the isolated HTTP reproduction. All bind paths are absolute.
+services:
+  postgis-honua:
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ${PERF_SEED:?private seed required}
+        target: /docker-entrypoint-initdb.d/01-init.sql
+        read_only: true
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+  honua:
+    ports: !override ["127.0.0.1:${HONUA_PORT:?loopback port required}:8080"]
+    entrypoint: ${PERF_ENTRYPOINT:-/usr/share/dotnet/dotnet /candidate/Honua.Server.dll}
+    working_dir: ${PERF_CONTENT_ROOT:-/candidate}
+    environment:
+      DOTNET_ROOT: /usr/share/dotnet
+      ASPNETCORE_CONTENTROOT: ${PERF_CONTENT_ROOT:-/candidate}
+      OgcFeatures__NumberMatchedPolicy: ${PERF_COUNT_POLICY:-OmitWhenExpensive}
+    volumes:
+      - type: bind
+        source: ${PERF_PUBLISH:?managed publish directory required}
+        target: /candidate
+        read_only: true
+      - runtime:/usr/share/dotnet:ro
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+volumes:
+  runtime:
+    external: true
+    name: ${PERF_RUNTIME_VOLUME:?external .NET runtime volume required}
