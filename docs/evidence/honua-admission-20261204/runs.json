@@ -1,0 +1,3256 @@
+[
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-4-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 160,
+    "valid": 1382,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 539,
+    "http_ms": {
+      "p(99)": 1200.181,
+      "max": 1250.102,
+      "med": 684.908,
+      "p(95)": 1006.401
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 1250.102,
+        "med": 685.888,
+        "p(95)": 1018.354,
+        "p(99)": 1208.89
+      },
+      "equality": {
+        "p(95)": 991.354,
+        "p(99)": 1186.173,
+        "max": 1238.072,
+        "med": 683.79
+      },
+      "range": {
+        "p(99)": 1197.608,
+        "max": 1241.447,
+        "med": 682.415,
+        "p(95)": 1010.262
+      },
+      "prefix": {
+        "med": 686.562,
+        "p(95)": 981.639,
+        "p(99)": 1190.342,
+        "max": 1217.004
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1382
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:39:09.434671309Z",
+        "until_utc": "2026-12-05T06:39:25.849310901Z",
+        "sample_window_s": 16.4146,
+        "cpu_s": 12.57854,
+        "cfs_periods": 143,
+        "cfs_throttled_periods": 104,
+        "cfs_throttled_s": 9.46187
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:39:09.489054409Z",
+        "until_utc": "2026-12-05T06:39:25.926165731Z",
+        "sample_window_s": 16.4371,
+        "cpu_s": 16.96763,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:39:09.550921742Z",
+        "until_utc": "2026-12-05T06:39:25.999026552Z",
+        "sample_window_s": 16.4481,
+        "cpu_s": 1.75872,
+        "cfs_periods": 135,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-4-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 320,
+    "valid": 1560,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2281,
+    "http_ms": {
+      "med": 588.793,
+      "p(95)": 867.925,
+      "p(99)": 922.947,
+      "max": 1092.038
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 590.727,
+        "p(95)": 870.49,
+        "p(99)": 920.946,
+        "max": 1092.038
+      },
+      "equality": {
+        "med": 587.849,
+        "p(95)": 868.654,
+        "p(99)": 920.157,
+        "max": 928.606
+      },
+      "range": {
+        "p(95)": 852.351,
+        "p(99)": 922.806,
+        "max": 958.508,
+        "med": 587.442
+      },
+      "prefix": {
+        "p(99)": 933.715,
+        "max": 978.996,
+        "med": 589.763,
+        "p(95)": 858.352
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1560
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:39:26.268983447Z",
+        "until_utc": "2026-12-05T06:39:41.795997579Z",
+        "sample_window_s": 15.527,
+        "cpu_s": 12.18547,
+        "cfs_periods": 136,
+        "cfs_throttled_periods": 100,
+        "cfs_throttled_s": 8.54142
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:39:26.334413853Z",
+        "until_utc": "2026-12-05T06:39:41.859707697Z",
+        "sample_window_s": 15.5253,
+        "cpu_s": 17.23886,
+        "cfs_periods": 143,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.1152
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:39:26.391367793Z",
+        "until_utc": "2026-12-05T06:39:41.92387305Z",
+        "sample_window_s": 15.5325,
+        "cpu_s": 1.85856,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-6-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 160,
+    "valid": 1372,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 549,
+    "http_ms": {
+      "p(95)": 1630.977,
+      "p(99)": 1948.735,
+      "max": 2256.881,
+      "med": 323.883
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 333.994,
+        "p(95)": 1663.094,
+        "p(99)": 1931.05,
+        "max": 2256.881
+      },
+      "equality": {
+        "p(95)": 1699.513,
+        "p(99)": 1962.567,
+        "max": 2007.11,
+        "med": 979.729
+      },
+      "range": {
+        "max": 2015.294,
+        "med": 291.632,
+        "p(95)": 1608.663,
+        "p(99)": 1968.607
+      },
+      "prefix": {
+        "max": 1575.784,
+        "med": 84.998,
+        "p(95)": 483.058,
+        "p(99)": 1448.135
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 686
+      },
+      {
+        "200": 686
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:40:10.486322604Z",
+        "until_utc": "2026-12-05T06:40:27.562864833Z",
+        "sample_window_s": 17.0765,
+        "cpu_s": 12.51195,
+        "cfs_periods": 156,
+        "cfs_throttled_periods": 99,
+        "cfs_throttled_s": 12.17506
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:40:10.568815075Z",
+        "until_utc": "2026-12-05T06:40:27.636571327Z",
+        "sample_window_s": 17.0678,
+        "cpu_s": 9.63187,
+        "cfs_periods": 154,
+        "cfs_throttled_periods": 16,
+        "cfs_throttled_s": 0.36946
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:40:10.627474191Z",
+        "until_utc": "2026-12-05T06:40:27.757505407Z",
+        "sample_window_s": 17.13,
+        "cpu_s": 10.52083,
+        "cfs_periods": 156,
+        "cfs_throttled_periods": 34,
+        "cfs_throttled_s": 1.54759
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:40:10.734151945Z",
+        "until_utc": "2026-12-05T06:40:27.847297259Z",
+        "sample_window_s": 17.1131,
+        "cpu_s": 1.68412,
+        "cfs_periods": 136,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-6-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 320,
+    "valid": 1278,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2562,
+    "http_ms": {
+      "med": 476.273,
+      "p(95)": 1964.663,
+      "p(99)": 2137.599,
+      "max": 2767.324
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 486.009,
+        "p(95)": 1968.38,
+        "p(99)": 2144.308,
+        "max": 2767.324
+      },
+      "equality": {
+        "med": 1133.781,
+        "p(95)": 1987.619,
+        "p(99)": 2135.667,
+        "max": 2283.725
+      },
+      "range": {
+        "med": 496.538,
+        "p(95)": 1976.656,
+        "p(99)": 2119.158,
+        "max": 2307.792
+      },
+      "prefix": {
+        "med": 91.135,
+        "p(95)": 1333.624,
+        "p(99)": 1889.589,
+        "max": 2126.277
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 639
+      },
+      {
+        "200": 639
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:40:28.433855891Z",
+        "until_utc": "2026-12-05T06:40:45.749394731Z",
+        "sample_window_s": 17.3155,
+        "cpu_s": 12.15845,
+        "cfs_periods": 152,
+        "cfs_throttled_periods": 86,
+        "cfs_throttled_s": 9.37415
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:40:28.586736178Z",
+        "until_utc": "2026-12-05T06:40:45.799379282Z",
+        "sample_window_s": 17.2126,
+        "cpu_s": 9.12664,
+        "cfs_periods": 155,
+        "cfs_throttled_periods": 18,
+        "cfs_throttled_s": 0.66704
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:40:28.691922545Z",
+        "until_utc": "2026-12-05T06:40:45.856493979Z",
+        "sample_window_s": 17.1646,
+        "cpu_s": 10.10951,
+        "cfs_periods": 158,
+        "cfs_throttled_periods": 34,
+        "cfs_throttled_s": 1.55579
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:40:28.779261235Z",
+        "until_utc": "2026-12-05T06:40:45.936143621Z",
+        "sample_window_s": 17.1569,
+        "cpu_s": 1.64429,
+        "cfs_periods": 132,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1694,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 227,
+    "http_ms": {
+      "med": 511.618,
+      "p(95)": 700.416,
+      "p(99)": 809.37,
+      "max": 867.778
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 515.383,
+        "p(95)": 704.519,
+        "p(99)": 816.322,
+        "max": 867.778
+      },
+      "equality": {
+        "med": 505.812,
+        "p(95)": 692.186,
+        "p(99)": 797.939,
+        "max": 820.829
+      },
+      "range": {
+        "p(95)": 697.785,
+        "p(99)": 793.592,
+        "max": 813.028,
+        "med": 515.132
+      },
+      "prefix": {
+        "med": 514.221,
+        "p(95)": 715.921,
+        "p(99)": 802.82,
+        "max": 858.225
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1694
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:41:08.305678849Z",
+        "until_utc": "2026-12-05T06:41:23.70459588Z",
+        "sample_window_s": 15.3989,
+        "cpu_s": 12.49584,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 121,
+        "cfs_throttled_s": 36.52322
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:41:08.390075097Z",
+        "until_utc": "2026-12-05T06:41:23.779407277Z",
+        "sample_window_s": 15.3893,
+        "cpu_s": 17.07479,
+        "cfs_periods": 148,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.03331
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:41:08.458521655Z",
+        "until_utc": "2026-12-05T06:41:23.841400131Z",
+        "sample_window_s": 15.3829,
+        "cpu_s": 1.73676,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-8-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 320,
+    "valid": 1769,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2071,
+    "http_ms": {
+      "med": 536.496,
+      "p(95)": 691.505,
+      "p(99)": 760.168,
+      "max": 1012.062
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 1012.062,
+        "med": 549.062,
+        "p(95)": 694.86,
+        "p(99)": 758.97
+      },
+      "equality": {
+        "med": 526.437,
+        "p(95)": 682.207,
+        "p(99)": 741.123,
+        "max": 819.155
+      },
+      "range": {
+        "med": 528.862,
+        "p(95)": 687.625,
+        "p(99)": 760.409,
+        "max": 805.514
+      },
+      "prefix": {
+        "max": 808.639,
+        "med": 537.33,
+        "p(95)": 691.881,
+        "p(99)": 788.737
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1769
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:41:24.150333407Z",
+        "until_utc": "2026-12-05T06:41:39.374036341Z",
+        "sample_window_s": 15.2237,
+        "cpu_s": 12.78929,
+        "cfs_periods": 141,
+        "cfs_throttled_periods": 123,
+        "cfs_throttled_s": 36.79154
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:41:24.213484595Z",
+        "until_utc": "2026-12-05T06:41:39.425923102Z",
+        "sample_window_s": 15.2124,
+        "cpu_s": 16.48677,
+        "cfs_periods": 144,
+        "cfs_throttled_periods": 5,
+        "cfs_throttled_s": 0.08775
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:41:24.275990625Z",
+        "until_utc": "2026-12-05T06:41:39.482776455Z",
+        "sample_window_s": 15.2068,
+        "cpu_s": 1.72853,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-4-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 160,
+    "valid": 1673,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 247,
+    "http_ms": {
+      "med": 518.327,
+      "p(95)": 779.877,
+      "p(99)": 859.177,
+      "max": 1014.841
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 981.716,
+        "med": 523.578,
+        "p(95)": 782.091,
+        "p(99)": 871.317
+      },
+      "equality": {
+        "med": 525.49,
+        "p(95)": 788.876,
+        "p(99)": 841.767,
+        "max": 929.048
+      },
+      "range": {
+        "med": 514.023,
+        "p(95)": 777.886,
+        "p(99)": 846.545,
+        "max": 1014.841
+      },
+      "prefix": {
+        "med": 474.621,
+        "p(95)": 740.002,
+        "p(99)": 773.094,
+        "max": 780.477
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 837
+      },
+      {
+        "200": 836
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:42:01.857102523Z",
+        "until_utc": "2026-12-05T06:42:17.529775564Z",
+        "sample_window_s": 15.6727,
+        "cpu_s": 12.82389,
+        "cfs_periods": 150,
+        "cfs_throttled_periods": 125,
+        "cfs_throttled_s": 15.70932
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:42:01.90664721Z",
+        "until_utc": "2026-12-05T06:42:17.586722907Z",
+        "sample_window_s": 15.6801,
+        "cpu_s": 9.61356,
+        "cfs_periods": 151,
+        "cfs_throttled_periods": 19,
+        "cfs_throttled_s": 0.43258
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:42:01.959640492Z",
+        "until_utc": "2026-12-05T06:42:17.636036442Z",
+        "sample_window_s": 15.6764,
+        "cpu_s": 9.75149,
+        "cfs_periods": 153,
+        "cfs_throttled_periods": 21,
+        "cfs_throttled_s": 0.46579
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:42:02.019376227Z",
+        "until_utc": "2026-12-05T06:42:17.693081675Z",
+        "sample_window_s": 15.6737,
+        "cpu_s": 1.94019,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-4-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 320,
+    "valid": 1594,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2248,
+    "http_ms": {
+      "max": 1706.972,
+      "med": 571.745,
+      "p(95)": 1190.905,
+      "p(99)": 1405.099
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 571.771,
+        "p(95)": 1197.386,
+        "p(99)": 1404.872,
+        "max": 1706.972
+      },
+      "equality": {
+        "med": 526.015,
+        "p(95)": 1090.768,
+        "p(99)": 1393.399,
+        "max": 1442.999
+      },
+      "range": {
+        "p(95)": 1137.056,
+        "p(99)": 1383.357,
+        "max": 1425.439,
+        "med": 554.147
+      },
+      "prefix": {
+        "max": 1449.752,
+        "med": 690.83,
+        "p(95)": 1336.052,
+        "p(99)": 1427.09
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 797
+      },
+      {
+        "200": 797
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:42:17.92994988Z",
+        "until_utc": "2026-12-05T06:42:34.22694418Z",
+        "sample_window_s": 16.297,
+        "cpu_s": 12.46524,
+        "cfs_periods": 149,
+        "cfs_throttled_periods": 97,
+        "cfs_throttled_s": 10.01046
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:42:17.982611599Z",
+        "until_utc": "2026-12-05T06:42:34.304109569Z",
+        "sample_window_s": 16.3215,
+        "cpu_s": 9.26079,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 18,
+        "cfs_throttled_s": 0.4437
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:42:18.048896611Z",
+        "until_utc": "2026-12-05T06:42:34.36993689Z",
+        "sample_window_s": 16.321,
+        "cpu_s": 9.69745,
+        "cfs_periods": 148,
+        "cfs_throttled_periods": 22,
+        "cfs_throttled_s": 1.04765
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:42:18.128691982Z",
+        "until_utc": "2026-12-05T06:42:34.434768909Z",
+        "sample_window_s": 16.3061,
+        "cpu_s": 1.64795,
+        "cfs_periods": 132,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-6-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 160,
+    "valid": 1492,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 428,
+    "http_ms": {
+      "med": 605.179,
+      "p(95)": 853.842,
+      "p(99)": 941.534,
+      "max": 977.751
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 977.145,
+        "med": 606.669,
+        "p(95)": 868.948,
+        "p(99)": 943.756
+      },
+      "equality": {
+        "p(95)": 841.699,
+        "p(99)": 935.943,
+        "max": 969.201,
+        "med": 604.121
+      },
+      "range": {
+        "max": 977.751,
+        "med": 601.257,
+        "p(95)": 838.728,
+        "p(99)": 955.833
+      },
+      "prefix": {
+        "med": 607.071,
+        "p(95)": 829.311,
+        "p(99)": 925.091,
+        "max": 963.901
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1492
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:42:59.119458124Z",
+        "until_utc": "2026-12-05T06:43:15.350986805Z",
+        "sample_window_s": 16.2315,
+        "cpu_s": 12.5123,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 101,
+        "cfs_throttled_s": 12.45659
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:42:59.205357987Z",
+        "until_utc": "2026-12-05T06:43:15.411183569Z",
+        "sample_window_s": 16.2058,
+        "cpu_s": 16.88195,
+        "cfs_periods": 149,
+        "cfs_throttled_periods": 2,
+        "cfs_throttled_s": 0.04718
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:42:59.283385067Z",
+        "until_utc": "2026-12-05T06:43:15.485366372Z",
+        "sample_window_s": 16.202,
+        "cpu_s": 1.61688,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-1-6-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 320,
+    "valid": 1621,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2220,
+    "http_ms": {
+      "med": 585.104,
+      "p(95)": 753.632,
+      "p(99)": 811.28,
+      "max": 989.934
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 585.528,
+        "p(95)": 753.609,
+        "p(99)": 828.583,
+        "max": 989.934
+      },
+      "equality": {
+        "max": 842.579,
+        "med": 584.716,
+        "p(95)": 750.999,
+        "p(99)": 795.449
+      },
+      "range": {
+        "med": 582.107,
+        "p(95)": 754.396,
+        "p(99)": 798.2,
+        "max": 839.098
+      },
+      "prefix": {
+        "med": 588.112,
+        "p(95)": 748.924,
+        "p(99)": 792.936,
+        "max": 837.864
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1621
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:43:15.803154906Z",
+        "until_utc": "2026-12-05T06:43:31.461920618Z",
+        "sample_window_s": 15.6588,
+        "cpu_s": 12.57421,
+        "cfs_periods": 143,
+        "cfs_throttled_periods": 113,
+        "cfs_throttled_s": 14.14897
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:43:15.883332185Z",
+        "until_utc": "2026-12-05T06:43:31.519654431Z",
+        "sample_window_s": 15.6363,
+        "cpu_s": 17.17797,
+        "cfs_periods": 146,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.08158
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:43:15.944634802Z",
+        "until_utc": "2026-12-05T06:43:31.588574867Z",
+        "sample_window_s": 15.6439,
+        "cpu_s": 1.64438,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-8-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1582,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 339,
+    "http_ms": {
+      "med": 640.318,
+      "p(95)": 1033.262,
+      "p(99)": 1211.841,
+      "max": 1497.943
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 643.715,
+        "p(95)": 1017.149,
+        "p(99)": 1207.157,
+        "max": 1269.65
+      },
+      "equality": {
+        "med": 402.349,
+        "p(95)": 987.505,
+        "p(99)": 1204.046,
+        "max": 1301.653
+      },
+      "range": {
+        "med": 641.366,
+        "p(95)": 1024.301,
+        "p(99)": 1195.144,
+        "max": 1262.416
+      },
+      "prefix": {
+        "med": 814.749,
+        "p(95)": 1163.081,
+        "p(99)": 1247.001,
+        "max": 1497.943
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 791
+      },
+      {
+        "200": 791
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:43:55.426409949Z",
+        "until_utc": "2026-12-05T06:44:11.025700449Z",
+        "sample_window_s": 15.5993,
+        "cpu_s": 12.54136,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 115,
+        "cfs_throttled_s": 27.69601
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:43:55.485388979Z",
+        "until_utc": "2026-12-05T06:44:11.081216056Z",
+        "sample_window_s": 15.5958,
+        "cpu_s": 9.16072,
+        "cfs_periods": 144,
+        "cfs_throttled_periods": 19,
+        "cfs_throttled_s": 0.73114
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:43:55.549795903Z",
+        "until_utc": "2026-12-05T06:44:11.122956283Z",
+        "sample_window_s": 15.5732,
+        "cpu_s": 9.59338,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 23,
+        "cfs_throttled_s": 1.52079
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:43:55.611482939Z",
+        "until_utc": "2026-12-05T06:44:11.167020192Z",
+        "sample_window_s": 15.5555,
+        "cpu_s": 1.72081,
+        "cfs_periods": 130,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "a-2-8-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 320,
+    "valid": 1769,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2072,
+    "http_ms": {
+      "med": 496.933,
+      "p(95)": 1085.063,
+      "p(99)": 1196.373,
+      "max": 1351.572
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(99)": 1189.525,
+        "max": 1262.219,
+        "med": 498.211,
+        "p(95)": 1087.83
+      },
+      "equality": {
+        "med": 647.756,
+        "p(95)": 1121.929,
+        "p(99)": 1205.277,
+        "max": 1351.572
+      },
+      "range": {
+        "p(99)": 1173.044,
+        "max": 1251.527,
+        "med": 491.345,
+        "p(95)": 1079.383
+      },
+      "prefix": {
+        "med": 197.471,
+        "p(95)": 720.309,
+        "p(99)": 834.205,
+        "max": 942.671
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 885
+      },
+      {
+        "200": 884
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:44:11.39697413Z",
+        "until_utc": "2026-12-05T06:44:26.914836192Z",
+        "sample_window_s": 15.5179,
+        "cpu_s": 12.7081,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 123,
+        "cfs_throttled_s": 35.19664
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:44:11.444178128Z",
+        "until_utc": "2026-12-05T06:44:26.977356645Z",
+        "sample_window_s": 15.5332,
+        "cpu_s": 9.37074,
+        "cfs_periods": 142,
+        "cfs_throttled_periods": 27,
+        "cfs_throttled_s": 1.65888
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:44:11.496782424Z",
+        "until_utc": "2026-12-05T06:44:27.030691985Z",
+        "sample_window_s": 15.5339,
+        "cpu_s": 8.89627,
+        "cfs_periods": 143,
+        "cfs_throttled_periods": 16,
+        "cfs_throttled_s": 1.11917
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:44:11.550563612Z",
+        "until_utc": "2026-12-05T06:44:27.094920908Z",
+        "sample_window_s": 15.5444,
+        "cpu_s": 1.63754,
+        "cfs_periods": 130,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-8-r60",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 60,
+    "valid": 721,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "p(95)": 42.466,
+      "p(99)": 58.725,
+      "max": 78.301,
+      "med": 20.359
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 20.761,
+        "p(95)": 42.352,
+        "p(99)": 59.67,
+        "max": 78.301
+      },
+      "equality": {
+        "med": 20.216,
+        "p(95)": 37.356,
+        "p(99)": 54.812,
+        "max": 68.009
+      },
+      "range": {
+        "med": 19.54,
+        "p(95)": 38.137,
+        "p(99)": 57.579,
+        "max": 67.795
+      },
+      "prefix": {
+        "med": 20.362,
+        "p(95)": 47.975,
+        "p(99)": 62.9,
+        "max": 75.425
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 361
+      },
+      {
+        "200": 360
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:44:55.019291405Z",
+        "until_utc": "2026-12-05T06:45:11.699956015Z",
+        "sample_window_s": 16.6807,
+        "cpu_s": 6.44864,
+        "cfs_periods": 140,
+        "cfs_throttled_periods": 7,
+        "cfs_throttled_s": 0.33638
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:44:55.062963818Z",
+        "until_utc": "2026-12-05T06:45:11.781207306Z",
+        "sample_window_s": 16.7182,
+        "cpu_s": 4.80017,
+        "cfs_periods": 150,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.05291
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:44:55.109739803Z",
+        "until_utc": "2026-12-05T06:45:11.836793034Z",
+        "sample_window_s": 16.7271,
+        "cpu_s": 4.82632,
+        "cfs_periods": 150,
+        "cfs_throttled_periods": 2,
+        "cfs_throttled_s": 0.02698
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:44:55.152588482Z",
+        "until_utc": "2026-12-05T06:45:11.910904752Z",
+        "sample_window_s": 16.7583,
+        "cpu_s": 1.2506,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:44:57.238416795Z",
+        "until_utc": "2026-12-05T06:45:07.55821099Z",
+        "sample_window_s": 10.3198,
+        "cpu_s": 5.1362,
+        "cfs_periods": 104,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-8-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1541,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 380,
+    "http_ms": {
+      "med": 251.957,
+      "p(95)": 1305.399,
+      "p(99)": 1390.112,
+      "max": 1735.852
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 1306.228,
+        "p(99)": 1401.307,
+        "max": 1604.97,
+        "med": 251.118
+      },
+      "equality": {
+        "p(99)": 1376.631,
+        "max": 1431.858,
+        "med": 157.267,
+        "p(95)": 1267.571
+      },
+      "range": {
+        "p(99)": 1376.852,
+        "max": 1412.155,
+        "med": 225.19,
+        "p(95)": 1294.466
+      },
+      "prefix": {
+        "p(95)": 1349.521,
+        "p(99)": 1474.626,
+        "max": 1735.852,
+        "med": 1097.758
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 770
+      },
+      {
+        "200": 771
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:45:12.266222845Z",
+        "until_utc": "2026-12-05T06:45:29.680408017Z",
+        "sample_window_s": 17.4142,
+        "cpu_s": 12.76483,
+        "cfs_periods": 151,
+        "cfs_throttled_periods": 116,
+        "cfs_throttled_s": 21.29238
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:45:12.315536468Z",
+        "until_utc": "2026-12-05T06:45:29.719787772Z",
+        "sample_window_s": 17.4043,
+        "cpu_s": 9.97657,
+        "cfs_periods": 158,
+        "cfs_throttled_periods": 24,
+        "cfs_throttled_s": 0.85402
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:45:12.376731483Z",
+        "until_utc": "2026-12-05T06:45:29.761764897Z",
+        "sample_window_s": 17.385,
+        "cpu_s": 9.2423,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 25,
+        "cfs_throttled_s": 1.59837
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:45:12.432607643Z",
+        "until_utc": "2026-12-05T06:45:29.804695196Z",
+        "sample_window_s": 17.3721,
+        "cpu_s": 1.65978,
+        "cfs_periods": 131,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:45:14.559403962Z",
+        "until_utc": "2026-12-05T06:45:25.017979841Z",
+        "sample_window_s": 10.4586,
+        "cpu_s": 9.59703,
+        "cfs_periods": 105,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-8-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 320,
+    "valid": 1792,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2048,
+    "http_ms": {
+      "p(99)": 1263.127,
+      "max": 1365.786,
+      "med": 504.365,
+      "p(95)": 1107.748
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 510.248,
+        "p(95)": 1120.716,
+        "p(99)": 1241.674,
+        "max": 1319.908
+      },
+      "equality": {
+        "med": 591.917,
+        "p(95)": 1127.289,
+        "p(99)": 1266.238,
+        "max": 1325.259
+      },
+      "range": {
+        "p(99)": 1270.332,
+        "max": 1365.786,
+        "med": 499.882,
+        "p(95)": 1100.894
+      },
+      "prefix": {
+        "med": 261.21,
+        "p(95)": 633.978,
+        "p(99)": 903.282,
+        "max": 1009.216
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 896
+      },
+      {
+        "200": 896
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:45:30.032515244Z",
+        "until_utc": "2026-12-05T06:45:46.73259239Z",
+        "sample_window_s": 16.7001,
+        "cpu_s": 12.90103,
+        "cfs_periods": 149,
+        "cfs_throttled_periods": 123,
+        "cfs_throttled_s": 38.12032
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:45:30.086969216Z",
+        "until_utc": "2026-12-05T06:45:46.785257972Z",
+        "sample_window_s": 16.6983,
+        "cpu_s": 9.27104,
+        "cfs_periods": 152,
+        "cfs_throttled_periods": 24,
+        "cfs_throttled_s": 1.26068
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:45:30.136206797Z",
+        "until_utc": "2026-12-05T06:45:46.837099775Z",
+        "sample_window_s": 16.7009,
+        "cpu_s": 8.95911,
+        "cfs_periods": 153,
+        "cfs_throttled_periods": 19,
+        "cfs_throttled_s": 1.45966
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:45:30.179019521Z",
+        "until_utc": "2026-12-05T06:45:46.895413054Z",
+        "sample_window_s": 16.7164,
+        "cpu_s": 1.68084,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:45:32.278098874Z",
+        "until_utc": "2026-12-05T06:45:44.671978883Z",
+        "sample_window_s": 12.3939,
+        "cpu_s": 11.10955,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-6-r60",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 60,
+    "valid": 720,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 15.93,
+      "p(95)": 31.345,
+      "p(99)": 48.27,
+      "max": 71.168
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 16.48,
+        "p(95)": 29.646,
+        "p(99)": 43.505,
+        "max": 57.052
+      },
+      "equality": {
+        "med": 15.29,
+        "p(95)": 28.348,
+        "p(99)": 38.665,
+        "max": 41.28
+      },
+      "range": {
+        "med": 16.176,
+        "p(95)": 31.562,
+        "p(99)": 43.805,
+        "max": 48.55
+      },
+      "prefix": {
+        "med": 15.664,
+        "p(95)": 54.253,
+        "p(99)": 63.42,
+        "max": 71.168
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 720
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:46:08.661521974Z",
+        "until_utc": "2026-12-05T06:46:25.702626522Z",
+        "sample_window_s": 17.0411,
+        "cpu_s": 5.34881,
+        "cfs_periods": 140,
+        "cfs_throttled_periods": 5,
+        "cfs_throttled_s": 0.24078
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:46:08.735006438Z",
+        "until_utc": "2026-12-05T06:46:25.755758843Z",
+        "sample_window_s": 17.0208,
+        "cpu_s": 8.5744,
+        "cfs_periods": 158,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:46:08.804341542Z",
+        "until_utc": "2026-12-05T06:46:25.806296995Z",
+        "sample_window_s": 17.002,
+        "cpu_s": 1.20053,
+        "cfs_periods": 127,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.11512
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:46:11.237519545Z",
+        "until_utc": "2026-12-05T06:46:23.649596579Z",
+        "sample_window_s": 12.4121,
+        "cpu_s": 5.77978,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.33135
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-6-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 160,
+    "valid": 1710,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 211,
+    "http_ms": {
+      "med": 512.613,
+      "p(95)": 716.019,
+      "p(99)": 889.525,
+      "max": 995.191
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 513.287,
+        "p(95)": 725.259,
+        "p(99)": 885.682,
+        "max": 951.004
+      },
+      "equality": {
+        "p(99)": 890.935,
+        "max": 957.902,
+        "med": 510.271,
+        "p(95)": 701.34
+      },
+      "range": {
+        "p(95)": 695.994,
+        "p(99)": 875.945,
+        "max": 995.191,
+        "med": 508.149
+      },
+      "prefix": {
+        "med": 517.168,
+        "p(95)": 715.88,
+        "p(99)": 859.621,
+        "max": 924.818
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1710
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:46:26.055683869Z",
+        "until_utc": "2026-12-05T06:46:43.584171093Z",
+        "sample_window_s": 17.5285,
+        "cpu_s": 12.74713,
+        "cfs_periods": 138,
+        "cfs_throttled_periods": 119,
+        "cfs_throttled_s": 20.66364
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:46:26.10693528Z",
+        "until_utc": "2026-12-05T06:46:43.632149599Z",
+        "sample_window_s": 17.5252,
+        "cpu_s": 17.06944,
+        "cfs_periods": 165,
+        "cfs_throttled_periods": 2,
+        "cfs_throttled_s": 0.03194
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:46:26.154381459Z",
+        "until_utc": "2026-12-05T06:46:43.679107243Z",
+        "sample_window_s": 17.5247,
+        "cpu_s": 1.81189,
+        "cfs_periods": 132,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:46:28.328950319Z",
+        "until_utc": "2026-12-05T06:46:38.901875855Z",
+        "sample_window_s": 10.5729,
+        "cpu_s": 9.92886,
+        "cfs_periods": 106,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.01885
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-6-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 320,
+    "valid": 1668,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2173,
+    "http_ms": {
+      "med": 565.806,
+      "p(95)": 770.235,
+      "p(99)": 829.131,
+      "max": 988.407
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 763.774,
+        "p(99)": 828.224,
+        "max": 865.129,
+        "med": 569.142
+      },
+      "equality": {
+        "med": 563.092,
+        "p(95)": 767.966,
+        "p(99)": 823.541,
+        "max": 870.282
+      },
+      "range": {
+        "med": 564.63,
+        "p(95)": 777.509,
+        "p(99)": 819.908,
+        "max": 846.855
+      },
+      "prefix": {
+        "p(95)": 776.645,
+        "p(99)": 840.921,
+        "max": 988.407,
+        "med": 567.083
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1668
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:46:43.897186102Z",
+        "until_utc": "2026-12-05T06:47:01.64177065Z",
+        "sample_window_s": 17.7446,
+        "cpu_s": 12.32358,
+        "cfs_periods": 145,
+        "cfs_throttled_periods": 102,
+        "cfs_throttled_s": 22.79757
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:46:43.945684369Z",
+        "until_utc": "2026-12-05T06:47:01.677705295Z",
+        "sample_window_s": 17.732,
+        "cpu_s": 16.24618,
+        "cfs_periods": 165,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:46:43.994107352Z",
+        "until_utc": "2026-12-05T06:47:01.71329551Z",
+        "sample_window_s": 17.7192,
+        "cpu_s": 1.60918,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:46:46.166856447Z",
+        "until_utc": "2026-12-05T06:46:56.650174971Z",
+        "sample_window_s": 10.4833,
+        "cpu_s": 9.65085,
+        "cfs_periods": 105,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-4-r60",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 60,
+    "valid": 721,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "p(99)": 59.735,
+      "max": 86.301,
+      "med": 14.888,
+      "p(95)": 36.743
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 15.629,
+        "p(95)": 35.208,
+        "p(99)": 61.01,
+        "max": 86.258
+      },
+      "equality": {
+        "max": 70.729,
+        "med": 14.431,
+        "p(95)": 31.91,
+        "p(99)": 42.548
+      },
+      "range": {
+        "med": 14.51,
+        "p(95)": 39.726,
+        "p(99)": 51.197,
+        "max": 71.913
+      },
+      "prefix": {
+        "med": 14.977,
+        "p(95)": 44.575,
+        "p(99)": 83.166,
+        "max": 86.301
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 361
+      },
+      {
+        "200": 360
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:47:23.226124121Z",
+        "until_utc": "2026-12-05T06:47:37.746939693Z",
+        "sample_window_s": 14.5208,
+        "cpu_s": 4.97052,
+        "cfs_periods": 131,
+        "cfs_throttled_periods": 6,
+        "cfs_throttled_s": 0.45917
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:47:23.256803212Z",
+        "until_utc": "2026-12-05T06:47:37.787469918Z",
+        "sample_window_s": 14.5307,
+        "cpu_s": 4.10044,
+        "cfs_periods": 135,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:47:23.290946271Z",
+        "until_utc": "2026-12-05T06:47:37.835239321Z",
+        "sample_window_s": 14.5443,
+        "cpu_s": 3.82764,
+        "cfs_periods": 135,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.04653
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:47:23.330207989Z",
+        "until_utc": "2026-12-05T06:47:37.867685114Z",
+        "sample_window_s": 14.5375,
+        "cpu_s": 1.04693,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:47:25.393528829Z",
+        "until_utc": "2026-12-05T06:47:35.695876751Z",
+        "sample_window_s": 10.3023,
+        "cpu_s": 4.52315,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-4-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 160,
+    "valid": 1921,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 73.417,
+      "p(95)": 486.285,
+      "p(99)": 628.747,
+      "max": 669.576
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 73.855,
+        "p(95)": 491.495,
+        "p(99)": 631.11,
+        "max": 669.576
+      },
+      "equality": {
+        "med": 76.776,
+        "p(95)": 467.187,
+        "p(99)": 618.207,
+        "max": 662.889
+      },
+      "range": {
+        "med": 73.086,
+        "p(95)": 471.753,
+        "p(99)": 620.481,
+        "max": 641.014
+      },
+      "prefix": {
+        "med": 60.933,
+        "p(95)": 585.379,
+        "p(99)": 651.729,
+        "max": 669.248
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 960
+      },
+      {
+        "200": 961
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:47:38.013129023Z",
+        "until_utc": "2026-12-05T06:47:54.658311813Z",
+        "sample_window_s": 16.6452,
+        "cpu_s": 12.57865,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 109,
+        "cfs_throttled_s": 16.14216
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:47:38.054778537Z",
+        "until_utc": "2026-12-05T06:47:54.694213449Z",
+        "sample_window_s": 16.6394,
+        "cpu_s": 9.46669,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 10,
+        "cfs_throttled_s": 0.23546
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:47:38.099752109Z",
+        "until_utc": "2026-12-05T06:47:54.734149688Z",
+        "sample_window_s": 16.6344,
+        "cpu_s": 9.5839,
+        "cfs_periods": 155,
+        "cfs_throttled_periods": 11,
+        "cfs_throttled_s": 0.54539
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:47:38.14404568Z",
+        "until_utc": "2026-12-05T06:47:54.775879206Z",
+        "sample_window_s": 16.6318,
+        "cpu_s": 2.26325,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:47:40.225377983Z",
+        "until_utc": "2026-12-05T06:47:50.50066868Z",
+        "sample_window_s": 10.2753,
+        "cpu_s": 9.77051,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-4-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 320,
+    "valid": 1853,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 1988,
+    "http_ms": {
+      "p(99)": 1182.733,
+      "max": 1309.163,
+      "med": 417.191,
+      "p(95)": 1096.686
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 406.587,
+        "p(95)": 1096.063,
+        "p(99)": 1180.687,
+        "max": 1304.296
+      },
+      "equality": {
+        "med": 696.435,
+        "p(95)": 1105.102,
+        "p(99)": 1184.146,
+        "max": 1218.364
+      },
+      "range": {
+        "p(99)": 1176.485,
+        "max": 1309.163,
+        "med": 452.051,
+        "p(95)": 1100.68
+      },
+      "prefix": {
+        "med": 133.128,
+        "p(95)": 454.213,
+        "p(99)": 653.328,
+        "max": 864.089
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 927
+      },
+      {
+        "200": 926
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:47:54.957307716Z",
+        "until_utc": "2026-12-05T06:48:11.928834046Z",
+        "sample_window_s": 16.9715,
+        "cpu_s": 12.90471,
+        "cfs_periods": 154,
+        "cfs_throttled_periods": 122,
+        "cfs_throttled_s": 22.21111
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:47:54.994456092Z",
+        "until_utc": "2026-12-05T06:48:11.970158297Z",
+        "sample_window_s": 16.9757,
+        "cpu_s": 10.3154,
+        "cfs_periods": 153,
+        "cfs_throttled_periods": 26,
+        "cfs_throttled_s": 1.73185
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:47:55.0298352Z",
+        "until_utc": "2026-12-05T06:48:12.008355762Z",
+        "sample_window_s": 16.9785,
+        "cpu_s": 9.85254,
+        "cfs_periods": 158,
+        "cfs_throttled_periods": 29,
+        "cfs_throttled_s": 1.58864
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:47:55.071940502Z",
+        "until_utc": "2026-12-05T06:48:12.050035758Z",
+        "sample_window_s": 16.9781,
+        "cpu_s": 1.76052,
+        "cfs_periods": 130,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:47:57.159583289Z",
+        "until_utc": "2026-12-05T06:48:07.457031247Z",
+        "sample_window_s": 10.2974,
+        "cpu_s": 9.5708,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-8-r60",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 60,
+    "valid": 720,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "p(95)": 84.444,
+      "p(99)": 173.84,
+      "max": 281.21,
+      "med": 15.903
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 281.21,
+        "med": 16.189,
+        "p(95)": 80.612,
+        "p(99)": 179.567
+      },
+      "equality": {
+        "max": 199.486,
+        "med": 15.701,
+        "p(95)": 85.429,
+        "p(99)": 154.372
+      },
+      "range": {
+        "med": 15.224,
+        "p(95)": 73.573,
+        "p(99)": 176.268,
+        "max": 197.64
+      },
+      "prefix": {
+        "p(99)": 132.787,
+        "max": 144.34,
+        "med": 15.763,
+        "p(95)": 93.647
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 720
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:48:31.272817363Z",
+        "until_utc": "2026-12-05T06:48:45.92942555Z",
+        "sample_window_s": 14.6566,
+        "cpu_s": 5.64465,
+        "cfs_periods": 134,
+        "cfs_throttled_periods": 13,
+        "cfs_throttled_s": 2.15509
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:48:31.317319203Z",
+        "until_utc": "2026-12-05T06:48:46.068488187Z",
+        "sample_window_s": 14.7512,
+        "cpu_s": 8.82153,
+        "cfs_periods": 141,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:48:31.375180988Z",
+        "until_utc": "2026-12-05T06:48:46.246922389Z",
+        "sample_window_s": 14.8717,
+        "cpu_s": 1.16281,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:48:33.459562247Z",
+        "until_utc": "2026-12-05T06:48:43.85829114Z",
+        "sample_window_s": 10.3987,
+        "cpu_s": 4.79462,
+        "cfs_periods": 104,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1681,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 240,
+    "http_ms": {
+      "med": 294.083,
+      "p(95)": 829.84,
+      "p(99)": 894.34,
+      "max": 1052.513
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 1000.686,
+        "med": 297.283,
+        "p(95)": 835.488,
+        "p(99)": 904.841
+      },
+      "equality": {
+        "med": 289.804,
+        "p(95)": 823.255,
+        "p(99)": 870.483,
+        "max": 896.905
+      },
+      "range": {
+        "max": 903.707,
+        "med": 289.83,
+        "p(95)": 812.175,
+        "p(99)": 883.658
+      },
+      "prefix": {
+        "p(95)": 834.574,
+        "p(99)": 941.39,
+        "max": 1052.513,
+        "med": 303.094
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1681
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:48:46.834792361Z",
+        "until_utc": "2026-12-05T06:49:03.907109033Z",
+        "sample_window_s": 17.0723,
+        "cpu_s": 12.56834,
+        "cfs_periods": 143,
+        "cfs_throttled_periods": 120,
+        "cfs_throttled_s": 39.03899
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:48:46.948513807Z",
+        "until_utc": "2026-12-05T06:49:03.949097379Z",
+        "sample_window_s": 17.0006,
+        "cpu_s": 16.49284,
+        "cfs_periods": 164,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:48:47.027655037Z",
+        "until_utc": "2026-12-05T06:49:03.988822979Z",
+        "sample_window_s": 16.9612,
+        "cpu_s": 1.88644,
+        "cfs_periods": 128,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:48:49.165745021Z",
+        "until_utc": "2026-12-05T06:49:01.850798214Z",
+        "sample_window_s": 12.6851,
+        "cpu_s": 11.22758,
+        "cfs_periods": 126,
+        "cfs_throttled_periods": 2,
+        "cfs_throttled_s": 0.0448
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-8-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 320,
+    "valid": 1758,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 2083,
+    "http_ms": {
+      "med": 514.351,
+      "p(95)": 838.425,
+      "p(99)": 961.308,
+      "max": 1086.094
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 867.793,
+        "p(99)": 931.418,
+        "max": 996.512,
+        "med": 517.234
+      },
+      "equality": {
+        "med": 508.908,
+        "p(95)": 826.095,
+        "p(99)": 955.455,
+        "max": 991.537
+      },
+      "range": {
+        "med": 515.662,
+        "p(95)": 807.212,
+        "p(99)": 908.526,
+        "max": 992.297
+      },
+      "prefix": {
+        "med": 509.118,
+        "p(95)": 849.696,
+        "p(99)": 997.126,
+        "max": 1086.094
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1758
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:49:04.175475319Z",
+        "until_utc": "2026-12-05T06:49:21.408473091Z",
+        "sample_window_s": 17.233,
+        "cpu_s": 12.98711,
+        "cfs_periods": 137,
+        "cfs_throttled_periods": 126,
+        "cfs_throttled_s": 47.38206
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:49:04.218080227Z",
+        "until_utc": "2026-12-05T06:49:21.450599919Z",
+        "sample_window_s": 17.2325,
+        "cpu_s": 16.28093,
+        "cfs_periods": 154,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.04132
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:49:04.253261421Z",
+        "until_utc": "2026-12-05T06:49:21.491954092Z",
+        "sample_window_s": 17.2387,
+        "cpu_s": 1.74632,
+        "cfs_periods": 133,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:49:06.337909018Z",
+        "until_utc": "2026-12-05T06:49:16.628401341Z",
+        "sample_window_s": 10.2905,
+        "cpu_s": 9.85387,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-6-r60",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 60,
+    "valid": 720,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 29.422,
+      "p(95)": 119.755,
+      "p(99)": 258.439,
+      "max": 343.165
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 29.947,
+        "p(95)": 110.474,
+        "p(99)": 257.36,
+        "max": 307.31
+      },
+      "equality": {
+        "med": 27.609,
+        "p(95)": 108.579,
+        "p(99)": 229.208,
+        "max": 274.564
+      },
+      "range": {
+        "med": 29.298,
+        "p(95)": 97.26,
+        "p(99)": 270.799,
+        "max": 300.405
+      },
+      "prefix": {
+        "med": 32.202,
+        "p(95)": 194.074,
+        "p(99)": 311.671,
+        "max": 343.165
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 360
+      },
+      {
+        "200": 360
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:49:47.462106358Z",
+        "until_utc": "2026-12-05T06:50:02.775111117Z",
+        "sample_window_s": 15.313,
+        "cpu_s": 7.0616,
+        "cfs_periods": 135,
+        "cfs_throttled_periods": 11,
+        "cfs_throttled_s": 0.70447
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:49:47.575403494Z",
+        "until_utc": "2026-12-05T06:50:02.818730929Z",
+        "sample_window_s": 15.2433,
+        "cpu_s": 5.61174,
+        "cfs_periods": 144,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.22276
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:49:47.660401493Z",
+        "until_utc": "2026-12-05T06:50:02.868353129Z",
+        "sample_window_s": 15.208,
+        "cpu_s": 5.43863,
+        "cfs_periods": 142,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:49:47.725424989Z",
+        "until_utc": "2026-12-05T06:50:02.92305049Z",
+        "sample_window_s": 15.1976,
+        "cpu_s": 1.40956,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:49:49.858348501Z",
+        "until_utc": "2026-12-05T06:50:00.721700468Z",
+        "sample_window_s": 10.8634,
+        "cpu_s": 6.29848,
+        "cfs_periods": 108,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-6-r160",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 160,
+    "valid": 1838,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 82,
+    "http_ms": {
+      "med": 283.768,
+      "p(95)": 996.701,
+      "p(99)": 1116.884,
+      "max": 1204.192
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 1010.707,
+        "p(99)": 1130.42,
+        "max": 1204.192,
+        "med": 287.601
+      },
+      "equality": {
+        "med": 353.594,
+        "p(95)": 1016.866,
+        "p(99)": 1118.65,
+        "max": 1166.957
+      },
+      "range": {
+        "p(99)": 1100.203,
+        "max": 1127.917,
+        "med": 271.893,
+        "p(95)": 981.376
+      },
+      "prefix": {
+        "max": 903.811,
+        "med": 193.556,
+        "p(95)": 576.183,
+        "p(99)": 709.418
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 919
+      },
+      {
+        "200": 919
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:50:03.144324838Z",
+        "until_utc": "2026-12-05T06:50:20.128843799Z",
+        "sample_window_s": 16.9845,
+        "cpu_s": 12.4954,
+        "cfs_periods": 156,
+        "cfs_throttled_periods": 123,
+        "cfs_throttled_s": 29.25215
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:50:03.194477908Z",
+        "until_utc": "2026-12-05T06:50:20.175418668Z",
+        "sample_window_s": 16.9809,
+        "cpu_s": 9.46166,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 20,
+        "cfs_throttled_s": 0.48323
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:50:03.243322089Z",
+        "until_utc": "2026-12-05T06:50:20.220330832Z",
+        "sample_window_s": 16.977,
+        "cpu_s": 9.55861,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 24,
+        "cfs_throttled_s": 1.5222
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:50:03.295536665Z",
+        "until_utc": "2026-12-05T06:50:20.26278902Z",
+        "sample_window_s": 16.9673,
+        "cpu_s": 1.9139,
+        "cfs_periods": 127,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:50:05.385323204Z",
+        "until_utc": "2026-12-05T06:50:15.710165999Z",
+        "sample_window_s": 10.3248,
+        "cpu_s": 10.00394,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-2-6-r320",
+    "replica_count": 2,
+    "aggregate_gate_and_pool_limit": 6,
+    "offered_rps": 320,
+    "valid": 1893,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 1946,
+    "http_ms": {
+      "p(95)": 1192.409,
+      "p(99)": 1268.203,
+      "max": 1399.893,
+      "med": 396.631
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "max": 1386.756,
+        "med": 402.486,
+        "p(95)": 1196.457,
+        "p(99)": 1275.105
+      },
+      "equality": {
+        "med": 314.91,
+        "p(95)": 1131.717,
+        "p(99)": 1251.419,
+        "max": 1281.067
+      },
+      "range": {
+        "max": 1399.893,
+        "med": 390.779,
+        "p(95)": 1179.819,
+        "p(99)": 1258.004
+      },
+      "prefix": {
+        "med": 775.756,
+        "p(95)": 1218.541,
+        "p(99)": 1260.537,
+        "max": 1301.227
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 946
+      },
+      {
+        "200": 947
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:50:20.426521025Z",
+        "until_utc": "2026-12-05T06:50:37.32413178Z",
+        "sample_window_s": 16.8976,
+        "cpu_s": 12.98773,
+        "cfs_periods": 153,
+        "cfs_throttled_periods": 121,
+        "cfs_throttled_s": 30.63439
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:50:20.46841232Z",
+        "until_utc": "2026-12-05T06:50:37.351856416Z",
+        "sample_window_s": 16.8834,
+        "cpu_s": 9.75164,
+        "cfs_periods": 147,
+        "cfs_throttled_periods": 22,
+        "cfs_throttled_s": 0.92447
+      },
+      "honua-2": {
+        "from_utc": "2026-12-05T06:50:20.503516639Z",
+        "until_utc": "2026-12-05T06:50:37.385089684Z",
+        "sample_window_s": 16.8816,
+        "cpu_s": 9.93348,
+        "cfs_periods": 157,
+        "cfs_throttled_periods": 25,
+        "cfs_throttled_s": 2.21216
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:50:20.538911556Z",
+        "until_utc": "2026-12-05T06:50:37.418621808Z",
+        "sample_window_s": 16.8797,
+        "cpu_s": 1.82042,
+        "cfs_periods": 132,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:50:22.616081832Z",
+        "until_utc": "2026-12-05T06:50:32.934293746Z",
+        "sample_window_s": 10.3182,
+        "cpu_s": 10.00047,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-4-r60",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 60,
+    "valid": 721,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 17.316,
+      "p(95)": 33.979,
+      "p(99)": 61.885,
+      "max": 128.317
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 17.855,
+        "p(95)": 35.174,
+        "p(99)": 60.146,
+        "max": 85.209
+      },
+      "equality": {
+        "med": 16.336,
+        "p(95)": 32.373,
+        "p(99)": 61.897,
+        "max": 65.335
+      },
+      "range": {
+        "med": 17.439,
+        "p(95)": 32.363,
+        "p(99)": 50.377,
+        "max": 60.372
+      },
+      "prefix": {
+        "med": 17.163,
+        "p(95)": 44.188,
+        "p(99)": 91.463,
+        "max": 128.317
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 721
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:50:55.736764375Z",
+        "until_utc": "2026-12-05T06:51:10.350527306Z",
+        "sample_window_s": 14.6138,
+        "cpu_s": 5.03058,
+        "cfs_periods": 126,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.10033
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:50:55.79661018Z",
+        "until_utc": "2026-12-05T06:51:10.386308384Z",
+        "sample_window_s": 14.5897,
+        "cpu_s": 8.59267,
+        "cfs_periods": 135,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:50:55.849244119Z",
+        "until_utc": "2026-12-05T06:51:10.418451386Z",
+        "sample_window_s": 14.5692,
+        "cpu_s": 1.09669,
+        "cfs_periods": 124,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:50:57.967705917Z",
+        "until_utc": "2026-12-05T06:51:08.312037041Z",
+        "sample_window_s": 10.3443,
+        "cpu_s": 4.85736,
+        "cfs_periods": 104,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-4-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 160,
+    "valid": 1921,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 13.345,
+      "p(95)": 157.278,
+      "p(99)": 207.008,
+      "max": 273.904
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 14.161,
+        "p(95)": 163.74,
+        "p(99)": 207.866,
+        "max": 254.312
+      },
+      "equality": {
+        "med": 12.856,
+        "p(95)": 150.076,
+        "p(99)": 197.602,
+        "max": 273.904
+      },
+      "range": {
+        "med": 12.843,
+        "p(95)": 151.522,
+        "p(99)": 194.371,
+        "max": 214.735
+      },
+      "prefix": {
+        "med": 12.801,
+        "p(95)": 160.172,
+        "p(99)": 211.435,
+        "max": 218.143
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1921
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:51:10.568824265Z",
+        "until_utc": "2026-12-05T06:51:25.016501645Z",
+        "sample_window_s": 14.4477,
+        "cpu_s": 10.45658,
+        "cfs_periods": 127,
+        "cfs_throttled_periods": 45,
+        "cfs_throttled_s": 6.75134
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:51:10.605204469Z",
+        "until_utc": "2026-12-05T06:51:25.049218634Z",
+        "sample_window_s": 14.444,
+        "cpu_s": 16.01632,
+        "cfs_periods": 136,
+        "cfs_throttled_periods": 2,
+        "cfs_throttled_s": 0.01656
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:51:10.641283401Z",
+        "until_utc": "2026-12-05T06:51:25.085628758Z",
+        "sample_window_s": 14.4443,
+        "cpu_s": 2.08771,
+        "cfs_periods": 126,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:51:12.716662703Z",
+        "until_utc": "2026-12-05T06:51:22.960670408Z",
+        "sample_window_s": 10.244,
+        "cpu_s": 9.3332,
+        "cfs_periods": 102,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1,
+    "arm": "b-1-4-r320",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 4,
+    "offered_rps": 320,
+    "valid": 2068,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 1773,
+    "http_ms": {
+      "max": 726.179,
+      "med": 469.912,
+      "p(95)": 588.067,
+      "p(99)": 609.915
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 472.861,
+        "p(95)": 588.793,
+        "p(99)": 611.416,
+        "max": 651.786
+      },
+      "equality": {
+        "med": 466.878,
+        "p(95)": 585.575,
+        "p(99)": 603.171,
+        "max": 653.361
+      },
+      "range": {
+        "med": 466.459,
+        "p(95)": 586.691,
+        "p(99)": 597.986,
+        "max": 630.298
+      },
+      "prefix": {
+        "med": 467.517,
+        "p(95)": 594.127,
+        "p(99)": 654.725,
+        "max": 726.179
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 2068
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:51:25.240734464Z",
+        "until_utc": "2026-12-05T06:51:39.660740284Z",
+        "sample_window_s": 14.42,
+        "cpu_s": 12.38711,
+        "cfs_periods": 126,
+        "cfs_throttled_periods": 123,
+        "cfs_throttled_s": 30.45528
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:51:25.272707648Z",
+        "until_utc": "2026-12-05T06:51:39.702731319Z",
+        "sample_window_s": 14.43,
+        "cpu_s": 17.1535,
+        "cfs_periods": 138,
+        "cfs_throttled_periods": 3,
+        "cfs_throttled_s": 0.04103
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:51:25.304579859Z",
+        "until_utc": "2026-12-05T06:51:39.743251305Z",
+        "sample_window_s": 14.4387,
+        "cpu_s": 1.85696,
+        "cfs_periods": 128,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:51:27.36826945Z",
+        "until_utc": "2026-12-05T06:51:37.616855637Z",
+        "sample_window_s": 10.2486,
+        "cpu_s": 10.33749,
+        "cfs_periods": 103,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    }
+  },
+  {
+    "postgres_cpu_limit": 1.0,
+    "arm": "c1-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1749,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 172,
+    "http_ms": {
+      "med": 410.326,
+      "p(95)": 681.54,
+      "p(99)": 741.804,
+      "max": 879.03
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 681.206,
+        "p(99)": 749.015,
+        "max": 795.024,
+        "med": 422.878
+      },
+      "equality": {
+        "med": 401.431,
+        "p(95)": 680.624,
+        "p(99)": 723.049,
+        "max": 750.618
+      },
+      "range": {
+        "med": 402.573,
+        "p(95)": 689.411,
+        "p(99)": 741.915,
+        "max": 879.03
+      },
+      "prefix": {
+        "max": 783.876,
+        "med": 399.313,
+        "p(95)": 672.402,
+        "p(99)": 746.493
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1749
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:52:20.494957604Z",
+        "until_utc": "2026-12-05T06:52:35.518498143Z",
+        "sample_window_s": 15.0235,
+        "cpu_s": 12.33233,
+        "cfs_periods": 137,
+        "cfs_throttled_periods": 112,
+        "cfs_throttled_s": 40.30839
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:52:20.53067975Z",
+        "until_utc": "2026-12-05T06:52:35.565660063Z",
+        "sample_window_s": 15.035,
+        "cpu_s": 17.14945,
+        "cfs_periods": 142,
+        "cfs_throttled_periods": 5,
+        "cfs_throttled_s": 0.36433
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:52:20.569004244Z",
+        "until_utc": "2026-12-05T06:52:35.613297356Z",
+        "sample_window_s": 15.0443,
+        "cpu_s": 2.31783,
+        "cfs_periods": 131,
+        "cfs_throttled_periods": 11,
+        "cfs_throttled_s": 0.70074
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:52:22.973363969Z",
+        "until_utc": "2026-12-05T06:52:33.039132153Z",
+        "sample_window_s": 10.0658,
+        "cpu_s": 9.513,
+        "cfs_periods": 101,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.00674
+      }
+    },
+    "admission_snapshots": [
+      {
+        "timestamp": "2026-12-05T06:52:20.9001589+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 138.6552555195655
+      },
+      {
+        "timestamp": "2026-12-05T06:52:23.362729+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 3,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 1.4014606682244575
+      },
+      {
+        "timestamp": "2026-12-05T06:52:25.953008+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 61,
+        "queueWaitEwmaMs": 142.38029379318593
+      },
+      {
+        "timestamp": "2026-12-05T06:52:28.4454992+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 66,
+        "queueWaitEwmaMs": 154.73844671854226
+      },
+      {
+        "timestamp": "2026-12-05T06:52:30.9619613+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 10,
+        "queueWaitEwmaMs": 10.036904150094045
+      },
+      {
+        "timestamp": "2026-12-05T06:52:33.4485868+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 63,
+        "queueWaitEwmaMs": 139.42112177516552
+      }
+    ]
+  },
+  {
+    "postgres_cpu_limit": 2.0,
+    "arm": "c2-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1921,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 0,
+    "http_ms": {
+      "med": 27.81,
+      "p(95)": 226.76,
+      "p(99)": 282.99,
+      "max": 374.535
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(95)": 228.176,
+        "p(99)": 283.68,
+        "max": 364.447,
+        "med": 29.55
+      },
+      "equality": {
+        "med": 25.166,
+        "p(95)": 221.503,
+        "p(99)": 274.321,
+        "max": 297.168
+      },
+      "range": {
+        "med": 26.083,
+        "p(95)": 231.859,
+        "p(99)": 283.479,
+        "max": 336.607
+      },
+      "prefix": {
+        "p(95)": 225.975,
+        "p(99)": 274.258,
+        "max": 374.535,
+        "med": 29.321
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1921
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:52:44.331503235Z",
+        "until_utc": "2026-12-05T06:52:59.924192796Z",
+        "sample_window_s": 15.5927,
+        "cpu_s": 14.95676,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 4,
+        "cfs_throttled_s": 0.3464
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:52:44.385591218Z",
+        "until_utc": "2026-12-05T06:52:59.956878999Z",
+        "sample_window_s": 15.5713,
+        "cpu_s": 20.09688,
+        "cfs_periods": 146,
+        "cfs_throttled_periods": 18,
+        "cfs_throttled_s": 0.44691
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:52:44.432491878Z",
+        "until_utc": "2026-12-05T06:52:59.990866516Z",
+        "sample_window_s": 15.5584,
+        "cpu_s": 3.1213,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 13,
+        "cfs_throttled_s": 1.11451
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:52:46.859905233Z",
+        "until_utc": "2026-12-05T06:52:57.315588626Z",
+        "sample_window_s": 10.4557,
+        "cpu_s": 12.22813,
+        "cfs_periods": 105,
+        "cfs_throttled_periods": 1,
+        "cfs_throttled_s": 0.0013
+      }
+    },
+    "admission_snapshots": [
+      {
+        "timestamp": "2026-12-05T06:52:44.7645688+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 3.628141718107786
+      },
+      {
+        "timestamp": "2026-12-05T06:52:47.5784235+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 11,
+        "queueWaitEwmaMs": 2.9698112089738617
+      },
+      {
+        "timestamp": "2026-12-05T06:52:50.3427165+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 13,
+        "queueWaitEwmaMs": 16.219896880972627
+      },
+      {
+        "timestamp": "2026-12-05T06:52:52.8390089+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 2,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 0.018300967071601875
+      },
+      {
+        "timestamp": "2026-12-05T06:52:55.2335078+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 0.0485468548699381
+      },
+      {
+        "timestamp": "2026-12-05T06:52:57.8410431+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 0.00011766165347154082
+      }
+    ]
+  },
+  {
+    "postgres_cpu_limit": 2.0,
+    "arm": "c3-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1792,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 129,
+    "http_ms": {
+      "p(95)": 700.865,
+      "p(99)": 770.769,
+      "max": 1075.261,
+      "med": 108.35
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "p(99)": 772.263,
+        "max": 1075.261,
+        "med": 108.386,
+        "p(95)": 708.565
+      },
+      "equality": {
+        "med": 105.217,
+        "p(95)": 696.386,
+        "p(99)": 766.916,
+        "max": 985.817
+      },
+      "range": {
+        "p(99)": 769.198,
+        "max": 988.305,
+        "med": 108.439,
+        "p(95)": 681.256
+      },
+      "prefix": {
+        "med": 115.742,
+        "p(95)": 696.389,
+        "p(99)": 788.413,
+        "max": 1058.552
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1792
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:53:08.697433837Z",
+        "until_utc": "2026-12-05T06:53:24.704964442Z",
+        "sample_window_s": 16.0075,
+        "cpu_s": 14.75146,
+        "cfs_periods": 133,
+        "cfs_throttled_periods": 4,
+        "cfs_throttled_s": 0.001
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:53:08.742223025Z",
+        "until_utc": "2026-12-05T06:53:24.750353962Z",
+        "sample_window_s": 16.0081,
+        "cpu_s": 18.98862,
+        "cfs_periods": 150,
+        "cfs_throttled_periods": 16,
+        "cfs_throttled_s": 0.4309
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:53:08.784736799Z",
+        "until_utc": "2026-12-05T06:53:24.796136361Z",
+        "sample_window_s": 16.0114,
+        "cpu_s": 2.91259,
+        "cfs_periods": 129,
+        "cfs_throttled_periods": 13,
+        "cfs_throttled_s": 0.81055
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:53:11.265376604Z",
+        "until_utc": "2026-12-05T06:53:22.413479752Z",
+        "sample_window_s": 11.1481,
+        "cpu_s": 12.60149,
+        "cfs_periods": 111,
+        "cfs_throttled_periods": 5,
+        "cfs_throttled_s": 0.19495
+      }
+    },
+    "admission_snapshots": [
+      {
+        "timestamp": "2026-12-05T06:53:09.1384331+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 9.305684500916248e-05
+      },
+      {
+        "timestamp": "2026-12-05T06:53:11.767441+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 4,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 0.0001254014137706554
+      },
+      {
+        "timestamp": "2026-12-05T06:53:14.3921458+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 15,
+        "queueWaitEwmaMs": 21.306033270686928
+      },
+      {
+        "timestamp": "2026-12-05T06:53:17.3353749+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 64,
+        "queueWaitEwmaMs": 132.96749162746676
+      },
+      {
+        "timestamp": "2026-12-05T06:53:20.3205554+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 54,
+        "queueWaitEwmaMs": 119.07477279098785
+      },
+      {
+        "timestamp": "2026-12-05T06:53:22.6348495+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 6.422993926650481e-05
+      }
+    ]
+  },
+  {
+    "postgres_cpu_limit": 1.0,
+    "arm": "c4-1-8-r160",
+    "replica_count": 1,
+    "aggregate_gate_and_pool_limit": 8,
+    "offered_rps": 160,
+    "valid": 1776,
+    "http_503": 0,
+    "other_invalid_or_failed": 0,
+    "dropped_before_start": 145,
+    "http_ms": {
+      "max": 738.772,
+      "med": 469.679,
+      "p(95)": 639.43,
+      "p(99)": 681.213
+    },
+    "http_ms_by_workload": {
+      "bbox": {
+        "med": 474.522,
+        "p(95)": 643.563,
+        "p(99)": 682.312,
+        "max": 738.772
+      },
+      "equality": {
+        "med": 463.308,
+        "p(95)": 628.079,
+        "p(99)": 672.053,
+        "max": 706.82
+      },
+      "range": {
+        "med": 469.403,
+        "p(95)": 630.642,
+        "p(99)": 663.425,
+        "max": 681.18
+      },
+      "prefix": {
+        "med": 467.508,
+        "p(95)": 640.351,
+        "p(99)": 691.732,
+        "max": 712.902
+      }
+    },
+    "status_counts_per_upstream": [
+      {
+        "200": 1776
+      }
+    ],
+    "resources": {
+      "postgis-honua-1": {
+        "from_utc": "2026-12-05T06:53:35.593093276Z",
+        "until_utc": "2026-12-05T06:53:52.82864649Z",
+        "sample_window_s": 17.2356,
+        "cpu_s": 12.8054,
+        "cfs_periods": 148,
+        "cfs_throttled_periods": 125,
+        "cfs_throttled_s": 38.70568
+      },
+      "honua-1": {
+        "from_utc": "2026-12-05T06:53:35.627725106Z",
+        "until_utc": "2026-12-05T06:53:52.87726888Z",
+        "sample_window_s": 17.2495,
+        "cpu_s": 16.18165,
+        "cfs_periods": 163,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      },
+      "rr": {
+        "from_utc": "2026-12-05T06:53:35.659442661Z",
+        "until_utc": "2026-12-05T06:53:52.930012229Z",
+        "sample_window_s": 17.2706,
+        "cpu_s": 2.37202,
+        "cfs_periods": 137,
+        "cfs_throttled_periods": 11,
+        "cfs_throttled_s": 0.68714
+      },
+      "k6_sampled_interval": {
+        "from_utc": "2026-12-05T06:53:38.021304308Z",
+        "until_utc": "2026-12-05T06:53:47.805742506Z",
+        "sample_window_s": 9.7844,
+        "cpu_s": 9.40696,
+        "cfs_periods": 98,
+        "cfs_throttled_periods": 0,
+        "cfs_throttled_s": 0.0
+      }
+    },
+    "admission_snapshots": [
+      {
+        "timestamp": "2026-12-05T06:53:35.9342942+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 30.858280146537147
+      },
+      {
+        "timestamp": "2026-12-05T06:53:38.465595+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 68,
+        "queueWaitEwmaMs": 107.85873477106797
+      },
+      {
+        "timestamp": "2026-12-05T06:53:40.8562149+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 57,
+        "queueWaitEwmaMs": 93.70348844764416
+      },
+      {
+        "timestamp": "2026-12-05T06:53:43.3268159+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 58,
+        "queueWaitEwmaMs": 127.06550236380914
+      },
+      {
+        "timestamp": "2026-12-05T06:53:45.7293988+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 45,
+        "queueWaitEwmaMs": 91.34362140831726
+      },
+      {
+        "timestamp": "2026-12-05T06:53:48.2673304+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 8,
+        "queuedWaiters": 62,
+        "queueWaitEwmaMs": 106.01063385863175
+      },
+      {
+        "timestamp": "2026-12-05T06:53:50.7327402+00:00",
+        "totalFailures": 0,
+        "totalTimeouts": 0,
+        "adaptiveEnabled": false,
+        "currentLimit": 8,
+        "inFlight": 0,
+        "queuedWaiters": 0,
+        "queueWaitEwmaMs": 80.24782335617596
+      }
+    ]
+  }
+]

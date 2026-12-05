@@ -2,7 +2,7 @@
 
 The first change to test is to let PostgreSQL plan a bounded, ID-ordered point query using the actual viewport. On Honua release candidate `786dc6e`, that one setting cut median request latency from **13.81 to 5.13 ms** for 5° viewports and from **18.79 to 5.08 ms** for 30° viewports. The same 100 features came back in the same order. At ten concurrent clients the mixed workload averaged 135 requests/s with automatic planning and 271 with custom planning. The existing Honua read batch provides a place to scope this change to eligible requests. [Measurements and executed plans](honua-feature-scaling-20261204.json)
 
-Subsequent PostGIS probes measured two additional opportunities in feature-property serialization and vector tile retries. [Output and concurrency follow-up](honua-output-20261204/README.md)
+Subsequent PostGIS probes measured two additional opportunities in feature-property serialization and vector tile retries. [Output and concurrency follow-up](honua-output-20261204/README.md) A fixed-arrival follow-up compared source connection limits, replica counts and database CPU quotas, and recorded executed plans for three name prefixes. [Admission, database CPU and prefix results](honua-admission-20261204/README.md)
 
 ## Where Honua lost throughput
 

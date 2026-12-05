@@ -1,0 +1,150 @@
+{
+  "fixture_name_index": "CREATE INDEX idx_bench_points_name ON public.bench_points USING btree (feature_name varchar_pattern_ops)",
+  "statements_in_three_logged_requests": {
+    "auto": {
+      "configuration_generation": 3,
+      "registered_connection": 3,
+      "row_policy": 3,
+      "field_mask_policy": 3,
+      "feature_page": 3
+    },
+    "force_custom_plan": {
+      "configuration_generation": 3,
+      "registered_connection": 3,
+      "row_policy": 3,
+      "field_mask_policy": 3,
+      "feature_page": 3
+    }
+  },
+  "sql": "SELECT \"id\"::bigint AS objectid,\n       ST_AsBinary(\"geom\"::geometry) AS geometry,\n       ((jsonb_build_object($1::text, \"temperature\", $2::text, \"created_at\", $3::text, \"updated_at\")) || CASE WHEN pg_catalog.pg_typeof(\"id\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($4::text, \"id\") END || CASE WHEN pg_catalog.pg_typeof(\"feature_name\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($5::text, \"feature_name\") END || CASE WHEN pg_catalog.pg_typeof(\"category\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($6::text, \"category\") END || CASE WHEN pg_catalog.pg_typeof(\"status\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($7::text, \"status\") END || CASE WHEN pg_catalog.pg_typeof(\"priority\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($8::text, \"priority\") END || CASE WHEN pg_catalog.pg_typeof(\"population\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($9::text, \"population\") END || CASE WHEN pg_catalog.pg_typeof(\"country_code\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($10::text, \"country_code\") END || CASE WHEN pg_catalog.pg_typeof(\"description\") OPERATOR(pg_catalog.=) ANY (ARRAY[\n    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,\n    'pg_catalog.bpchar'::pg_catalog.regtype,\n    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,\n    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])\nTHEN '{}'::jsonb ELSE jsonb_build_object($11::text, \"description\") END) AS attributes, \"id\" AS __honua_native_attribute_0, \"feature_name\" AS __honua_native_attribute_1, \"category\" AS __honua_native_attribute_2, \"status\" AS __honua_native_attribute_3, \"priority\" AS __honua_native_attribute_4, \"population\" AS __honua_native_attribute_5, \"country_code\" AS __honua_native_attribute_6, \"description\" AS __honua_native_attribute_7 FROM (SELECT \"id\", \"geom\", \"feature_name\", \"category\", \"status\", \"priority\", \"temperature\", \"population\", \"created_at\", \"updated_at\", \"country_code\", \"description\", \"id\" AS \"__honua_page_order_0\" FROM \"public\".\"bench_points\" WHERE ((\"feature_name\")::text LIKE $12) ORDER BY \"__honua_page_order_0\" ASC LIMIT $13 OFFSET $14) AS page_source ORDER BY page_source.\"__honua_page_order_0\" ASC",
+  "queries": [
+    {
+      "mode": "auto",
+      "prefix": "feature_1",
+      "number_returned": 100,
+      "first_id": 1,
+      "last_id": 188,
+      "features_sha256": "6759515823c19f4af0b02be9987195c534a608e0824f076326a2656c30305661",
+      "sql_execution_ms": 1.4,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_1%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=0.29..81.15 rows=101 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=8",
+        "  ->  Limit  (cost=0.29..53.88 rows=101 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=8",
+        "        ->  Index Scan using bench_points_pkey on bench_points  (cost=0.29..5895.54 rows=11111 width=206) (actual rows=101 loops=1)",
+        "              Filter: ((feature_name)::text ~~ 'feature\\_1%'::text)",
+        "              Rows Removed by Filter: 88",
+        "              Buffers: shared hit=8"
+      ]
+    },
+    {
+      "mode": "auto",
+      "prefix": "feature_42",
+      "number_returned": 100,
+      "first_id": 42,
+      "last_id": 4288,
+      "features_sha256": "060a040a6734fc1abc9cef3b7e16f0116b1872699c8057fd53e1c138247b8af6",
+      "sql_execution_ms": 4.741,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_42%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=0.29..617.09 rows=101 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=141",
+        "  ->  Limit  (cost=0.29..589.82 rows=101 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=141",
+        "        ->  Index Scan using bench_points_pkey on bench_points  (cost=0.29..5895.54 rows=1010 width=206) (actual rows=101 loops=1)",
+        "              Filter: ((feature_name)::text ~~ 'feature\\_42%'::text)",
+        "              Rows Removed by Filter: 4188",
+        "              Buffers: shared hit=141"
+      ]
+    },
+    {
+      "mode": "auto",
+      "prefix": "feature_987",
+      "number_returned": 100,
+      "first_id": 987,
+      "last_id": 98788,
+      "features_sha256": "9141655819f9385a08e39261c6f9706d9998dac08a245eba76c0051c2fa034ea",
+      "sql_execution_ms": 6.064,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_987%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=8.61..11.33 rows=10 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=28",
+        "  ->  Limit  (cost=8.61..8.63 rows=10 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=28",
+        "        ->  Sort  (cost=8.61..8.63 rows=10 width=206) (actual rows=101 loops=1)",
+        "              Sort Key: bench_points.id",
+        "              Sort Method: quicksort  Memory: 54kB",
+        "              Buffers: shared hit=28",
+        "              ->  Index Scan using idx_bench_points_name on bench_points  (cost=0.42..8.44 rows=10 width=206) (actual rows=111 loops=1)",
+        "                    Index Cond: (((feature_name)::text ~>=~ 'feature_987'::text) AND ((feature_name)::text ~<~ 'feature_988'::text))",
+        "                    Filter: ((feature_name)::text ~~ 'feature\\_987%'::text)",
+        "                    Buffers: shared hit=28"
+      ]
+    },
+    {
+      "mode": "force_custom_plan",
+      "prefix": "feature_1",
+      "number_returned": 100,
+      "first_id": 1,
+      "last_id": 188,
+      "features_sha256": "6759515823c19f4af0b02be9987195c534a608e0824f076326a2656c30305661",
+      "sql_execution_ms": 1.388,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_1%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=0.29..81.15 rows=101 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=8",
+        "  ->  Limit  (cost=0.29..53.88 rows=101 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=8",
+        "        ->  Index Scan using bench_points_pkey on bench_points  (cost=0.29..5895.54 rows=11111 width=206) (actual rows=101 loops=1)",
+        "              Filter: ((feature_name)::text ~~ 'feature\\_1%'::text)",
+        "              Rows Removed by Filter: 88",
+        "              Buffers: shared hit=8"
+      ]
+    },
+    {
+      "mode": "force_custom_plan",
+      "prefix": "feature_42",
+      "number_returned": 100,
+      "first_id": 42,
+      "last_id": 4288,
+      "features_sha256": "060a040a6734fc1abc9cef3b7e16f0116b1872699c8057fd53e1c138247b8af6",
+      "sql_execution_ms": 4.401,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_42%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=0.29..617.09 rows=101 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=141",
+        "  ->  Limit  (cost=0.29..589.82 rows=101 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=141",
+        "        ->  Index Scan using bench_points_pkey on bench_points  (cost=0.29..5895.54 rows=1010 width=206) (actual rows=101 loops=1)",
+        "              Filter: ((feature_name)::text ~~ 'feature\\_42%'::text)",
+        "              Rows Removed by Filter: 4188",
+        "              Buffers: shared hit=141"
+      ]
+    },
+    {
+      "mode": "force_custom_plan",
+      "prefix": "feature_987",
+      "number_returned": 100,
+      "first_id": 987,
+      "last_id": 98788,
+      "features_sha256": "9141655819f9385a08e39261c6f9706d9998dac08a245eba76c0051c2fa034ea",
+      "sql_execution_ms": 5.154,
+      "bindings": "$1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'feature\\_987%', $13 = '101', $14 = '0'",
+      "plan": [
+        "Subquery Scan on page_source  (cost=8.61..11.33 rows=10 width=222) (actual rows=101 loops=1)",
+        "  Buffers: shared hit=28",
+        "  ->  Limit  (cost=8.61..8.63 rows=10 width=206) (actual rows=101 loops=1)",
+        "        Buffers: shared hit=28",
+        "        ->  Sort  (cost=8.61..8.63 rows=10 width=206) (actual rows=101 loops=1)",
+        "              Sort Key: bench_points.id",
+        "              Sort Method: quicksort  Memory: 54kB",
+        "              Buffers: shared hit=28",
+        "              ->  Index Scan using idx_bench_points_name on bench_points  (cost=0.42..8.44 rows=10 width=206) (actual rows=111 loops=1)",
+        "                    Index Cond: (((feature_name)::text ~>=~ 'feature_987'::text) AND ((feature_name)::text ~<~ 'feature_988'::text))",
+        "                    Filter: ((feature_name)::text ~~ 'feature\\_987%'::text)",
+        "                    Buffers: shared hit=28"
+      ]
+    }
+  ]
+}
