@@ -2,6 +2,15 @@
 
 This campaign evaluates five Honua Server changes against revision `50f4db394a` and tests how the existing server scales with admission and replica count. It covers source-backed point queries, dense vector tiles, transactional edits and fixed database admission. The earlier investigations identified candidate optimizations using a released image and database probes. [Viewport investigation](../honua-feature-scaling-20261204.md) · [Output and write-path investigation](../honua-output-20261204/README.md)
 
+## What to use
+
+- On the final candidate with default settings, median mixed throughput rose 31% at 10 clients and 29% at 100. Throughput increased and p95 fell in all three paired rounds at each level. These figures apply to the original 100,000-point fixture and the managed server build. [Final HTTP replay](#final-default-and-opt-in-replay)
+- The dense Point tile shortcut produced the largest measured reduction. On the 30,000-Point fixture it cut database encoding time by 79% and preserved the same HTTP 413. Successful tiles stayed byte-identical. The shortcut requires a database-enforced Point column.
+- The two point-output changes reduced property-building time by 13% in PostgreSQL and encoding allocations by 87% in .NET. Isolated equality throughput rose in all three initial HTTP pairs. Prefix throughput and tail latency regressed in that experiment and improved in the final replay. The two experiments give no consistent prefix result.
+- Outbox batching increased committed edits per second by 19% and reduced writer p95 by 9% in the one-writer, two-reader test. Reader p95 increased by 12%.
+- Keep PostgreSQL's automatic planner as the default. A custom plan helped larger viewports on the original feature-ID layout, and the benefit changed with ID ordering and traffic mix. The server exposes a scoped opt-in for workloads that reproduce the gain. [Setting and eligibility](https://github.com/honua-io/honua-server/blob/6ec1d2d83f3c0b45c46d6c8dd5cd6d4ac6e8de29/docs/reference/configuration/data-sources/postgis.md#bounded-source-backed-spatial-reads)
+- Keep the existing prefix index and size database admission and replicas against the local workload. The replica comparison under a fixed resource budget produced no repeatable throughput gain. Doubling database CPU consistently reduced PostgreSQL throttling.
+
 ## Feature HTTP comparison
 
 | Arm | Honua source revision | Difference from baseline |
@@ -9,19 +18,21 @@ This campaign evaluates five Honua Server changes against revision `50f4db394a` 
 | Baseline | [50f4db394a](https://github.com/honua-io/honua-server/commit/50f4db394ada0525e179295a8ed4205fe253805c) | Unmodified server |
 | Planner | [fd36da752a](https://github.com/honua-io/honua-server/commit/fd36da752a6016a1a3b2d235d41cc77157d2ae71) | PostgreSQL custom planning for eligible, default-ordered first pages of 100 source points in a simple viewport |
 | Combined | [a1b94023db](https://github.com/honua-io/honua-server/commit/a1b94023db1d2ef744de2260f92df6de40d5d36f) | Planner plus canonical JSONB property projection, direct XY output for eligible attribute pages, elimination of redundant Point tile passes and batched outbox writes |
-| Configurable | [6ec1d2d83f](https://github.com/honua-io/honua-server/commit/6ec1d2d83f3c0b45c46d6c8dd5cd6d4ac6e8de29) | Combined optimizations with scoped custom planning disabled by default. The separate replay compares both settings on this binary. |
+| Configurable | [6ec1d2d83f](https://github.com/honua-io/honua-server/commit/6ec1d2d83f3c0b45c46d6c8dd5cd6d4ac6e8de29) | Combined optimizations with scoped custom planning disabled by default. The separate replay compares both settings on this binary. [Final branch tip with additional tests](https://github.com/honua-io/honua-server/commit/114f9ba144751fda3850e2486d9e8d22432089d3) |
 
-The Release builds used the same .NET 11 Linux x64 managed publishing configuration, PostGIS store and complete protocol profile. The private stack assigned one CPU and 1 GiB each to Honua and PostGIS, and one CPU and 512 MiB to k6. Each arm recreated Honua and its connection pools. All arms shared one warm PostgreSQL database, default automatic PostgreSQL planning, six query slots and a six-connection source pool. Exact HTTP response caching and adaptive admission were disabled. The application used ASP.NET Core and .NET 11.0.0 on Docker Engine 29.8.0 for Linux amd64 with Compose 5.5.1. These runs characterize the managed build and this dataset on a shared host.
+The Release builds used the same .NET 11 Linux x64 managed publishing configuration, PostGIS store and complete protocol profile. The private stack assigned one CPU and 1 GiB each to Honua and PostGIS, and one CPU and 512 MiB to k6. Each arm recreated Honua and its connection pools. All arms shared one warm PostgreSQL database, default automatic PostgreSQL planning, six query slots and a six-connection source pool. Exact HTTP response caching and adaptive admission were disabled. The application used ASP.NET Core and .NET 11.0.0 on Docker Engine 29.8.0 for Linux amd64 with Compose 5.5.1. The HTTP comparisons used PostgreSQL 17.5 and PostGIS 3.5.2. These runs characterize the managed build and this dataset on a shared host.
 
 The combined revision passed 323 targeted tests. The 237 PostgreSQL tests covered encoded point formats, spatial counts and tile budgets. The 33 OGC tests covered geometry and raw GeoJSON responses. The 53 server tests covered bounded planning and the feature-change path, including outbox rollback and transaction visibility. The cancellation test interrupted an in-flight viewport read and verified the planner settings on the same pooled PostgreSQL backend after reuse. The tile-budget, tile-reader and outbox repository files exercised in the component and HTTP probes have identical Git blobs in the combined revision. [Cancellation and pool reuse](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/tests/dotnet/Honua.Server.Tests/Features/FeatureStore/PostgresBoundedSpatialPlannerIntegrationTests.cs#L318-L369) · [Outbox integration tests](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/tests/dotnet/Honua.Server.Tests/Realtime/FeatureChangePrefixDriverTests.cs#L209-L284)
+
+The final configurable branch also passed 268 targeted integration tests with .NET SDK 11.0.100, with 212 PostgreSQL tests and 56 server tests. The tests cover the unset, explicitly disabled and enabled settings, prepared statement reuse and cancellation followed by pool reuse. Its test-only tip has the same production source tree as the configurable binary. [Final implementation and tests](https://github.com/honua-io/honua-server/commit/114f9ba144751fda3850e2486d9e8d22432089d3)
 
 The planner arm gives the custom-planned viewport query its own prepared statement text. In a 24-query alternating history, an automatic 50-row page switched to a generic plan on its third execution when it shared history with the 100-row page. Isolating the statements delayed that switch until its sixth execution, matching the 50-row-only control. For the 30° viewport on that third execution, the shared plan touched 3,031 blocks and the isolated plan touched 15. [Prepared-plan replay](prepared-page-history.md)
 
 The mixed track exercised the GeoBench viewport, equality, range and prefix filters at 1, 10, 50 and 100 closed-loop clients. Each level ran for 20 seconds after a separate 10-second warmup for the invocation. Three runs per arm rotated through baseline, combined and planner. Equality, range and prefix also ran separately on baseline and combined with five clients, five seconds of warmup and 12 seconds of measurement. Per-class throughput uses tagged completions divided by the nominal measurement interval. In-flight requests can finish as the next cohort starts. For example, k6 recorded up to 147 simultaneous virtual users in the first baseline invocation. The client counts identify the tagged cohort within the ramp. Container CPU per response includes warmup and the drain. [Mixed workload](../../../src/tests/concurrent.js)
 
-The workload sends about 40% viewport requests, 30% category equalities, 20% temperature ranges and 10% feature-name prefixes. With the default count policy, the eligible viewport calls exercise scoped planning and JSONB record projection. The three attribute queries exercise the direct paged XY writer. These paths share database connections and the admission gate in the mixed run. [OGC query path selection](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs#L331-L412) · [Viewport reader](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.RawPoint.cs#L53-L137)
+The workload sends about 40% viewport requests, 30% category equalities, 20% temperature ranges and 10% feature-name prefixes. With GeoBench’s `OmitWhenExpensive` count policy, the eligible viewport calls exercise scoped planning and JSONB record projection. The three attribute queries exercise the direct paged XY writer. These paths share database connections and the admission gate in the mixed run. [OGC query path selection](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs#L331-L412) · [Viewport reader](https://github.com/honua-io/honua-server/blob/a1b94023db1d2ef744de2260f92df6de40d5d36f/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.RawPoint.cs#L53-L137)
 
-For correctness, a Python oracle reads the original 100,000 features from the seed-42 fixture. It independently calculates ordered IDs, coordinates, selected properties, counts and next pages for 15 viewport/city combinations, an empty viewport, attribute filters, an offset page and a combined spatial/attribute query. It follows next links and verifies their ordered IDs, coordinates, three fixture properties, counts and pagination. For each named request it also verifies HTTP 304 with that request’s ETag. The cross-build checks compare complete parsed response fingerprints for the 21 named requests, including the explicit offset page, after removing the request timestamp. Fingerprints include absolute links and depend on the public URL. The index-order sensitivity check reassigns feature IDs in longitude/latitude order in the campaign database. Both layouts exercise the default count policy and exact counts. Oracle timings include transfer, decompression and JSON parsing. The k6 checks allow empty result sets. The independent oracle verifies the expected features for its 21 cases. [Page oracle](verify-pages.py) · [Fixture generator](../../../data/small/generate.py)
+For correctness, a Python oracle reads the original 100,000 features from the seed-42 fixture. It independently calculates ordered IDs, coordinates, selected properties, counts and next pages for 15 viewport/city combinations, an empty viewport, attribute filters, an offset page and a combined spatial/attribute query. It follows next links and verifies their ordered IDs, coordinates, three fixture properties, counts and pagination. For each named request it also verifies HTTP 304 with that request’s ETag. The cross-build checks compare complete parsed response fingerprints for the 21 named requests, including the explicit offset page, after removing the request timestamp. Fingerprints include absolute links and depend on the public URL. The index-order sensitivity check reassigns feature IDs in longitude/latitude order in the campaign database. Both layouts exercise `OmitWhenExpensive` and `Exact` counts. Oracle timings include transfer, decompression and JSON parsing. The k6 checks allow empty result sets. The independent oracle verifies the expected features for its 21 cases. [Page oracle](verify-pages.py) · [Fixture generator](../../../data/small/generate.py)
 
 We compare the three per-run measurements for each arm. A repeatable directional change has the same sign in all three baseline/candidate pairs for that endpoint or workload. We report medians and run-level spread for mixed traffic. Tail latency and throughput are evaluated separately. The combined arm includes multiple changes, so a difference between baseline and combined alone cannot identify which change caused it.
 
@@ -44,6 +55,25 @@ We compare the three per-run measurements for each arm. A repeatable directional
 
 With custom planning as the only change, all four request classes lost throughput and had higher p95 in each matched round at both 10 and 50 clients. At 100 clients, the same direction held in two of three rounds. The combined build had no client level with a throughput gain across all three rounds. At 50 clients its median throughput fell 13% even though two paired rounds improved. The three-round ranges overlap. [Per-class throughput, p50, p95 and p99](k6.csv) · [CPU by run](cpu.csv)
 
+### Final default and opt-in replay
+
+We compared the baseline with the final candidate on the original feature IDs. On the candidate, the scoped viewport setting was either absent (the shipping default) or explicitly enabled, verified from the running container in each arm. We rotated the three arms over three rounds. Each client level had its own k6 invocation, with five seconds of warmup and 20 seconds of measurement. This avoids overlap between the 10- and 100-client cohorts. The data, query mix, count policy, admission and CPU quotas matched the first comparison.
+
+| Clients | Build / policy | Requests/s, median (range) | p95 ms, median (range) | p99 ms, median | DB CPU ms/response, median |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10 | Baseline | 56.5 (43.4–76.8) | 283.6 (201.2–366.6) | 302.9 | 8.76 |
+| 10 | Candidate, default | 74.2 (53.9–88.2) | 202.5 (186.9–293.8) | 286.6 | 8.88 |
+| 10 | Candidate, custom | 120.8 (87.5–158.8) | 137.4 (101.5–195.0) | 194.2 | 3.95 |
+| 100 | Baseline | 58.1 (39.7–70.5) | 2142.1 (1878.9–3467.6) | 2278.9 | 9.90 |
+| 100 | Candidate, default | 74.8 (45.0–82.9) | 1649.5 (1502.7–2800.2) | 1742.5 | 8.89 |
+| 100 | Candidate, custom | 130.3 (113.2–134.9) | 1000.6 (927.2–1141.7) | 1078.2 | 3.10 |
+
+Default versus baseline, throughput increased and p95 fell in all three matched rounds for every request class at both levels. Application CPU per response also fell in each pair. On the same candidate binary, enabling custom planning further increased mixed throughput, lowered p95 and reduced database CPU per response in each pair. The first ramped comparison and the geographically reordered fixture gave different planner results. The data layout and the workload over which the pool accumulates prepared statements matter when choosing this setting. [Per-class results](viewport-policy/k6.csv) · [CPU and throttling](viewport-policy/cpu.csv)
+
+We also repeated the five-client prefix track on baseline and default. Across three pairs, median throughput rose from 38.8 to 60.9 requests/s, p95 fell from 194.8 to 145.4 ms and p99 fell from 216.8 to 186.4 ms. All three pairs improved on each metric. The first experiment below showed the opposite throughput and p95 directions and a different baseline. Neither experiment isolates a prefix-specific code change.
+
+The replay recorded 34,157 successful measured responses. All 945 named page responses matched across builds and settings on the original fixture, and all 189 conditional requests returned 304. The oracle also followed eligible next links. [Per-case checks](viewport-policy/pages.csv) · [Complete response fingerprints](viewport-policy/page-fingerprints.json)
+
 ### Attribute filters in isolation
 
 | Filter | Baseline → combined requests/s | Baseline → combined p95 ms | Baseline → combined DB CPU ms/response |
@@ -53,6 +83,8 @@ With custom planning as the only change, all four request classes lost throughpu
 | Prefix | 143.2 → 128.1 | 72.7 → 86.8 | 4.54 → 5.47 |
 
 Equality throughput improved in all three pairs. Prefix throughput fell and prefix p95 rose in every pair. Range p95 also rose in all three. The median DB CPU per response increased for all three filters, with mixed directions across paired runs. The point-writer microbenchmark below isolates the reduction in encoding time and allocation. These endpoint measurements include database reads, admission and transport. [Isolated runs](k6.csv) · [Container CPU measurements](cpu.csv)
+
+Equality, range and prefix use the same paged writer. PostgreSQL applies the predicate before the writer receives the page. Even for 100 output features, the captured prefix plans did different amounts of work. One discarded 88 rows and another discarded 4,188. The initial HTTP regression alone does not establish that bypassing the writer for prefix or range would help. [Writer selection](https://github.com/honua-io/honua-server/blob/114f9ba144751fda3850e2486d9e8d22432089d3/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs#L376-L407) · [Prefix plans](../honua-admission-20261204/README.md#what-postgresql-did-for-name-prefixes)
 
 ### Viewport size and feature ID order
 
@@ -103,6 +135,18 @@ dotnet publish src/Honua.Server/Honua.Server.csproj -c Release -r linux-x64 \
 
 The [HTTP reproduction script](reproduce-http.sh) takes the baseline, planner and combined publish directories in table order, a Docker volume containing a compatible .NET runtime, an available loopback port and a new output directory. It seeds a private database, runs each arm, exports the raw results and checks them before producing the summary tables. The campaign runtime came from `mcr.microsoft.com/dotnet/sdk@sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea`.
 
+From the GeoBench checkout, create the shared runtime volume once. Set the publish-directory variables to the corresponding build outputs.
+
+```bash
+RUNTIME_VOLUME=$(docker volume create)
+docker run --rm -v "$RUNTIME_VOLUME:/runtime" --entrypoint sh \
+  mcr.microsoft.com/dotnet/sdk@sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea \
+  -c 'cd /usr/share/dotnet && cp -a dotnet host shared /runtime/'
+bash docs/evidence/honua-verified-20261204/reproduce-http.sh \
+  "$BASE_PUBLISH" "$PLANNER_PUBLISH" "$COMBINED_PUBLISH" \
+  "$RUNTIME_VOLUME" "$HTTP_PORT" "$OUTPUT_DIR"
+```
+
 For the separate viewport-policy comparison, pass the same runtime volume and use a new output directory. Each build and setting starts with fresh Honua connection pools. The script records the container environment to confirm the custom setting was absent in default runs and enabled in forced runs.
 
 ```bash
@@ -117,3 +161,4 @@ To identify the mounted Release binaries, the SHA-256 digests below come from th
 | Baseline | `1d265d011c97ba20070755af6774fd4ddcb342ff09ca72c402e74f9fc4c8abfa` | `383fc7f01e788cc289b1e8d668a343bbfcb369c4cfb3f8d7a42a558fdade05a7` |
 | Planner | `d3299c6ea2b74ca2708e276937949a65f37c75f9b7df0315c58519311969b60e` | `da6ba8f4acfc9fe7a92a5cb6f7f2a5d637272994ec88fbd3b476d07581c0beb5` |
 | Combined | `2b68b8f51e15a084affbf1fa00bcd9675893dd2530f67af626263017fc10589d` | `c604792cf70d396292259ca06af7e1a6efc76f808e9d308acadf57635771bb34` |
+| Configurable | `b1739b3fd2d87aaac5e160bcce9a43a9590fca3f3cae7c04584675a3f29adb8f` | `312f16127ce6658c272b68f922b64b379a63d54db47459c6f3b7f7e4e2596835` |
