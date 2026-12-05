@@ -2,6 +2,8 @@
 
 The first change to test is to let PostgreSQL plan a bounded, ID-ordered point query using the actual viewport. On Honua release candidate `786dc6e`, that one setting cut median request latency from **13.81 to 5.13 ms** for 5° viewports and from **18.79 to 5.08 ms** for 30° viewports. The same 100 features came back in the same order. At ten concurrent clients the mixed workload averaged 135 requests/s with automatic planning and 271 with custom planning. The existing Honua read batch provides a place to scope this change to eligible requests. [Measurements and executed plans](honua-feature-scaling-20261204.json)
 
+Subsequent PostGIS probes measured two additional opportunities in feature-property serialization and vector tile retries. [Output and concurrency follow-up](honua-output-20261204/README.md)
+
 ## Where Honua lost throughput
 
 The November 27 and December 2 candidate jobs used GeoBench `7c0fe4c`. The December 3 and 4 jobs used `99e5d4b` and repeated the December 2 Honua image. All used 100,000 seed-42 points, the baseline cache policy, six source connections, fixed admission, and `OmitWhenExpensive` for OGC counts. Each value below is the reported median of three 60-second measurements. Honua, PostgreSQL and k6 shared a four-vCPU runner. [November 27](https://github.com/honua-io/geobench/actions/runs/46054944490) · [December 2](https://github.com/honua-io/geobench/actions/runs/46831459650) · [December 3](https://github.com/honua-io/geobench/actions/runs/47101796812) · [December 4](https://github.com/honua-io/geobench/actions/runs/47397265958)
