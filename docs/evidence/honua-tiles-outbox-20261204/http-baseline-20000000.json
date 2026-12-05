@@ -1,0 +1,56 @@
+{
+  "budget_bytes": 20000000,
+  "requests": [
+    {
+      "case": "tile_points_fit",
+      "path": "/ogc/tiles/collections/1/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 200,
+      "mime": "application/vnd.mapbox-vector-tile",
+      "bytes": 1614992,
+      "ms": 1911.51,
+      "feature_count": 10000,
+      "all_ids_verified": true,
+      "vertices": 10000,
+      "property_keys": [
+        "objectid",
+        "id",
+        "label"
+      ],
+      "sha256": "577b56ccb30a229bd8ed18ef129cce1e1e74d17bfcdb7e75cc26c6eb9a77dc78"
+    },
+    {
+      "case": "tile_points_dense",
+      "path": "/ogc/tiles/collections/2/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 200,
+      "mime": "application/vnd.mapbox-vector-tile",
+      "bytes": 4907910,
+      "ms": 3529.81,
+      "feature_count": 30000,
+      "all_ids_verified": true,
+      "vertices": 30000,
+      "property_keys": [
+        "objectid",
+        "id",
+        "label"
+      ],
+      "sha256": "e0229691ae525a17257443907761c1f194989a47c841f35e5376295557cdec04"
+    },
+    {
+      "case": "tile_lines",
+      "path": "/ogc/tiles/collections/3/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 200,
+      "mime": "application/vnd.mapbox-vector-tile",
+      "bytes": 704718,
+      "ms": 929.5,
+      "feature_count": 1000,
+      "all_ids_verified": true,
+      "vertices": 320000,
+      "property_keys": [
+        "objectid",
+        "id",
+        "label"
+      ],
+      "sha256": "38b86e117ed3db8709e121c3fc992c2770bb97a27ce3f9851c292de2948c4373"
+    }
+  ]
+}
