@@ -137,3 +137,7 @@ and query results. `benchmark.sql`, `environment.txt` and `host-load.txt`
 record the SQL, fixture checksum, relation sizes, workload settings and host
 load. The archived `viewport.csv` is a copy of the generated `summary.csv`.
 [Paired SQL results (viewport.csv)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
+
+For a paired end-to-end test of the existing planner setting using shifted
+viewports and attribute filters on these layouts, see the
+[mixed HTTP replay](HTTP-REPLAY.md).
