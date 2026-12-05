@@ -40,12 +40,14 @@ def digest(data):
 
 
 def stable_page(data):
-    assert data.pop("timeStamp")
-    # The served host and port are caller-selected. The link paths and query stay in the fingerprint.
+    assert data["timeStamp"]
+    page = {key: value for key, value in data.items() if key != "timeStamp"}
+    # The served host and port are caller-selected. Keep the path, query and fragment.
+    links = []
     for link in data["links"]:
         url = urlsplit(link["href"])
-        link["href"] = urlunsplit(("", "", url.path, url.query, url.fragment))
-    return digest(data)
+        links.append({**link, "href": urlunsplit(("", "", url.path, url.query, url.fragment))})
+    return digest({**page, "links": links})
 
 
 def measure(stage, raw, label):
