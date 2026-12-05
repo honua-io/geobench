@@ -8,6 +8,9 @@ Usage: reproduce-http.sh BASE_PUBLISH PLANNER_PUBLISH CANDIDATE_PUBLISH RUNTIME_
 For the separate default/opt-in comparison at 10 and 100 clients:
   reproduce-http.sh --viewport-policy BASE_PUBLISH CONFIGURABLE_PUBLISH RUNTIME_VOLUME HTTP_PORT NEW_OUTPUT_DIR
 
+For the same binary with its point-viewport setting off/on on both ID layouts:
+  reproduce-http.sh --viewport-replay PUBLISH RUNTIME_VOLUME HTTP_PORT NEW_OUTPUT_DIR
+
 Each publish is a framework-dependent Linux managed Honua publish directory.
 Supply a Docker volume containing a matching dotnet executable, host/fxr and
 shared/Microsoft.{NETCore,AspNetCore}.App runtime directories at its root.
@@ -20,8 +23,16 @@ tables. On the shared Honua dev host invoke this script under with-build-lock.
 USAGE
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit; fi
+page_repeats=5
 policy_replay=false
-if [[ ${1:-} == --viewport-policy ]]; then
+traffic_replay=false
+if [[ ${1:-} == --viewport-replay ]]; then
+  traffic_replay=true
+  policy_replay=true
+  shift
+  [[ $# == 4 ]] || { usage >&2; exit 2; }
+  set -- "$1" "$@"
+elif [[ ${1:-} == --viewport-policy ]]; then
   policy_replay=true
   shift
   [[ $# == 5 ]] || { usage >&2; exit 2; }
@@ -42,7 +53,7 @@ if [[ $policy_replay == false ]]; then
   shift
 fi
 candidate=$(resolve_publish "$1")
-publishes+=("$candidate")
+if [[ $candidate != "$base" ]]; then publishes+=("$candidate"); fi
 export PERF_RUNTIME_VOLUME=$2 HONUA_PORT=$3
 if [[ ! $HONUA_PORT =~ ^[1-9][0-9]{0,4}$ ]] || (( HONUA_PORT > 65535 )); then
   die "Provide an HTTP port from 1 to 65535"
@@ -157,7 +168,7 @@ run_arm() {
   [[ $fixture != clustered ]] || flags+=(--clustered-ids)
   [[ $PERF_COUNT_POLICY != Exact ]] || flags+=(--exact)
   python3 "$here/verify-pages.py" --url "$HONUA_URL/ogc/features/collections/1/items" \
-    --fixture "$PERF_SEED" --repeats 5 "${flags[@]}" --output "$raw/$label-pages.json"
+    --fixture "$PERF_SEED" --repeats "$page_repeats" "${flags[@]}" --output "$raw/$label-pages.json"
   if [[ $fixture == mixed ]]; then
     load_test "$label" 1,10,50,100 bbox,equality,range,like 20 10
     if [[ $arm != planner ]]; then
@@ -167,6 +178,27 @@ run_arm() {
     fi
   fi
 }
+
+geographic_ids() {
+  "${compose[@]}" exec -T postgis-honua psql -X -v ON_ERROR_STOP=1 -U geobench -d geobench <<'SQL'
+BEGIN;
+UPDATE public.bench_points SET id = -id;
+WITH ranks AS (
+    SELECT id, row_number() OVER (ORDER BY ST_X(geom), ST_Y(geom), id DESC) AS new_id
+    FROM public.bench_points
+)
+UPDATE public.bench_points AS p SET id = ranks.new_id FROM ranks WHERE p.id = ranks.id;
+COMMIT;
+VACUUM ANALYZE public.bench_points;
+SQL
+}
+
+if [[ $traffic_replay == true ]]; then
+  # Uses this private project, publication, policy verification and page oracle.
+  # shellcheck source=/dev/null
+  source "$here/../follow-up/viewport/http-replay.sh"
+  exit
+fi
 
 if [[ $policy_replay == true ]]; then
   for label in base1 auto1 forced1 forced2 base2 auto2 auto3 forced3 base3; do
@@ -196,17 +228,7 @@ done
 PERF_COUNT_POLICY=Exact run_arm base base-exact seed
 PERF_COUNT_POLICY=Exact run_arm candidate candidate-exact seed
 
-"${compose[@]}" exec -T postgis-honua psql -X -v ON_ERROR_STOP=1 -U geobench -d geobench <<'SQL'
-BEGIN;
-UPDATE public.bench_points SET id = -id;
-WITH ranks AS (
-    SELECT id, row_number() OVER (ORDER BY ST_X(geom), ST_Y(geom), id DESC) AS new_id
-    FROM public.bench_points
-)
-UPDATE public.bench_points AS p SET id = ranks.new_id FROM ranks WHERE p.id = ranks.id;
-COMMIT;
-VACUUM ANALYZE public.bench_points;
-SQL
+geographic_ids
 run_arm candidate clustered-candidate clustered
 run_arm base clustered-base clustered
 PERF_COUNT_POLICY=Exact run_arm base clustered-base-exact clustered
