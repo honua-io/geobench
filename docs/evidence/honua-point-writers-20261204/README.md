@@ -20,6 +20,21 @@ An earlier experiment returned eight physical columns separately and three field
 
 The Release test assembly invokes the production materialized and direct writers in the same process on the same 100 preloaded features. Each has five attributes and a little-endian 2-D WKB point. The collection has an empty links array. Before timing, the fixture checks structural equality of the collection type, all features, count and links. The response timestamp varies with time. Each arm includes per-response schema creation and one reflective call per page. After 150 warm-up pairs, each of the 24 alternating measured pairs writes 20 pages per arm. Baseline samples ranged from 2.175 to 3.511 ms/page and direct samples from 0.696 to 1.198 ms/page. The allocation is the calling thread’s `GC.GetAllocatedBytesForCurrentThread()` delta. The timer includes synchronous encoding and the output buffer. These data exclude database reads, routing, caching, compression and transport. The measured writer code is unchanged in the final candidate. [Fixture](PointWriterProbe.cs) · [Paired writer measurements](point-writer.csv) · [Measured server revision](https://github.com/honua-io/honua-server/commit/1e542f07cf83d0b0c5a699901b258b8948380549)
 
+## Server correctness checks
+
+The PostgreSQL integration tests compare complete candidate and baseline rows, including their canonical property text. They exercise masked fields, projected aliases, a high-precision numeric, nested JSON, a padded `char(5)`, nulls and a custom type with text output only. They also warm an auto-prepared bbox, alter its source integer to bigint, and read it again under scoped, borrowed and ambient transactions. [PostgreSQL integration tests](https://github.com/honua-io/honua-server/blob/688f12248fadf06422d8bc573de61799249dca55/tests/dotnet/Honua.Db.Postgres.Tests/Features/FeatureStore/PostgresStorageMappedFeatureReader.RawPointIntegrationTests.cs)
+
+The OGC tests compare rounding and axis order for big- and little-endian points, exercise fallback for Z, M, ZM and non-point geometries, and check omission of an unsupported boolean feature identifier on the paged route. [Point geometry tests](https://github.com/honua-io/honua-server/blob/688f12248fadf06422d8bc573de61799249dca55/tests/dotnet/Honua.Protocols.OgcApi.UnitTests/Source/Features/OgcFeaturesGeometryServicesTests.cs) · [Feature identifier tests](https://github.com/honua-io/honua-server/blob/688f12248fadf06422d8bc573de61799249dca55/tests/dotnet/Honua.Protocols.OgcApi.UnitTests/Source/Features/OgcFeaturesRawGeoJsonTests.cs)
+
+On the final production revision `873562f6`, these filters passed all 11 PostgreSQL integration cases and all 31 OGC cases in the snapshot. The two additional boolean identifier cases in test-only revision `688f1224` also passed when exercised against the same writer in revision `1e542f07`. Run the targeted checks from the Honua Server repository root on its build host.
+
+```bash
+dotnet test tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj \
+  --filter 'FullyQualifiedName~QueryGeoServicesRawPointPageAsync'
+dotnet test tests/dotnet/Honua.Protocols.OgcApi.UnitTests/Honua.Protocols.OgcApi.UnitTests.csproj \
+  --filter 'FullyQualifiedName~OgcFeaturesRawGeoJsonTests|FullyQualifiedName~OgcFeaturesGeometryServicesTests'
+```
+
 ## Environment and reproduction
 
 Measurements ran on a shared Linux x86_64 host with 64 logical CPUs and an AMD EPYC 7R32. The stable SQL run began on December 5, 2026 at 07:31:03 UTC, with one-minute host load 34.05. The earlier SQL and writer runs began at 07:27:40 UTC with host load 41.57, ending at 27.09. The SQL container had one CPU and 512 MiB, with PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2), PostGIS image tag 18-3.6 and the image digest below. The writer used SDK 11.0.100, runtime .NET 11.0.0 and a Release build. Alternating paired samples on one shared host describe these fixtures only.
