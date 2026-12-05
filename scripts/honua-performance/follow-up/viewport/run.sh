@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a shared build slot; generate the GeoBench seed before running.
+# Run against the generated GeoBench seed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fixture=$(realpath "$1")

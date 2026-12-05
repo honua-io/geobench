@@ -27,7 +27,7 @@ modes on both ID layouts. The fixture oracle independently checked the returned
 IDs, coordinates and selected property values. All 1,728 measured plans
 returned the expected row count and accessed warm shared buffers. Each automatic
 statement had switched to a generic plan before its first measured iteration.
-[Paired SQL results](../../../../docs/evidence/honua-follow-up-20261205/viewport.csv)
+[Paired SQL results (viewport.csv)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
 
 | ID layout | Window width | Current, ms | Bounded, ms | Spatial control, ms | Median paired change, bounded vs current | Shared buffer hits, current → bounded |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -58,6 +58,18 @@ current. On geographic IDs, bounded custom took 25.693 vs 17.314 ms at 5°
 and 29.495 vs 17.333 ms at 30°. The forced-custom spatial control helped at
 5° on that layout (7.314 ms) but took 32.646 ms at 30°.
 
+Toggling JIT on the original fixture isolated the compilation cost. At 5° the
+bounded custom query took 41.346 ms with JIT enabled and 3.039 ms with JIT
+disabled, with a median 38.307 ms spent compiling. At 30° it took 37.696 and
+2.472 ms, including 35.087 ms of compilation when enabled. Both settings used
+47 median buffer hits at 5° and 29 at 30°. The current custom query compiled
+zero functions with the same `jit_above_cost=100000` threshold and still ran
+faster with JIT disabled, at 2.533 ms for 5° and 2.125 ms for 30°. Each
+median covers 35 observations. This separate replay used a fresh copy of the
+same fixture, node timing enabled and a one-minute host load of 19.28–16.49.
+Its timings support comparisons within that replay.
+[Controlled JIT results (viewport-jit.csv)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
+
 A cheap predictor of early-page density would be worth measuring before any
 server change. A gated trial should compare against the existing custom plan
 on positive windows, retain the default plan on sparse and geographic cases,
@@ -75,13 +87,12 @@ server trial.
 
 Generate the deterministic small fixture and pass its path and a new results
 directory name to the probe. The runner creates that directory exclusively.
-On the shared Honua host, acquire the shared build slot
-before the campaign timing lock.
+On the shared Honua development host, prefix the runner invocation with
+`with-build-lock` to acquire the shared build slot.
 
 ```bash
 python3 data/small/generate.py
-with-build-lock flock /tmp/honua-opportunities-20261205-bench.lock \
-  scripts/honua-performance/follow-up/viewport/run.sh \
+scripts/honua-performance/follow-up/viewport/run.sh \
   data/small/init.sql /tmp/honua-viewport-replay
 ```
 
@@ -124,5 +135,5 @@ The recorded one-minute system load fell from 13.15 to 8.06. In the chosen
 output directory, `original.ndjson` and `geographic.ndjson` contain full plans
 and query results. `benchmark.sql`, `environment.txt` and `host-load.txt`
 record the SQL, fixture checksum, relation sizes, workload settings and host
-load. The checked-in table is a copy of the generated `summary.csv`.
-[Paired SQL results](../../../../docs/evidence/honua-follow-up-20261205/viewport.csv)
+load. The archived `viewport.csv` is a copy of the generated `summary.csv`.
+[Paired SQL results (viewport.csv)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)

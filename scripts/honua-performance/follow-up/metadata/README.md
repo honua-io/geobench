@@ -26,7 +26,7 @@ for reduction. Their SQL server time alone offers little upside here.
 Each 49-page window recorded 49 role-specific mask reads, 98 all-mask reads,
 49 row-policy reads, 49 connection-record reads and 49 feature SELECTs.
 The recorded summary includes the SQL counts and timings for each window and
-the HTTP percentiles for each query shape. [Download the summary (JSON)](../../../../docs/evidence/honua-follow-up-20261205/metadata.json)
+the HTTP percentiles for each query shape. [Recorded HTTP summary (metadata.json)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
 
 ## Where the repeated work occurs
 
@@ -82,11 +82,11 @@ revocation checks need fresh policy state.
 Use a framework-dependent Linux publish compatible with the pinned SDK runtime,
 Docker Compose v2 with `!override` support, Python 3, jq and curl. From
 GeoBench, supply the path to the publish, an unused loopback HTTP port and
-a fresh output directory in an existing parent.
+a fresh output directory in an existing parent. On the shared Honua development
+host, prefix the command with `with-build-lock`.
 
 ```bash
-with-build-lock flock /tmp/honua-opportunities-20261205-bench.lock \
-  scripts/honua-performance/follow-up/metadata/run.sh \
+scripts/honua-performance/follow-up/metadata/run.sh \
   /absolute/path/to/publish 18735 /tmp/honua-metadata-replay
 ```
 

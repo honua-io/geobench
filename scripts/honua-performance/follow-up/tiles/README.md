@@ -19,31 +19,39 @@ Each scenario has one warm-up comparison and six measured comparisons. The three
 
 ## Results
 
-Both fixtures first fit the 512,000-byte budget on the fourth pass (8× tolerance). The 1,000 LineStrings went from 320,000 to 2,000 encoded vertices and 704,718 to 24,771 bytes. The 1,000 polygons went from 315,800 to 4,000 vertices, excluding ClosePath commands, and 698,318 to 29,771 bytes. Both retained the entire ordered ID sequence. The full tile included `objectid`, `id` and `label`. Each tight tile retained `objectid`. [Paired timings, payload hashes and plan I/O](../../../../docs/evidence/honua-follow-up-20261205/tiles.json)
+Both fixtures first fit the 512,000-byte budget on the fourth pass (8× tolerance). The 1,000 LineStrings went from 320,000 to 2,000 encoded vertices and 704,718 to 24,771 bytes. The 1,000 polygons went from 315,800 to 4,000 vertices, excluding ClosePath commands, and 698,318 to 29,771 bytes. Both retained the entire ordered ID sequence. The full tile included `objectid`, `id` and `label`. Each tight tile retained `objectid`. [Paired timings, payload hashes and plan I/O](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
 
 The tables give median SQL time in milliseconds. Each percentage is the median paired reduction versus current, followed by the number of faster blocks out of six. Negative percentages mean more SQL time. The two comparison designs used separate baseline measurements.
 
 | Shape | Accepted pass and features | Current ms | Share from full ms | Paired reduction | Share from stripped ms | Paired reduction |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Line | Geometry, 1,000 | 2,944.1 | 2,178.3 | +25.5% (6/6) | 2,240.4 | +25.9% (6/6) |
-| Line | Stripped, 1,000 | 404.0 | 242.6 | +40.8% (6/6) | 438.8 | −8.4% (1/6) |
-| Line | Full, 1,000 | 218.7 | 249.1 | −7.0% (0/6) | 214.7 | −2.3% (2/6) |
-| Line | Full, 100 | 19.6 | 20.5 | −4.6% (2/6) | 19.3 | +2.8% (5/6) |
+| Line | Geometry, 1,000 | 2,944.1 | 2,178.3 | +25.51% (6/6) | 2,240.4 | +25.89% (6/6) |
+| Line | Stripped, 1,000 | 404.0 | 242.6 | +40.76% (6/6) | 438.8 | −8.39% (1/6) |
+| Line | Full, 1,000 | 218.7 | 249.1 | −7.01% (0/6) | 214.7 | −2.29% (2/6) |
+| Line | Full, 100 | 19.6 | 20.5 | −4.61% (2/6) | 19.3 | +2.76% (5/6) |
+| Polygon | Geometry, 1,000 | 9,778.6 | 5,135.4 | +49.38% (6/6) | 6,387.1 | +33.24% (6/6) |
+| Polygon | Stripped, 1,000 | 3,231.7 | 1,676.9 | +48.49% (6/6) | 3,673.4 | −8.58% (1/6) |
+| Polygon | Full, 1,000 | 1,646.5 | 1,750.0 | −6.27% (0/6) | 1,787.1 | −7.74% (0/6) |
+| Polygon | Full, 100 | 169.3 | 166.1 | +0.84% (3/6) | 162.7 | +2.10% (3/6) |
 
 | Shape | Accepted pass and features | Current ms | Share from geometry ms | Paired reduction |
 | --- | --- | ---: | ---: | ---: |
-| Polygon | Geometry, 1,000 | 22,546.6 | 16,951.9 | +24.0% (6/6) |
-| Polygon | Stripped, 1,000 | 7,443.1 | 7,734.3 | +4.3% (4/6) |
-| Polygon | Full, 1,000 | 3,258.8 | 3,357.3 | −15.0% (2/6) |
-| Polygon | Full, 100 | 388.3 | 373.9 | +0.6% (4/6) |
+| Line | Geometry, 1,000 | 4,482.6 | 3,124.0 | +26.53% (6/6) |
+| Line | Stripped, 1,000 | 510.6 | 528.7 | −4.59% (1/6) |
+| Line | Full, 1,000 | 265.8 | 265.6 | −0.92% (3/6) |
+| Line | Full, 100 | 25.6 | 25.4 | −3.98% (2/6) |
+| Polygon | Geometry, 1,000 | 22,546.6 | 16,951.9 | +24.03% (6/6) |
+| Polygon | Stripped, 1,000 | 7,443.1 | 7,734.3 | +4.25% (4/6) |
+| Polygon | Full, 1,000 | 3,258.8 | 3,357.3 | −15.01% (2/6) |
+| Polygon | Full, 100 | 388.3 | 373.9 | +0.62% (4/6) |
 
-Sharing at the outset cost time in all six 1,000-feature full-fit line comparisons. Delaying sharing to the first geometry retry preserves the existing selection and encoding SQL on ordinary full and stripped fits. The controls with identical SQL still varied on this shared host, reaching a 15.0% median paired slowdown in the large polygon full fit.
+Sharing at the outset cost time in all six 1,000-feature full-fit comparisons for each shape. When the stripped pass fit, sharing from full saved 40.76% on lines and 48.49% on polygons. Starting at the stripped pass cost 8.39% and 8.58% respectively. Delaying sharing to the first geometry retry saved 26.53% on deep lines and 24.03% on deep polygons, winning all six paired blocks on each fixture. It preserves the existing selection and encoding SQL on ordinary full and stripped fits. The controls with identical SQL still varied on this shared host, reaching a 15.0% median paired slowdown in the large polygon full fit. Absolute deep-polygon baselines ranged from 9.8 s to 22.5 s between experiments, so use the independently paired comparisons in each table.
 
-In the independent dense EXPLAINs, the current passes recorded zero temporary blocks read or written. For the line, sharing from full read/wrote 5,697/3,808 blocks and sharing from stripped used 3,788/3,160. Sharing from geometry on the polygon used 1,890/2,528. PostgreSQL reported 8 KiB blocks on a tmpfs-backed database. Further evaluation needs realistic temporary storage, concurrent requests and endpoint latency. The two single-tile fixtures do not measure the prevalence of deep overflow in a deployment.
+In the independent dense EXPLAINs, the current passes recorded zero temporary blocks read or written. Sharing from full read/wrote 5,697/3,808 blocks on the line and 5,687/3,800 on the polygon. Sharing from stripped used 3,788/3,160 and 3,780/3,157 respectively. Sharing from geometry used 1,894/2,526 on the line and 1,890/2,528 on the polygon. PostgreSQL reported 8 KiB blocks on a tmpfs-backed database. Further evaluation needs realistic temporary storage, concurrent requests and endpoint latency. The two single-tile fixtures do not measure the prevalence of deep overflow in a deployment.
 
 ## Reproduction
 
-Run from this directory with Docker and Python 3. Use a fresh directory per run. On the shared development machine, reserve the build slot and the campaign's `/tmp/honua-opportunities-20261205-bench.lock` during each run. The isolated PostGIS container has one CPU, 512 MiB of memory, private tmpfs-backed data, 48 MiB of shared buffers and 4 MiB of work memory. The run disables JIT and parallel query. Docker removes the container and its volumes on exit.
+Run from this directory with Docker and Python 3. Use a fresh directory per run. On the shared Honua development machine, prefix each `./run.sh` invocation with `with-build-lock` to reserve the required build slot. The isolated PostGIS container has one CPU, 512 MiB of memory, private tmpfs-backed data, 48 MiB of shared buffers and 4 MiB of work memory. The run disables JIT and parallel query. Docker removes the container and its volumes on exit.
 
 ```bash
 for shape in line polygon; do
@@ -54,5 +62,7 @@ for shape in line polygon; do
   done
 done
 ```
+
+To combine the four summaries in the same order as the evidence artifact, run `jq -s . /tmp/geobench-tiles-{line,polygon}-{all,geometry}/summary.json` in Bash.
 
 Each output directory contains the image and database versions, per-pass hashes, every timing block including warm-up, two decoded feature summaries, and JSON EXPLAIN plans for each executed baseline pass and shared statement. Each plan's top node records temporary 8 KiB blocks read and written. For the entire dense request, sum all the executed baseline pass plans for `current`. For each alternative, add its single shared plan to the baseline plans for the passes executed before sharing begins.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Time a private seeded Honua deployment. Invoke under the shared build/timing locks.
+# Time a private seeded Honua deployment.
 set -euo pipefail
 umask 077
 if [[ $# != 3 || ! -s $1/Honua.Server.dll || ! -s $1/Honua.Postgres.dll ]]; then

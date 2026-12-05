@@ -1,6 +1,6 @@
 # Honua performance follow-up
 
-These experiments investigate three costs that remained after the [verified Honua changes](honua-performance.md). They use the GeoBench point fixture, mapped tile fixtures and warm public OGC Features requests. The SQL comparisons run inside one PostgreSQL instance on a shared host. Only the metadata trace uses the HTTP endpoint.
+These experiments investigate three costs that remained after the [verified Honua changes](honua-performance.md). They use the GeoBench point fixture, mapped tile fixtures and warm public OGC Features requests. The SQL comparisons run inside one PostgreSQL instance on a shared host. Only the metadata trace uses the HTTP endpoint. [Recorded measurements](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
 
 The strongest candidate for a server change is reusing geometry when a dense vector tile needs several encoding attempts. For broad point viewports, the existing planner switch is the first option to test against deployment traffic. Combining two field-mask reads is worth testing where a round trip to PostgreSQL is expensive.
 
@@ -8,9 +8,18 @@ The strongest candidate for a server change is reusing geometry when a dense vec
 
 Honua retries an oversized vector tile with fewer attributes and then progressively simplifies the geometry until the tile fits. Each retry can repeat the same feature selection, projection and clipping. We tested sharing that work across passes starting with the initial full tile, the attribute-stripped tile after the first overflow, or the first geometry simplification after both earlier passes overflow. [Tile experiment and payload checks](../scripts/honua-performance/follow-up/tiles/README.md)
 
-On a 512,000-byte budget, the dense fixtures both fit at the second geometry simplification. Each returned all 1,000 features in ID order. The final line tile was 24,771 bytes and the polygon tile was 29,771 bytes. The two SQL formulations produced identical payloads at every one of the seven budget passes.
+On a 512,000-byte budget, the dense fixtures both fit at the second geometry simplification. Each returned all 1,000 features in ID order. The final line tile was 24,771 bytes and the polygon tile was 29,771 bytes. The shared and current encoders produced identical payloads at all seven budget passes.
 
-On the line fixture, sharing from the first pass or the first overflow reduced dense-tile SQL time by about 26% across six pairs. Sharing from the first pass also slowed the 1,000-line tile that already fit, by 7% across six pairs. Delaying sharing until the first geometry simplification kept the existing SQL for tiles that fit either early pass and reduced dense polygon SQL time by 24% (22.55 to 16.95 seconds). The polygon candidate wrote 2,528 temporary 8 KiB blocks at 4 MiB of PostgreSQL work memory. The current path wrote none. These measurements used memory-backed temporary storage. [Per-scenario timings and plan I/O](../scripts/honua-performance/follow-up/tiles/README.md#results)
+Delaying reuse until the first geometry simplification kept the existing SQL for tiles that fit either early pass. It reduced dense-tile SQL time in all six pairs for each geometry type.
+
+| Dense tile | Current median | Reuse from first simplification | Median paired reduction |
+| --- | ---: | ---: | ---: |
+| 1,000 lines | 4.48 s | 3.12 s | 26.5% |
+| 1,000 polygons | 22.55 s | 16.95 s | 24.0% |
+
+Starting reuse with the full pass cut dense-polygon SQL time by 49.4% and dense-line time by 25.5% in a separate comparison. It also cut time by 48.5% and 40.8% respectively on tiles that fit after stripping attributes. The cost showed up on 1,000-feature tiles that fit on the first pass, where it slowed polygons by 6.3% and lines by 7.0%. The two experiments had different absolute baselines, so each percentage compares arms from the same run.
+
+Reuse also increased temporary I/O. At 4 MiB of PostgreSQL work memory, the polygon candidate that waited until the first simplification wrote 2,528 temporary 8 KiB blocks (19.75 MiB). The current path wrote none. These runs used memory-backed temporary storage. [Per-scenario timings and plan I/O](../scripts/honua-performance/follow-up/tiles/README.md#results)
 
 To estimate the effect on a deployment, sample successful uncached requests by layer, geometry type and number of passes needed, alongside cache hits and final refusals. Honua logs a refusal when it exhausts the budget retries. That count misses expensive tiles that eventually fit. Replay the observed mix over HTTP with concurrent readers, recording p95, throughput and temporary I/O on the deployment's storage. Check tile bytes and statuses for first-pass fits, empty tiles and final refusals. Include concurrent edits because sharing work also changes which passes see the same database snapshot. [Tile response and refusal handling](https://github.com/honua-io/honua-server/blob/7c6e6cdf8df38eb8603855fdc6385a801ab754b4/src/Honua.Hosting/Features/Rendering/VectorTileExecution.cs#L141-L204)
 
@@ -41,6 +50,8 @@ With PostgreSQL's default automatic planning, the bounded probe cut SQL executio
 Each row covers 45 paired observations across five cities. Execution time includes output serialization and excludes planning. All 192 page checks matched the expected ordered rows for their layout and viewport, including the extra row used for pagination. Rewriting the IDs also grew the table and indexes from 38 MB to 115 MB, so comparisons between layouts include a storage difference. Each pair within a layout used the same physical table. A bounding-box width threshold alone would send the geographic layout down the slower path.
 
 For deployments that frequently serve broad point viewports, replay the same HTTP traffic with `Database__ForceCustomPlanForPointViewports` off and on. This existing deployment setting applies to eligible unfiltered, default-ordered first pages of 100 points when bounded serial reads are enabled. On the seed layout, the current SQL with a custom plan reached 1.105 ms at 5° and 0.934 ms at 30°. A new query strategy would need to beat that alternative and account for the cost of identifying suitable layers. [Configuration and eligibility](https://github.com/honua-io/honua-server/blob/7c6e6cdf8df38eb8603855fdc6385a801ab754b4/docs/reference/configuration/data-sources/postgis.md#bounded-source-backed-spatial-reads) · [Earlier HTTP results](honua-performance.md#final-default-and-opt-in-replay)
+
+A separate forced-custom replay on the seed layout isolated PostgreSQL's just-in-time compilation (JIT). At 5°, compilation took 38.3 ms of the bounded probe's 41.3 ms. Switching JIT off reduced that probe to 3.04 ms, while the current query took 2.53 ms with JIT off. The same ordering held at 30° (2.47 and 2.13 ms). Each cell had 35 observations. This replay enabled per-node timing, so compare the arms within it. [JIT control and settings](../scripts/honua-performance/follow-up/viewport/README.md)
 
 ## Metadata on warm feature requests
 
