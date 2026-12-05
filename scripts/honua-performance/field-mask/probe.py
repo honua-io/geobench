@@ -12,6 +12,7 @@ import re
 import statistics
 import sys
 import time
+from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
@@ -19,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 ARMS = ("base1", "candidate1", "candidate2", "base2")
 MODES = ("fallback", "matched")
 DELAYS = ("local", "delayed")
+SAMPLE_REQUESTS = 41
 SPEC = importlib.util.spec_from_file_location("metadata_probe", HERE.parent / "follow-up/metadata/probe.py")
 ORACLE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ORACLE)
@@ -63,14 +65,14 @@ def measure(stage, raw, label):
         if stage == "warm":
             invalid = path.split("?")[0] + "?" + urlencode({"f": "json", "limit": 1, "properties": hidden})
             status, _, _ = request(conn, invalid)
-            assert status == 400, (label, hidden, status)
+            assert status == HTTPStatus.BAD_REQUEST, (label, hidden, status)
             allowed = path.split("?")[0] + "?" + urlencode({"f": "json", "limit": 1, "properties": visible})
             status, data, _ = request(conn, allowed)
-            assert status == 200, (label, visible, status)
+            assert status == HTTPStatus.OK, (label, visible, status)
             assert len(data["features"]) == 1 and set(data["features"][0]["properties"]) == {visible}, label
-        for _ in range(10 if stage == "warm" else 41):
+        for _ in range(10 if stage == "warm" else SAMPLE_REQUESTS):
             status, data, ms = request(conn, path)
-            assert status == 200, (label, status, data)
+            assert status == HTTPStatus.OK, (label, status, data)
             ORACLE.check_page(data, rows, size)
             for feature in data["features"]:
                 props = feature["properties"]
@@ -108,19 +110,19 @@ def latency(samples):
             "p95_ms": round(statistics.quantiles(samples, n=100, method="inclusive")[94], 3)}
 
 
+def read_ping(raw, arm, delay):
+    ping = (raw / f"{arm}-{delay}.ping").read_text()
+    avg = re.search(r"(?:rtt|round-trip) min/avg/max/[^=]+ = [\d.]+/([\d.]+)/", ping)
+    if not avg:
+        raise ValueError(f"Missing ping RTT for {arm} {delay}")
+    return float(avg[1])
+
+
 def summary(raw):
     windows = {}
     aggregate = {}
-    rtt = {}
     pages = {mode: set() for mode in MODES}
     for delay in DELAYS:
-        rtt[delay] = {}
-        for arm in ARMS:
-            ping = (raw / f"{arm}-{delay}.ping").read_text()
-            avg = re.search(r"(?:rtt|round-trip) min/avg/max/[^=]+ = [\d.]+/([\d.]+)/", ping)
-            if not avg:
-                raise ValueError(f"Missing ping RTT for {arm} {delay}")
-            rtt[delay][arm] = float(avg[1])
         for mode in MODES:
             fingerprints = set()
             series = {"base": [], "candidate": []}
@@ -129,7 +131,7 @@ def summary(raw):
                 data = json.loads((raw / f"{label}.json").read_text())
                 arm_type = arm[:-1]
                 fingerprints.add(data["sha256"])
-                if len(data["ms"]) != 41 or not all(math.isfinite(ms) and ms > 0 for ms in data["ms"]):
+                if len(data["ms"]) != SAMPLE_REQUESTS or not all(math.isfinite(ms) and ms > 0 for ms in data["ms"]):
                     raise ValueError(f"Invalid 41-request timing window for {label}")
                 measured = data["ms"][1:]
                 series[arm_type].extend(measured)
@@ -148,6 +150,7 @@ def summary(raw):
             aggregate[f"{delay}-{mode}"] = {"sha256": fingerprints.pop(), **{a: latency(t) for a, t in series.items()}}
     if any(len(hashes) != 1 for hashes in pages.values()):
         raise ValueError("Response parity failed across network conditions")
+    rtt = {delay: {arm: read_ping(raw, arm, delay) for arm in ARMS} for delay in DELAYS}
     return {"aggregate": aggregate, "database_ping_mean_ms_by_process": rtt, "windows": windows}
 
 
