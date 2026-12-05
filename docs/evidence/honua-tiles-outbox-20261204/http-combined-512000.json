@@ -1,0 +1,48 @@
+{
+  "budget_bytes": 512000,
+  "requests": [
+    {
+      "case": "tile_points_fit",
+      "path": "/ogc/tiles/collections/1/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 200,
+      "mime": "application/vnd.mapbox-vector-tile",
+      "bytes": 209621,
+      "ms": 703.18,
+      "feature_count": 10000,
+      "all_ids_verified": true,
+      "vertices": 10000,
+      "property_keys": [
+        "objectid"
+      ],
+      "sha256": "791bbbbe40c8dd28df195da83832a08f04a9d815e84d859c626db15777147936"
+    },
+    {
+      "case": "tile_points_dense",
+      "path": "/ogc/tiles/collections/2/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 413,
+      "mime": "application/problem+json",
+      "bytes": 389,
+      "ms": 3708.37,
+      "error": {
+        "status": 413,
+        "title": "Payload Too Large",
+        "detail": "The encoded vector tile exceeds Limits:Tiles:MaxTileSize. Request a higher zoom level or reduce the included data."
+      }
+    },
+    {
+      "case": "tile_lines",
+      "path": "/ogc/tiles/collections/3/tiles/WebMercatorQuad/14/8192/8192?f=mvt",
+      "status": 200,
+      "mime": "application/vnd.mapbox-vector-tile",
+      "bytes": 24771,
+      "ms": 6231.41,
+      "feature_count": 1000,
+      "all_ids_verified": true,
+      "vertices": 2000,
+      "property_keys": [
+        "objectid"
+      ],
+      "sha256": "e83508c6188995536256ddc24bd66f24bbab48c64901d7a64571c07f080ad607"
+    }
+  ]
+}

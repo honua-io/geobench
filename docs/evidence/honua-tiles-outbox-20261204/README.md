@@ -23,7 +23,7 @@ The HTTP probe publishes three source tables and requests the same z14 tile over
 | 30,000 Points | HTTP 200, 4,907,910 bytes, 30,000 vertices | HTTP 413, problem detail identifies `MaxTileSize` |
 | 1,000 LineStrings | HTTP 200, 704,718 bytes, 320,000 vertices | HTTP 200, 24,771 bytes, 2,000 vertices |
 
-Wide-budget responses included `objectid`, `id` and `label`. The smaller successful responses retained `objectid`. The 10,000-point response matched the ordered SQL probe's 209,621 bytes and SHA-256. [Baseline, wide](http-baseline-20000000.json) · [Baseline, tight](http-baseline-512000.json)
+Baseline `50f4db394a` and integrated candidate `0accc85aebf2e7fce03f98dab01ae18cb70edf36` returned the same SHA-256 for all five successful responses. Wide-budget responses included `objectid`, `id` and `label`. The smaller successful responses retained `objectid`. The 10,000-point response also matched the ordered SQL probe's 209,621 bytes and SHA-256. Both dense-point refusals returned the same HTTP status, title and detail. That request took 78.367 s on baseline and 3.708 s on the candidate in this single observation. The SQL measurements above repeat the encoder comparison under controlled conditions. All 10 tile budget integration tests passed on the server candidate. [Baseline, wide](http-baseline-20000000.json) · [Baseline, tight](http-baseline-512000.json) · [Candidate, wide](http-combined-20000000.json) · [Candidate, tight](http-combined-512000.json)
 
 ## Transactional edits with concurrent readers
 
