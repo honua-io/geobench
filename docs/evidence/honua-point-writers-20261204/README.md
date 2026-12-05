@@ -1,0 +1,33 @@
+# OGC point properties and paged GeoJSON encoding
+
+| Component | Baseline median | Candidate median | Median reduction within pairs | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL point properties, 101 rows | 0.7700 ms | 0.6735 ms | 13.0% | 30/30 |
+| In-process GeoJSON encoding, 100 points | 3.0873 ms | 0.9475 ms | 69.1% | 24/24 |
+| Calling-thread allocation, 100 points | 410,144 B | 55,152 B | 86.6% | 24/24 |
+
+The two probes measure separate OGC request paths. A bbox point query can use the SQL property projection. An eligible paged attribute query can use the direct GeoJSON writer. The measurements exclude HTTP latency, service throughput and concurrent request behavior. [Candidate server](https://github.com/honua-io/honua-server/commit/873562f6f1de133e49c4d910f6448b013aa592cd) · [Server baseline](https://github.com/honua-io/honua-server/commit/50f4db394ada0525e179295a8ed4205fe253805c)
+
+## PostgreSQL property projection
+
+The SQL fixture materializes 101 synthetic rows with eleven published fields matching the GeoBench points schema. Both statements read those rows in the same PostgreSQL session. The baseline constructs a JSONB object from field-name/value pairs. The candidate converts a record containing the aliased fields with `pg_catalog.to_jsonb`. Both return canonical JSONB text. Before timing, the fixture checks byte-for-byte equality of the returned texts including each row’s ID. After five warm-up pairs, 30 measured pairs alternate arm order. Each uses `EXPLAIN (ANALYZE, TIMING OFF, SERIALIZE BINARY, FORMAT JSON)`, with JIT disabled and the session time zone set to UTC. The reported execution time includes PostgreSQL result serialization. [Fixture](record-projection.sql) · [Paired SQL measurements](record-projection.csv)
+
+The fixture uses literal property names, reads a known page and omits the spatial predicate. Query planning, index selection, Npgsql reads, network transmission and GeoJSON encoding fall outside its timer. The server keeps the key/value projection for JSONB-backed storage and for field names or counts a PostgreSQL record cannot reproduce. Physical field expressions preserve the existing decimal-as-text and masking behavior. [Raw point implementation](https://github.com/honua-io/honua-server/blob/873562f6f1de133e49c4d910f6448b013aa592cd/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.RawPoint.cs)
+
+An earlier experiment returned eight physical columns separately and three fields in residual JSONB. It measured 0.8425 ms versus 0.4900 ms in a separate 30-pair SQL run. That design exposed provider-specific binary result types, including PostgreSQL custom types with no binary output function. The candidate uses a stable text result. The experimental data is retained for interpreting that implementation decision. [Experimental fixture](native-projection.sql) · [Experimental paired measurements](native-projection.csv)
+
+## In-process paged point writer
+
+The Release test assembly invokes the production materialized and direct writers in the same process on the same 100 preloaded features. Each has five attributes and a little-endian 2-D WKB point. The collection has an empty links array. Before timing, the fixture checks structural equality of the collection type, all features, count and links. The response timestamp varies with time. Each arm includes per-response schema creation and one reflective call per page. After 150 warm-up pairs, each of the 24 alternating measured pairs writes 20 pages per arm. Baseline samples ranged from 2.175 to 3.511 ms/page and direct samples from 0.696 to 1.198 ms/page. The allocation is the calling thread’s `GC.GetAllocatedBytesForCurrentThread()` delta. The timer includes synchronous encoding and the output buffer. These data exclude database reads, routing, caching, compression and transport. The measured writer code is unchanged in the final candidate. [Fixture](PointWriterProbe.cs) · [Paired writer measurements](point-writer.csv) · [Measured server revision](https://github.com/honua-io/honua-server/commit/1e542f07cf83d0b0c5a699901b258b8948380549)
+
+## Environment and reproduction
+
+Measurements ran on a shared Linux x86_64 host with 64 logical CPUs and an AMD EPYC 7R32. The stable SQL run began on December 5, 2026 at 07:31:03 UTC, with one-minute host load 34.05. The earlier SQL and writer runs began at 07:27:40 UTC with host load 41.57, ending at 27.09. The SQL container had one CPU and 512 MiB, with PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2), PostGIS image tag 18-3.6 and the image digest below. The writer used SDK 11.0.100, runtime .NET 11.0.0 and a Release build. Alternating paired samples on one shared host describe these fixtures only.
+
+From a clean candidate Honua Server checkout, set `evidence` to this directory in GeoBench and use the repository’s authorized build host. The runner starts a disposable PostgreSQL container, and copies the optional writer fixture into the test assembly for the duration of the run. Sample rows are printed in execution order. [Runner](run-probes.sh)
+
+```bash
+export POSTGRES_IMAGE=postgis/postgis@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
+bash "$evidence/run-probes.sh" "$evidence/record-projection.sql" "$evidence/PointWriterProbe.cs"
+bash "$evidence/run-probes.sh" "$evidence/native-projection.sql"
+```
