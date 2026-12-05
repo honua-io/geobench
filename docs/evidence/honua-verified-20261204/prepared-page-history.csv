@@ -1,0 +1,85 @@
+sample,arm,page_size,width_degrees,chosen_plan,generic_calls,custom_calls,returned_rows,shared_hits,shared_reads,planning_ms,execution_ms,access_path
+1,only50,50,0.1,custom,0,1,7,31,5,10.860,0.384,Index Scan on idx_bench_points_geom
+1,mixed_auto,100,0.1,custom,0,1,7,12,0,0.163,0.122,Index Scan on idx_bench_points_geom
+1,mixed_auto,50,0.1,custom,0,2,7,12,0,0.309,0.170,Index Scan on idx_bench_points_geom
+1,mixed,100,0.1,custom,0,1,7,12,0,0.191,0.167,Index Scan on idx_bench_points_geom
+1,mixed,50,0.1,custom,0,2,7,12,0,0.206,0.126,Index Scan on idx_bench_points_geom
+1,isolated,100,0.1,custom,0,1,7,12,0,0.235,0.162,Index Scan on idx_bench_points_geom
+1,isolated,50,0.1,custom,0,1,7,12,0,0.214,0.152,Index Scan on idx_bench_points_geom
+2,only50,50,5,custom,0,2,51,30,0,0.217,0.860,Index Scan on bench_points_pkey
+2,mixed_auto,100,5,custom,0,3,101,51,0,0.166,1.177,Index Scan on bench_points_pkey
+2,mixed_auto,50,5,custom,0,4,51,30,0,0.169,0.641,Index Scan on bench_points_pkey
+2,mixed,100,5,custom,0,3,101,51,0,0.202,1.578,Index Scan on bench_points_pkey
+2,mixed,50,5,custom,0,4,51,30,0,0.178,0.739,Index Scan on bench_points_pkey
+2,isolated,100,5,custom,0,2,101,51,0,0.275,1.171,Index Scan on bench_points_pkey
+2,isolated,50,5,custom,0,2,51,30,0,0.222,0.819,Index Scan on bench_points_pkey
+3,only50,50,30,custom,0,3,51,15,0,0.238,0.876,Index Scan on bench_points_pkey
+3,mixed_auto,100,30,custom,0,5,101,29,0,0.228,1.018,Index Scan on bench_points_pkey
+3,mixed_auto,50,30,generic,1,5,51,3031,0,0.109,15.945,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+3,mixed,100,30,custom,0,5,101,29,0,0.218,1.208,Index Scan on bench_points_pkey
+3,mixed,50,30,generic,1,5,51,2966,65,0.128,23.693,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+3,isolated,100,30,custom,0,3,101,29,0,0.268,1.353,Index Scan on bench_points_pkey
+3,isolated,50,30,custom,0,3,51,15,0,0.262,0.689,Index Scan on bench_points_pkey
+4,only50,50,0.1,custom,0,4,7,12,0,0.247,0.186,Index Scan on idx_bench_points_geom
+4,mixed_auto,100,0.1,generic,2,5,7,12,0,0.021,0.163,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+4,mixed_auto,50,0.1,generic,3,5,7,12,0,0.017,0.147,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+4,mixed,100,0.1,custom,1,6,7,12,0,0.273,0.178,Index Scan on idx_bench_points_geom
+4,mixed,50,0.1,generic,2,6,7,12,0,0.021,0.225,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+4,isolated,100,0.1,custom,0,4,7,12,0,0.183,0.119,Index Scan on idx_bench_points_geom
+4,isolated,50,0.1,custom,0,4,7,12,0,0.176,0.118,Index Scan on idx_bench_points_geom
+5,only50,50,5,custom,0,5,51,30,0,0.161,0.688,Index Scan on bench_points_pkey
+5,mixed_auto,100,5,generic,4,5,101,2819,0,0.019,10.681,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+5,mixed_auto,50,5,generic,5,5,51,2819,0,0.019,10.949,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+5,mixed,100,5,custom,2,7,101,51,0,0.166,1.187,Index Scan on bench_points_pkey
+5,mixed,50,5,generic,3,7,51,2819,0,0.014,12.392,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+5,isolated,100,5,custom,0,5,101,51,0,0.226,1.216,Index Scan on bench_points_pkey
+5,isolated,50,5,custom,0,5,51,30,0,0.185,0.696,Index Scan on bench_points_pkey
+6,only50,50,30,generic,1,5,51,3031,0,0.221,16.634,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+6,mixed_auto,100,30,generic,6,5,101,3031,0,0.020,17.016,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+6,mixed_auto,50,30,generic,7,5,51,3031,0,0.025,17.847,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+6,mixed,100,30,custom,3,8,101,29,0,0.280,1.363,Index Scan on bench_points_pkey
+6,mixed,50,30,generic,4,8,51,3031,0,0.023,16.168,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+6,isolated,100,30,custom,0,6,101,29,0,0.217,0.972,Index Scan on bench_points_pkey
+6,isolated,50,30,generic,1,5,51,3031,0,0.168,17.110,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+7,only50,50,0.1,generic,2,5,7,12,0,0.020,0.163,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+7,mixed_auto,100,0.1,generic,8,5,7,12,0,0.016,0.126,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+7,mixed_auto,50,0.1,generic,9,5,7,12,0,0.016,0.128,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+7,mixed,100,0.1,custom,4,9,7,12,0,0.204,0.123,Index Scan on idx_bench_points_geom
+7,mixed,50,0.1,generic,5,9,7,12,0,0.018,0.143,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+7,isolated,100,0.1,custom,0,7,7,12,0,0.186,0.119,Index Scan on idx_bench_points_geom
+7,isolated,50,0.1,generic,2,5,7,12,0,0.022,0.182,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+8,only50,50,5,generic,3,5,51,2819,0,0.020,11.224,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+8,mixed_auto,100,5,generic,10,5,101,2819,0,0.020,13.722,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+8,mixed_auto,50,5,generic,11,5,51,2819,0,0.021,11.559,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+8,mixed,100,5,custom,5,10,101,51,0,0.222,1.183,Index Scan on bench_points_pkey
+8,mixed,50,5,generic,6,10,51,2819,0,0.016,10.467,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+8,isolated,100,5,custom,0,8,101,51,0,0.285,1.624,Index Scan on bench_points_pkey
+8,isolated,50,5,generic,3,5,51,2819,0,0.022,13.102,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+9,only50,50,30,generic,4,5,51,3031,0,0.024,18.631,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+9,mixed_auto,100,30,generic,12,5,101,3031,0,0.026,16.836,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+9,mixed_auto,50,30,generic,13,5,51,3031,0,0.027,17.041,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+9,mixed,100,30,custom,6,11,101,29,0,0.280,1.526,Index Scan on bench_points_pkey
+9,mixed,50,30,generic,7,11,51,3031,0,0.023,16.993,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+9,isolated,100,30,custom,0,9,101,29,0,0.231,1.132,Index Scan on bench_points_pkey
+9,isolated,50,30,generic,4,5,51,3031,0,0.018,16.443,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+10,only50,50,0.1,generic,5,5,7,12,0,0.019,0.161,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+10,mixed_auto,100,0.1,generic,14,5,7,12,0,0.016,0.129,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+10,mixed_auto,50,0.1,generic,15,5,7,12,0,0.015,0.127,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+10,mixed,100,0.1,custom,7,12,7,12,0,0.198,0.124,Index Scan on idx_bench_points_geom
+10,mixed,50,0.1,generic,8,12,7,12,0,0.019,0.172,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+10,isolated,100,0.1,custom,0,10,7,12,0,0.199,0.116,Index Scan on idx_bench_points_geom
+10,isolated,50,0.1,generic,5,5,7,12,0,0.015,0.131,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+11,only50,50,5,generic,6,5,51,2819,0,0.022,10.660,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+11,mixed_auto,100,5,generic,16,5,101,2819,0,0.026,11.429,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+11,mixed_auto,50,5,generic,17,5,51,2819,0,0.020,10.540,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+11,mixed,100,5,custom,8,13,101,51,0,0.192,1.255,Index Scan on bench_points_pkey
+11,mixed,50,5,generic,9,13,51,2819,0,0.018,11.772,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+11,isolated,100,5,custom,0,11,101,51,0,0.225,1.270,Index Scan on bench_points_pkey
+11,isolated,50,5,generic,6,5,51,2819,0,0.018,10.439,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+12,only50,50,30,generic,7,5,51,3031,0,0.017,15.528,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+12,mixed_auto,100,30,generic,18,5,101,3031,0,0.019,15.855,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+12,mixed_auto,50,30,generic,19,5,51,3031,0,0.021,15.648,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+12,mixed,100,30,custom,9,14,101,29,0,0.294,1.019,Index Scan on bench_points_pkey
+12,mixed,50,30,generic,10,14,51,3031,0,0.016,16.128,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
+12,isolated,100,30,custom,0,12,101,29,0,0.215,1.195,Index Scan on bench_points_pkey
+12,isolated,50,30,generic,7,5,51,3031,0,0.018,15.373,Bitmap Heap Scan > Bitmap Index Scan on idx_bench_points_geom
