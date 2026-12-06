@@ -640,7 +640,7 @@ def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
     ]
 
 
-def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
+def coverage_requests(server: ServerConfig, suite: str, explicit_nearest: bool = False) -> list[dict[str, Any]]:
     if server.name not in ("honua", "geoserver"):
         return []
     honua = server.name == "honua"
@@ -694,6 +694,9 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
             url = f"{server.base_url}{path}?{urllib.parse.urlencode(params)}"
         else:
             url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format)
+            if explicit_nearest:
+                method = "nearest neighbor" if honua else "http://www.opengis.net/def/interpolation/OGC/1/nearest-neighbor"
+                url += "&" + urllib.parse.urlencode({"INTERPOLATION": method})
         requests.append({
             "family": "raster", "protocol": protocol, "suite": suite, "request": name,
             "url": url, "window_mode": mode,
@@ -1046,6 +1049,7 @@ def main() -> int:
     parser.add_argument("--server", required=True, choices=["honua", "geoserver", "qgis"])
     parser.add_argument("--tests", nargs="*", default=[], help="Selected benchmark tests")
     parser.add_argument("--output", required=True, help="Output JSON file")
+    parser.add_argument("--explicit-wcs-nearest", action="store_true", help="Request nearest-neighbor interpolation in WCS KVP")
     args = parser.parse_args()
 
     server = server_config(args.server)
@@ -1074,7 +1078,7 @@ def main() -> int:
         requests.extend(wmts_requests(server))
     for suite in ("wcs", "cog-export"):
         if suite in enabled_tests:
-            requests.extend(coverage_requests(server, suite))
+            requests.extend(coverage_requests(server, suite, args.explicit_wcs_nearest))
     if "geoservices-identify" in enabled_tests:
         requests.extend(geoservices_identify_requests(server))
 

@@ -1,0 +1,6 @@
+services:
+  geoserver:
+    ports: !override
+      - "127.0.0.1:${GEOSERVER_PORT:-38689}:8080"
+  postgis-geoserver:
+    command: [postgres, -c, max_connections=200, -c, "shared_preload_libraries=pg_stat_statements,auto_explain", -c, pg_stat_statements.track_planning=on]
