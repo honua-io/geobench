@@ -1,0 +1,11 @@
+differing-last|3|42|f|t|t
+mixed-nan|2|NaN|f|t|t
+mixed-null-first|2||f|t|t
+mixed-null-second|2|42|f|t|t
+mixed-value|2|-1|f|t|t
+no-bands|0|||t|t
+same-nan|2|NaN|t|t|t
+same-null|2||t|t|t
+same-value|2|42|t|t|t
+single-null|1||t|t|t
+single-value|1|-1|t|t|t
