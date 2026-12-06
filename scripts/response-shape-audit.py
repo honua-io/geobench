@@ -650,10 +650,11 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
     selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
 
     coverage = env("HONUA_WCS_COVERAGE" if honua else "GEOSERVER_WCS_COVERAGE", "")
-    if not cog:
-        coverage = coverage or env("WCS_COVERAGE", "")
+    coverage = coverage or env("WCS_COVERAGE", "")
     coverage = coverage or ("bench_raster" if honua else "geobench:bench_raster")
     export_format = (env("COG_EXPORT_FORMAT", "") or "png").lower()
+    if export_format == "geotiff":
+        export_format = "tiff"
     if cog and honua:
         service = env("HONUA_IMAGESERVER_ID", "") or env("HONUA_COG_SERVICE_ID", "") or "1"
         path = f"/rest/services/{urllib.parse.quote(service, safe='')}/ImageServer/exportImage"

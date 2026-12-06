@@ -180,6 +180,9 @@ def server_summary(results_dir: Path, server_dir: Path) -> dict[str, Any]:
     return {
         "server": server,
         "resultMetrics": report_results,
+        "rasterDatabaseIo": {
+            path.name: read_json(path)["summary"] for path in sorted(server_dir.glob("*-run*-io.json"))
+        },
         "outputShapes": output_shape_summary(server_dir / "output-shape.json"),
         "artifacts": {
             "runtimeMonitor": str(server_dir / "runtime-monitor.ndjson") if (server_dir / "runtime-monitor.ndjson").exists() else None,

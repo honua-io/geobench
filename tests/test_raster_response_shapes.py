@@ -183,10 +183,10 @@ class RasterEvidenceTests(unittest.TestCase):
         from rasterio.io import MemoryFile
         from rasterio.transform import from_origin
 
-        def image(nodata, values, compression):
+        def image(nodata, values, compression, x=10, crs="EPSG:4326"):
             with MemoryFile() as mem:
                 with mem.open(driver="GTiff", width=2, height=2, count=1, dtype="int16", nodata=nodata,
-                              compress=compression, transform=from_origin(10, 10, 1, 1)) as ds:
+                              compress=compression, crs=crs, transform=from_origin(x, 10, 1, 1)) as ds:
                     ds.write(np.array(values, dtype="int16").reshape(2, 2), 1)
                 return summarize(mem.read(), "tiff")
 
@@ -200,5 +200,8 @@ class RasterEvidenceTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(struct.pack("<4h", *values)).hexdigest(), band["sample_sha256"])
         self.assertEqual(hashlib.sha256(bytes([255, 0, 255, 255])).hexdigest(), band["mask_sha256"])
         self.assertEqual("Not comparable", compare_raster_samples([first, image(4, values, "NONE")])[0])
+        for shifted in (image(-9999, values, "NONE", x=10.5), image(-9999, values, "NONE", crs="EPSG:3857")):
+            self.assertEqual("Not comparable", compare_raster_samples([first, shifted])[0])
+        self.assertEqual("Partial", compare_raster_samples([first, image(-9999, values, "NONE", crs=None)])[0])
         empty = image(-9999, [-9999] * 4, "NONE")
         self.assertEqual("Partial", compare_raster_samples([empty, empty])[0])

@@ -95,10 +95,16 @@ def decoded_raster_pixels(body: bytes, dimensions: dict[str, int], image_format:
                         encoded_palette = json.dumps(palette, separators=(",", ":")).encode()
                         band["palette_sha256"] = hashlib.sha256(encoded_palette).hexdigest()
                     bands.append(band)
-                return {
+                result = {
                     "status": "decoded", "decoder": "rasterio", "gdal_version": rasterio.__gdal_version__,
                     "bands": bands,
                 }
+                if image_format == "tiff":
+                    # Use authority codes when possible to compare equivalent CRS serializations.
+                    crs = dataset.crs
+                    result["crs"] = crs.to_string() if crs else None
+                    result["transform"] = list(dataset.transform.to_gdal())
+                return result
     except (RasterioError, OSError, ValueError) as exc:
         return {"status": "error", "reason": type(exc).__name__}
 
@@ -147,6 +153,18 @@ def compare_raster_samples(entries: list[dict[str, Any]]) -> tuple[str, str]:
         return "Partial", "Signatures and dimensions match; decoded pixels are unverified"
     if any(pixels["bands"] != decoded[0]["bands"] for pixels in decoded):
         return "Not comparable", "Decoded samples, band metadata or validity masks differ"
+    if entries[0]["image_format"] == "tiff":
+        if any(not pixels.get("crs") or len(pixels.get("transform", [])) != 6 for pixels in decoded):
+            return "Partial", "GeoTIFF georeferencing is unverified"
+        grid = decoded[0]["transform"]
+        # Allow encoder roundoff far below one pixel, including for offsets near zero.
+        tolerance = 1e-7 * max(abs(grid[i]) for i in (1, 2, 4, 5))
+        for pixels in decoded[1:]:
+            if pixels["crs"] != decoded[0]["crs"] or any(
+                not math.isclose(a, b, rel_tol=0, abs_tol=tolerance)
+                for a, b in zip(grid, pixels["transform"])
+            ):
+                return "Not comparable", "GeoTIFF coordinate reference systems or pixel grids differ"
     area = dimensions["width"] * dimensions["height"]
     data_bands = [band for band in decoded[0]["bands"] if band.get("color") != "alpha"]
     if data_bands and all(band.get("invalid_pixels") == area for band in data_bands):

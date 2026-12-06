@@ -12,7 +12,8 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, toBytes, validateImageResponse } from "./raster-helpers.js";
+import { buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
+import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -34,20 +35,13 @@ var SERVER_NAME = (function () {
   return name;
 }());
 
-function hasTiffSignature(body) {
-  var bytes = toBytes(body);
-  if (bytes.length < 4) return false;
-  var le = bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00;
-  var be = bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b);
-  return le || be;
-}
-
 export function buildCogExportRequest(serverName, params) {
   params = params || {};
   var name = String(serverName || SERVER_NAME).toLowerCase();
   var width = params.width || 256;
   var height = params.height || 256;
   var format = (params.format || exportFormat || "png").toLowerCase();
+  if (format === "geotiff") format = "tiff";
   if (name === "honua") {
     var baseUrl = __ENV.HONUA_URL || "http://honua:8080";
     var serviceId = __ENV.HONUA_IMAGESERVER_ID || __ENV.HONUA_COG_SERVICE_ID || "1";
@@ -67,7 +61,7 @@ export function buildCogExportRequest(serverName, params) {
 
   if (name === "geoserver") {
     var gsReq = buildWcsGetCoverageRequest("geoserver", {
-      coverage: __ENV.GEOSERVER_WCS_COVERAGE || "geobench:bench_raster",
+      coverage: __ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster",
       bbox: params.bbox,
       width: width,
       height: height,
@@ -97,14 +91,6 @@ if (SCENARIOS.length === 0) {
   throw new Error("No COG export scenarios selected");
 }
 
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{bbox_size:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-});
-
 function buildScenarios() {
   var scenarios = {
     warmup: {
@@ -133,7 +119,7 @@ function buildScenarios() {
 
 export var options = {
   scenarios: buildScenarios(),
-  thresholds: Object.assign({ errors: ["rate<=0"] }, scenarioThresholds),
+  thresholds: rasterThresholds(SCENARIOS),
 };
 
 function runCog(scenario) {
@@ -148,22 +134,28 @@ function runCog(scenario) {
   var isTiff = req.format === "tiff" || req.format === "geotiff";
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var ok;
+  var dimensions;
   if (isTiff) {
+    dimensions = parseTiffDimensions(res.body);
     ok = check(res, {
       "status is 200": function () { return res.status === 200; },
       "content-type is tiff": function () { return contentType.indexOf("tiff") !== -1; },
-      "body has tiff signature": function () { return hasTiffSignature(res.body); },
+      "TIFF has requested dimensions": function () {
+        return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
+      },
     });
   } else {
     var validation = validateImageResponse(res, req.expectedSize);
+    dimensions = validation.details.dimensions;
     ok = check(res, {
       "status is 200": function () { return res.status === 200; },
       "content-type is png": function () { return validation.details.contentType.indexOf("image/png") !== -1; },
       "body is valid png with expected dimensions": function () { return validation.ok; },
     });
   }
-  errorRate.add(!ok, { bbox_size: scenario.id });
-  responseTime.add(res.timings.duration, { bbox_size: scenario.id });
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions);
+  errorRate.add(!ok);
+  responseTime.add(res.timings.duration);
 }
 
 function getScenario(id) {

@@ -460,6 +460,7 @@ run_adapter() {
       local pg_host_port
       pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null | cut -d: -f2)
       HONUA_URL="http://localhost:${HONUA_PORT:-8081}" \
+      GEOBENCH_TESTS="${TESTS[*]}" \
       HONUA_API_KEY="${HONUA_ADMIN_PASSWORD:-GeoBench-Admin-Key-2026!}" \
       PGURL="postgresql://geobench:geobench_pass@localhost:${pg_host_port}/geobench" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -785,6 +786,11 @@ for server in "${SERVERS[@]}"; do
 
       cleanup_k6_runs
       mapfile -t K6_ENV_FLAGS < <(build_k6_env_flags)
+      RASTER_IO_PATH=""
+      if [[ "${DIAGNOSTICS}" == 1 && ( "${test}" == wcs || "${test}" == cog-export ) ]]; then
+        RASTER_IO_PATH="$(diagnostics_dir_for_server "${server}")/${test}-run${run}-io.json"
+        python3 "${SCRIPT_DIR}/raster_db_io.py" start "${server}" "${RASTER_IO_PATH}"
+      fi
       set +e
       docker compose --profile "${server}" exec -T k6 \
         k6 run \
@@ -799,6 +805,9 @@ for server in "${SERVERS[@]}"; do
           "/tests/${test}.js" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
       k6_status=${PIPESTATUS[0]}
       set -e
+      if [[ -n "${RASTER_IO_PATH}" ]]; then
+        python3 "${SCRIPT_DIR}/raster_db_io.py" finish "${server}" "${RASTER_IO_PATH}"
+      fi
 
       if [ "${k6_status}" -ne 0 ] || ! result_file_successful "${HOST_RESULT_PATH}"; then
         FAILED_RUNS=$((FAILED_RUNS + 1))

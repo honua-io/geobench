@@ -146,42 +146,12 @@ curl -sf -X PUT "${GS_URL}/geoserver/rest/layers/geobench:bench_points" \
 if [ "${ENABLE_WCS}" = "1" ]; then
   echo "[optional] Publishing self-contained WCS coverage..."
   TMPDIR="$(mktemp -d)"
-  TIF_PATH="${TMPDIR}/${WCS_STORE_NAME}.tif"
+  TIF_PATH="${GEOBENCH_RASTER_PATH:-${TMPDIR}/${WCS_STORE_NAME}.tif}"
   WCS_COVERAGE_PARAM="${WCS_COVERAGE_ID//:/%3A}"
 
-  python3 - "${TIF_PATH}" <<'PY2'
-import sys
-import numpy as np
-from osgeo import gdal, osr
-
-output_path = sys.argv[1]
-cols = 7200
-rows = 3600
-pixel_size = 0.05
-
-driver = gdal.GetDriverByName("GTiff")
-dataset = driver.Create(
-    output_path,
-    cols,
-    rows,
-    1,
-    gdal.GDT_UInt16,
-    options=["TILED=YES", "COMPRESS=DEFLATE"],
-)
-dataset.SetGeoTransform((-180.0, pixel_size, 0.0, 90.0, 0.0, -pixel_size))
-spatial_ref = osr.SpatialReference()
-spatial_ref.ImportFromEPSG(4326)
-dataset.SetProjection(spatial_ref.ExportToWkt())
-band = dataset.GetRasterBand(1)
-band.SetNoDataValue(0)
-base_row = np.arange(cols, dtype=np.uint16)
-for row in range(rows):
-    values = ((base_row + row) % 2047) + 1
-    band.WriteArray(values.reshape(1, cols), 0, row)
-band.FlushCache()
-dataset.FlushCache()
-dataset = None
-PY2
+  if [ -z "${GEOBENCH_RASTER_PATH:-}" ]; then
+    python3 "${SCRIPT_DIR}/../../data/small/generate_raster.py" "${TIF_PATH}"
+  fi
 
   WCS_UPLOAD_URL="${GS_URL}/geoserver/rest/workspaces/geobench/coveragestores/${WCS_STORE_NAME}/file.geotiff?configure=first&coverageName=${WCS_COVERAGE_NAME}"
   WCS_UPLOAD_CODE="$({ curl -s -o /dev/null -w "%{http_code}" -X PUT "${WCS_UPLOAD_URL}" ${AUTH} -H "Content-Type: image/tiff" --data-binary @"${TIF_PATH}"; } || true)"

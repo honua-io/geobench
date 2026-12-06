@@ -8,7 +8,8 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, toBytes } from "./raster-helpers.js";
+import { buildBbox, parseTiffDimensions } from "./raster-helpers.js";
+import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -41,16 +42,6 @@ var defaultFormat = SERVER_NAME === "honua"
   ? (__ENV.HONUA_WCS_FORMAT || __ENV.WCS_FORMAT || "image/tiff")
   : (__ENV.WCS_FORMAT || "GeoTIFF");
 
-function hasTiffSignature(body) {
-  var bytes = toBytes(body);
-  if (bytes.length < 4) {
-    return false;
-  }
-  var littleEndian = bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00;
-  var bigEndian = bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b);
-  return littleEndian || bigEndian;
-}
-
 var COVERAGE_SIZES = {
   small: 0.1,
   medium: 5.0,
@@ -74,14 +65,6 @@ var SCENARIOS = [
 if (SCENARIOS.length === 0) {
   throw new Error("No WCS scenarios selected");
 }
-
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{bbox_size:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-});
 
 function buildScenarios() {
   var scenarios = {
@@ -114,9 +97,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: rasterThresholds(SCENARIOS),
 };
 
 function findScenario(id) {
@@ -140,6 +121,7 @@ function runCoverage(scenario) {
   });
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
+  var dimensions = parseTiffDimensions(res.body);
   var ok = check(res, {
     "status is 200": function () {
       return res.status === 200;
@@ -150,13 +132,14 @@ function runCoverage(scenario) {
     "content-type is not xml": function () {
       return contentType.indexOf("xml") === -1;
     },
-    "body is valid tiff": function () {
-      return hasTiffSignature(res.body);
+    "TIFF has requested dimensions": function () {
+      return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
     },
   });
 
-  errorRate.add(!ok, { bbox_size: scenario.id });
-  responseTime.add(res.timings.duration, { bbox_size: scenario.id });
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions);
+  errorRate.add(!ok);
+  responseTime.add(res.timings.duration);
 }
 
 export function smallCoverage() {

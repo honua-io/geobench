@@ -1,0 +1,253 @@
+"""Validate raster delivery counters and their reporting without an active server or k6."""
+
+import base64
+import copy
+import importlib.util
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import raster_db_io
+
+REPORT_SPEC = importlib.util.spec_from_file_location("raster_report", ROOT / "scripts/generate-report.py")
+REPORT = importlib.util.module_from_spec(REPORT_SPEC)
+REPORT_SPEC.loader.exec_module(REPORT)
+
+
+def tiff(endian="<", big=False, kind=4, width=256, height=256, elements=1):
+    order = b"II" if endian == "<" else b"MM"
+
+    def pack(fmt, *values):
+        return struct.pack(endian + fmt, *values)
+
+    header = order + (pack("HHHQ", 43, 8, 0, 16) if big else pack("HI", 42, 8))
+    entries = []
+    for tag, number in ((257, height), (256, width)):
+        value = pack({3: "H", 4: "I", 16: "Q"}[kind], number)
+        entry = pack("HH", tag, kind) + pack("Q" if big else "I", elements)
+        entries.append(entry + value.ljust(8 if big else 4, b"\x00"))
+    return header + pack("Q" if big else "H", len(entries)) + b"".join(entries) + bytes(8 if big else 4)
+
+
+class K6RasterTests(unittest.TestCase):
+    def test_binary_dimensions_delivery_and_measured_scenario_thresholds(self):
+        cases = {}
+        for endian in ("<", ">"):
+            for big, kinds in ((False, (3, 4)), (True, (3, 4, 16))):
+                for kind in kinds:
+                    width = {3: 513, 4: 100003, 16: 2**32 + 7}[kind]
+                    cases[f"{endian}/{big}/{kind}"] = tiff(endian, big, kind, width, 257), [width, 257]
+        cases.update({
+            "wrong byte order": (b"IM" + tiff()[2:], None),
+            "wrong version": (b"II\x30\x00" + tiff()[4:], None),
+            "malformed BigTIFF offset size": (b"II+\x00\x04\x00" + tiff(big=True)[6:], None),
+            "ifd out of bounds": (tiff()[:4] + b"\xff" * 4 + tiff()[8:], None),
+            "truncated directory": (tiff(big=True)[:-1], None),
+            "zero width": (tiff(width=0), None),
+            "unsafe dimension": (tiff(big=True, kind=16, height=2**53), None),
+            "wrong cardinality": (tiff(elements=2), None),
+            "256": (tiff(), [256, 256]),
+        })
+        fixtures = {name: [base64.b64encode(data).decode(), expected] for name, (data, expected) in cases.items()}
+        script = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const fixtures = JSON.parse(fs.readFileSync(0, "utf8"));
+function load(name, ctx) {
+  const source = fs.readFileSync("src/tests/" + name + ".js", "utf8")
+    .replace(/^import[\s\S]*?;\s*/gm, "").replace(/export (var|function|const) /g, "$1 ");
+  vm.runInContext(source, ctx);
+}
+const helper = vm.createContext({__ENV: {}, ArrayBuffer, Uint8Array, DataView});
+load("raster-helpers", helper);
+for (const [name, [encoded, expected]] of Object.entries(fixtures)) {
+  const body = Buffer.from(encoded, "base64");
+  const padded = Buffer.concat([Buffer.from([9, 8, 7]), body, Buffer.from([0, 0])]);
+  const view = new DataView(padded.buffer, padded.byteOffset + 3, body.length);
+  for (const input of [view, Uint8Array.from(body).buffer]) {
+    const dims = helper.parseTiffDimensions(input);
+    assert.deepEqual(dims && [dims.width, dims.height], expected, name);
+  }
+}
+for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog-export", "png"]]) {
+  for (const server of ["honua", "geoserver"]) {
+    let samples = {};
+    let response;
+    let options;
+    let requested;
+    function Metric(name) {
+      this.add = value => { (samples[name] ??= []).push(value); };
+    }
+    const ctx = vm.createContext({
+      __ENV: {SERVER: server, WCS_SCENARIOS: "small", COG_EXPORT_SCENARIOS: "small", COG_EXPORT_FORMAT: format},
+      ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
+      check: (res, checks) => Object.values(checks).every(check => check(res)),
+      http: {get: (_url, config) => { options = config; return response; }},
+      durationToSeconds: () => 5, randomBbox: () => "1,2,3,4",
+      buildWcsGetCoverageRequest: (_server, params) => { requested = params; return {url: "wcs", name: "wcs"}; },
+    });
+    load("raster-helpers", ctx); load("raster-telemetry", ctx); load(track, ctx);
+    const measured = Object.values(ctx.options.scenarios).find(s => s.tags.bbox_size === "small");
+    assert.ok(measured); assert.equal(ctx.options.scenarios.warmup.tags.bbox_size, undefined);
+    for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
+      assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
+      assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
+    }
+    const valid = format === "png" ? Buffer.alloc(40) : Buffer.from(fixtures["256"][0], "base64");
+    if (format === "png") {
+      Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(valid);
+      valid.writeUInt32BE(256, 16); valid.writeUInt32BE(256, 20);
+    }
+    const wrongSize = Buffer.from(valid);
+    if (format === "png") wrongSize.writeUInt32BE(512, 16);
+    else wrongSize.writeUInt32LE(512, 8 + 2 + 8);
+    for (const [body, status] of [[valid, 200], [wrongSize, 200], [Buffer.from("ServiceException"), 200], [valid, 503]]) {
+      response = {status, headers: {"Content-Type": format === "png" ? "image/png" : "image/tiff"},
+                  body: Uint8Array.from(body).buffer, timings: {duration: 2}};
+      ctx[measured.exec]();
+      assert.equal(options.responseType, "binary");
+    }
+    assert.deepEqual(samples.raster_response_body_bytes, [valid.length, 0, 0, 0]);
+    assert.deepEqual(samples.raster_output_pixels, [256 * 256, 0, 0, 0]);
+    assert.deepEqual(samples.errors, [false, true, true, true]);
+    if (track === "cog-export" && server === "geoserver") {
+      assert.equal(requested.format, format === "png" ? "image/png" : "GeoTIFF");
+    }
+  }
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps(fixtures),
+                       text=True, check=True, cwd=ROOT)
+
+
+class RasterReportTests(unittest.TestCase):
+    def summary(self):
+        metrics = {
+            "http_reqs": {"count": 7}, "checks": {"value": 1},
+            "errors": {"value": 0}, "http_req_failed": {"value": 0},
+            "http_req_duration{bbox_size:small}": {"med": 20, "p(95)": 29, "p(99)": 29.8},
+            "http_reqs{bbox_size:small}": {"count": 2},
+            "http_req_waiting{bbox_size:small}": {"p(95)": 19.5},
+            "http_req_receiving{bbox_size:small}": {"p(95)": 3.9},
+            "raster_response_body_bytes{bbox_size:small}": {"count": 60},
+            "raster_output_pixels{bbox_size:small}": {"count": 2_000_000},
+            "raster_response_body_bytes": {"count": 99999},
+            "raster_output_pixels{phase:warmup}": {"count": 99999},
+        }
+        return {"metrics": metrics}
+
+    def points(self):
+        records = []
+        for i in range(2):
+            for metric, pair in {
+                "http_req_duration": [10, 30], "http_req_waiting": [10, 20], "http_req_receiving": [2, 4],
+                "raster_response_body_bytes": [20, 40], "raster_output_pixels": [1_000_000, 1_000_000],
+                "http_reqs": [1, 1], "checks": [1, 1], "errors": [0, 0], "http_req_failed": [0, 0],
+            }.items():
+                warmup_value = pair[i] if metric in ("checks", "errors", "http_req_failed") else 99
+                for tags, value in (({"bbox_size": "small"}, pair[i]),
+                                    ({"bbox_size": "small", "phase": "warmup"}, warmup_value)):
+                    records.append({"type": "Point", "metric": metric, "data": {"tags": tags, "value": value}})
+        return records
+
+    def test_summary_and_points_report_same_units_and_exclude_warmup(self):
+        for track in ("wcs", "cog-export"):
+            with self.subTest(track=track), tempfile.TemporaryDirectory() as folder:
+                metadata = {"tests": {track: {"scenario_duration_seconds": 10}}}
+                path = Path(folder) / f"honua-{track}-run1.json"
+                expected = {"waiting_p95_ms": 19.5, "receiving_p95_ms": 3.9, "body_bytes_per_request": 30,
+                            "output_pixels_per_request": 1_000_000, "output_mpix_per_second": 0.2}
+                path.write_text(json.dumps(self.summary()))
+                summary, _ = REPORT.parse_result_file(path, track, metadata)
+                path.write_text("\n".join(json.dumps(row) for row in self.points()))
+                points, _ = REPORT.parse_result_file(path, track, metadata)
+                for results in (summary, points):
+                    self.assertEqual(set(results), {"small"})
+                    for key, value in expected.items():
+                        self.assertAlmostEqual(results["small"][key], value)
+                raw = {"honua": {track: {"small": {1: summary["small"], 2: points["small"]}}}}
+                raw["honua"][track]["small"][2]["body_bytes_per_request"] = 50
+                aggregated = REPORT.aggregate_runs(raw)
+                self.assertEqual(aggregated["honua"][track]["small"]["body_bytes_per_request"], 40)
+                report = []
+                REPORT.add_scenario_section(report, aggregated, ["honua", "geoserver"], track, "Raster", "Size")
+                text = "\n".join(report)
+                for label in ("waiting / TTFB p95 ms", "response body bytes/req", "output pixels/req", "output Mpix/s"):
+                    self.assertIn(label, text)
+
+    def test_missing_optional_evidence_is_not_zero_or_partial_run_median(self):
+        summary = self.summary()
+        del summary["metrics"]["raster_response_body_bytes{bbox_size:small}"]
+        row = REPORT.parse_k6_summary(summary, "wcs")[0]["small"]
+        self.assertNotIn("output_mpix_per_second", row)
+        self.assertNotIn("body_bytes_per_request", row)
+        self.assertEqual(row["output_pixels_per_request"], 1_000_000)
+        records = self.points()
+        missing = next(r for r in records if r["metric"] == "raster_output_pixels")
+        records.remove(missing)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "honua-wcs-run2.json"
+            path.write_text("\n".join(json.dumps(r) for r in records))
+            points = REPORT.parse_k6_point_stream(path, {"tests": {"wcs": {"scenario_duration_seconds": 10}}})["small"]
+        self.assertNotIn("output_pixels_per_request", points)
+        self.assertNotIn("output_mpix_per_second", points)
+        self.assertEqual(points["body_bytes_per_request"], 30)
+        combined = REPORT.aggregate_runs({"honua": {"wcs": {"small": {1: row, 2: points}}}})["honua"]["wcs"]["small"]
+        self.assertNotIn("body_bytes_per_request", combined)
+        self.assertNotIn("output_pixels_per_request", combined)
+
+
+class RasterDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.before = {"sample": {"at": "t1", "postmaster": "p1", "db_oid": 1, "reset": None,
+                                  "tracking": True, "block_size": 8192,
+                                  "database": {"blocks_read": 81, "temp_bytes": 42},
+                                  "tables": {"2": {"name": "public.raster", "heap_read": 3},
+                                             "3": {"name": "public.idle", "heap_read": 1}}}}
+        self.after = copy.deepcopy(self.before)
+        self.after["sample"]["at"] = "t2"
+        self.after["sample"]["database"]["blocks_read"] = 89
+        self.after["sample"]["tables"]["2"]["heap_read"] = 7
+
+    def test_differences_hold_units_and_omit_unchanged_tables(self):
+        result = raster_db_io.summarize(self.before, self.after)
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["database"], {"blocks_read": 8, "temp_bytes": 0})
+        self.assertEqual(result["changed_tables"], {"public.raster": {"heap_read": 4}})
+        self.assertEqual(result["block_size"], 8192)
+
+    def test_db_reset_restart_replacement_and_tracking_loss_are_unavailable(self):
+        for key, value in (("postmaster", "p2"), ("db_oid", 2), ("reset", "t2"), ("block_size", 4096),
+                           ("tracking", False), ("database", {"blocks_read": 80, "temp_bytes": 42})):
+            with self.subTest(change=key):
+                after = copy.deepcopy(self.after)
+                after["sample"][key] = value
+                result = raster_db_io.summarize(self.before, after)
+                self.assertEqual(result["status"], "unavailable")
+                self.assertNotIn("database", result)
+        self.assertEqual(raster_db_io.summarize(self.before, {"error": "timeout"})["status"], "unavailable")
+
+    def test_relation_replacement_rename_or_reset_preserves_only_database_delta(self):
+        for change in ("replace", "rename", "reset"):
+            with self.subTest(change=change):
+                after = copy.deepcopy(self.after)
+                tables = after["sample"]["tables"]
+                if change == "replace":
+                    tables["4"] = tables.pop("2")
+                elif change == "rename":
+                    tables["2"]["name"] = "public.other"
+                else:
+                    tables["2"]["heap_read"] = 0
+                result = raster_db_io.summarize(self.before, after)
+                self.assertEqual(result["database"]["blocks_read"], 8)
+                self.assertIn("tables_unavailable", result)
+                self.assertNotIn("changed_tables", result)

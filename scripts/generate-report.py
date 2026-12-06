@@ -8,6 +8,7 @@ Supports both:
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from collections import defaultdict
@@ -416,6 +417,51 @@ def metric_for_tags(metrics, metric_name, expected_tags):
     return None
 
 
+RASTER_TRACKS = {"wcs", "cog-export"}
+RASTER_METRICS = {
+    "waiting_p95_ms": "waiting / TTFB p95 ms",
+    "receiving_p95_ms": "receiving p95 ms",
+    "body_bytes_per_request": "response body bytes/req",
+    "output_pixels_per_request": "output pixels/req",
+    "output_mpix_per_second": "output Mpix/s",
+}
+RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels"}
+
+
+def valid_raster_value(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def raster_metrics(count, seconds, waiting, receiving, body_bytes, pixels):
+    values = {"waiting_p95_ms": waiting, "receiving_p95_ms": receiving}
+    if valid_raster_value(count) and count > 0:
+        if valid_raster_value(body_bytes):
+            values["body_bytes_per_request"] = body_bytes / count
+        if valid_raster_value(pixels):
+            values["output_pixels_per_request"] = pixels / count
+            if valid_raster_value(seconds) and seconds > 0:
+                values["output_mpix_per_second"] = pixels / seconds / 1_000_000
+    return {key: value for key, value in values.items() if valid_raster_value(value)}
+
+
+def raster_point_metrics(series, count, seconds):
+    def p95(name):
+        values = sorted(series.get(name, []))
+        if len(values) != count:
+            return None
+        # k6 Trend percentiles interpolate adjacent observations.
+        index = (count - 1) * 0.95
+        lower = int(index)
+        return values[lower] + (values[min(lower + 1, count - 1)] - values[lower]) * (index - lower)
+
+    def total(name):
+        samples = series.get(name, [])
+        return sum(samples) if len(samples) == count else None
+
+    return raster_metrics(count, seconds, p95("http_req_waiting"), p95("http_req_receiving"),
+                          total("raster_response_body_bytes"), total("raster_output_pixels"))
+
+
 def parse_k6_point_stream(filepath, run_metadata=None):
     """Parse a k6 point-stream JSON file into scenario metrics."""
     test = None
@@ -426,6 +472,7 @@ def parse_k6_point_stream(filepath, run_metadata=None):
     definitions = TEST_DEFINITIONS.get(test, {}).get("scenarios", [])
     scenario_duration_seconds = scenario_duration_for_test(run_metadata or {}, test)
     points = defaultdict(list)
+    raster_points = defaultdict(lambda: defaultdict(list))
 
     with open(filepath) as f:
         for line in f:
@@ -438,7 +485,10 @@ def parse_k6_point_stream(filepath, run_metadata=None):
             except json.JSONDecodeError:
                 continue
 
-            if entry.get("type") != "Point" or entry.get("metric") != "http_req_duration":
+            name = entry.get("metric")
+            if entry.get("type") != "Point" or (
+                name != "http_req_duration" and (test not in RASTER_TRACKS or name not in RASTER_POINTS)
+            ):
                 continue
 
             data = entry.get("data", {})
@@ -451,6 +501,8 @@ def parse_k6_point_stream(filepath, run_metadata=None):
                 if tags.get(definition["tag_key"]) == definition["tag_value"]:
                     scenario = definition["id"]
                     break
+            if test in RASTER_TRACKS and scenario is None:
+                continue
             if scenario is None:
                 scenario = (
                     tags.get("query_type")
@@ -458,6 +510,10 @@ def parse_k6_point_stream(filepath, run_metadata=None):
                     or tags.get("concurrency")
                     or "mixed"
                 )
+            if name in RASTER_POINTS:
+                if valid_raster_value(data.get("value")):
+                    raster_points[scenario][name].append(data["value"])
+                continue
             points[scenario].append(data.get("value", 0))
 
             if test == "concurrent" and tags.get("concurrency") and tags.get("workload"):
@@ -469,6 +525,8 @@ def parse_k6_point_stream(filepath, run_metadata=None):
     for scenario, values in points.items():
         metrics = compute_metrics(values, scenario_duration_seconds)
         if metrics:
+            if test in RASTER_TRACKS:
+                metrics.update(raster_point_metrics(raster_points[scenario], len(values), scenario_duration_seconds))
             parsed[scenario] = metrics
     return parsed
 
@@ -509,6 +567,14 @@ def parse_k6_summary(data, test, run_metadata=None):
             error_metric,
         )
         if parsed:
+            if test in RASTER_TRACKS:
+                def field(name, key):
+                    return (metric_for_tags(metrics, name, {tag_key: tag_value}) or {}).get(key)
+                parsed.update(raster_metrics(
+                    request_metric.get("count"), scenario_duration_seconds,
+                    field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
+                    field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
+                ))
             by_scenario[scenario_id] = parsed
 
     if test == "concurrent":
@@ -573,6 +639,12 @@ def aggregate_runs(raw):
                     values = [m[key] for m in run_metrics if m.get(key) is not None]
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
+
+                if test in RASTER_TRACKS:
+                    for key in RASTER_METRICS:
+                        values = [m[key] for m in run_metrics if m.get(key) is not None]
+                        if values and len(values) == len(run_metrics):
+                            scenario_metrics[key] = round(statistics.median(values), 3)
 
                 if scenario_metrics:
                     aggregated[server][test][scenario] = scenario_metrics
@@ -647,13 +719,17 @@ def add_scenario_section(lines, aggregated, servers, test, heading, first_column
 
     for definition in TEST_DEFINITIONS[test]["scenarios"]:
         scenario = definition["id"]
-        for metric, metric_label in [
+        labels = [
             ("rps", "req/s"),
             ("p50", "p50 ms"),
             ("p95", "p95 ms"),
             ("p99", "p99 ms"),
             ("error_rate_pct", "error %"),
-        ]:
+        ]
+        if test in RASTER_TRACKS:
+            labels.extend((key, label) for key, label in RASTER_METRICS.items()
+                          if any(key in aggregated.get(s, {}).get(test, {}).get(scenario, {}) for s in servers))
+        for metric, metric_label in labels:
             row = [definition["label"] if metric == "rps" else "", metric_label]
             for server in servers:
                 row.append(
