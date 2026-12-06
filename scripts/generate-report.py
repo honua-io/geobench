@@ -16,6 +16,7 @@ from pathlib import Path
 
 from benchmark_config import supports_test
 from k6_results import file_failures, rate_value, validation_failures
+from raster_evidence import compare_raster_samples
 
 SERVERS = ("honua", "geoserver", "qgis")
 CONCURRENT_LEVELS = ("1", "10", "50", "100")
@@ -847,7 +848,13 @@ def comparable_shape_value(entry, key):
 
 def compare_shape_group(entries):
     if len(entries) < 2:
-      return "Single-server row", "No cross-server comparability claim"
+        if entries and entries[0].get("suite") in ("wcs", "cog-export"):
+            if entries[0].get("status") != 200:
+                return "Blocked", "Raster sample did not return HTTP 200"
+            verdict, note = compare_raster_samples(entries)
+            if verdict != "Comparable":
+                return verdict, note
+        return "Single-server row", "No cross-server comparability claim"
 
     statuses = {entry.get("status") for entry in entries}
     if statuses != {200}:
@@ -881,11 +888,7 @@ def compare_shape_group(entries):
 
         return "Comparable", "Core payload shape matches"
 
-    dimension_values = {comparable_shape_value(entry, "dimensions") for entry in entries}
-    if len(dimension_values) > 1:
-        return "Not comparable", "Raster dimensions differ"
-
-    return "Comparable", "Raster dimensions match; byte/hash differences are informational"
+    return compare_raster_samples(entries)
 
 
 def add_payload_comparability_section(lines, shape_audits, servers):

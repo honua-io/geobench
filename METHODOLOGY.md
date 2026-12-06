@@ -190,6 +190,14 @@ This audit is not part of the benchmark result. It records:
 The audit exists to make protocol comparisons publishable and to catch accidental response
 shape drift without exposing raw payloads.
 
+For WCS and COG export, the audit samples each selected window size at a fixed location shared
+by both products. It reads the actual PNG or TIFF header and checks the requested format and
+dimensions. If the audit Python environment includes Rasterio, it also records each band's
+data type, color interpretation, nodata value, decoded pixel hash and validity-mask hash.
+Different compression can produce identical samples. A header-only match or a window filled
+entirely with nodata receives a partial verdict. A single sampled location covers only that
+window, while the timed workload exercises the seeded request distribution.
+
 The generated report also includes a payload comparability summary. It distinguishes metadata-only
 differences from core payload drift such as feature count changes, geometry-type changes, or
 property-schema changes. This still does not replace full semantic validation or production
