@@ -131,8 +131,9 @@ TESTS="geoservices-export" SERVERS="honua" ./scripts/run-benchmark.sh
 # WMTS tile suite, published only as an explicit warm-tile-cache row
 WMTS_CACHE_POLICY=warm TESTS="wmts" SERVERS="geoserver" ./scripts/run-benchmark.sh
 
-# WCS GetCoverage, experimental and server-specific
-GEOSERVER_WCS_COVERAGE="geobench:points" TESTS="wcs" SERVERS="geoserver" ./scripts/run-benchmark.sh
+# Shared GeoTIFF fixture, WCS GetCoverage and raster export
+DIAGNOSTICS=1 COG_EXPORT_FORMAT=tiff TESTS="wcs cog-export" SERVERS="honua geoserver" \
+  ./scripts/run-benchmark.sh
 ```
 
 The [Honua performance investigation](docs/honua-performance.md) documents the source-backed read, tile, edit and connection-pool probes with their measurements.
@@ -156,7 +157,8 @@ logs, extracted SQL statement logs, runtime monitor samples, and
 | `wms-getfeatureinfo` | WMS `GetFeatureInfo` on deterministic `CRS:84` hotspots | 10 | 120s each |
 | `wms-filtered` | WMS `GetMap` with OGC `FILTER` queries | 10 | 120s each |
 | `wmts` | WMTS `GetTile` tile-matrix requests | 10 | 120s each |
-| `wcs` | WCS `GetCoverage` coverage reads | 10 | 120s each |
+| `wcs` | WCS `GetCoverage` at three source footprints with 256 × 256 output | 10 | 120s each |
+| `cog-export` | Honua ImageServer export and GeoServer WCS at 256 × 256 and 512 × 512 | 10 | 120s each |
 | `wfs-getfeature` | WFS base reads and bbox reads on the standards track | 10 | 120s each |
 | `wfs-filtered` | WFS equality, range, and prefix filtering on the shared FES 2.0 profile | 10 | 120s each |
 | `geoservices-query` | GeoServices REST `FeatureServer/query` spatial bbox track | 10 | 120s each |
@@ -167,6 +169,33 @@ logs, extracted SQL statement logs, runtime monitor samples, and
 Before each timed run the harness captures a lightweight response-shape audit
 (status, `Content-Type`, byte count, body hash, structural notes). It exists
 for publishing and regression checks, not as a performance metric.
+
+### Raster measurements
+
+For `wcs` and `cog-export`, the runner stages one GeoTIFF per result directory,
+records its SHA-256 in `raster-source.sha256` and supplies that file to both
+adapters. The generator uses NumPy with Rasterio or GDAL's Python bindings.
+The default fixture is a 7,200 × 3,600 single-band UInt16 grid in EPSG:4326
+with 0.05° pixels, 256 × 256 tiles, DEFLATE compression and a NoData value of
+zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
+compatible GeoTIFF. Install Rasterio in the Python environment running the
+harness to audit decoded samples, masks and georeferencing.
+
+The small, medium and large requests span 0.1°, 5° and 30° respectively.
+The export track's `hd512` uses the same 5° span as `medium` at twice the
+output width and height. Use `WCS_VUS` and `COG_EXPORT_VUS` to vary clients.
+Select `COG_EXPORT_FORMAT=tiff` for numeric coverage comparisons. Each
+scenario records HTTP waiting time (time to first byte), receive time, and
+pixels and body bytes delivered by responses passing the format and size
+checks. Representative responses are separately decoded for comparison.
+A fast response containing an exception or a different grid cannot earn a
+performance ranking.
+
+With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
+hits and reads, relation and TOAST activity, and temporary bytes across its
+warmup and timed requests. These are database counters. They include other
+database activity during that interval and omit GeoServer's filesystem
+GeoTIFF reads. A PostgreSQL buffer miss may be served by the host page cache.
 
 ## Methodology Summary
 

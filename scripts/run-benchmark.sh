@@ -390,7 +390,7 @@ supports_test_for_server() {
 
 is_cache_sensitive_spatial_test() {
   case "$1" in
-    spatial-bbox|concurrent|pagination|wfs-getfeature|wms-getmap|wms-reprojection|wms-getfeatureinfo|wms-filtered|wcs|geoservices-query|geoservices-query-diagnostics|geoservices-export|geoservices-identify)
+    spatial-bbox|concurrent|pagination|wfs-getfeature|wms-getmap|wms-reprojection|wms-getfeatureinfo|wms-filtered|wcs|cog-export|geoservices-query|geoservices-query-diagnostics|geoservices-export|geoservices-identify)
       return 0
       ;;
     *)

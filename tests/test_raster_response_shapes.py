@@ -93,7 +93,7 @@ class RasterEvidenceTests(unittest.TestCase):
     def test_coverage_scenarios_match_k6_dimensions_and_server_overrides(self):
         values = {"WCS_SCENARIOS": "small,large", "COG_EXPORT_SCENARIOS": "hd512",
                   "HONUA_WCS_PATH": "/custom", "WCS_COVERAGE": "both", "GEOSERVER_WCS_COVERAGE": "gs:layer",
-                  "COG_EXPORT_FORMAT": "tiff", "HONUA_COG_SERVICE_ID": "folder/image"}
+                  "COG_EXPORT_FORMAT": "geotiff", "HONUA_COG_SERVICE_ID": "folder/image"}
         with patch.dict(os.environ, values, clear=True):
             for server in ("honua", "geoserver"):
                 conf = AUDIT["ServerConfig"](server, "http://unit")
@@ -117,6 +117,13 @@ class RasterEvidenceTests(unittest.TestCase):
                     self.assertEqual(["512"], query["HEIGHT"])
                     self.assertEqual(["GeoTIFF"], query["FORMAT"])
                 self.assertEqual({"width": 512, "height": 512}, hd["expected_dimensions"])
+
+    def test_geoserver_uses_shared_coverage_override_for_both_raster_tracks(self):
+        with patch.dict(os.environ, {"WCS_COVERAGE": "geobench:custom"}, clear=True):
+            server = AUDIT["ServerConfig"]("geoserver", "http://unit")
+            for suite in ("wcs", "cog-export"):
+                request = AUDIT["coverage_requests"](server, suite)[0]
+                self.assertEqual(["geobench:custom"], parse_qs(urlsplit(request["url"]).query)["COVERAGE"])
 
     def test_end_to_end_writes_both_products_and_reports_each_failed_request(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"WCS_SCENARIOS": ""}, clear=True):

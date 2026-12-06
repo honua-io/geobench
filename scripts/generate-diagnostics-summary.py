@@ -158,7 +158,7 @@ def output_shape_summary(path: Path) -> list[dict[str, Any]]:
     for entry in payload:
         if not isinstance(entry, dict):
             continue
-        entries.append({
+        row = {
             "suite": entry.get("suite"),
             "request": entry.get("request"),
             "status": entry.get("status"),
@@ -166,7 +166,11 @@ def output_shape_summary(path: Path) -> list[dict[str, Any]]:
             "bytes": entry.get("bytes"),
             "sha256": entry.get("sha256"),
             "summary": entry.get("summary"),
-        })
+        }
+        if "raster_header_valid" in entry:
+            row.update(imageFormat=entry.get("image_format"), dimensions=entry.get("dimensions"),
+                       rasterHeaderValid=entry["raster_header_valid"], decodedPixels=entry.get("decoded_pixels"))
+        entries.append(row)
     return entries
 
 
