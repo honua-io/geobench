@@ -213,6 +213,12 @@ checks. Representative responses are separately decoded for comparison.
 A fast response containing an exception or a different grid cannot earn a
 performance ranking.
 
+Search the per-run k6 log for `raster_first_failure` to diagnose a failed
+WCS or raster export check. Each VU records its first failure per k6
+scenario, including warmup. The entry gives the HTTP status, media type,
+body size, observed dimensions, expected format and dimensions, and any
+k6 error code. The aggregate error counters still cover every failed request.
+
 Set `WCS_SCENARIOS=native256` or `COG_EXPORT_SCENARIOS=native256` for a repeated
 fixed window. Both tracks request 256 × 256 pixels at EPSG:4326 bounds
 `-61.1,18.3,-48.3,31.1`. On the default source this reads columns 2378–2633
