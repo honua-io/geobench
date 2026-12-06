@@ -165,7 +165,8 @@ class RasterReportTests(unittest.TestCase):
                 metadata = {"tests": {track: {"scenario_duration_seconds": 10}}}
                 path = Path(folder) / f"honua-{track}-run1.json"
                 expected = {"waiting_p95_ms": 19.5, "receiving_p95_ms": 3.9, "body_bytes_per_request": 30,
-                            "output_pixels_per_request": 1_000_000, "output_mpix_per_second": 0.2}
+                            "output_pixels_per_request": 1_000_000, "output_mpix_per_second": 0.2,
+                            "body_bytes_per_second": 6}
                 path.write_text(json.dumps(self.summary()))
                 summary, _ = REPORT.parse_result_file(path, track, metadata)
                 path.write_text("\n".join(json.dumps(row) for row in self.points()))
@@ -183,6 +184,33 @@ class RasterReportTests(unittest.TestCase):
                 text = "\n".join(report)
                 for label in ("waiting / TTFB p95 ms", "response body bytes/req", "output pixels/req", "output Mpix/s"):
                     self.assertIn(label, text)
+
+    def test_failed_run_retains_exact_delivery_counts_without_timings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = self.summary()
+            summary["metrics"].update({
+                "errors": {"value": 1}, "errors{bbox_size:small}": {"passes": 2, "fails": 0},
+                "http_req_failed{bbox_size:small}": {"passes": 0, "fails": 2},
+                "raster_response_body_bytes{bbox_size:small}": {"count": 0},
+                "raster_output_pixels{bbox_size:small}": {"count": 0},
+            })
+            path = root / "honua-wcs-run1.json"
+            path.write_text(json.dumps(summary))
+            REPORT.generate_report(folder, str(root / "report.md"), 1, ["honua"])
+            report = json.loads((root / "report.json").read_text())
+            self.assertFalse(report["valid"])
+            self.assertFalse(report["results"]["honua"])
+            self.assertEqual(report["raster_delivery"], [{
+                "run": path.name, "scenario": "small", "requests": 2, "errors": 2,
+                "http_failures": 0, "delivered_body_bytes": 0, "delivered_pixels": 0,
+            }])
+            summary["metrics"]["errors{bbox_size:small}"]["passes"] = 1
+            del summary["metrics"]["raster_output_pixels{bbox_size:small}"]
+            path.write_text(json.dumps(summary))
+            row = REPORT.raster_delivery_rows(path, "wcs")[0]
+            self.assertIsNone(row["errors"])
+            self.assertIsNone(row["delivered_pixels"])
 
     def test_missing_optional_evidence_is_not_zero_or_partial_run_median(self):
         summary = self.summary()

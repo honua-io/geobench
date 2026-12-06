@@ -424,6 +424,7 @@ RASTER_METRICS = {
     "body_bytes_per_request": "response body bytes/req",
     "output_pixels_per_request": "output pixels/req",
     "output_mpix_per_second": "output Mpix/s",
+    "body_bytes_per_second": "delivered body bytes/s",
 }
 RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels"}
 
@@ -437,6 +438,8 @@ def raster_metrics(count, seconds, waiting, receiving, body_bytes, pixels):
     if valid_raster_value(count) and count > 0:
         if valid_raster_value(body_bytes):
             values["body_bytes_per_request"] = body_bytes / count
+            if valid_raster_value(seconds) and seconds > 0:
+                values["body_bytes_per_second"] = body_bytes / seconds
         if valid_raster_value(pixels):
             values["output_pixels_per_request"] = pixels / count
             if valid_raster_value(seconds) and seconds > 0:
@@ -549,6 +552,45 @@ def raster_summary_metrics(metrics, tags, requests, duration_seconds):
         field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
         field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
     )
+
+
+def raster_counter(metrics, tags, name, field="count"):
+    metric = metric_for_tags(metrics, name, tags)
+    value = metric.get(field) if isinstance(metric, dict) else None
+    return value if type(value) is int and value >= 0 else None
+
+
+def raster_failure_count(metrics, tags, name, requests):
+    # k6 Rate "passes" counts true samples. True means a failed request.
+    yes = raster_counter(metrics, tags, name, "passes")
+    no = raster_counter(metrics, tags, name, "fails")
+    return yes if yes is not None and no is not None and yes + no == requests else None
+
+
+def raster_delivery_rows(path, test):
+    """Read measured k6 summary counters even when a failed run cannot be ranked."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    metrics = data.get("metrics") if isinstance(data, dict) else None
+    if not isinstance(metrics, dict):
+        return []
+
+    rows = []
+    for definition in TEST_DEFINITIONS[test]["scenarios"]:
+        tags = {definition["tag_key"]: definition["tag_value"]}
+        requests = raster_counter(metrics, tags, "http_reqs")
+        if requests is None:
+            continue
+        rows.append({
+            "run": path.name, "scenario": definition["id"], "requests": requests,
+            "errors": raster_failure_count(metrics, tags, "errors", requests),
+            "http_failures": raster_failure_count(metrics, tags, "http_req_failed", requests),
+            "delivered_body_bytes": raster_counter(metrics, tags, "raster_response_body_bytes"),
+            "delivered_pixels": raster_counter(metrics, tags, "raster_output_pixels"),
+        })
+    return rows
 
 
 def parse_k6_summary(data, test, run_metadata=None):
@@ -1147,11 +1189,15 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
     shape_audits = collect_shape_audits(results_dir)
     discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
     invalid_runs = {}
-    for path in Path(results_dir).glob("*-run*.json"):
-        if not parse_result_filename(path.name):
+    raster_delivery = []
+    for path in sorted(Path(results_dir).glob("*-run*.json")):
+        parsed_name = parse_result_filename(path.name)
+        if not parsed_name:
             continue
         if selected_servers and path.name.split("-", 1)[0] not in selected_servers:
             continue
+        if parsed_name[1] in RASTER_TRACKS:
+            raster_delivery.extend(raster_delivery_rows(path, parsed_name[1]))
         reasons = file_failures(path, allow_point_stream=True)
         if reasons:
             invalid_runs[path.name] = reasons
@@ -1233,6 +1279,18 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             else:
                 add_overall_section(lines, aggregated_overall, servers, test, heading)
 
+    if raster_delivery:
+        lines.extend(["## Raster delivery by run", "",
+                      "Measured requests only. Errors count failed raster checks, including HTTP failures. "
+                      "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
+                      "The payload audit separately checks the source and decoded samples.", ""])
+        lines.append(format_table(
+            ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
+            [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
+                                   "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
+        ))
+        lines.append("")
+
     add_cache_tier_section(lines, report_metadata)
     add_server_images_section(lines, report_metadata, servers)
     add_server_tuning_section(lines, report_metadata, servers)
@@ -1255,6 +1313,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "runs": runs,
                 "valid": not invalid_runs,
                 "invalid_runs": invalid_runs,
+                "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {
                     test: entry.get("cache_tier")
