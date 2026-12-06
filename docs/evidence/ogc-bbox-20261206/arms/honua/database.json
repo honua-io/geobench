@@ -1,0 +1,27 @@
+{
+  "version": "PostgreSQL 17.11 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+  "postgis": "POSTGIS=\"3.5.7 0\" [EXTENSION] PGSQL=\"170\" GEOS=\"3.14.1-CAPI-1.20.5\" PROJ=\"9.8.1 NETWORK_ENABLED=OFF URL_ENDPOINT=https://cdn.proj.org USER_WRITABLE_DIRECTORY=/var/lib/postgresql/.local/share/proj DATABASE_PATH=/usr/share/proj/proj.db\" (compiled against PROJ 9.8.1) LIBXML=\"2.13.9\" LIBJSON=\"0.18\" LIBPROTOBUF=\"1.5.2\" WAGYU=\"0.5.0 (Internal)\" TOPOLOGY",
+  "rows": 100000,
+  "content": "7fe467b4ac2146f390a2405f95bb8bf5",
+  "indexes": [
+    "CREATE UNIQUE INDEX bench_points_pkey ON public.bench_points USING btree (id)",
+    "CREATE INDEX idx_bench_points_category ON public.bench_points USING btree (category)",
+    "CREATE INDEX idx_bench_points_geom ON public.bench_points USING gist (geom)",
+    "CREATE INDEX idx_bench_points_name ON public.bench_points USING btree (feature_name varchar_pattern_ops)",
+    "CREATE INDEX idx_bench_points_status ON public.bench_points USING btree (status)",
+    "CREATE INDEX idx_bench_points_temperature ON public.bench_points USING btree (temperature)"
+  ],
+  "settings": {
+    "default_statistics_target": "100",
+    "effective_cache_size": "524288",
+    "jit": "on",
+    "maintenance_work_mem": "65536",
+    "max_connections": "200",
+    "max_parallel_workers": "8",
+    "max_parallel_workers_per_gather": "2",
+    "random_page_cost": "4",
+    "shared_buffers": "16384",
+    "work_mem": "4096"
+  },
+  "analyzed": true
+}

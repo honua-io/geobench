@@ -1,0 +1,27 @@
+{
+  "sort_by": true,
+  "sorting_conformance": "http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting",
+  "conforms_to": [
+    "http://geoserver.org/spec/ecql/1.0/req/ecql-text",
+    "http://schemas.opengis.net/gml/3.2.1/gml.xsd",
+    "http://www.opengis.net/spec/cql2/1.0/req/advanced-comparison-operators",
+    "http://www.opengis.net/spec/cql2/1.0/req/arithmetic",
+    "http://www.opengis.net/spec/cql2/1.0/req/basic-cql2",
+    "http://www.opengis.net/spec/cql2/1.0/req/basic-spatial-operators",
+    "http://www.opengis.net/spec/cql2/1.0/req/cql2-json",
+    "http://www.opengis.net/spec/cql2/1.0/req/cql2-text",
+    "http://www.opengis.net/spec/cql2/1.0/req/functions",
+    "http://www.opengis.net/spec/cql2/1.0/req/property-property",
+    "http://www.opengis.net/spec/cql2/1.0/req/spatial-operators",
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson",
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/html",
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/oas30",
+    "http://www.opengis.net/spec/ogcapi-features-2/1.0/conf/crs",
+    "http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/features-filter",
+    "http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/filter",
+    "http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/queryables",
+    "http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting"
+  ],
+  "wfs_settings_sha256": "1a4ffe25b70d2e0eb5f098c50dda37b747257d8c28662f4b9fcdf04867a5de48"
+}

@@ -1,0 +1,77 @@
+{
+  "honua": {
+    "id": "sha256:9924b5755ff5c8ead80c6fe78c02a22a8da09712921929ea13b4d31b41a07f42",
+    "entrypoint": [
+      "/usr/share/dotnet/dotnet",
+      "/candidate/Honua.Server.dll"
+    ],
+    "revision": "99531f8e44a309934fee865534e728f8b60ea769",
+    "version": "2026.1.1+99531f8e44a309934fee865534e728f8b60ea769",
+    "compilation": "jit",
+    "layers": [
+      "sha256:f681637e396ed79368484d8490e8723b1a1c8e55f19e82b81c982e787b190618",
+      "sha256:f6cf3a0d79ccac49874e2b175c0cee2905fadf71645cd09b6d44962a4cac8ece",
+      "sha256:81ae02d6fcf7a1d5b0e042ac3f36b43e35d91a44ee752498c891fc75600542b9",
+      "sha256:1301e91043df5c8092f617da7a3f563db00972ca652aa475f3c49e8259d390b3",
+      "sha256:b078582948ed2cf934073ee5609301406de1c8c60472da81f1be3668d2d0b5ad",
+      "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+      "sha256:3137451dacf59ddd2380ab71ead3c26a04866a2305e0a593ed7d1caa2cf20b9a",
+      "sha256:c48f30f9a9b8fed384e0c3dbd5390b57f32e564bee54a641467150ed52f6a721",
+      "sha256:b835bd38a08a9eaf7b2f4c483d086479a1af11fd6839aa5cc214557a9a42a710",
+      "sha256:3feb76a6238deba06443845c6ec06c97c8123a81c56f30e8c87ab7f4bc899fae",
+      "sha256:bf8ec84ace0e4df67cdfaff71eeff49c95d0dbdd4aae666191e5a7c563f6d455"
+    ],
+    "file_sha256": {
+      "Honua.Server.dll": "2860a978d577052e1a7e46c76ee2eb706ab7db8f2af3c30a6a79cc322fe097d7",
+      "Honua.Hosting.dll": "3bb2b888ad7ddcd703318695cd2813178835de2f80acc3fbfcc2563461264c2a",
+      "Honua.Postgres.dll": "6e222ba09aced0068e2c8a3d6aa90456fe350d0574e411ded6a9c5068589c1b5",
+      "Honua.Server.runtimeconfig.json": "425577721cb9418b5185af6a286dc464083b1baaea51d713d4d1057677eb483b",
+      "Honua.Server.deps.json": "c784ba41ce43bc65b2ea71442ff26306765cd49d58ef45e39fc339219962511e",
+      "Npgsql.dll": "2825fff12be535dfc83bbd2a7a8f10fb77e4dac168043746eb82a2dd787b00e0"
+    }
+  },
+  "geoserver": {
+    "id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+    "entrypoint": [
+      "bash",
+      "/opt/startup.sh"
+    ],
+    "file_sha256": {
+      "gt-jdbc-postgis-35.1.jar": "53f782b411ec5415cd799c94fb7e1a2f20e984414c2426fb10471b9db29e60a9",
+      "gs-main-3.0.1.jar": "96ed4e3e70c49b7fcfadb3db7df030e6120a0925bd32e023ac0c897a14490c57",
+      "gt-jdbc-35.1.jar": "bf8a81d6d87cb89a62f324d1629bad49bf0db7977e6016685a4e874f3777c470",
+      "gs-ogcapi-features-3.0.1.jar": "1d83a80015691f10b779fa373fd3bf2ec1db2fb09bd6e59efc98a5d45bebacbc"
+    }
+  },
+  "candidate": {
+    "id": "sha256:8a61bae5e8983f191176ac973ebc6d62b8d037545f70c7337b276d0388bb8c58",
+    "entrypoint": [
+      "/usr/share/dotnet/dotnet",
+      "/candidate/Honua.Server.dll"
+    ],
+    "revision": "9088a6cbedcf6f94dd2b17dbf0a7a41c18201ff3",
+    "version": "2026.1.1+9088a6cbedcf6f94dd2b17dbf0a7a41c18201ff3",
+    "compilation": "jit",
+    "layers": [
+      "sha256:f681637e396ed79368484d8490e8723b1a1c8e55f19e82b81c982e787b190618",
+      "sha256:f6cf3a0d79ccac49874e2b175c0cee2905fadf71645cd09b6d44962a4cac8ece",
+      "sha256:81ae02d6fcf7a1d5b0e042ac3f36b43e35d91a44ee752498c891fc75600542b9",
+      "sha256:1301e91043df5c8092f617da7a3f563db00972ca652aa475f3c49e8259d390b3",
+      "sha256:b078582948ed2cf934073ee5609301406de1c8c60472da81f1be3668d2d0b5ad",
+      "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+      "sha256:3137451dacf59ddd2380ab71ead3c26a04866a2305e0a593ed7d1caa2cf20b9a",
+      "sha256:c48f30f9a9b8fed384e0c3dbd5390b57f32e564bee54a641467150ed52f6a721",
+      "sha256:f517766894a368853d98d27c8cb6e34b814cb185873ea65d33d5d4862df8ee5f",
+      "sha256:ca3d7fa1634a15a281a51474a053179b4369bd8ec69a689649e75d544c57934d",
+      "sha256:81c2bc39a41117dddb23aea4e0ece4f8f3a5ba01d20bf8aa1a2d2b970be77959"
+    ],
+    "file_sha256": {
+      "Honua.Server.dll": "f69551cd9a2911d25d4d3f57438c46535934a017de6f8b4ee1336119ad57f3ab",
+      "Honua.Hosting.dll": "c536d3e61959932e634301808534fcec21944ca188bc74e0da7ea256a11610d3",
+      "Honua.Postgres.dll": "9652ce264b1dc7adb6065c3e461f1ea7391a13e69e9dbe3f518899fdfa751323",
+      "Honua.Server.runtimeconfig.json": "425577721cb9418b5185af6a286dc464083b1baaea51d713d4d1057677eb483b",
+      "Honua.Server.deps.json": "c784ba41ce43bc65b2ea71442ff26306765cd49d58ef45e39fc339219962511e",
+      "Npgsql.dll": "2825fff12be535dfc83bbd2a7a8f10fb77e4dac168043746eb82a2dd787b00e0"
+    }
+  }
+}
