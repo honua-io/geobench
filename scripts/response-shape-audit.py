@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from raster_evidence import decoded_raster_pixels, raster_shape
+from raster_source_evidence import verify_source_window
 
 DEFAULT_IMAGE_SIZE = 256
 
@@ -1093,6 +1094,11 @@ def main() -> int:
         "tests": enabled_tests,
         "entries": entries,
     }
+
+    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
+    coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
+    if raster_source and coverage_specs:
+        output["raster_source"] = verify_source_window(Path(raster_source), coverage_specs, server.name, http_get)
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
