@@ -42,14 +42,14 @@ GS_SETTINGS = {
 }
 
 
-def order(repetitions):
+def order(repetitions, products=PRODUCTS, arms=ARMS):
     for repeat in range(repetitions):
         for clients in ((1, 4) if repeat % 2 == 0 else (4, 1)):
-            for offset in range(len(PRODUCTS)):
-                index = (repeat + offset) % len(PRODUCTS)
-                arms = ARMS if (repeat + (clients == 4) + index) % 2 == 0 else ARMS[::-1]
-                for arm in arms:
-                    yield repeat + 1, clients, PRODUCTS[index], arm
+            for offset in range(len(products)):
+                index = (repeat + offset) % len(products)
+                arm_order = arms if (repeat + (clients == 4) + index) % 2 == 0 else arms[::-1]
+                for arm in arm_order:
+                    yield repeat + 1, clients, products[index], arm
 
 
 def resource_snapshot(names):
@@ -88,11 +88,13 @@ def resource_errors(snapshot):
     return errors
 
 
-def audit(args):
+def audit(args, *, arm_servers=None, products=PRODUCTS):
+    arm_servers = arm_servers or {arm: arm for arm in ARMS}
     env = {
-        **os.environ, "HONUA_URL": args.honua, "GEOSERVER_URL": args.geoserver,
+        **os.environ,
         "RASTER_WINDOW_MODE": "aligned", "GEOBENCH_RASTER_PATH": str(args.source.resolve()),
-        "WCS_SCENARIOS": "medium,native256", "COG_EXPORT_SCENARIOS": "hd512,native256",
+        "WCS_SCENARIOS": ",".join(p.split("/")[1] for p in products if p.startswith("wcs/")),
+        "COG_EXPORT_SCENARIOS": ",".join(p.split("/")[1] for p in products if p.startswith("cog-export/")),
         "COG_EXPORT_FORMAT": "tiff", "HONUA_WCS_FORMAT": "image/tiff", "WCS_FORMAT": "GeoTIFF",
         "HONUA_SERVICE_NAME": "default", "HONUA_IMAGESERVER_ID": "default",
         "HONUA_WCS_PATH": "/ogc/services/default/wcs", "HONUA_WCS_COVERAGE": "coverage_0",
@@ -100,18 +102,18 @@ def audit(args):
     }
     entries = {}
     with tempfile.TemporaryDirectory() as directory:
-        for arm in ARMS:
+        for arm, server in arm_servers.items():
             path = Path(directory) / f"{arm}.json"
             subprocess.run([sys.executable, str(Path(__file__).with_name("response-shape-audit.py")),
-                            "--explicit-wcs-nearest", "--server", arm, "--tests", "wcs", "cog-export", "--output", str(path)], env=env, check=True)
+                            "--explicit-wcs-nearest", "--server", server, "--tests", "wcs", "cog-export", "--output", str(path)], env={**env, f"{server.upper()}_URL": getattr(args, arm)}, check=True)
             entries[arm] = {f"{item['suite']}/{item['request']}": item
-                            for item in audited_shape_entries(json.loads(path.read_text()), arm)}
+                            for item in audited_shape_entries(json.loads(path.read_text()), server)}
     proofs = {}
-    for product in PRODUCTS:
-        pair = [entries[arm][product] for arm in ARMS]
+    for product in products:
+        pair = [entries[arm][product] for arm in arm_servers]
         verdict, reason = compare_raster_evidence(pair)
         proofs[product] = {"verdict": verdict, "reason": reason, "arms": {}}
-        for arm, entry in zip(ARMS, pair, strict=True):
+        for arm, entry in zip(arm_servers, pair, strict=True):
             url = urlsplit(entry["url"])
             source = entry.get("aligned_source", {})
             proof = {key: entry.get(key) for key in (
@@ -151,11 +153,11 @@ def get(conn, route, index, worker, phase):
             "total_ns": end - start, "bytes": len(body), "body": body}
 
 
-def block(base, route, clients, attempts, warm):
+def block(base, route, clients, attempts, warm, before_measure=None):
     parsed = urlsplit(base)
     if parsed.scheme != "http":
         raise ValueError("This loopback replay requires HTTP.")
-    barrier = threading.Barrier(clients)
+    barrier = threading.Barrier(clients, action=before_measure)
 
     def worker(number):
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=20)
@@ -207,16 +209,16 @@ def block_metrics(rows):
             "headers_p95_ms": percentile([row["headers_ns"] / 1e6 for row in passed])}
 
 
-def summarize(blocks, proofs, errors, repeats, attempts):
+def summarize(blocks, proofs, errors, repeats, attempts, *, products=PRODUCTS, arms=ARMS):
     output = []
-    for product in PRODUCTS:
+    for product in products:
         for clients in (1, 4):
             group = [b for b in blocks if (b["product"], b["clients"]) == (product, clients)]
             cell = {"product": product, "clients": clients, "arms": {}}
             reasons = list(errors)
             if proofs[product]["verdict"] != "Comparable":
                 reasons.append(proofs[product]["reason"])
-            for arm in ARMS:
+            for arm in arms:
                 rows = [b for b in group if b["arm"] == arm]
                 if {b["repeat"] for b in rows} != set(range(1, repeats + 1)) or len(rows) != repeats:
                     reasons.append(f"{arm} incomplete repeat coverage")
@@ -232,9 +234,9 @@ def summarize(blocks, proofs, errors, repeats, attempts):
             cell["withheld_reasons"] = reasons
             if not reasons:
                 pairs = {r: {b["arm"]: b for b in group if b["repeat"] == r} for r in range(1, repeats + 1)}
-                for key in ("p95_ms", "passed_s"):
-                    ratios = [p["honua"][key] / p["geoserver"][key] for p in pairs.values()]
-                    cell[f"paired_honua_over_geoserver_{key}"] = ratios
+                for key in ("p95_ms", "headers_p95_ms", "passed_s"):
+                    ratios = [p[arms[0]][key] / p[arms[1]][key] for p in pairs.values()]
+                    cell[f"paired_{arms[0]}_over_{arms[1]}_{key}"] = ratios
             output.append(cell)
     return output
 
