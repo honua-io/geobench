@@ -1,0 +1,116 @@
+{
+  "baseline": {
+    "image_id": "sha256:665f879eec8b2c05a971b4ece64997cbedc8ec9816e81fc39b7c0f8faf8ccdbb",
+    "image_ref": "geobench/honua-wcs-window:346dbd05c86dd2aa2ac4497b37f5608808af21d8",
+    "digests": [
+      "geobench/honua-wcs-window@sha256:665f879eec8b2c05a971b4ece64997cbedc8ec9816e81fc39b7c0f8faf8ccdbb"
+    ],
+    "cpus": 4.0,
+    "memory_bytes": 4294967296,
+    "entrypoint": [
+      "/usr/share/dotnet/dotnet",
+      "/candidate/Honua.Server.dll"
+    ],
+    "labels": {
+      "honua.runtime.compilation": "jit",
+      "honua.runtime.distribution": "geobench",
+      "honua.runtime.entrypoint": "/usr/share/dotnet/dotnet /candidate/Honua.Server.dll",
+      "honua.runtime.profile": "web",
+      "org.opencontainers.image.revision": "346dbd05c86dd2aa2ac4497b37f5608808af21d8",
+      "org.opencontainers.image.version": "2026.1.1+346dbd05c86dd2aa2ac4497b37f5608808af21d8"
+    },
+    "admission_and_cache": {
+      "Limits__Connections__MaxConcurrentQueries": "6",
+      "Limits__Connections__AdaptiveConcurrencyEnabled": "false",
+      "Limits__Connections__AdaptiveConcurrencyMaxQueries": "6",
+      "Limits__Connections__AdaptiveConcurrencyInitialQueries": "6",
+      "Limits__Connections__AdaptiveConcurrencyTargetDurationMs": "100",
+      "Limits__Connections__MaxConnectionPoolSize": "6",
+      "Limits__Connections__AdaptiveConcurrencyMinQueries": "3",
+      "Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs": "1000",
+      "Cache__ResponseCachingEnabled": "false",
+      "Limits__Connections__MinConnectionPoolSize": "3",
+      "Limits__Connections__AnonymousPressureAdmissionEnabled": "false"
+    },
+    "assemblies_sha256": {
+      "Honua.Server.dll": "b8671f2e53f687b302b56e9bb817a02747dd8d32d61666131186482489ea594b",
+      "Honua.Postgres.dll": "d938ea045b0941763e2245b409ca5bdb522b9b481c24947258a21e6df39ebab3",
+      "Npgsql.dll": "2825fff12be535dfc83bbd2a7a8f10fb77e4dac168043746eb82a2dd787b00e0",
+      "Honua.Server.runtimeconfig.json": "425577721cb9418b5185af6a286dc464083b1baaea51d713d4d1057677eb483b",
+      "Honua.Server.deps.json": "c784ba41ce43bc65b2ea71442ff26306765cd49d58ef45e39fc339219962511e"
+    }
+  },
+  "candidate": {
+    "image_id": "sha256:0a1af4ac8648ef221d559eb71fa00d5816f2aa51bbece0c77940910527fd9a35",
+    "image_ref": "geobench/honua-raster-selection:3c69460caee0e703fcb38aaf2b9eb7473a354e76",
+    "digests": [
+      "geobench/honua-raster-selection@sha256:0a1af4ac8648ef221d559eb71fa00d5816f2aa51bbece0c77940910527fd9a35"
+    ],
+    "cpus": 4.0,
+    "memory_bytes": 4294967296,
+    "entrypoint": [
+      "/usr/share/dotnet/dotnet",
+      "/candidate/Honua.Server.dll"
+    ],
+    "labels": {
+      "honua.runtime.compilation": "jit",
+      "honua.runtime.distribution": "geobench",
+      "honua.runtime.entrypoint": "/usr/share/dotnet/dotnet /candidate/Honua.Server.dll",
+      "honua.runtime.profile": "web",
+      "org.opencontainers.image.revision": "3c69460caee0e703fcb38aaf2b9eb7473a354e76",
+      "org.opencontainers.image.version": "2026.1.1+3c69460caee0e703fcb38aaf2b9eb7473a354e76"
+    },
+    "admission_and_cache": {
+      "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+      "Limits__Connections__AdaptiveConcurrencyInitialQueries": "6",
+      "Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs": "1000",
+      "Limits__Connections__MinConnectionPoolSize": "3",
+      "Limits__Connections__AdaptiveConcurrencyEnabled": "false",
+      "Cache__ResponseCachingEnabled": "false",
+      "Limits__Connections__AdaptiveConcurrencyTargetDurationMs": "100",
+      "Limits__Connections__AdaptiveConcurrencyMaxQueries": "6",
+      "Limits__Connections__AdaptiveConcurrencyMinQueries": "3",
+      "Limits__Connections__MaxConcurrentQueries": "6",
+      "Limits__Connections__MaxConnectionPoolSize": "6"
+    },
+    "assemblies_sha256": {
+      "Honua.Server.dll": "08d8bf02e0a28daf15bae9c0cf76d6a860c77c45045e632529436b90dc34e3e7",
+      "Honua.Postgres.dll": "338d6d7bd3c7fa19e644d6b7e514d50bca17d5def12934d84df113bd9728b303",
+      "Npgsql.dll": "2825fff12be535dfc83bbd2a7a8f10fb77e4dac168043746eb82a2dd787b00e0",
+      "Honua.Server.runtimeconfig.json": "425577721cb9418b5185af6a286dc464083b1baaea51d713d4d1057677eb483b",
+      "Honua.Server.deps.json": "c784ba41ce43bc65b2ea71442ff26306765cd49d58ef45e39fc339219962511e"
+    }
+  },
+  "database": {
+    "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+    "image_ref": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+    "digests": [
+      "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f"
+    ],
+    "cpus": 4.0,
+    "memory_bytes": 4294967296,
+    "entrypoint": [
+      "docker-entrypoint.sh"
+    ],
+    "command": [
+      "postgres",
+      "-c",
+      "max_connections=200",
+      "-c",
+      "shared_preload_libraries=pg_stat_statements,auto_explain",
+      "-c",
+      "pg_stat_statements.track_planning=on"
+    ],
+    "driver_packages": [
+      "gdal-driver-jpeg: A translator library for raster and vector geospatial data formats (JPEG JFIF driver)",
+      "gdal-driver-jpeg: https://gdal.org/",
+      "gdal-driver-jpeg: 157 KiB",
+      "gdal-driver-png: A translator library for raster and vector geospatial data formats (Portable Network Graphics driver)",
+      "gdal-driver-png: https://gdal.org/",
+      "gdal-driver-png: 70 KiB"
+    ]
+  },
+  "app_env_differing_keys": [
+    "HONUA_GIT_SHA"
+  ]
+}

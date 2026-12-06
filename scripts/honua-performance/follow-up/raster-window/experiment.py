@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -59,11 +60,11 @@ def request(base, shape, coverage):
     return body
 
 
-def scan_log(log):
-    match = re.search(r"LOG:\s+duration:[^\n]*?execute [^\n]+?:\s*(WITH frame_source AS \(.+?)\s*\n"
+def scan_log(log, *, opening="WITH frame_source AS ("):
+    match = re.search(r"LOG:\s+duration:[^\n]*?execute [^\n]+?:\s*(" + re.escape(opening) + r".+?)\s*\n"
                       r"[^\n]*?DETAIL:\s+[Pp]arameters:\s*([^\n]+)", log, re.DOTALL)
     if not match:
-        raise ValueError("No single-raster GetCoverage query with bound parameters in PostgreSQL log")
+        raise ValueError(f"No query beginning with {opening!r} and bound parameters in PostgreSQL log")
     query = "\n".join(line.lstrip("\t") for line in match[1].splitlines())
     pairs = re.findall(r"\$(\d+) = ('(?:[^']|'')*'|NULL)(?:, |$)", match[2])
     params = {int(key): value for key, value in pairs}
@@ -76,35 +77,42 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
-def capture(args):
-    # This is a disposable, dedicated database. Retain the pre-existing ALTER SYSTEM value across runs.
-    coverage = discover(args.base)
-    print(f"WCS coverage {coverage}", flush=True)
-    state = sql(args.db, """SELECT setting FROM pg_file_settings
-                 WHERE name='log_min_duration_statement' AND sourcefile LIKE '%postgresql.auto.conf' AND applied;""")
-    sql(args.db, "ALTER SYSTEM SET log_min_duration_statement = 0; SELECT pg_reload_conf();")
+@contextmanager
+def statement_logging(db):
+    # This is a disposable, dedicated database. Restore its previous setting.
+    state = sql(db, """SELECT setting FROM pg_file_settings
+                WHERE name='log_min_duration_statement' AND sourcefile LIKE '%postgresql.auto.conf' AND applied;""")
+    sql(db, "ALTER SYSTEM SET log_min_duration_statement = 0; SELECT pg_reload_conf();")
     try:
         time.sleep(0.4)
+        yield
+    finally:
+        restore = f"SET log_min_duration_statement = '{state}'" if state else "RESET log_min_duration_statement"
+        sql(db, f"ALTER SYSTEM {restore}; SELECT pg_reload_conf();")
+
+
+def logged_query(db, start, opening="WITH frame_source AS ("):
+    for _ in range(10):
+        time.sleep(0.15)
+        logs = subprocess.run(["docker", "logs", "--since", start, db], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, check=True).stdout
+        try:
+            return scan_log(logs, opening=opening)
+        except ValueError:
+            continue
+    raise ValueError(f"No complete {opening!r} SQL capture since {start}")
+
+
+def capture(args):
+    coverage = discover(args.base)
+    print(f"WCS coverage {coverage}", flush=True)
+    with statement_logging(args.db):
         for shape in args.shapes:
             start = datetime.now(UTC).isoformat()
             body = request(args.base, shape, coverage)
             (args.output / f"{shape}.tif").write_bytes(body)
-            for _ in range(10):
-                time.sleep(0.15)
-                logs = subprocess.run(["docker", "logs", "--since", start, args.db], stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True, check=True).stdout
-                try:
-                    entry = scan_log(logs)
-                    break
-                except ValueError:
-                    continue
-            else:
-                raise ValueError(f"{shape}: SQL capture failed")
-            write_json(args.output / f"{shape}.json", entry)
+            write_json(args.output / f"{shape}.json", logged_query(args.db, start))
             print(f"{shape}: {len(body)} bytes", flush=True)
-    finally:
-        restore = f"SET log_min_duration_statement = '{state}'" if state else "RESET log_min_duration_statement"
-        sql(args.db, f"ALTER SYSTEM {restore}; SELECT pg_reload_conf();")
 
 
 def alter(query, variant):
