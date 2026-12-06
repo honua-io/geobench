@@ -8,7 +8,7 @@ The December campaign covers feature reads and encoders, PostGIS, ImageServer sa
 
 The comparison uses the integrated Honua candidate in Release JIT mode and GeoServer 3.0.1 with its matching OGC API Features extension. Each attempt provisions a private PostGIS database containing the same 100,000 points. The server, database and k6 each receive 4 CPUs and 4 GiB. Both products have a six-connection source budget. Each query requests up to 100 points with ten attributes, ascending ID order, an exact match count, identity encoding and no exact-response cache. An independent PostGIS oracle checks IDs, order, field values, point coordinates and counts, including a descending-order control. Every preflight case and approximately one in 100 timed responses receive the full check. The remaining responses are checked for status, content type, identity encoding and body length. A separate SQL preflight verifies which relation each server reads.
 
-The equality workload filters by one category. The small bounding box uses the corpus's narrow viewport. The mixed workload requests 40% medium bounding boxes, 30% equality filters, 20% numeric ranges and 10% literal prefixes. Each workload uses ten concurrent clients. The three repetitions alternate product order, with a fresh stack for each attempt and 30 seconds of warmup and 30 seconds of measurement per workload. The generator shares the Docker host with the server and database. This is a local diagnostic baseline.
+The equality workload filters by one category. The small bounding box uses the corpus's narrow viewport. The mixed workload requests 40% medium bounding boxes, 30% equality filters, 20% numeric ranges and 10% literal prefixes. Each workload uses ten concurrent clients. The three repetitions alternate product order, with a fresh stack for each attempt and 30 seconds of warmup and 30 seconds of measurement per workload. Each stack runs equality first, then the small box, then the mix. Differences between scenarios can therefore include warmup effects. The generator shares the Docker host with the server and database. This is a local diagnostic baseline.
 
 The values below are medians across three repetitions. The last two columns compare Honua with GeoServer within each pair and give the median and full range of those ratios. Higher throughput and lower HTTP p95 are better. [Raw run summaries, image identities and fairness receipts](evidence/honua-geoserver-ogc-20261205.json)
 
@@ -34,9 +34,11 @@ sed "/^USER root/a COPY $bundle /opt/additional_libs/" adapters/geoserver/Docker
 docker build --build-arg BASE_IMAGE="$base" -t geobench-geoserver:features-3.0.1 "$BUILD_DIR"
 ```
 
-To reproduce the campaign, generate the dataset, build the candidate image, and start a disposable key service following the linked instructions. Set `HONUA_IMAGE` and `GEOSERVER_IMAGE` to the resulting immutable image IDs. The evidence records the exact base digest, extension checksum and both final image identities. [Candidate image build](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [GeoServer build, key service and validation](feature-campaigns.md)
+The recorded harness revision is `2bda99626fae86f67a3d672ffb5908c9a997740f`. From a checkout of that revision, generate the dataset, build the candidate image, and start a disposable key service following the linked instructions. Set `HONUA_IMAGE` and `GEOSERVER_IMAGE` to the resulting immutable image IDs. A rebuild can have a different image ID, and a new key service generates fresh key identifiers. The evidence records the original harness, images and configuration fingerprint. [Candidate image build](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [GeoServer build, key service and validation](feature-campaigns.md)
 
 ```bash
+docker pull postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f
+docker pull grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
 python3 scripts/run-feature-campaign.py --mode diagnostic --protocol ogc \
   --servers honua geoserver --corpus v1 --seed 42 --honua-profile baseline \
   --compression identity --number-matched-policy Exact --scenarios equality,bbox-small,mixed:vus:10 \
@@ -46,6 +48,26 @@ python3 scripts/run-feature-campaign.py --mode diagnostic --protocol ogc \
   --test-kms-network geobench-feature-keyring --test-kms-env /tmp/geobench-feature-kms.env \
   --output results/honua-geoserver-ogc-local
 ```
+
+## Nine Honua changes under mixed HTTP load
+
+The comparison starts at `9d6b788bdbe1` and ends at `99531f8e44a`. Four clients ran the same seeded 14-request schedule on both Release JIT builds, with identical fixtures, one CPU and 1 GiB per application and database, six fixed database connections and exact-response caching disabled. Each of three pairs offered 840 requests per build after warmup. Ten requests per cycle reached the changed code, or 71.4% of this synthetic mix. The production share is unknown. All 15 serial response checks agreed across revisions, including the conditional GET and a separate exact-time WMS reference. Each timed response was checked against its build's oracle. [Workload and oracles](../scripts/honua-performance/follow-up/mixed-http/README.md) · [SQL path verification](../scripts/honua-performance/follow-up/mixed-http/ELIGIBILITY.md)
+
+Median successful HTTP p95 fell from **601.6 to 77.9 ms**. The three paired reductions ranged from 86.7% to 89.2%. Median successful throughput rose from **37.9 to 139.6 requests/s**, with paired gains of 249% to 328%. Attempted p95 had the same medians to one decimal place. The baseline had 3 errors in 2,520 measured requests and the candidate had 5 in 2,520. All eight were WMS requests that returned HTTP 200 with a temporary-unavailable XML response in place of a PNG. Warmup recorded zero baseline errors and three candidate errors. Four clients shared a render limit of two. Retain the observed errors when sizing render admission.
+
+The table reports successful per-endpoint p95, taking the median of the three timed blocks per build. These are observations of the full bundle. All four unchanged controls also had lower p95, so contention from the other endpoints affects the comparison. The evidence includes per-endpoint successful and attempted throughput, p95, errors, full paired ranges and the raw request records. [Per-endpoint results and reproduction](evidence/honua-mixed-http-20261206/README.md) · [Six measured blocks](evidence/honua-mixed-http-20261206/summary.json)
+
+| Opportunity | Baseline → candidate p95 | Decision and evidence |
+| --- | ---: | --- |
+| OGC API numeric item | 64.4 → 50.1 ms (200), 71.2 → 46.2 ms (304) | Keep row reuse for canonical identifiers. Both the body and conditional response matched, and each needed one source read instead of two. |
+| FeatureServer attribute-only page | 79.7 → 52.9 ms | Keep the narrower projection. SQL omitted polygon WKB on the attribute-only request and returned geometry on the control. |
+| ImageServer four-point sampling | 1,201.4 → 33.6 ms | Keep native-block batching. Four ordered, two-band samples required one raster statement instead of twelve. This endpoint had the largest measured p95 reduction. |
+| ImageServer scalar identify | 282.7 → 85.6 ms | Keep materializing the rendered window. The value matched and the fixture still issued three raster statements. |
+| OGC API encoded polygon page | 79.5 → 58.4 ms | Keep the coordinate writer. The encoded page preserved eight 513-position rings and the component probe recorded fewer allocations. |
+| FeatureServer point PBF | 76.0 → 47.3 ms | Keep the direct XY writer for eligible materialized pages. The 128-point response matched byte for byte. |
+| FeatureServer estimates | 208.6 → 93.7 ms | Keep the combined aggregate. Count and extent matched and needed one mapped query instead of two. |
+| WMS nearest-time lookup | 107.7 → 93.6 ms | Keep the time-only projections. The nearest map matched the exact-time reference and source statements fell from six to four. Paired successful p95 changes ranged from −16.1% to +0.1%. |
+| WFS attribute-only GML | 87.0 → 56.7 ms | Keep geometry projection. The mapped reader omitted WKB and preserved the GML. Both arms also issued a duplicate exact count on this generic writer path. |
 
 ## Changes and measured effects
 
