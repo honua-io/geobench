@@ -595,6 +595,219 @@
         "server_log_observations": [
           "GeoServer logged java.awt.image.RasterFormatException: y lies outside the raster and imaging errors about a requested rectangle outside the input bounds. Individual log exceptions were not correlated to client requests."
         ]
+      },
+      "lean-qualified": {
+        "window_mode": "aligned",
+        "post_run_container_state": {
+          "Status": "running",
+          "OOMKilled": false,
+          "ExitCode": 0
+        },
+        "blocks": [
+          {
+            "vus": 4,
+            "requests": 12275,
+            "pixels": 1330511872,
+            "payload_bytes": 3174267393,
+            "http_p95_ms_including_failures": 95.87145829999996,
+            "peak_cgroup_bytes_at_samples": 1480372224,
+            "cumulative_peak_cgroup_bytes": 1490644992,
+            "peak_sampled_anon_bytes": 1408671744,
+            "final_jvm_sample": {
+              "elapsed_s": 143,
+              "anonymous_kib": 1343448,
+              "rss_kib": 1404452,
+              "heap_used_kib": 583388,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1112022,
+              "nmt_other_kib": 1522
+            },
+            "jvm_sample_count": 19,
+            "peak_sampled_jvm": {
+              "heap_used_kib": 713946,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1148549,
+              "anonymous_kib": 1356568
+            },
+            "scenarios_4_vus": {
+              "medium": {
+                "duration_config_s": 45,
+                "requests_recorded": 3881,
+                "header_dimension_deliveries": 3880,
+                "http_errors": 1,
+                "workload_errors": 1,
+                "http_p95_ms_including_failures": 100.32746,
+                "peak_cgroup_current_bytes_approximate_window": 1460772864
+              },
+              "hd512": {
+                "duration_config_s": 45,
+                "requests_recorded": 2676,
+                "header_dimension_deliveries": 2676,
+                "http_errors": 0,
+                "workload_errors": 0,
+                "http_p95_ms_including_failures": 106.87025625,
+                "peak_cgroup_current_bytes_approximate_window": 1480372224
+              },
+              "native256": {
+                "duration_config_s": 45,
+                "requests_recorded": 5718,
+                "header_dimension_deliveries": 5718,
+                "http_errors": 0,
+                "workload_errors": 0,
+                "http_p95_ms_including_failures": 65.27189424999993,
+                "peak_cgroup_current_bytes_approximate_window": 1476964352
+              }
+            },
+            "scenario_memory_window": "Largest one-second memory.current sample in the configured [start, start + 45 s) interval relative to launching k6. Docker startup and request grace time may shift boundaries."
+          }
+        ],
+        "observed_swap_bytes": {
+          "current": 0,
+          "max": 4294967296,
+          "peak": 0
+        },
+        "aligned_single_arm_source_validation": [
+          {
+            "suite": "wcs",
+            "scenario": "small",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Not comparable",
+            "detail": "Decoded small GeoTIFF samples, mask or grid differ from the source crop",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "medium",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "large",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Not comparable",
+            "detail": "Decoded large GeoTIFF samples, mask or grid differ from the source crop",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "native256",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "medium",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "hd512",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 512,
+              "height": 512
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "native256",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          }
+        ],
+        "jvm_allocator_snapshots": {
+          "pre": {
+            "anonymous_rss_kib": 1131460,
+            "swapped_kib": 0,
+            "process_threads": 54,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 193465966,
+              "total_mmap": 9322496,
+              "system_current": 343502848,
+              "system_max": 344354816
+            }
+          },
+          "vu4": {
+            "anonymous_rss_kib": 1343404,
+            "swapped_kib": 0,
+            "process_threads": 53,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 265634806,
+              "total_mmap": 9322496,
+              "system_current": 343969792,
+              "system_max": 364281856
+            }
+          }
+        },
+        "single_failure_evidence": {
+          "scenario": "medium",
+          "k6_threshold_exit_code": 99,
+          "completed_iterations": 12275,
+          "whole_run_failed_checks": {
+            "status is 200": 1,
+            "content-type is not xml": 1,
+            "TIFF has requested dimensions": 1
+          },
+          "client_observation": "The medium WCS block returned one non-200 response with an XML content type. The response failed the requested raster dimension check. The other two scenarios completed without workload or HTTP errors.",
+          "server_observation": "GeoServer logged one OWS error at 13:44:30 UTC. Immediately after reporting that it aborted the output stream, it logged java.awt.image.RasterFormatException: y lies outside the raster in Imagen ROI.contains and WarpOpImage.computeRect during GeoTIFF encoding of a WCS 2 GetCoverage response.",
+          "attribution": "The server exception is consistent with the failed response. The available artifacts lack a per-request correlation ID, numeric HTTP status, and error response body. They do not establish a contributing role for graceful stop.",
+          "rankability": "The medium block failed the zero-error threshold. Each scenario has one capacity-control repetition."
+        }
       }
     },
     "replay": {
@@ -642,9 +855,18 @@
             100
           ],
           "graceful_stop_s": 5,
-          "vus": 4
+          "vus": 4,
+          "environment": {
+            "SERVER": "geoserver",
+            "RASTER_WINDOW_MODE": "aligned",
+            "WCS_FORMAT": "image/tiff",
+            "WCS_SCENARIOS": "small,medium,native256",
+            "COG_EXPORT_FORMAT": "tiff",
+            "COG_EXPORT_SCENARIOS": "hd512"
+          }
         }
-      }
+      },
+      "k6_and_audit_harness_commit": "04744f72678a165c0c5211c083fb33b6582e5507"
     }
   }
 }
