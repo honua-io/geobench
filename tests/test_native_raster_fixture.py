@@ -64,7 +64,9 @@ class NativeWindowTests(unittest.TestCase):
             profile = {"driver": "GTiff", "count": 1, "width": 100, "height": 100, "dtype": "uint16",
                        "transform": from_origin(-50, 25, 0.05, 0.05), "crs": "EPSG:4326", "nodata": 0}
             with rasterio.open(source, "w", **profile) as out:
-                out.write(np.arange(10_000, dtype=np.uint16).reshape(100, 100), 1)
+                values = np.arange(10_000, dtype=np.uint16).reshape(100, 100)
+                values[12:20, 12:76] = 0
+                out.write(values, 1)
 
             def fetch(url):
                 query = parse_qs(urlsplit(url).query)
@@ -76,7 +78,9 @@ class NativeWindowTests(unittest.TestCase):
                     self.assertEqual(["coverage_X"], query["COVERAGE"])
                 with rasterio.open(source) as src, MemoryFile() as mem:
                     win = Window(12, 12, 64, 64)
-                    with mem.open(**{**profile, "width": 64, "height": 64, "transform": src.window_transform(win)}) as out:
+                    nodata = None if "drop_mask" in query else src.nodata
+                    with mem.open(**{**profile, "width": 64, "height": 64, "nodata": nodata,
+                                     "transform": src.window_transform(win)}) as out:
                         data = src.read(1, window=win)
                         if image:
                             data[10, 10] += 1
@@ -87,7 +91,13 @@ class NativeWindowTests(unittest.TestCase):
             image = {"protocol": "imageserver", "url": "http://test/ImageServer/exportImage?f=image"}
             verified = verify_source_window(source, [wcs, wcs], "honua", fetch)
             self.assertEqual("verified", verified["status"])
+            self.assertEqual(64 * 64 - 512, verified["valid_pixels"])
             self.assertEqual(1, len(verified["endpoints"]))
+            mask_only = {**wcs, "url": wcs["url"] + "&drop_mask=1"}
+            dropped = verify_source_window(source, [mask_only], "honua", fetch)["endpoints"][0]
+            self.assertEqual("mismatch", dropped["status"])
+            self.assertEqual(verified["expected"]["sample_sha256"], dropped["observed"]["sample_sha256"])
+            self.assertNotEqual(verified["expected"]["mask_sha256"], dropped["observed"]["mask_sha256"])
             output = verify_source_window(source, [wcs, image], "honua", fetch)
             self.assertEqual("unverified", output["status"])
             wcs, image = output["endpoints"]

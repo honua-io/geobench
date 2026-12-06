@@ -178,8 +178,12 @@ adapters. The generator uses NumPy with Rasterio or GDAL's Python bindings.
 The default fixture is a 7,200 × 3,600 single-band UInt16 grid in EPSG:4326
 with 0.05° pixels, 256 × 256 tiles, DEFLATE compression and a NoData value of
 zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
-compatible GeoTIFF. Install Rasterio in the Python environment running the
-harness to audit decoded samples, masks and georeferencing.
+compatible GeoTIFF. The default grid has valid samples everywhere. For a
+separate NoData run, generate a fixture with
+`python3 data/small/generate_raster.py --nodata-stripes /tmp/bench-masked.tif`
+and set `GEOBENCH_RASTER_PATH=/tmp/bench-masked.tif`. Each 64 × 64 native
+window then contains 512 invalid pixels. Install Rasterio in the Python
+environment running the harness to audit decoded samples, masks and georeferencing.
 
 The small, medium and large requests span 0.1°, 5° and 30° respectively.
 The export track's `hd512` uses the same 5° span as `medium` at twice the

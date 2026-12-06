@@ -8,7 +8,7 @@ The December campaign covers feature reads and encoders, PostGIS, ImageServer sa
 
 The first GeoServer smoke run made 332 WCS requests including warmup. Every request returned HTTP 200 and failed the raster checks. The four independently sampled WCS and export responses contained the same 506-byte XML body. GeoBench recorded zero delivered pixels. This run is excluded from the throughput and latency comparison.
 
-The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. An invalid-pixel case needs its own fixture.
+The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. A second fixture generated with `--nodata-stripes` (SHA-256 `6326d2eabacbfa804aa85ed1264d56674e1dd60cc34eead7aac2cfa7a276b477`) has 512 invalid pixels in the same 4,096-pixel window. These counts were verified directly against the input files.
 
 | Measurement | Design |
 | --- | --- |
