@@ -1,0 +1,53 @@
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+script = Path(__file__).resolve().parents[1] / "scripts/run-raster-campaign.py"
+spec = importlib.util.spec_from_file_location("raster_campaign", script)
+campaign = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(campaign)
+
+
+class RasterCampaignTests(unittest.TestCase):
+    def run_campaign(self, root, *args):
+        stdout = io.StringIO()
+        with patch.object(campaign, "ROOT", root), patch.object(sys, "argv", ["run", "--campaign", "raster", *args]), \
+                patch.dict(os.environ, {"GEOBENCH_RASTER_PATH": ""}), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            code = campaign.main()
+        return code, stdout.getvalue()
+
+    def test_counterbalanced_plan_does_not_touch_disk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, output = self.run_campaign(root, "--plan", "--repetitions", "2")
+            pairs = json.loads(output)["pairs"]
+            self.assertEqual([(p["pair"], p["vus"], p["servers"][0]) for p in pairs],
+                             [(1, 1, "honua"), (1, 4, "geoserver"), (2, 4, "honua"), (2, 1, "geoserver")])
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_single_pair_sets_runtime_contract_and_preserves_existing_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "scripts").mkdir()
+            harness = root / "scripts/run-benchmark.sh"
+            harness.write_text('#!/bin/sh\nprintenv RESULT_TIMESTAMP COMPOSE_PROJECT_NAME SERVERS WCS_VUS COG_EXPORT_FORMAT\n')
+            harness.chmod(0o755)
+            args = ["--repetitions", "2", "--only", "r2-vu1"]
+            code, _ = self.run_campaign(root, *args)
+            self.assertEqual(code, 0)
+            results = root / "results"
+            manifest = json.loads((results / "raster-manifest.json").read_text())
+            self.assertEqual(len(manifest["pairs"]), 4)
+            log = results / "raster-r2-vu1/orchestrator.log"
+            before = log.read_text()
+            self.assertEqual(before.splitlines(), ["raster-r2-vu1", "gb-raster-r2-vu1", "geoserver honua", "1", "geotiff"])
+            with self.assertRaises(SystemExit):
+                self.run_campaign(root, *args)
+            self.assertEqual(log.read_text(), before)
