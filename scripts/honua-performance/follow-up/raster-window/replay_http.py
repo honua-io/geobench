@@ -16,9 +16,9 @@ from urllib.parse import urlsplit
 from experiment import SHAPES, discover, sql, url, write_json
 
 
-def measure(base, coverage, hashes, shapes, clients, cycles):
+def measure(base, paths, hashes, clients, cycles):
     target = urlsplit(base)
-    paths = {s: url(base, s, coverage).removeprefix(base) for s in shapes}
+    shapes = list(paths)
     barrier = Barrier(clients + 1)
 
     def worker(client):
@@ -31,12 +31,13 @@ def measure(base, coverage, hashes, shapes, clients, cycles):
                 started = time.perf_counter()
                 conn.request("GET", paths[shape], headers={"Accept-Encoding": "identity"})
                 response = conn.getresponse()
+                headers_ms = (time.perf_counter() - started) * 1000
                 body = response.read()
                 duration = (time.perf_counter() - started) * 1000
                 mime = response.headers.get_content_type()
                 sha = hashlib.sha256(body).hexdigest()
                 rows.append({"client": client, "ordinal": ordinal, "shape": shape, "ms": duration,
-                             "status": response.status, "mime": mime, "bytes": len(body), "sha256": sha,
+                             "headers_ms": headers_ms, "status": response.status, "mime": mime, "bytes": len(body), "sha256": sha,
                              "passed": response.status == 200 and mime == "image/tiff" and sha == hashes[shape]})
         finally:
             conn.close()
@@ -56,17 +57,20 @@ def summarize(rows):
             "p95_nearest_rank_ms": durations[math.ceil(.95 * len(rows)) - 1]}
 
 
-def sql_snapshot(db, *, primary=False):
+def sql_snapshot(db, stage="export"):
     fields = ("calls", "plans", "rows", "total_exec_time", "total_plan_time", "shared_blks_hit",
               "shared_blks_read", "shared_blks_dirtied", "shared_blks_written", "temp_blks_read",
               "temp_blks_written", "shared_blk_read_time", "shared_blk_write_time", "temp_blk_read_time",
               "temp_blk_write_time")
     # pg_stat_statements retains the first representative text for a query ID. Any
     # PREPARE used in the independent SQL controls can supply that text.
-    representative = "regexp_replace(query, '^PREPARE [^(]+[(][^)]*[)] AS ', '', 'i')"
-    selector = (f"{representative} LIKE 'SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,%' "
-                "AND query LIKE '% AS uniform_nodata,%'") if primary else (
-                    f"{representative} LIKE 'WITH frame_source AS (%' AND query LIKE '%ST_AsGDALRaster%'")
+    representative = "regexp_replace(query, '^PREPARE [a-z0-9_]+([(][^)]*[)])? AS[[:space:]]+', '', 'i')"
+    prefix, marker = {
+        "export": ("WITH frame_source AS (", "ST_AsGDALRaster"),
+        "primary_info": ("SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,", " AS uniform_nodata,"),
+        "selection": ("WITH candidate AS (", " AS uniform_nodata,"),
+    }[stage]
+    selector = f"{representative} LIKE '{prefix}%' AND query LIKE '%{marker}%'"
     statement = (f"SELECT row_to_json(t) FROM (SELECT queryid::text, {', '.join(fields)} "
                  f"FROM pg_stat_statements WHERE {selector}) t")
     return {row.pop("queryid"): row for row in
@@ -111,6 +115,15 @@ def main():
         p.error("each shape must be unique")
     args.output.mkdir(parents=True, exist_ok=True)
     hashes = {s: hashlib.sha256((args.capture / f"{s}.tif").read_bytes()).hexdigest() for s in args.shapes}
+
+    def get_paths(base):
+        coverage = discover(base)
+        return {shape: url(base, shape, coverage).removeprefix(base) for shape in args.shapes}
+
+    run_pairs(args, get_paths, hashes, ("export", "primary_info"))
+
+
+def run_pairs(args, get_paths, hashes, stages):
     for rep in range(args.pairs):
         arms = ["baseline", "candidate"] if rep % 2 == 0 else ["candidate", "baseline"]
         for arm in arms:
@@ -118,28 +131,25 @@ def main():
             if out.exists():
                 raise FileExistsError(out)
             base = getattr(args, arm).rstrip("/")
-            coverage = discover(base)
-            warm, _ = measure(base, coverage, hashes, args.shapes, args.clients, 1)
+            paths = get_paths(base)
+            warm, _ = measure(base, paths, hashes, args.clients, 1)
             if any(not r["passed"] for r in warm):
                 raise ValueError(f"{arm} failed warmup: {json.dumps([r for r in warm if not r['passed']])}")
             time.sleep(1.1)  # Allow idle pooled PostgreSQL backends to flush relation statistics.
             tables_before = table_snapshot(args.db)
-            before = sql_snapshot(args.db)
-            primary_before = sql_snapshot(args.db, primary=True)
+            before = {stage: sql_snapshot(args.db, stage) for stage in stages}
             started = datetime.now(UTC).isoformat()
-            rows, elapsed = measure(base, coverage, hashes, args.shapes, args.clients, args.cycles)
-            window = delta(before, sql_snapshot(args.db))
-            primary_window = delta(primary_before, sql_snapshot(args.db, primary=True))
+            rows, elapsed = measure(base, paths, hashes, args.clients, args.cycles)
+            windows = {f"{stage}_sql_window": delta(before[stage], sql_snapshot(args.db, stage)) for stage in stages}
             time.sleep(1.1)
             tables = delta(tables_before, table_snapshot(args.db))
             summary = summarize(rows)
             write_json(out, {"arm": arm, "pair": rep + 1, "utc_start": started, "clients": args.clients,
                              "elapsed_s": elapsed, "rps": len(rows) / elapsed, "shapes": args.shapes,
-                             "warmup": summarize(warm), "summary": summary, "rows": rows, "export_sql_window": window,
-                             "primary_info_sql_window": primary_window, "raster_table_window": tables,
+                             "warmup": summarize(warm), "summary": summary, "rows": rows, **windows, "raster_table_window": tables,
                              "by_shape": {s: summarize([r for r in rows if r["shape"] == s]) for s in args.shapes}})
             print(out, summary, flush=True)
-            if sum(row["calls"] for row in window.values()) != len(rows):
+            if sum(row["calls"] for row in windows[f"{stages[0]}_sql_window"].values()) != len(rows):
                 raise ValueError("measured SQL count differs from the number of HTTP responses")
             if summary["errors"]:
                 raise ValueError("response oracle failed")
