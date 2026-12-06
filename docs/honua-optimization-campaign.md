@@ -8,12 +8,14 @@ The December campaign covers feature reads and encoders, PostGIS, ImageServer sa
 
 The first GeoServer smoke run made 332 WCS requests including warmup. Every request returned HTTP 200 and failed the raster checks. The four independently sampled WCS and export responses contained the same 506-byte XML body. GeoBench recorded zero delivered pixels. This run is excluded from the throughput and latency comparison.
 
+The GeoServer 3.0.1 image returned an XML exception for WCS 1.0.0 GetCoverage. Its WCS 2.0.1 DescribeCoverage advertised coverage `geobench__bench_raster` and grid axes `i` and `j`. Using longitude and latitude subsets plus those scale axes returned GeoTIFFs. A 64 × 64 native window and a 100 × 100 source window scaled to 256 × 256 and 512 × 512 matched the source's nearest-neighbor samples, validity masks and requested EPSG:4326 grids. [GeoServer preflight receipts](evidence/raster-20261206/geoserver-wcs-preflight.json)
+
 The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. A second fixture generated with `--nodata-stripes` (SHA-256 `6326d2eabacbfa804aa85ed1264d56674e1dd60cc34eead7aac2cfa7a276b477`) has 512 invalid pixels in the same 4,096-pixel window. These counts were verified directly against the input files.
 
 | Measurement | Design |
 | --- | --- |
-| WCS GetCoverage | Request 0.1°, 5° and 30° square windows at 256 × 256 output to vary the source footprint independently of the response size. |
-| ImageServer export and GeoServer WCS | Request the same 5° footprint at 256 × 256 and 512 × 512 in GeoTIFF. Check each endpoint against the input before comparing products. |
+| WCS GetCoverage | Request 0.1°, 5° and 30° square windows at 256 × 256 output to vary the source footprint independently of the response size. A fourth workload requests a fixed, aligned 256 × 256 crop at native resolution. |
+| ImageServer export and GeoServer WCS | Request the same 5° footprint at 256 × 256 and 512 × 512 in GeoTIFF. Both endpoints also serve the fixed native crop at 256 × 256 as a source-verified comparison. |
 | Load and variability | Run repeated fresh-stack pairs at one and four clients, alternating product order. Report each block and the range across repetitions. |
 | Delivery cost | Record p95 response time and time to first byte, successful delivered bytes and pixels per second, request and error counts, and per-suite PostGIS I/O. GeoServer's file-backed reads fall outside the PostGIS counters. |
 | Honua reader experiment | Profile the clipped export with the same source, then replay baseline and candidate queries in alternating order. Compare plans, buffer activity, payloads and timings before deciding whether to change the server. [Reader ticket](https://github.com/honua-io/honua-server/issues/10508) · [Storage-layout ticket](https://github.com/honua-io/honua-server/issues/3099) |
