@@ -29,7 +29,8 @@ def aligned_request_url(spec, bbox, size, server):
 
 
 # The generated source has 0.05-degree square pixels. Sizes are native cells per side.
-SOURCE_CELLS = {"small": 2, "medium": 100, "large": 600, "hd512": 100, "native256": 256}
+SOURCE_CELLS = {"small": 2, "medium": 100, "large": 600, "hd512": 100, "native256": 256,
+                "source16": 16, "source384": 384}
 
 
 def aligned_bbox(name):

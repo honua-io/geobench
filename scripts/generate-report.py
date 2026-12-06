@@ -182,6 +182,8 @@ TEST_DEFINITIONS = {
             {"id": "medium", "label": "medium", "tag_key": "bbox_size", "tag_value": "medium"},
             {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
             {"id": "native256", "label": "native256 (repeated fixed window)", "tag_key": "bbox_size", "tag_value": "native256"},
+            {"id": "source16", "label": "source16 (0.8° window)", "tag_key": "bbox_size", "tag_value": "source16"},
+            {"id": "source384", "label": "source384 (19.2° window)", "tag_key": "bbox_size", "tag_value": "source384"},
         ],
     },
     "geoservices-query": {
@@ -770,7 +772,7 @@ def add_scenario_section(lines, aggregated, servers, test, heading, first_column
 
     for definition in TEST_DEFINITIONS[test]["scenarios"]:
         scenario = definition["id"]
-        if scenario == "native256" and not any(
+        if scenario in {"native256", "source16", "source384"} and not any(
             scenario in aggregated.get(server, {}).get(test, {}) for server in servers
         ):
             continue

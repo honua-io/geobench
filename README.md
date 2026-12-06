@@ -227,7 +227,11 @@ Set `RASTER_WINDOW_MODE=aligned` or pass `--window-mode aligned` to
 `scripts/run-raster-campaign.py` to repeat each scenario's exact URL. Every
 window starts at the same northwest corner (61.1° W, 31.1° N). On the
 generated 0.05° grid, small, medium, large and hd512 span 2, 100, 600
-and 100 source cells per side. The audit computes the nearest source cell
+and 100 source cells per side. WCS also accepts `source16` (0.8°) and
+`source384` (19.2°) for 16 × 16 and 384 × 384 source windows at the
+same 256 × 256 output. Select them with
+`--wcs medium native256 source16 source384` in a paired campaign.
+The audit computes the nearest source cell
 at each requested output pixel center and checks values, masks and georeferencing
 against the decoded GeoTIFF. A source grid with different resolution, an
 off-grid extent or missing evidence prevents an exact comparison. The default

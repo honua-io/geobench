@@ -74,7 +74,7 @@ def main():
         parser.error("campaign names use lowercase letters, digits and hyphens")
     if len(set(args.vus)) != len(args.vus):
         parser.error("each concurrency level must be unique")
-    for selected, choices in ((args.wcs, {"small", "medium", "large", "native256"}),
+    for selected, choices in ((args.wcs, {"small", "medium", "large", "native256", "source16", "source384"}),
                               (args.export, {"small", "medium", "large", "hd512", "native256"})):
         if len(set(selected)) != len(selected) or set(selected) - choices:
             parser.error(f"expected distinct scenarios from {sorted(choices)}")

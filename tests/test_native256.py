@@ -52,7 +52,7 @@ for (const server of ['geoserver', 'honua']) {
       if (selected === 'native') env[which] = 'native256';
       if (selected === 'aligned') {
         env.RASTER_WINDOW_MODE = 'aligned';
-        env[which] = suite === 'wcs' ? 'small,medium,large,native256' : 'small,medium,large,hd512,native256';
+        env[which] = suite === 'wcs' ? 'small,medium,large,native256,source16,source384' : 'small,medium,large,hd512,native256';
       }
       const helpers = vm.createContext({__ENV: env});
       load('raster-helpers', helpers);
@@ -96,11 +96,13 @@ console.log(JSON.stringify(rows));
                 metrics = {name: {suite: {scenario: {"rps": 10} for scenario in row["ids"]}}}
                 REPORT["add_scenario_section"](lines, metrics, [name], suite, suite, "Window")
                 self.assertEqual("native256 (repeated fixed window)" in "\n".join(lines), selected != "default")
+                self.assertEqual("source16 (0.8° window)" in "\n".join(lines), suite == "wcs" and selected == "aligned")
                 if selected == "default":
                     self.assertEqual(row["ids"], ["small", "medium", "large"] + (["hd512"] if suite == "cog-export" else []))
                     continue
                 expected = ["native256"] if selected == "native" else (
-                    ["small", "medium", "large"] + (["hd512"] if suite == "cog-export" else []) + ["native256"])
+                    ["small", "medium", "large"] + (["hd512"] if suite == "cog-export" else []) + ["native256"]
+                    + (["source16", "source384"] if suite == "wcs" else []))
                 self.assertEqual(row["ids"], expected)
                 # Warmup selects the first window. Every measured scenario repeats it exactly.
                 self.assertEqual(row["urls"][0], row["urls"][1])

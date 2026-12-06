@@ -46,12 +46,16 @@ var COVERAGE_SIZES = {
   small: 0.1,
   medium: 5.0,
   large: 30.0,
+  source16: 0.8,
+  source384: 19.2,
 };
 
 var COVERAGE_SALTS = {
   small: 0xC11,
   medium: 0xC12,
   large: 0xC13,
+  source16: 0xC14,
+  source384: 0xC15,
 };
 
 var SCENARIOS = [
@@ -59,6 +63,8 @@ var SCENARIOS = [
   { id: "medium", width: 256, height: 256, salt: COVERAGE_SALTS.medium },
   { id: "large", width: 256, height: 256, salt: COVERAGE_SALTS.large },
   { id: "native256", width: 256, height: 256, bbox: NATIVE256_BBOX },
+  { id: "source16", width: 256, height: 256, salt: COVERAGE_SALTS.source16 },
+  { id: "source384", width: 256, height: 256, salt: COVERAGE_SALTS.source384 },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -133,6 +139,14 @@ export function largeCoverage() {
 
 export function native256Coverage() {
   runCoverage(findScenario("native256"));
+}
+
+export function source16Coverage() {
+  runCoverage(findScenario("source16"));
+}
+
+export function source384Coverage() {
+  runCoverage(findScenario("source384"));
 }
 
 export function warmupWcs() {

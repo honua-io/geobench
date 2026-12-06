@@ -651,6 +651,8 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
     scenario_env = "COG_EXPORT_SCENARIOS" if cog else "WCS_SCENARIOS"
     selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
     sizes["native256"] = 12.8
+    if not cog:
+        sizes.update(source16=0.8, source384=19.2)
     mode = env("RASTER_WINDOW_MODE", "") or "moving"
     if mode not in ("moving", "aligned"):
         raise ValueError("RASTER_WINDOW_MODE must be moving or aligned")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 SERVERS = ("honua", "geoserver")
 TRACKS = ("wcs", "cog-export")
-SCENARIOS = ("small", "medium", "large", "hd512", "native256")
+SCENARIOS = ("small", "medium", "large", "hd512", "native256", "source16", "source384")
 METRICS = ("p95", "waiting_p95_ms", "receiving_p95_ms", "rps")
 COUNTS = ("requests", "errors", "http_failures", "delivered_body_bytes", "delivered_pixels")
 DB_COUNTS = ("blocks_hit", "blocks_read", "temp_files", "temp_bytes")
