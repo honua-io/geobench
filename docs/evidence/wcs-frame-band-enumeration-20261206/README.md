@@ -22,3 +22,20 @@ At `4d0cb93`, `RasterGridFrameSql.BuildCanvasFramedRasterSql` supplies the paddi
 ## Source catalog reads on ImageServer
 
 ImageServer export also performs a raster catalog query. At `4d0cb93`, `ImageServerExportHandler` calls `PostgresRasterStore.QueryRastersAsync`, whose projection reads the first band's NoData and checks every source band for uniformity. The primary WCS metadata lookup has its own copy of that expression. Those queries read the original raster, while this experiment enumerates bands on the cropped output raster during framing. An ImageServer comparison needs separate measurements for the catalog lookup and export statement to attribute a change in source TOAST accesses. [Primary WCS metadata measurements](../wcs-raster-window-20261206/README.md#primary-coverage-metadata)
+
+## Direct SQL results
+
+Times are the median PostgreSQL execution time in milliseconds from the three measured repetitions in each connection mode. The percent columns are the median within-pair changes.
+
+| Window | Fresh per-band | Fresh all-band | Change | Pooled per-band | Pooled all-band | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| small | 161.1 | 91.5 | -43.2% | 126.7 | 82.2 | -35.8% |
+| medium | 125.7 | 52.2 | -59.4% | 91.2 | 46.4 | -48.4% |
+| large | 309.8 | 227.6 | -26.5% | 256.5 | 210.1 | -20.6% |
+| aligned | 163.6 | 86.8 | -43.5% | 120.0 | 79.1 | -34.7% |
+| padded | 134.5 | 34.1 | -74.7% | 82.1 | 27.2 | -68.1% |
+| projected | 175.5 | 86.7 | -50.2% | 110.7 | 61.2 | -43.0% |
+
+All 96 executions matched the exported raster digest and grid metadata. The 13 synthetic cases passed in both arms. Across these six windows, the estimated canvas sort cardinality fell from 1,000,000 rows to 995 for one actual band. The estimated query cost fell from 177,222.88 to 425.81, and PostgreSQL compiled 67 and zero JIT functions respectively. The comparison changes both the function invocation and the resulting plan. It measures their combined effect with the host’s default JIT configuration. The direct timing covers a single-band source. The multiband and malformed fixtures check correctness.
+
+[Raw SQL observations, semantic results and 12 representative plans](sql-replay.json.gz) · [Per-shape repetitions, medians and ranges](summary.json)
