@@ -30,6 +30,16 @@ def archive(args):
     pack(out / "query-inputs.json.gz", {arm: {s: read(d / f"{s}.json") for s in SHAPES}
                                        for arm, d in captures.items()})
     pack(out / "http-blocks.json.gz", [read(p) for p in sorted((state / "paired").glob("pair*.json"))])
+    diagnostic = state / "first-pair-diagnostic"
+    if diagnostic.exists():
+        blocks = [read(diagnostic / f"pair1-{arm}.json") for arm in ("baseline", "candidate")]
+        assert all(b["summary"] == summarize(b["rows"]) and b["summary"]["errors"] == 0 for b in blocks)
+        assert not blocks[1]["export_sql_window"]
+        pack(out / "initial-http-only-diagnostic.json.gz", {
+            "reason": "The SQL selector missed the candidate's PREPARE representative. "
+                      "These two blocks are excluded from the verified paired series.",
+            "blocks": blocks,
+        })
     write_json(out / "oracles.json", {arm: read(d / "oracle.json") for arm, d in captures.items()})
     pack(out / "sql-signatures.json.gz", {s: read(base / f"signatures-{s}.json") for s in SHAPES})
     summary(out)
