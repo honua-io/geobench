@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -105,10 +106,15 @@ def exact_frame(db, captures):
 def source_reads(db, captures):
     # Fresh, short-lived backends flush their own pg_statio counters at exit. Only this study uses the DB.
     row_filter = " FROM honua.raster_data WHERE name = 'bench_raster'"
+    layer_id = int(sql(db, "SELECT layer_id" + row_filter))
+    primary = Path(__file__).with_name("primary-info.sql").read_text()
     statements = {
+        "primary_metadata": f"PREPARE info(integer) AS {primary}; EXECUTE info({layer_id})",
         "catalog_id": "SELECT id" + row_filter,
         "header_srid": "SELECT ST_SRID(raster)" + row_filter,
         "header_scales": "SELECT ST_ScaleX(raster),ST_SkewX(raster),ST_ScaleY(raster),ST_SkewY(raster)" + row_filter,
+        "one_band_nodata": "SELECT ST_BandNoDataValue(raster, 1)" + row_filter,
+        "header_envelope": "SELECT ST_AsText(ST_Envelope(raster))" + row_filter,
         "sample": "SELECT ST_Value(raster, 1, 20, 20)" + row_filter,
     }
     for arm, capture in captures.items():
@@ -119,8 +125,15 @@ def source_reads(db, captures):
     output = {}
     for name, statement in statements.items():
         before = table_snapshot(db)
-        reply = sql(db, statement)
-        output[name] = {"result": reply, "delta": delta(before, table_snapshot(db))}
+        start = time.perf_counter()
+        reply = sql(db, "\\timing on\n" + statement + ";")
+        wall_ms = 1000 * (time.perf_counter() - start)
+        lines = reply.splitlines()
+        timings = [float(m.group(1)) for line in lines if (m := re.match(r"^Time: ([0-9.]+) ms", line))]
+        assert timings, reply
+        output[name] = {"result": "\n".join(line for line in lines if not line.startswith("Time:")),
+                        "psql_execute_ms": timings[-1], "docker_exec_wall_ms": wall_ms,
+                        "delta": delta(before, table_snapshot(db))}
     return output
 
 
