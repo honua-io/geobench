@@ -23,7 +23,7 @@ def archive(args):
     base = state / args.baseline_capture
     captures = {"baseline": base, "candidate": state / "candidate"}
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("fixture", "resources", "controls", "metadata-controls"):
+    for name in ("fixture", "resources", "controls", "metadata-controls", "jit-control"):
         write_json(out / f"{name}.json", read(state / f"{name}.json"))
     pack(out / "plan-samples.json.gz", read(base / "plans.json"))
     pack(out / "plans.json.gz", {p.stem: read(p) for p in sorted(base.glob("plan-*.json"))})
