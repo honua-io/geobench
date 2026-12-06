@@ -1,0 +1,35 @@
+{
+  "session": {
+    "calls": 17261,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 24.129828000000266,
+    "total_plan_time": 0.0
+  },
+  "source_bounded_count": {
+    "calls": 17261,
+    "plans": 0,
+    "rows": 17261,
+    "shared_blks_hit": 673179,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 5411.371087000105,
+    "total_plan_time": 0.0
+  },
+  "source_page": {
+    "calls": 17261,
+    "plans": 0,
+    "rows": 604135,
+    "shared_blks_hit": 673179,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 8753.2262039999,
+    "total_plan_time": 0.0
+  }
+}
