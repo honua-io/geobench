@@ -1,0 +1,520 @@
+{
+  "pair1-geoserver": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 709,
+      "equality": 533,
+      "prefix": 177,
+      "range": 355
+    },
+    "mixed_http_ms": {
+      "p50": 136.384211,
+      "p95": 374.82614,
+      "p99": 558.591557
+    },
+    "mixed_throughput": 59.13333333333333,
+    "mixed_valid_completions": 1774,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "da33526403f119b0ff43e30048dcfaee8d77169538ad18acb8ce58b48129bbf5",
+      "mixed:vus:10-measurement.jsonl": "40074f97faff0f11bea3af67a1ba978a677e7f6dbc966d51624e7740387159cc",
+      "oracle.json": "f9bf35580fb4e2861d358929ccdb18a06b39810ebf099b36b552cda3db443a06",
+      "source-query.log": "a8ada36c3484470e5e9f70d7bd3a289cbf5d7dd681250fc24dde0a5791bd9d09",
+      "telemetry.jsonl": "cfe163b6c1b1b71a59a56e9fce286dbd75ff30a29367625b9d5c7f81996d1099"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          62.04,
+          378.39,
+          0
+        ],
+        [
+          81.75,
+          408.5,
+          1
+        ],
+        [
+          82.13,
+          375.19,
+          0
+        ],
+        [
+          45.52,
+          239.63,
+          0
+        ],
+        [
+          75.75,
+          378.23,
+          1
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          388.72,
+          122.2,
+          5
+        ],
+        [
+          393.77,
+          112.94,
+          6
+        ],
+        [
+          372.75,
+          115.81,
+          6
+        ],
+        [
+          229.01,
+          74.27,
+          5
+        ],
+        [
+          247.71,
+          31.14,
+          5
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 66.613095,
+      "equality": 117.174342
+    }
+  },
+  "pair1-honua": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 1316,
+      "equality": 987,
+      "prefix": 328,
+      "range": 658
+    },
+    "mixed_http_ms": {
+      "p50": 83.6254,
+      "p95": 149.540303,
+      "p99": 171.212492
+    },
+    "mixed_throughput": 109.63333333333334,
+    "mixed_valid_completions": 3289,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "150e54d2cdd80ece2dc334c6378e07cceaaed5befd54f0bf2cf81593e6f3dc43",
+      "mixed:vus:10-measurement.jsonl": "4b4c5e64a60430e5a6a0edbc6ab3706ae59020963e7c7b4a283372eab9de687b",
+      "oracle.json": "d2a019999c12b24d587f6a5742f4bbf68e4ecd4047895e55fa6a2991b797dd99",
+      "source-query.log": "33ce8cf581e099df212566a6bb5ec04f443c79c06b7a56ecf9207cf3187a10da",
+      "telemetry.jsonl": "feaefd7f24e991b214bd7c25ecffdc49562d52cae5ff17e68c65c1b9fd4948dd"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          47.75,
+          119.62,
+          0
+        ],
+        [
+          45.81,
+          125.18,
+          0
+        ],
+        [
+          44.43,
+          102.48,
+          0
+        ],
+        [
+          44.13,
+          104.97,
+          0
+        ],
+        [
+          42.4,
+          101.05,
+          0
+        ],
+        [
+          44.29,
+          118.05,
+          0
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          339.37,
+          128.59,
+          0
+        ],
+        [
+          343.2,
+          144.33,
+          2
+        ],
+        [
+          329.4,
+          128.65,
+          1
+        ],
+        [
+          366.14,
+          129.98,
+          1
+        ],
+        [
+          320.88,
+          122.71,
+          3
+        ],
+        [
+          338.42,
+          125.41,
+          1
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 131.75183,
+      "equality": 139.182421
+    }
+  },
+  "pair2-geoserver": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 1049,
+      "equality": 789,
+      "prefix": 262,
+      "range": 525
+    },
+    "mixed_http_ms": {
+      "p50": 87.908837,
+      "p95": 216.462842,
+      "p99": 256.372587
+    },
+    "mixed_throughput": 87.5,
+    "mixed_valid_completions": 2625,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "d04564aeef81c5bb8dd1d7f4d0f76bb190cf4693acc830b0b0a2212893d891ea",
+      "mixed:vus:10-measurement.jsonl": "c32c66e548c58e2e522526e3c9afca091a02fdffde659afaad78f67c81845012",
+      "oracle.json": "f9bf35580fb4e2861d358929ccdb18a06b39810ebf099b36b552cda3db443a06",
+      "source-query.log": "c56fd972e47e374cc775444f571a7e05ee33efd985cd1b68c43ce58fda2e98bf",
+      "telemetry.jsonl": "5840f433fba7618fb68bf8b23008ca53e7f1b9deb3295410c1e7ced534c916f0"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          90.35,
+          406.34,
+          0
+        ],
+        [
+          96.87,
+          411.59,
+          1
+        ],
+        [
+          73.9,
+          409.24,
+          1
+        ],
+        [
+          65.4,
+          402.14,
+          0
+        ],
+        [
+          91.81,
+          397.75,
+          2
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          405.53,
+          123.28,
+          3
+        ],
+        [
+          399.64,
+          121.92,
+          5
+        ],
+        [
+          403.53,
+          124.59,
+          4
+        ],
+        [
+          394.91,
+          117.38,
+          6
+        ],
+        [
+          398.43,
+          130.19,
+          5
+        ],
+        [
+          393.41,
+          113.56,
+          6
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 54.953972,
+      "equality": 154.265328
+    }
+  },
+  "pair2-honua": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 1381,
+      "equality": 1035,
+      "prefix": 345,
+      "range": 690
+    },
+    "mixed_http_ms": {
+      "p50": 79.429403,
+      "p95": 144.772049,
+      "p99": 175.344183
+    },
+    "mixed_throughput": 115.03333333333333,
+    "mixed_valid_completions": 3451,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "94602d3bbae7af27d28e21259371d05101f1d825d671783ba8a9ff59008ef2c1",
+      "mixed:vus:10-measurement.jsonl": "089b7f3b596a4a216c513e7535bacf7d368c369ded153ed6cc025902d5a15c68",
+      "oracle.json": "d2a019999c12b24d587f6a5742f4bbf68e4ecd4047895e55fa6a2991b797dd99",
+      "source-query.log": "4d85e4c3356e05cc2f43d6a5c9fd602a0703f48db5f6c56e3c981abc04b62eec",
+      "telemetry.jsonl": "f1fa985edd4482aa2795f08b112897a464e301c9e1a009a0a68e47c99357435b"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          49.4,
+          120.36,
+          0
+        ],
+        [
+          45.95,
+          119.45,
+          0
+        ],
+        [
+          48.64,
+          118.37,
+          0
+        ],
+        [
+          47.88,
+          123.28,
+          0
+        ],
+        [
+          45.72,
+          122.05,
+          0
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          319.38,
+          136.37,
+          0
+        ],
+        [
+          329.94,
+          138.62,
+          3
+        ],
+        [
+          320.61,
+          146.99,
+          0
+        ],
+        [
+          330.23,
+          125.73,
+          2
+        ],
+        [
+          335.67,
+          129.79,
+          2
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 103.2239,
+      "equality": 110.710189
+    }
+  },
+  "pair3-geoserver": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 1864,
+      "equality": 1401,
+      "prefix": 466,
+      "range": 933
+    },
+    "mixed_http_ms": {
+      "p50": 55.312542,
+      "p95": 128.760097,
+      "p99": 191.432011
+    },
+    "mixed_throughput": 155.46666666666667,
+    "mixed_valid_completions": 4664,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "94e30981f6b7d1dd43042c9a0d037d3e545f61432ee25bc555ac6d4c662d205e",
+      "mixed:vus:10-measurement.jsonl": "a95a36840d194d86163717d2396ec63a1ca09bab6f0e1bbaa7bf4c5b79c2f79f",
+      "oracle.json": "f9bf35580fb4e2861d358929ccdb18a06b39810ebf099b36b552cda3db443a06",
+      "source-query.log": "80d98bf71e78fe4cb6735ee22bacdff2efd1b47cd7f0308b96d715e98e9dfbb7",
+      "telemetry.jsonl": "f98473198e50e80696aa3caabf0bf7a58ba7852cec6b138e531a14a41e2bc2b5"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          103.5,
+          400.47,
+          1
+        ],
+        [
+          93.48,
+          401.42,
+          1
+        ],
+        [
+          105.14,
+          404.22,
+          0
+        ],
+        [
+          99.68,
+          403.58,
+          3
+        ],
+        [
+          98.56,
+          397.69,
+          0
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          390.4,
+          128.88,
+          4
+        ],
+        [
+          389.42,
+          134.15,
+          4
+        ],
+        [
+          390.94,
+          122.68,
+          5
+        ],
+        [
+          393.01,
+          124.78,
+          6
+        ],
+        [
+          385.25,
+          119.49,
+          6
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 46.398976,
+      "equality": 65.322858
+    }
+  },
+  "pair3-honua": {
+    "measurement_seconds": 30,
+    "mixed_counts": {
+      "bbox-medium": 1868,
+      "equality": 1401,
+      "prefix": 467,
+      "range": 934
+    },
+    "mixed_http_ms": {
+      "p50": 59.003897,
+      "p95": 102.362627,
+      "p99": 118.122922
+    },
+    "mixed_throughput": 155.66666666666666,
+    "mixed_valid_completions": 4670,
+    "sha256": {
+      "bbox-small-measurement.jsonl": "8b14e3896122c23500f041e715692e151dc0a7916531b1df5a3da96c743763e7",
+      "mixed:vus:10-measurement.jsonl": "0d693132264dec10686ee1b97f0a693f8aee9021a34bc492d73c3da3b4036d4c",
+      "oracle.json": "d2a019999c12b24d587f6a5742f4bbf68e4ecd4047895e55fa6a2991b797dd99",
+      "source-query.log": "3a0db15cc078893b350681217475903033a7ff31ee19e468184b1ac2d651b0dc",
+      "telemetry.jsonl": "1ec232a8850bf3bd6eab61026b757e7eea9419a54379feb8bf29180521569168"
+    },
+    "snapshots_db_cpu_pct_api_cpu_pct_source_active": {
+      "bbox-small": [
+        [
+          49.36,
+          136.77,
+          0
+        ],
+        [
+          49.99,
+          130.22,
+          0
+        ],
+        [
+          49.52,
+          131.08,
+          0
+        ],
+        [
+          52.16,
+          131.5,
+          0
+        ],
+        [
+          56.34,
+          126.93,
+          0
+        ]
+      ],
+      "mixed:vus:10": [
+        [
+          314.71,
+          129.87,
+          2
+        ],
+        [
+          316.47,
+          147.89,
+          0
+        ],
+        [
+          313.63,
+          151.49,
+          1
+        ],
+        [
+          341.44,
+          145.56,
+          2
+        ],
+        [
+          305.95,
+          140.61,
+          2
+        ],
+        [
+          319.9,
+          147.26,
+          1
+        ]
+      ]
+    },
+    "standalone_p95_ms": {
+      "bbox-small": 60.232443,
+      "equality": 61.264927
+    }
+  }
+}
