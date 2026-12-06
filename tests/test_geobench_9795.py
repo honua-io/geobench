@@ -212,7 +212,8 @@ assert.equal(gc.get('FORMAT'), 'image/tiff');
 class FakeMetric { add() {} }
 const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric});
 const rasterHelpers = evalModule("src/tests/raster-helpers.js");
-const stub = {NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});
+const stub = {rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
 evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
 evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
 

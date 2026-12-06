@@ -88,16 +88,21 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       this.add = value => { (samples[name] ??= []).push(value); };
     }
     const ctx = vm.createContext({
-      __ENV: {SERVER: server, WCS_SCENARIOS: "small", COG_EXPORT_SCENARIOS: "small", COG_EXPORT_FORMAT: format},
+      __ENV: {SERVER: server, WCS_SCENARIOS: "small,large", COG_EXPORT_SCENARIOS: "small,large", COG_EXPORT_FORMAT: format,
+              WCS_WARMUP: "8s", COG_EXPORT_WARMUP: "8s", WCS_DURATION: "15s", COG_EXPORT_DURATION: "15s"},
       ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
       check: (res, checks) => Object.values(checks).every(check => check(res)),
       http: {get: (_url, config) => { options = config; return response; }},
-      durationToSeconds: () => 5, randomBbox: () => "1,2,3,4",
+      __VU: 1, __ITER: 0, randomBbox: () => "1,2,3,4",
       buildWcsGetCoverageRequest: (_server, params) => { requested = params; return {url: "wcs", name: "wcs"}; },
     });
+    load("duration-helpers", ctx); load("raster-schedule", ctx);
     load("raster-helpers", ctx); load("raster-telemetry", ctx); load(track, ctx);
     const measured = Object.values(ctx.options.scenarios).find(s => s.tags.bbox_size === "small");
     assert.ok(measured); assert.equal(ctx.options.scenarios.warmup.tags.bbox_size, undefined);
+    const scheduled = Object.values(ctx.options.scenarios);
+    assert.deepEqual(scheduled.map(s => s.startTime), ["0s", "68s", "143s"]);
+    assert.ok(scheduled.every(s => s.gracefulStop === "60s"));
     for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
@@ -119,6 +124,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     assert.deepEqual(samples.raster_response_body_bytes, [valid.length, 0, 0, 0]);
     assert.deepEqual(samples.raster_output_pixels, [256 * 256, 0, 0, 0]);
     assert.deepEqual(samples.errors, [false, true, true, true]);
+    ctx[scheduled[0].exec]();
+    assert.equal(samples.errors.length, 5, "warmup issues one request per iteration");
     if (track === "cog-export" && server === "geoserver") {
       assert.equal(requested.format, format === "png" ? "image/png" : "GeoTIFF");
     }

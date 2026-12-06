@@ -7,7 +7,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { rasterSchedule } from "./raster-schedule.js";
 import { NATIVE256_BBOX, buildBbox, parseTiffDimensions } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
@@ -67,37 +67,13 @@ if (SCENARIOS.length === 0) {
   throw new Error("No WCS scenarios selected");
 }
 
-function buildScenarios() {
-  var scenarios = {
-    warmup: {
-      executor: "constant-vus",
-      vus: Math.max(1, Math.min(5, scenarioVus)),
-      duration: warmupDuration,
-      exec: "warmupWcs",
-      tags: { phase: "warmup" },
-      startTime: "0s",
-    },
-  };
-
-  var offsetSeconds = durationToSeconds(warmupDuration);
-  SCENARIOS.forEach(function (scenario) {
-    scenarios[scenario.id + "_coverage"] = {
-      executor: "constant-vus",
-      vus: scenarioVus,
-      duration: scenarioDuration,
-      exec: scenario.id + "Coverage",
-      tags: { bbox_size: scenario.id },
-      startTime: String(offsetSeconds) + "s",
-    };
-    offsetSeconds += durationToSeconds(scenarioDuration);
-  });
-
-  return scenarios;
-}
-
 export var options = {
   discardResponseBodies: true,
-  scenarios: buildScenarios(),
+  scenarios: rasterSchedule(SCENARIOS, {
+    vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
+    warmupExec: "warmupWcs", suffix: "coverage",
+    exec: function (scenario) { return scenario.id + "Coverage"; },
+  }),
   thresholds: rasterThresholds(SCENARIOS),
 };
 
@@ -160,5 +136,5 @@ export function native256Coverage() {
 }
 
 export function warmupWcs() {
-  SCENARIOS.forEach(runCoverage);
+  runCoverage(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }

@@ -10,7 +10,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { rasterSchedule } from "./raster-schedule.js";
 import { NATIVE256_BBOX, buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
@@ -91,34 +91,12 @@ if (SCENARIOS.length === 0) {
   throw new Error("No COG export scenarios selected");
 }
 
-function buildScenarios() {
-  var scenarios = {
-    warmup: {
-      executor: "constant-vus",
-      vus: Math.max(1, Math.min(5, scenarioVus)),
-      duration: warmupDuration,
-      exec: "warmupCog",
-      tags: { phase: "warmup" },
-      startTime: "0s",
-    },
-  };
-  var offsetSeconds = durationToSeconds(warmupDuration);
-  SCENARIOS.forEach(function (scenario) {
-    scenarios[scenario.id + "_cog"] = {
-      executor: "constant-vus",
-      vus: scenarioVus,
-      duration: scenarioDuration,
-      exec: scenario.exec,
-      tags: { bbox_size: scenario.id },
-      startTime: String(offsetSeconds) + "s",
-    };
-    offsetSeconds += durationToSeconds(scenarioDuration);
-  });
-  return scenarios;
-}
-
 export var options = {
-  scenarios: buildScenarios(),
+  scenarios: rasterSchedule(SCENARIOS, {
+    vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
+    warmupExec: "warmupCog", suffix: "cog",
+    exec: function (scenario) { return scenario.exec; },
+  }),
   thresholds: rasterThresholds(SCENARIOS),
 };
 
@@ -170,7 +148,5 @@ export function hd512Cog() { runCog(getScenario("hd512")); }
 export function native256Cog() { runCog(getScenario("native256")); }
 
 export function warmupCog() {
-  SCENARIOS.forEach(function (scenario) {
-    runCog(scenario);
-  });
+  runCog(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }
