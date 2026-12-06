@@ -20,5 +20,5 @@ SELECT jsonb_pretty(jsonb_build_object(
                       WHERE schemaname='honua' AND tablename='raster_blocks'),
     'database_settings', (SELECT jsonb_object_agg(name, setting) FROM pg_settings WHERE name IN
                           ('jit', 'plan_cache_mode', 'shared_buffers', 'work_mem', 'max_parallel_workers_per_gather',
-                           'track_io_timing', 'pg_stat_statements.track_planning'))
+                           'track_io_timing', 'log_min_duration_statement', 'track_activity_query_size', 'pg_stat_statements.track_planning'))
 ));

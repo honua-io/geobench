@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the actual WCS primary raster metadata query against the native block metadata candidate."""
+"""Compare the actual WCS primary raster metadata query against three NoData lookup variants."""
 import argparse
 import json
 import re
@@ -17,9 +17,10 @@ def main():
     layer = int(sql(args.db, "SELECT layer_id FROM honua.raster_data WHERE name='bench_raster'"))
     outcomes = []
     expected = None
-    for pair in range(4):
-        arms = ("primary-info", "primary-info-block")
-        for arm in (arms if pair % 2 == 0 else reversed(arms)):
+    arms = ("primary-info", "primary-info-block", "primary-info-bandmetadata", "primary-info-singleband")
+    for pair in range(5):
+        offset = max(0, pair - 1)
+        for arm in arms[offset:] + arms[:offset]:
             query = Path(__file__).with_name(arm + ".sql").read_text()
             before = table_snapshot(args.db)
             result = sql(args.db, f"PREPARE p(integer) AS SELECT row_to_json(t) FROM ({query}) AS t;\n"

@@ -62,8 +62,8 @@ def summary(folder):
     def metric(fn):
         return compare([[fn(b) for b in pair] for pair in rows.values()])
 
-    def statement(b, fields):
-        return sum(sum(v[k] for k in fields) for v in b["export_sql_window"].values()) / b["summary"]["n"]
+    def statement(b, fields, key="export_sql_window"):
+        return sum(sum(v[k] for k in fields) for v in b[key].values()) / b["summary"]["n"]
 
     def relation(b, name, prefix):
         return sum(v for k, v in b["raster_table_window"].get(name, {}).items()
@@ -72,12 +72,13 @@ def summary(folder):
     result = {"requests": sum(b["summary"]["n"] for b in blocks), "warmups": sum(b["warmup"]["n"] for b in blocks),
               "p95_ms": metric(lambda b: b["summary"]["p95_nearest_rank_ms"]),
               "rps": metric(lambda b: b["rps"]), "per_shape_p95_ms": {},
-              "sql_per_http": {}, "raster_accesses_per_http": {}, "explain": {}}
+              "sql_per_http": {}, "primary_info_sql_per_http": {}, "raster_accesses_per_http": {}, "explain": {}}
     for shape in blocks[0]["shapes"]:
         result["per_shape_p95_ms"][shape] = metric(lambda b, shape=shape: b["by_shape"][shape]["p95_nearest_rank_ms"])
-    for label, fields in {"execution_ms": ["total_exec_time"], "planning_ms": ["total_plan_time"],
+    for label, fields in {"calls": ["calls"], "execution_ms": ["total_exec_time"], "planning_ms": ["total_plan_time"],
                           "shared_accesses": ["shared_blks_hit", "shared_blks_read"]}.items():
         result["sql_per_http"][label] = metric(lambda b, fields=fields: statement(b, fields))
+        result["primary_info_sql_per_http"][label] = metric(lambda b, fields=fields: statement(b, fields, "primary_info_sql_window"))
     result["sql_per_http"]["temp_read_and_write_blocks_by_arm_pair"] = [
         [statement(b, ["temp_blks_read", "temp_blks_written"]) for b in pair] for pair in rows.values()]
     for table in ("raster_data", "raster_blocks"):
