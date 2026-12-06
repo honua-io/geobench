@@ -18,12 +18,12 @@ def pack(path, data):
     path.write_bytes(gzip.compress(json.dumps(data, sort_keys=True, separators=(",", ":")).encode(), mtime=0))
 
 
-def archive(args):
+def archive_timings(args):
     state, out = args.state, args.output
     base = state / args.baseline_capture
     captures = {"baseline": base, "candidate": state / "candidate"}
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("fixture", "resources", "controls", "metadata-controls", "jit-control"):
+    for name in ("fixture", "resources", "metadata-controls", "jit-control"):
         write_json(out / f"{name}.json", read(state / f"{name}.json"))
     pack(out / "plan-samples.json.gz", read(base / "plans.json"))
     pack(out / "plans.json.gz", {p.stem: read(p) for p in sorted(base.glob("plan-*.json"))})
@@ -121,7 +121,8 @@ def main():
         parser.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     if args.mode == "archive":
-        archive(args)
+        archive_timings(args)
+        write_json(args.output / "controls.json", read(args.state / "controls.json"))
     else:
         summary(args.output)
 
