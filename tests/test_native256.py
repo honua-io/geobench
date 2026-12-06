@@ -189,9 +189,12 @@ class Native256SourceTests(unittest.TestCase):
         from rasterio.io import MemoryFile
         from rasterio.transform import from_origin
 
-        with patch.dict(os.environ, {"RASTER_WINDOW_MODE": "aligned", "COG_EXPORT_FORMAT": "tiff",
-                                     "COG_EXPORT_SCENARIOS": ",".join(SOURCE_CELLS)}, clear=True):
-            specs = AUDIT["coverage_requests"](AUDIT["ServerConfig"]("honua", "http://test"), "cog-export")
+        env = {"RASTER_WINDOW_MODE": "aligned", "COG_EXPORT_FORMAT": "tiff",
+               "WCS_SCENARIOS": "small,medium,large,native256,source16,source384",
+               "COG_EXPORT_SCENARIOS": "small,medium,large,hd512,native256"}
+        with patch.dict(os.environ, env, clear=True):
+            config = AUDIT["ServerConfig"]("honua", "http://test")
+            specs = AUDIT["coverage_requests"](config, "wcs") + AUDIT["coverage_requests"](config, "cog-export")
         profile = {"driver": "GTiff", "count": 1, "width": 612, "height": 612, "dtype": "uint16",
                        "transform": from_origin(-61.2, 31.3, 0.05, 0.05), "crs": "EPSG:4326", "nodata": 0}
         with tempfile.TemporaryDirectory() as tmp:
@@ -202,14 +205,17 @@ class Native256SourceTests(unittest.TestCase):
                 dst.write(values.astype("uint16"), 1)
 
             def fetch(url):
-                params = parse_qs(urlsplit(url).query)
+                params = {key.lower(): values for key, values in parse_qs(urlsplit(url).query).items()}
                 bounds = tuple(map(float, params["bbox"][0].split(",")))
-                size = int(params["size"][0].split(",")[0])
+                if "size" in params:
+                    width, height = map(int, params["size"][0].split(","))
+                else:
+                    width, height = int(params["width"][0]), int(params["height"][0])
                 with rasterio.open(source) as src, MemoryFile() as mem:
                     win = src.window(*bounds).round_offsets().round_lengths()
-                    output_grid = src.window_transform(win) * Affine.scale(win.width / size, win.height / size)
-                    with mem.open(**{**profile, "width": size, "height": size, "transform": output_grid}) as dst:
-                        dst.write(src.read(1, window=win, out_shape=(size, size), resampling=Resampling.nearest), 1)
+                    output_grid = src.window_transform(win) * Affine.scale(win.width / width, win.height / height)
+                    with mem.open(**{**profile, "width": width, "height": height, "transform": output_grid}) as dst:
+                        dst.write(src.read(1, window=win, out_shape=(height, width), resampling=Resampling.nearest), 1)
                     return 200, "image/tiff", mem.read()
 
             receipt = verify_source_window(source, specs, "honua", fetch)
@@ -217,7 +223,7 @@ class Native256SourceTests(unittest.TestCase):
             self.assertEqual(set(receipt["aligned_windows"]), set(SOURCE_CELLS))
             for spec in specs:
                 name = spec["request"]
-                with self.subTest(name=name):
+                with self.subTest(suite=spec["suite"], name=name):
                     product = AUDIT["summarize_entry"]({**spec, "status": 200, "content_type": "image/tiff"},
                                                        fetch(spec["url"])[2], None)
                     self.assertEqual(product["window_mode"], "aligned")

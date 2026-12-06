@@ -14,10 +14,10 @@ The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both se
 
 | Measurement | Design |
 | --- | --- |
-| WCS GetCoverage | Request 0.1°, 5° and 30° square windows at 256 × 256 output to vary the source footprint independently of the response size. A fourth workload requests a fixed, aligned 256 × 256 crop at native resolution. |
+| WCS GetCoverage | The capacity and correctness controls cover 2 × 2, 100 × 100 and 600 × 600 source windows. The repeated comparison uses 16 × 16, 100 × 100, 256 × 256 and 384 × 384 source windows. Each returns 256 × 256 pixels. |
 | ImageServer export and GeoServer WCS | Request the same 5° footprint at 256 × 256 and 512 × 512 in GeoTIFF. Both endpoints also serve the fixed native crop at 256 × 256 as a source-verified comparison. |
 | Load and variability | Run repeated fresh-stack pairs at one and four clients, alternating product order. Report each block and the range across repetitions. |
-| Delivery cost | Record p95 response time and time to first byte, successful delivered bytes and pixels per second, request and error counts, and per-suite PostGIS I/O. GeoServer's file-backed reads fall outside the PostGIS counters. |
+| Delivery cost | Record p95 response time, p95 time from request sent to first byte, successful delivered bytes and pixels per second, request and error counts, and per-suite PostGIS I/O. GeoServer's file-backed reads fall outside the PostGIS counters. |
 | Honua reader experiment | Profile the clipped export with the same source, then replay baseline and candidate queries in alternating order. Compare plans, buffer activity, payloads and timings before deciding whether to change the server. [Reader ticket](https://github.com/honua-io/honua-server/issues/10508) · [Storage-layout ticket](https://github.com/honua-io/honua-server/issues/3099) |
 
 Run `python3 scripts/run-raster-campaign.py --campaign raster-baseline --window-mode aligned --plan` to preview ten pairs. The aligned windows share the northwest source-cell edge at 61.1° W, 31.1° N. The 0.1°, 5° and 30° windows span 2, 100 and 600 source cells per side. Each preflight compares the timed window with a nearest-neighbor reference computed directly from the input file. Use `--window-mode moving` in a separately named campaign to exercise changing locations. A single off-load sample cannot establish equivalence across those moving requests. Only the fixed native crop in that campaign qualifies for a paired ranking.
@@ -59,7 +59,7 @@ GeoBench also reports sampled Docker memory for the application and database con
 
 Timed pairs keep PostgreSQL block and relation counters enabled. They disable per-statement duration logging by default to keep SQL logging overhead out of the comparison. Set `POSTGIS_LOG_MIN_DURATION_STATEMENT` for a separate query-tracing run. The manifest and workload metadata record the setting.
 
-Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
+Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. The configured load interval supplies the denominator for throughput, including completions during drain. HTTP attempts/s includes failures. Checked rasters/s counts responses that passed the timed HTTP and format checks. For rejected runs, the evidence preserves p95 across all attempts under `attempt_timing_ms`. A refused connection can contribute zero milliseconds there. The source-grid and pixel comparisons run during preflight. This schedule keeps a slow WCS request from increasing load on the next window.
 
 ### Moving-window memory limit
 
@@ -73,7 +73,7 @@ The same process then served seven fixed WCS requests. Five matched the expected
 
 ### Aligned windows and default interpolation
 
-Repeatedly requesting the same 2 × 2 source window at 256 × 256 output exhausted the 4 GiB GeoServer container even at one client with a 1,200 MiB heap. It delivered 21 warmup responses, then nine rasters in 617 measured attempts on that window. Sampled container memory peaked at 3.98 GiB before Docker recorded an out-of-memory kill. Every later request in that stack failed. Honua delivered all 61 measured responses across the seven scenarios. The original pair and the nine unstarted pairs are retained in the manifest. [Delivery counts, PostGIS I/O and container state](evidence/raster-20261206/aligned-default-interpolation.json)
+Repeatedly requesting the same 2 × 2 source window at 256 × 256 output exhausted the 4 GiB GeoServer container even at one client with a 1,200 MiB heap. It delivered 21 warmup responses, then nine rasters in 617 measured attempts on that window. That gives 20.57 HTTP attempts/s and 0.30 checked rasters/s over the configured 30 seconds. Sampled container memory peaked at 3.98 GiB before Docker recorded an out-of-memory kill. Every later request in that stack failed. Honua delivered all 61 measured responses across the seven scenarios. The original pair and the nine unstarted pairs are retained in the manifest. [Delivery counts, PostGIS I/O and container state](evidence/raster-20261206/aligned-default-interpolation.json)
 
 The next GeoServer control used a 768 MiB heap limit, a 128 MiB direct-memory limit, two glibc arenas and a 128 KiB trim threshold. Repeating the same 2 × 2 source window for 60 seconds at one client returned 21 TIFFs in 22 attempts. At four clients it returned 37 in 38. Each block kept the container running and peak cgroup memory stayed below 1.88 GB. These controls changed several memory settings together, so they establish the behavior of the combined configuration. [Per-block memory, delivery and allocator evidence](evidence/raster-20261206/geoserver-memory-calibration.json)
 
@@ -95,6 +95,17 @@ Median SQL execution times below come from three measured rounds after one warmu
 | Native-resolution crop | 3,700 | 3,210 | 550 | 182 |
 | Padded at coverage edge | 3,635 | 2,684 | 217 | 107 |
 | Reprojected to EPSG:3857 | 3,803 | 2,868 | 347 | 162 |
+
+### Honua WCS under concurrent HTTP load
+
+Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison used three counterbalanced pairs, with 80 timed requests per build per pair. Every measured TIFF matched its reference payload. Across the two independent experiments, all 960 measured responses passed. A separate source check covered edge padding and reprojection. The table gives the median of three block-level measurements for each build.
+
+| Change | HTTP p95 | Successful requests/s | Measured database effect |
+| --- | ---: | ---: | --- |
+| Evaluate each native window and rendered raster once | 5,887 → 427 ms | 0.39 → 7.29 | Native window scans fell from six to one and render evaluations from nine to one. |
+| Read NoData once on a single-band source, on top of the export change | 387 → 323 ms | 7.85 → 10.33 | Primary metadata SQL fell from 101 to 37 ms per request and shared-buffer accesses fell from 19,730 to 6,600. |
+
+Retain both changes. The first reduced p95 by 90.1–93.3% across pairs. The second reduced p95 by 15.7–19.3%, while the 30° window regressed by 10.4% in one pair. Its WCS 1 and WCS 2 descriptions matched across builds. The two experiments measured their shared middle revision independently. Their buffer counters describe warm-cache access. [Export replay, plans and I/O](evidence/wcs-raster-window-20261206/README.md) · [Metadata replay, per-window results and multiband checks](evidence/raster-20261206/primary-metadata/README.md) · [Metadata server change](https://github.com/honua-io/honua-server/commit/9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa)
 
 ### How GeoServer reads a coverage
 

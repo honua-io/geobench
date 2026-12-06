@@ -47,7 +47,7 @@ class RasterExportTests(unittest.TestCase):
         self.assertEqual(config["provenance"]["geoserver"]["services"]["server"]["image_id"], "sha256:" + 64 * "1")
         self.assertEqual(row["shape_verdict"], "Comparable")
         self.assertEqual(row["arms"]["honua"], {"p95": 8, "rps": 1, "waiting_p95_ms": 12, "receiving_p95_ms": .5,
-                                                "body_bytes_per_second": 121, "output_mpix_per_second": .065536,
+                                                "checked_rasters_per_second": 1, "body_bytes_per_second": 121, "output_mpix_per_second": .065536,
                                                 "requests": 10, "errors": 0, "http_failures": 0,
                                                 "delivered_body_bytes": 1210, "delivered_pixels": 655360, "issue_count": 0})
         self.assertEqual(first["database_io"]["wcs"]["honua"]["changed_tables"],
@@ -56,6 +56,36 @@ class RasterExportTests(unittest.TestCase):
         self.assertFalse(first["database_io"]["wcs"]["geoserver"]["relation_counters_available"])
         self.assertEqual(group["scenarios"]["wcs/native256"]["honua_over_geoserver"]["rps"]["median"], 1.5)
         self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+        self.assertNotIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+
+    def test_failed_product_counts_as_attempt_without_counting_as_checked_raster(self):
+        plan = self.fixture.pair(1)
+        self.fixture.change(plan, "report.json", lambda r: r["raster_delivery"][0].update(errors=2, http_failures=0))
+        group, = exporter.export(self.summary(plan))["groups"]
+        pair, = group["pairs"]
+        arm = pair["scenarios"]["wcs/small"]["arms"]["honua"]
+        self.assertEqual(arm["rps"], 1)
+        self.assertEqual(arm["checked_rasters_per_second"], .8)
+        self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+
+    def test_unranked_failed_run_retains_only_matching_scenario_attempt_timing(self):
+        plan = self.fixture.pair(1)
+        self.fixture.change(plan, "report.json", lambda r: r["results"]["geoserver"].pop("wcs"))
+        self.fixture.change(plan, "geoserver-wcs-run1.json", lambda r: r["metrics"].update({
+            "http_reqs{bbox_size:small}": {"count": 10},
+            "http_req_duration{bbox_size:small}": {"p(95)": 41},
+            "http_req_waiting{bbox_size:small}": {"p(95)": 0},
+            "http_req_receiving{bbox_size:small}": {"p(95)": -1},
+            "http_reqs{bbox_size:medium}": {"count": 9},
+            "http_req_duration{bbox_size:medium}": {"p(95)": 22},
+            "http_req_duration{phase:warmup}": {"p(95)": 800},
+        }))
+        group, = exporter.export(self.summary(plan))["groups"]
+        pair, = group["pairs"]
+        small = pair["scenarios"]["wcs/small"]["arms"]["geoserver"]
+        self.assertEqual(small["attempt_timing_ms"], {"duration_p95": 41, "waiting_p95": 0})
+        self.assertNotIn("p95", small)
+        self.assertNotIn("attempt_timing_ms", pair["scenarios"]["wcs/medium"]["arms"]["geoserver"])
         self.assertNotIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
 
     def test_container_failure_excludes_pair_and_retains_only_public_state(self):

@@ -162,6 +162,35 @@ def collect_scenario(report, shapes, track, scenario, window_mode, duration_seco
     return block
 
 
+def add_attempt_timings(pair, directory, track, selected):
+    """Preserve failed-run timing for diagnosis without feeding rankable metrics."""
+    for server in SERVERS:
+        arms = {name: pair["scenarios"][f"{track}/{name}"]["arms"][server] for name in selected}
+        missing = {name: arm for name, arm in arms.items()
+                   if "p95" not in arm["metrics"] and positive(arm["delivery"].get("requests"))}
+        if not missing:
+            continue
+        try:
+            raw = read_object(directory / f"{server}-{track}-run1.json").get("metrics")
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        for name, arm in missing.items():
+            tag = "{bbox_size:" + name + "}"
+            requests = raw.get("http_reqs" + tag)
+            if not isinstance(requests, dict) or requests.get("count") != arm["delivery"]["requests"]:
+                continue
+            timings = {}
+            for metric in ("duration", "waiting", "receiving"):
+                trend = raw.get("http_req_" + metric + tag)
+                value = trend.get("p(95)") if isinstance(trend, dict) else None
+                if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+                    timings[metric + "_p95"] = value
+            if timings:
+                arm["attempt_timing_ms"] = timings
+
+
 def read_pair(directory, plan, manifest):
     pair = {**plan, "issues": [], "scenarios": {}, "database_io": {}}
     try:
@@ -256,6 +285,7 @@ def read_pair(directory, plan, manifest):
             for scenario in selected:
                 pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(
                     report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
+            add_attempt_timings(pair, directory, track, selected)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         pair["issues"].append(str(exc))
     return pair

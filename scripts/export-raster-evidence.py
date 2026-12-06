@@ -148,10 +148,16 @@ def pair_record(pair):
             counts = numbers(arm["delivery"], COUNTS)
             if "requests" in counts and (duration <= 0 or metrics.get("rps") != counts["requests"] / duration):
                 raise ValueError("regenerate the paired summary using exact completion rates")
+            attempts, errors = counts.get("requests"), counts.get("errors")
+            if type(attempts) is int and type(errors) is int and 0 <= errors <= attempts:
+                metrics["checked_rasters_per_second"] = (attempts - errors) / duration
             if duration > 0 and "delivered_body_bytes" in counts and "delivered_pixels" in counts:
                 metrics["body_bytes_per_second"] = counts["delivered_body_bytes"] / duration
                 metrics["output_mpix_per_second"] = counts["delivered_pixels"] / duration / 1_000_000
             row["arms"][server] = {**metrics, **counts, "issue_count": len(arm["issues"])}
+            if "attempt_timing_ms" in arm:
+                row["arms"][server]["attempt_timing_ms"] = numbers(
+                    arm["attempt_timing_ms"], ("duration_p95", "waiting_p95", "receiving_p95"))
         record["scenarios"][name] = row
     for track in TRACKS:
         for server, resources in pair.get("sampled_containers", {}).get(track, {}).items():
@@ -168,8 +174,10 @@ def pair_record(pair):
 
 def export(summary):
     output = {"schema_version": 1, "configurations": {}, "groups": [],
-              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per "
-                       "second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired "
+              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts all "
+                       "completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. "
+                       "Checked rasters/s counts responses passing the timed HTTP and format checks. "
+                       "Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired "
                        "Honua/GeoServer. Database counters span one suite, including warmup and drain. They "
                        "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. "
                        "Docker samples report peak observed memory and changes in rounded container device counters "

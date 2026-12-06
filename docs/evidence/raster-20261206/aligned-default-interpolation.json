@@ -125,6 +125,7 @@
                   "waiting_p95_ms": 4152.73,
                   "receiving_p95_ms": 1.011,
                   "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
                   "body_bytes_per_second": 39463.8,
                   "output_mpix_per_second": 0.0196608,
                   "requests": 9,
@@ -136,6 +137,7 @@
                 },
                 "geoserver": {
                   "rps": 20.566666666666666,
+                  "checked_rasters_per_second": 0.3,
                   "body_bytes_per_second": 40054.8,
                   "output_mpix_per_second": 0.0196608,
                   "requests": 617,
@@ -143,7 +145,12 @@
                   "http_failures": 608,
                   "delivered_body_bytes": 1201644,
                   "delivered_pixels": 589824,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -158,6 +165,7 @@
                   "waiting_p95_ms": 3790.291,
                   "receiving_p95_ms": 1.126,
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.3333333333333333,
                   "body_bytes_per_second": 43848.666666666664,
                   "output_mpix_per_second": 0.02184533333333333,
                   "requests": 10,
@@ -169,6 +177,7 @@
                 },
                 "geoserver": {
                   "rps": 0.23333333333333334,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 7,
@@ -176,7 +185,12 @@
                   "http_failures": 7,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -190,6 +204,7 @@
                   "waiting_p95_ms": 4680.374,
                   "receiving_p95_ms": 0.606,
                   "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
                   "body_bytes_per_second": 35078.933333333334,
                   "output_mpix_per_second": 0.017476266666666667,
                   "requests": 8,
@@ -201,6 +216,7 @@
                 },
                 "geoserver": {
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 10,
@@ -208,7 +224,12 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -223,6 +244,7 @@
                   "waiting_p95_ms": 4660.98,
                   "receiving_p95_ms": 0.815,
                   "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
                   "body_bytes_per_second": 35078.933333333334,
                   "output_mpix_per_second": 0.017476266666666667,
                   "requests": 8,
@@ -234,6 +256,7 @@
                 },
                 "geoserver": {
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 10,
@@ -241,7 +264,12 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -255,6 +283,7 @@
                   "waiting_p95_ms": 3583.455,
                   "receiving_p95_ms": 1.135,
                   "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
                   "body_bytes_per_second": 39463.8,
                   "output_mpix_per_second": 0.0196608,
                   "requests": 9,
@@ -266,6 +295,7 @@
                 },
                 "geoserver": {
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 10,
@@ -273,7 +303,12 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -287,6 +322,7 @@
                   "waiting_p95_ms": 4048.339,
                   "receiving_p95_ms": 2.357,
                   "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
                   "body_bytes_per_second": 140013.33333333334,
                   "output_mpix_per_second": 0.06990506666666667,
                   "requests": 8,
@@ -298,6 +334,7 @@
                 },
                 "geoserver": {
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 10,
@@ -305,7 +342,12 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -320,6 +362,7 @@
                   "waiting_p95_ms": 4626.598,
                   "receiving_p95_ms": 0.672,
                   "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
                   "body_bytes_per_second": 39463.8,
                   "output_mpix_per_second": 0.0196608,
                   "requests": 9,
@@ -331,6 +374,7 @@
                 },
                 "geoserver": {
                   "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
                   "body_bytes_per_second": 0.0,
                   "output_mpix_per_second": 0.0,
                   "requests": 10,
@@ -338,7 +382,12 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 4
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
                 }
               },
               "audit_scope": "fixed timed window",
@@ -1126,7 +1175,7 @@
       }
     }
   ],
-  "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired Honua/GeoServer. Database counters span one suite, including warmup and drain. They exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. Docker samples report peak observed memory and changes in rounded container device counters between the first and last samples. Time offsets are relative to the suite I/O snapshot. Device counters include unrelated activity in the container and exclude page-cache hits.",
+  "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts all completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. Checked rasters/s counts responses passing the timed HTTP and format checks. Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired Honua/GeoServer. Database counters span one suite, including warmup and drain. They exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. Docker samples report peak observed memory and changes in rounded container device counters between the first and last samples. Time offsets are relative to the suite I/O snapshot. Device counters include unrelated activity in the container and exclude page-cache hits.",
   "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
   "campaign": "raster-aligned-bounded-20261206"
 }
