@@ -52,6 +52,12 @@ Timed pairs keep PostgreSQL block and relation counters enabled. They disable pe
 
 Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
 
+### Moving-window memory limit
+
+The first one-client pair used a 4 GiB server limit and GeoServer's configured 2 GiB initial and maximum G1 heap. GeoServer delivered 16 valid warmup images. Container memory then rose from 2.34 to 3.25 to 3.76 GiB over ten seconds, and Docker recorded an out-of-memory kill (exit 137). All 37 measured WCS attempts and all 30 export attempts failed. This pair supplies no cross-server latency or throughput ratio. The five unstarted pairs remain visible in the evidence. [Per-scenario delivery, errors and container exit](evidence/raster-20261206/moving-memory-limit.json)
+
+Honua completed the seven workloads in this pair. Across the four WCS scenarios its p95 ranged from 4.00 to 6.19 seconds, with seven to nine measured requests in each. Over the entire WCS suite, including warmup, the parent raster's TOAST relation recorded 4,741 buffer reads and 808,833 hits. Native blocks recorded two TOAST reads and 1,535 hits. These are PostgreSQL buffer counters. Per-statement duration logging was active in this diagnostic run. [PostGIS counters and workload configuration](evidence/raster-20261206/moving-memory-limit.json)
+
 ### Honua WCS export query
 
 PostgreSQL evaluated the rendered raster nine times per export. The encoder and the output metadata each referenced the same expression. PostgreSQL also scanned the native block window six times. The candidate computes each raster once. On the 30° window this reduced native block visits from 72 to 12 and shared-buffer hits from 786 to 418. The query still assembles all 12 blocks needed for that window. [Server change](https://github.com/honua-io/honua-server/commit/4d0cb9373562d098973dab3d9512f7f77c4d9230) · [Read path and storage layout](evidence/raster-20261206/remaining-storage-reads.md)
