@@ -240,6 +240,17 @@ warmup and timed requests. These are database counters. They include other
 database activity during that interval and omit GeoServer's filesystem
 GeoTIFF reads. A PostgreSQL buffer miss may be served by the host page cache.
 
+To publish a paired raster matrix, generate the full summary locally, then
+export the per-pair latency, exact delivery counts, request rates, source and
+image fingerprints, and suite-wide database counters. The export preserves
+the comparison verdict for each scenario and omits local paths and runtime
+environment settings.
+
+```bash
+python3 scripts/summarize-raster-pairs.py --manifest results/campaign-manifest.json --output results/paired.json
+python3 scripts/export-raster-evidence.py --summary results/paired.json --output results/public-evidence.json
+```
+
 ## Methodology Summary
 
 GeoBench is built around isolation and disclosure:
