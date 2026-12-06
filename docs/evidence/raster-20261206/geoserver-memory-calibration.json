@@ -313,5 +313,338 @@
       "export const options = { scenarios: { replay: {executor:\"constant-vus\", vus:Number(__ENV.TRIAL_VUS), duration:__ENV.TRIAL_DURATION, gracefulStop:\"10s\"} }, thresholds: { errors:[\"rate==0\"] } };",
       "export default warmupWcs;"
     ]
+  },
+  "headroom_full_aligned_matrix": {
+    "replicate": 1,
+    "vus": 1,
+    "after_seven_shape_preflights": true,
+    "scope": "First paired run, GeoServer WCS arm. The post-death retries count toward attempts.",
+    "runtime": "4 CPUs, 4 GiB. JVM -Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m. Default glibc allocator settings.",
+    "docker_state": {
+      "Status": "exited",
+      "OOMKilled": true,
+      "ExitCode": 137,
+      "FinishedAt": "2026-12-06T12:48:12Z"
+    },
+    "wcs_timed": {
+      "small": {
+        "http_attempts": 617,
+        "header_dimension_deliveries": 9
+      },
+      "medium": {
+        "http_attempts": 7,
+        "header_dimension_deliveries": 0
+      },
+      "large": {
+        "http_attempts": 10,
+        "header_dimension_deliveries": 0
+      },
+      "native256": {
+        "http_attempts": 10,
+        "header_dimension_deliveries": 0
+      }
+    },
+    "wcs_warmup": {
+      "http_attempts": 21,
+      "header_dimension_deliveries": 21
+    },
+    "ranking": "unavailable"
+  },
+  "lean_glibc_capacity_control": {
+    "scope": "Fresh identical upload per series, seven aligned public preflight GETs, followed by a single narrow 2x2 -> 256x256 WCS block at 1 and then 4 VUs. The separate qualified-row protocol starts a fresh server. At 4 VUs it measures medium (100 -> 256), hd512 (100 -> 512), then native256 (256 -> 256), each for 45 seconds, with 5 seconds configured for graceful completion before the next block. Each scenario repeats a fixed bbox. No mean from either series is used for cross-product ranking.",
+    "jvm_options": "-Xms256m -Xmx768m -XX:+UseG1GC -XX:MaxDirectMemorySize=128m",
+    "allocator_env": {
+      "MALLOC_ARENA_MAX": "2",
+      "MALLOC_TRIM_THRESHOLD_": "131072"
+    },
+    "resource_limits": {
+      "cpu": 4,
+      "memory_bytes": 4294967296
+    },
+    "diagnostics_only_jvm_options": "-XX:NativeMemoryTracking=summary -Xlog:gc:stdout:uptime,level,tags",
+    "telemetry": "Cgroup at one second, NMT and smaps_rollup about every seven seconds, jcmd allocator data after preflight and each block if running. A dimensionally valid TIFF may fail the independent source validation. JVM Native Memory Tracking covers HotSpot allocations, not all third-party native allocations. The heap and allocator changes were tested together.",
+    "series": {
+      "lean-aligned-small": {
+        "window_mode": "aligned",
+        "post_run_container_state": {
+          "Status": "running",
+          "OOMKilled": false,
+          "ExitCode": 0
+        },
+        "blocks": [
+          {
+            "vus": 1,
+            "duration_config_s": 60,
+            "requests": 22,
+            "pixels": 1376256,
+            "payload_bytes": 2774662,
+            "http_p95_ms_including_failures": 3953.103992749999,
+            "peak_cgroup_bytes_at_samples": 1848995840,
+            "cumulative_peak_cgroup_bytes": 1857769472,
+            "peak_sampled_anon_bytes": 1612111872,
+            "final_jvm_sample": {
+              "elapsed_s": 59,
+              "anonymous_kib": 1554872,
+              "rss_kib": 1615788,
+              "heap_used_kib": 701952,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1092121,
+              "nmt_other_kib": 1522
+            },
+            "jvm_sample_count": 9,
+            "peak_sampled_jvm": {
+              "heap_used_kib": 711081,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1092318,
+              "anonymous_kib": 1554872
+            },
+            "http_errors": 1,
+            "header_dimension_deliveries": 21,
+            "missing_dimension_deliveries": 1
+          },
+          {
+            "vus": 4,
+            "duration_config_s": 60,
+            "requests": 38,
+            "pixels": 2424832,
+            "payload_bytes": 4736359,
+            "http_p95_ms_including_failures": 10487.55627425,
+            "peak_cgroup_bytes_at_samples": 1865969664,
+            "cumulative_peak_cgroup_bytes": 1871556608,
+            "peak_sampled_anon_bytes": 1629786112,
+            "final_jvm_sample": {
+              "elapsed_s": 66,
+              "anonymous_kib": 1567964,
+              "rss_kib": 1628868,
+              "heap_used_kib": 736431,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1091441,
+              "nmt_other_kib": 242
+            },
+            "jvm_sample_count": 9,
+            "peak_sampled_jvm": {
+              "heap_used_kib": 737201,
+              "heap_committed_kib": 786432,
+              "nmt_committed_kib": 1106921,
+              "anonymous_kib": 1567964
+            },
+            "http_errors": 1,
+            "header_dimension_deliveries": 37,
+            "missing_dimension_deliveries": 1
+          }
+        ],
+        "observed_swap_bytes": {
+          "current": 0,
+          "max": 4294967296,
+          "peak": 0
+        },
+        "aligned_single_arm_source_validation": [
+          {
+            "suite": "wcs",
+            "scenario": "small",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Not comparable",
+            "detail": "Decoded small GeoTIFF samples, mask or grid differ from the source crop",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "medium",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "large",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Not comparable",
+            "detail": "Decoded large GeoTIFF samples, mask or grid differ from the source crop",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "wcs",
+            "scenario": "native256",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "medium",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "hd512",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 512,
+              "height": 512
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          },
+          {
+            "suite": "cog-export",
+            "scenario": "native256",
+            "status": 200,
+            "method": "single GeoServer response vs aligned source",
+            "source_oracle": "Comparable",
+            "detail": "Staged source, native endpoint windows and decoded scenario products verified",
+            "native64": "verified",
+            "dimensions": {
+              "width": 256,
+              "height": 256
+            },
+            "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+          }
+        ],
+        "jvm_allocator_snapshots": {
+          "pre": {
+            "anonymous_rss_kib": 1098872,
+            "swapped_kib": 0,
+            "process_threads": 54,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 166855596,
+              "total_mmap": 9322496,
+              "system_current": 307499008,
+              "system_max": 307654656
+            }
+          },
+          "vu1-mid": {
+            "anonymous_rss_kib": 1519596,
+            "swapped_kib": 0,
+            "process_threads": 54,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 251030172,
+              "total_mmap": 9322496,
+              "system_current": 549511168,
+              "system_max": 560586752
+            }
+          },
+          "vu1": {
+            "anonymous_rss_kib": 1554884,
+            "swapped_kib": 0,
+            "process_threads": 53,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 334533793,
+              "total_mmap": 9322496,
+              "system_current": 584544256,
+              "system_max": 601579520
+            }
+          },
+          "vu4": {
+            "anonymous_rss_kib": 1568100,
+            "swapped_kib": 0,
+            "process_threads": 53,
+            "glibc_heap_arena_count": 2,
+            "glibc_malloc_info_bytes": {
+              "total_fast": 0,
+              "total_rest": 361956428,
+              "total_mmap": 9322496,
+              "system_current": 593244160,
+              "system_max": 602992640
+            }
+          }
+        },
+        "server_log_observations": [
+          "GeoServer logged java.awt.image.RasterFormatException: y lies outside the raster and imaging errors about a requested rectangle outside the input bounds. Individual log exceptions were not correlated to client requests."
+        ]
+      }
+    },
+    "replay": {
+      "source": "Re-upload the pinned GeoTIFF into a fresh GeoServer per series as geobench:bench_raster.",
+      "preflight": {
+        "window_mode": "aligned",
+        "wcs": [
+          "small",
+          "medium",
+          "large",
+          "native256"
+        ],
+        "cog-export": [
+          "medium",
+          "hd512",
+          "native256"
+        ],
+        "format": "TIFF"
+      },
+      "k6": {
+        "opts": "constant-vus",
+        "timed_function_modules": {
+          "wcs": "src/tests/wcs.js",
+          "cog-export": "src/tests/cog-export.js"
+        },
+        "narrow": {
+          "function": "smallCoverage",
+          "series_vus": [
+            1,
+            4
+          ],
+          "seconds_per_block": 60,
+          "graceful_stop_s": 10
+        },
+        "qualified": {
+          "functions": [
+            "mediumCoverage",
+            "hd512Cog",
+            "native256Coverage"
+          ],
+          "seconds_per_scenario": 45,
+          "starts_s": [
+            0,
+            50,
+            100
+          ],
+          "graceful_stop_s": 5,
+          "vus": 4
+        }
+      }
+    }
   }
 }
