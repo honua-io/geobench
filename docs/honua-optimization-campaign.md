@@ -6,6 +6,10 @@ The December campaign covers feature reads and encoders, PostGIS, ImageServer sa
 
 ## Overnight raster campaign, December 6
 
+Honua's combined raster changes improved p95 latency and verified throughput in all 42 pairs against the earlier Honua build used for the sustained GeoServer matrix. Across seven products at one and four clients, median paired p95 fell 26.0–76.6%. At four clients the 16 × 16 WCS crop scaled to 256 × 256 went from 212.0 to 49.7 ms p95 and from 24.1 to 86.6 rasters/s. The smallest gain came on the 384 × 384 crop at one client, from 202.5 to 146.6 ms. All 2,016 measured requests and 420 warmups matched the source-verified products. GeoServer still delivered higher throughput in the separate eight-cell comparison against the combined build. [Honua before and after](evidence/raster-20261206/honua-cumulative-bridge/README.md) · [Combined Honua against GeoServer](evidence/raster-cumulative-20261206/README.md)
+
+### Source qualification
+
 The first GeoServer smoke run made 332 WCS requests including warmup. Every request returned HTTP 200 and failed the raster checks. The four independently sampled WCS and export responses contained the same 506-byte XML body. GeoBench recorded zero delivered pixels. This run is excluded from the throughput and latency comparison.
 
 The GeoServer 3.0.1 image returned an XML exception for WCS 1.0.0 GetCoverage. Its WCS 2.0.1 DescribeCoverage advertised coverage `geobench__bench_raster` and grid axes `i` and `j`. Using longitude and latitude subsets plus those scale axes returned GeoTIFFs. A 64 × 64 native window and a 100 × 100 source window scaled to 256 × 256 and 512 × 512 matched the source's nearest-neighbor samples, validity masks and requested EPSG:4326 grids. [GeoServer preflight receipts](evidence/raster-20261206/geoserver-wcs-preflight.json)
