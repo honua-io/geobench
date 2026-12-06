@@ -223,6 +223,17 @@ Warmup and measurement repeat the same URL. The baseline disables exact-response
 caching while allowing database, reader and filesystem caches to warm. Record
 cache-assisted measurements in a separate profile.
 
+Set `RASTER_WINDOW_MODE=aligned` or pass `--window-mode aligned` to
+`scripts/run-raster-campaign.py` to repeat each scenario's exact URL. Every
+window starts at the same northwest corner (61.1° W, 31.1° N). On the
+generated 0.05° grid, small, medium, large and hd512 span 2, 100, 600
+and 100 source cells per side. The audit computes the nearest source cell
+at each requested output pixel center and checks values, masks and georeferencing
+against the decoded GeoTIFF. A source grid with different resolution, an
+off-grid extent or missing evidence prevents an exact comparison. The default
+`moving` mode keeps the deterministic sequence of request windows and audits
+a representative sample. Run metadata records the mode for both coverage tracks.
+
 With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
 hits and reads, relation and TOAST activity, and temporary bytes across its
 warmup and timed requests. These are database counters. They include other

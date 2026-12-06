@@ -32,6 +32,7 @@ class RasterCampaignTests(unittest.TestCase):
                                                     "cog-export": ["medium", "hd512", "native256"]})
             _, subset = self.run_campaign(root, "--plan", "--wcs", "large", "--export", "native256")
             self.assertEqual(json.loads(subset)["scenarios"], {"wcs": ["large"], "cog-export": ["native256"]})
+            self.assertEqual(manifest["window_mode"], "moving")
             pairs = manifest["pairs"]
             self.assertEqual([(p["pair"], p["vus"], p["servers"][0]) for p in pairs],
                              [(1, 1, "honua"), (1, 4, "geoserver"), (2, 4, "honua"), (2, 1, "geoserver")])
@@ -42,17 +43,18 @@ class RasterCampaignTests(unittest.TestCase):
             root = Path(temp)
             (root / "scripts").mkdir()
             harness = root / "scripts/run-benchmark.sh"
-            harness.write_text('#!/bin/sh\nprintenv RESULT_TIMESTAMP COMPOSE_PROJECT_NAME SERVERS WCS_VUS COG_EXPORT_FORMAT\n')
+            harness.write_text('#!/bin/sh\nprintenv RESULT_TIMESTAMP COMPOSE_PROJECT_NAME SERVERS WCS_VUS COG_EXPORT_FORMAT RASTER_WINDOW_MODE\n')
             harness.chmod(0o755)
-            args = ["--repetitions", "2", "--only", "r2-vu1"]
+            args = ["--repetitions", "2", "--only", "r2-vu1", "--window-mode", "aligned"]
             code, _ = self.run_campaign(root, *args)
             self.assertEqual(code, 0)
             results = root / "results"
             manifest = json.loads((results / "raster-manifest.json").read_text())
             self.assertEqual(len(manifest["pairs"]), 4)
+            self.assertEqual(manifest["window_mode"], "aligned")
             log = results / "raster-r2-vu1/orchestrator.log"
             before = log.read_text()
-            self.assertEqual(before.splitlines(), ["raster-r2-vu1", "gb-raster-r2-vu1", "geoserver honua", "1", "geotiff"])
+            self.assertEqual(before.splitlines(), ["raster-r2-vu1", "gb-raster-r2-vu1", "geoserver honua", "1", "geotiff", "aligned"])
             with self.assertRaises(SystemExit):
                 self.run_campaign(root, *args)
             self.assertEqual(log.read_text(), before)

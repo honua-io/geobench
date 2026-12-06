@@ -8,7 +8,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { NATIVE256_BBOX, buildBbox, parseTiffDimensions } from "./raster-helpers.js";
+import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
@@ -110,7 +110,7 @@ function findScenario(id) {
 function runCoverage(scenario) {
   var req = buildWcsGetCoverageRequest(SERVER_NAME, {
     coverage: coverageId,
-    bbox: scenario.bbox || buildBbox(COVERAGE_SIZES[scenario.id], scenario.salt),
+    bbox: coverageBbox(COVERAGE_SIZES[scenario.id], scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
     format: defaultFormat,

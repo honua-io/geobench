@@ -26,6 +26,11 @@ else
   TESTS=("attribute-filter" "spatial-bbox" "concurrent")
 fi
 RUNS="${RUNS:-5}"
+export RASTER_WINDOW_MODE="${RASTER_WINDOW_MODE:-moving}"
+case "${RASTER_WINDOW_MODE}" in
+  moving|aligned) ;;
+  *) echo "RASTER_WINDOW_MODE must be moving or aligned" >&2; exit 2 ;;
+esac
 AUDIT_SHAPES="${AUDIT_SHAPES:-1}"
 DIAGNOSTICS="${DIAGNOSTICS:-0}"
 DIAGNOSTICS_INTERVAL_SECONDS="${DIAGNOSTICS_INTERVAL_SECONDS:-2}"
@@ -297,6 +302,7 @@ build_k6_env_flags() {
     WCS_WARMUP
     WCS_VUS
     WCS_SCENARIOS
+    RASTER_WINDOW_MODE
     WCS_FORMAT
     HONUA_SERVICE_NAME
     HONUA_WCS_PATH
@@ -621,6 +627,8 @@ for test in tests:
             entry["vus"] = int(os.environ.get(vus_env, vus_default))
         if scenarios_env:
             entry["selected_scenarios"] = csv_values(scenarios_env, scenarios_default)
+    if test in ("wcs", "cog-export"):
+        entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
     if test == "geoservices-query-diagnostics":
         entry["id_field_by_server"] = {
             server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")

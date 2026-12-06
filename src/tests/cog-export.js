@@ -11,7 +11,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { NATIVE256_BBOX, buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
+import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
@@ -124,7 +124,7 @@ export var options = {
 
 function runCog(scenario) {
   var req = buildCogExportRequest(SERVER_NAME, {
-    bbox: scenario.bbox || buildBbox(scenario.size, scenario.salt),
+    bbox: coverageBbox(scenario.size, scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
     format: exportFormat,

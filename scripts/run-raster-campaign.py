@@ -43,6 +43,7 @@ def make_manifest(args):
     return {
         "campaign": args.campaign,
         "source_sha256": digest,
+        "window_mode": args.window_mode,
         "warmup_seconds": args.warmup,
         "scenario_seconds": args.duration,
         "scenarios": {"wcs": args.wcs, "cog-export": args.export},
@@ -54,6 +55,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--campaign", required=True, help="unique name for manifest and result directories")
     parser.add_argument("--profile", default="baseline")
+    parser.add_argument("--window-mode", choices=("moving", "aligned"),
+                        default=os.environ.get("RASTER_WINDOW_MODE") or "moving")
     parser.add_argument("--repetitions", type=positive, default=5)
     parser.add_argument("--vus", nargs="+", type=positive, default=[1, 4])
     parser.add_argument("--duration", type=positive, default=30, help="measured seconds per scenario")
@@ -64,6 +67,8 @@ def main():
     parser.add_argument("--plan", action="store_true", help="print the manifest without starting a stack")
     parser.add_argument("--lock-command", help="optional executable that takes a lock and runs its arguments")
     args = parser.parse_args()
+    if args.window_mode not in ("moving", "aligned"):
+        parser.error("RASTER_WINDOW_MODE must be moving or aligned")
     if not re.fullmatch("[a-z0-9][a-z0-9-]*", args.campaign):
         parser.error("campaign names use lowercase letters, digits and hyphens")
     if len(set(args.vus)) != len(args.vus):
@@ -106,7 +111,7 @@ def main():
             AUDIT_SHAPES="1", DIAGNOSTICS="1", STRICT_EQUAL_DB_BUDGET="1",
             STRICT_PAYLOAD_COMPARABLE="1", CONTINUE_ON_K6_FAILURE="1", RESUME_EXISTING="0",
             WCS_SCENARIOS=",".join(args.wcs), COG_EXPORT_SCENARIOS=",".join(args.export),
-            COG_EXPORT_FORMAT="geotiff",
+            COG_EXPORT_FORMAT="geotiff", RASTER_WINDOW_MODE=args.window_mode,
         )
         for suite in ("WCS", "COG_EXPORT"):
             env[f"{suite}_VUS"] = str(row["vus"])
