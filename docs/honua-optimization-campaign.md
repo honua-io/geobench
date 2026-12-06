@@ -100,9 +100,9 @@ Median SQL execution times below come from three measured rounds after one warmu
 | Padded at coverage edge | 3,635 | 2,684 | 217 | 107 |
 | Reprojected to EPSG:3857 | 3,803 | 2,868 | 347 | 162 |
 
-### Honua WCS under concurrent HTTP load
+### Honua WCS and ImageServer exports under concurrent HTTP load
 
-Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison used three counterbalanced pairs, with 80 timed requests per build per pair. Every measured TIFF matched its reference payload. Across four experiments, all 1,920 measured responses passed. A separate source check covered edge padding and reprojection. The table gives the median of three block-level measurements for each build.
+Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison used three counterbalanced pairs, with 80 timed requests per build per pair. Every measured TIFF matched its reference payload. Across four WCS experiments, all 1,920 measured responses passed. A separate source check covered edge padding and reprojection. A fifth experiment used two clients rotating through three ImageServer exports. All 432 timed exports matched the source-verified TIFFs. The table gives the median of three block-level measurements for each build.
 
 | Change | HTTP p95 | Successful requests/s | Measured database effect |
 | --- | ---: | ---: | --- |
@@ -110,12 +110,15 @@ Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison 
 | Read NoData once on a single-band source, on top of the export change | 387 → 323 ms | 7.85 → 10.33 | Primary metadata SQL fell from 101 to 37 ms per request and shared-buffer accesses fell from 19,730 to 6,600. |
 | Read only the primary grid for GetCoverage | 326 → 294 ms | 10.31 → 12.98 | Primary metadata SQL fell from 36.75 to 0.35 ms per request. Whole-source TOAST buffer accesses fell from 6,673 to 17 per request. |
 | Enumerate frame bands with PostGIS band metadata, measured separately on the single-evaluation export build | 402 → 330 ms | 7.61 → 9.78 | Export SQL fell from 142.2 to 94.9 ms per request. The metadata query and export buffer accesses were similar across builds. |
+| Read single-band NoData once during ImageServer selection | 286 → 222 ms | 8.36 → 11.87 | Selection SQL fell from 98.7 to 34.4 ms per export and shared-buffer hits fell from 19,740 to 6,606. |
 
-Retain all four measured changes. Computing the rasters once reduced p95 on every window in every pair, including the 30° window (87.7–92.1% lower). Mixed-window p95 fell by 90.1–93.3%. Reading NoData once reduced mixed-window p95 by 15.7–19.3%, while the 30° window regressed by 10.4% in one pair. Its WCS 1 and WCS 2 descriptions matched across builds. Each experiment measured its own baseline. Their buffer counters describe warm-cache access. [Export replay, plans and I/O](evidence/wcs-raster-window-20261206/README.md) · [Metadata replay, per-window results and multiband checks](evidence/raster-20261206/primary-metadata/README.md) · [Metadata server change](https://github.com/honua-io/honua-server/commit/9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa)
+Retain all five measured changes. Computing the rasters once reduced p95 on every window in every pair, including the 30° window (87.7–92.1% lower). Mixed-window p95 fell by 90.1–93.3%. Reading NoData once reduced mixed-window p95 by 15.7–19.3%, while the 30° window regressed by 10.4% in one pair. Its WCS 1 and WCS 2 descriptions matched across builds. Each experiment measured its own baseline. Their buffer counters describe warm-cache access. [Export replay, plans and I/O](evidence/wcs-raster-window-20261206/README.md) · [Metadata replay, per-window results and multiband checks](evidence/raster-20261206/primary-metadata/README.md) · [Metadata server change](https://github.com/honua-io/honua-server/commit/9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa)
 
 The grid lookup reduced overall p95 by 2.2–16.1% in each pair. The large window had a median paired p95 increase of 2.4%, ranging from a 15.5% reduction to a 20.4% increase. WCS 1 and WCS 2 DescribeCoverage still returned the same grid and NoData values. [Grid-only replay and per-window results](evidence/raster-20261206/getcoverage-grid/README.md) · [Grid-only server change](https://github.com/honua-io/honua-server/commit/346dbd05c86dd2aa2ac4497b37f5608808af21d8)
 
 The frame change reduced the planner's estimate for the canvas operation from 1,000,000 to 995 rows and removed JIT compilation on the captured queries. With JIT disabled for both SQL queries, 11 of 12 window and connection combinations had median paired execution-time changes within 5.4%. The default-JIT SQL reductions ranged from 20.6% to 74.7%. Overall HTTP p95 fell by 11.4–18.9% across the three pairs. The 30° window's p95 increased by 17.8% in one pair. Thirteen SQL controls covered band ordering, mixed and null NoData, and malformed inputs. [Frame execution plans, controls and HTTP replay](evidence/wcs-frame-band-enumeration-20261206/README.md) · [Frame server change](https://github.com/honua-io/honua-server/commit/9d2c3cc689e45a5ec57d3e99341d86c2a9861e18)
+
+The ImageServer selection change reduced mixed-export p95 by 21.1–25.9% across three pairs. Each of the three export sizes improved in every pair. A multi-band integration control verified correct NoData handling when the stored band count was stale. One parent-raster read remains per selection on the single-band fixture. [Export timings, plans and correctness](evidence/raster-20261206/imageserver-selection/README.md) · [Selection server change](https://github.com/honua-io/honua-server/commit/3c69460caee0e703fcb38aaf2b9eb7473a354e76)
 
 ### Combined Honua build against GeoServer
 
