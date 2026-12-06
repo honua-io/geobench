@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from raster_evidence import compare_raster_samples
+from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 SPATIAL_CACHE_SENSITIVE_TESTS = {
     "spatial-bbox",
@@ -92,7 +92,7 @@ def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
         if entries and entries[0].get("suite") in ("wcs", "cog-export"):
             if entries[0].get("status") != 200:
                 return "Blocked", "Raster sample did not return HTTP 200"
-            verdict, note = compare_raster_samples(entries)
+            verdict, note = compare_raster_evidence(entries)
             if verdict != "Comparable":
                 return verdict, note
         return "Single-server row", "No cross-server comparability claim"
@@ -114,7 +114,7 @@ def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
                 return "Not comparable", f"Core payload drift in {key}"
         return "Comparable", "Core payload shape matches or differs only in metadata"
 
-    return compare_raster_samples(entries)
+    return compare_raster_evidence(entries)
 
 
 def add(findings: list[tuple[str, str]], severity: str, message: str) -> None:
@@ -350,14 +350,12 @@ def audit_payload_shapes(
             add(findings, "WARN", f"missing response-shape audit for {server}")
             continue
         data = load_json(path)
-        entries = data.get("entries") if isinstance(data.get("entries"), list) else []
-        for entry in entries:
-            if isinstance(entry, dict):
-                groups[(entry.get("family"), entry.get("suite"), entry.get("request"))].append(entry)
-                if server in coverage_samples and entry.get("suite") in coverage_suites:
-                    coverage_samples[server].add((entry["suite"], entry.get("request")))
+        for entry in audited_shape_entries(data, server):
+            groups[(entry.get("family"), entry.get("suite"), entry.get("request"))].append(entry)
+            if server in coverage_samples and entry.get("suite") in coverage_suites:
+                coverage_samples[server].add((entry["suite"], entry.get("request")))
 
-    if audit_shapes:
+    if audit_shapes or coverage_suites.intersection(tests):
         expected = set().union(*coverage_samples.values())
         if isinstance(tests, dict):
             for suite in coverage_suites.intersection(tests):

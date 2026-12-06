@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import urllib.parse
 from pathlib import Path
 
-from raster_evidence import decoded_raster_pixels, raster_shape
+from raster_evidence import compare_raster_samples, decoded_raster_pixels, raster_shape
 
 
 def aligned_request_url(spec, bbox, size, server):
@@ -83,3 +84,47 @@ def verify_source_window(path: Path, specs, server, fetch):
     statuses = {result["status"] for result in receipt["endpoints"]}
     receipt["status"] = "verified" if statuses == {"verified"} and receipt["valid_pixels"] else "unverified"
     return receipt
+
+
+def audited_shape_entries(audit, server):
+    """Attach only the native-window attestation for the scoped coverage request."""
+    source = audit.get("raster_source") or {}
+    window = source.get("window") or {}
+    endpoints = {(probe.get("protocol"), probe.get("url")): probe.get("status")
+                 for probe in source.get("endpoints", [])}
+    valid_pixels = source.get("valid_pixels", 0)
+    entries = []
+    for entry in audit.get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("suite") in ("wcs", "cog-export"):
+            status = None
+            if (entry.get("protocol") in ("wcs", "imageserver") and entry.get("url")
+                    and window.get("bbox") and window.get("size")):
+                native_url = aligned_request_url(entry, window["bbox"], window["size"], server)
+                status = endpoints.get((entry["protocol"], native_url))
+            if status == "verified" and not (isinstance(valid_pixels, int) and valid_pixels > 0):
+                status = "empty"
+            entry = {**entry, "source_sha256": source.get("source_sha256"), "source_window_status": status}
+        entries.append(entry)
+    return entries
+
+
+def compare_raster_evidence(entries):
+    verdict, note = compare_raster_samples(entries)
+    if entries[0].get("suite") not in ("wcs", "cog-export") or verdict == "Not comparable":
+        return verdict, note
+    hashes = {entry.get("source_sha256") for entry in entries}
+    known_hashes = {digest for digest in hashes if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)}
+    if len(known_hashes) > 1:
+        return "Not comparable", "Staged source GeoTIFF SHA-256 digests differ"
+    statuses = {entry.get("source_window_status") for entry in entries}
+    if "mismatch" in statuses:
+        return "Not comparable", "A native endpoint window differs from the staged source GeoTIFF"
+    if verdict != "Comparable":
+        return verdict, note
+    if hashes != known_hashes:
+        return "Partial", "Saved samples lack a SHA-256 digest for each staged source GeoTIFF"
+    if statuses != {"verified"}:
+        return "Partial", "The native source window is unverified for one or more sampled endpoints"
+    return "Comparable", "Staged source, native endpoint windows and decoded scenario products verified"

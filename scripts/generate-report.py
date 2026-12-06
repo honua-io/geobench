@@ -17,7 +17,7 @@ from pathlib import Path
 
 from benchmark_config import supports_test
 from k6_results import file_failures, rate_value, validation_failures
-from raster_evidence import compare_raster_samples
+from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 SERVERS = ("honua", "geoserver", "qgis")
 CONCURRENT_LEVELS = ("1", "10", "50", "100")
@@ -693,7 +693,7 @@ def collect_shape_audits(results_dir):
         server = data.get("server")
         entries = data.get("entries")
         if server and isinstance(entries, list):
-            audits[server] = entries
+            audits[server] = audited_shape_entries(data, server)
 
     return audits
 
@@ -927,7 +927,7 @@ def compare_shape_group(entries):
         if entries and entries[0].get("suite") in ("wcs", "cog-export"):
             if entries[0].get("status") != 200:
                 return "Blocked", "Raster sample did not return HTTP 200"
-            verdict, note = compare_raster_samples(entries)
+            verdict, note = compare_raster_evidence(entries)
             if verdict != "Comparable":
                 return verdict, note
         return "Single-server row", "No cross-server comparability claim"
@@ -964,7 +964,7 @@ def compare_shape_group(entries):
 
         return "Comparable", "Core payload shape matches"
 
-    return compare_raster_samples(entries)
+    return compare_raster_evidence(entries)
 
 
 def add_payload_comparability_section(lines, shape_audits, servers):
