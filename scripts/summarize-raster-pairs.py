@@ -100,7 +100,7 @@ def io_receipt(directory, server, track):
         return {"path": str(path), "status": "unavailable", "reason": str(exc)}
 
 
-def collect_scenario(report, shapes, track, scenario, window_mode):
+def collect_scenario(report, shapes, track, scenario, window_mode, duration_seconds):
     fixed_window = scenario == "native256" or window_mode == "aligned"
     block = {"issues": [], "arms": {}, "audit_scope": "fixed timed window" if fixed_window else "off-load sample"}
     if not fixed_window:
@@ -113,15 +113,17 @@ def collect_scenario(report, shapes, track, scenario, window_mode):
                       and d.get("run") == f"{server}-{track}-run1.json"]
         metrics = report.get("results", {}).get(server, {}).get(track, {}).get(scenario, {})
         counts = {key: deliveries[0].get(key) for key in COUNTS} if len(deliveries) == 1 else {}
-        block["arms"][server] = {"metrics": {key: metrics[key] for key in METRICS if key in metrics},
-                                 "delivery": counts, "issues": issues}
+        measured = {key: metrics[key] for key in METRICS if key in metrics and key != "rps"}
+        if type(counts.get("requests")) is int:
+            measured["rps"] = counts["requests"] / duration_seconds
+        block["arms"][server] = {"metrics": measured, "delivery": counts, "issues": issues}
         if len(entries) != 1 or entries[0].get("status") != 200:
             issues.append("lacks exactly one HTTP 200 shape audit")
         else:
             samples.append(entries[0])
             if scenario != "native256" and window_mode == "aligned" and entries[0].get("window_mode") != "aligned":
                 block["issues"].append(f"{server}: shape audit lacks the aligned timed window")
-        if not all(positive(metrics.get(key)) for key in ("p95", "rps")) or metrics.get("error_rate_pct") != 0:
+        if not all(positive(measured.get(key)) for key in ("p95", "rps")) or metrics.get("error_rate_pct") != 0:
             issues.append("incomplete or failing measured HTTP metrics")
         if any(type(counts.get(key)) is not int or counts[key] < 0 for key in COUNTS):
             issues.append("incomplete exact delivery counters")
@@ -219,7 +221,8 @@ def read_pair(directory, plan, manifest):
                     pair["issues"].append(f"{server}/{track} lacks exactly one raw k6 run")
             pair["database_io"][track] = {s: io_receipt(directory, s, track) for s in SERVERS}
             for scenario in selected:
-                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(report, shapes, track, scenario, window_mode)
+                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(
+                    report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
     except (KeyError, OSError, TypeError, ValueError) as exc:
         pair["issues"].append(str(exc))
     return pair
@@ -293,6 +296,7 @@ def summarize(manifest, root):
               for (profile, vus), pairs in sorted(grouped.items())]
     return {"groups": groups, "manifest": {k: v for k, v in manifest.items() if k != "pairs"},
             "scope": "Ranges and medians describe independent blocks. Ratios are paired Honua/GeoServer. "
+                     "Requests/s divides exact tagged completions by the configured scenario duration in seconds. "
                      "PostGIS I/O covers the whole k6 process, including warmup and drain. File-backed reader I/O is outside that window’s counters."}
 
 
