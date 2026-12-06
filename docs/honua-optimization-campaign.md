@@ -37,6 +37,7 @@ export HONUA_IMAGE=geobench/honua-mixed:99531f8e44a GEOSERVER_IMAGE=geobench-geo
 export POSTGIS_IMAGE=postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
 export K6_IMAGE=grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
 export GEOSERVER_INSTALL_EXTENSIONS=false HONUA_STORAGE_PROFILE=source HONUA_RASTER_TILE_ZOOM_LEVELS=none
+export GEOSERVER_EXTRA_JAVA_OPTS='-Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m'
 export HONUA_IMAGESERVER_ID=default HONUA_WCS_COVERAGE=coverage_0 HONUA_COLLECTION_ID=1
 python3 data/small/generate.py
 export GEOBENCH_RASTER_PATH="$PWD/results/december-raster-source.tif"
@@ -48,6 +49,8 @@ python3 scripts/run-raster-campaign.py --campaign december-raster-replay --windo
 
 Choose unused ports with `HONUA_PORT`, `GEOSERVER_PORT` and `HONUA_RASTER_DB_PORT` if the defaults are occupied. A source file matching the checksum above reproduces the original compressed input bytes. Keep the same file for both servers. After the last pair, remove the `geobench-raster-kms` container, its network and the temporary KMS environment file.
 
+GeoBench also reports sampled Docker memory for the application and database containers. Device read and write deltas span each container’s first and last valid sample inside the suite. The report retains those time offsets so an early exit is visible. Docker rounds these counters and the kernel can satisfy reads from its page cache.
+
 Timed pairs keep PostgreSQL block and relation counters enabled. They disable per-statement duration logging by default to keep SQL logging overhead out of the comparison. Set `POSTGIS_LOG_MIN_DURATION_STATEMENT` for a separate query-tracing run. The manifest and workload metadata record the setting.
 
 Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
@@ -57,6 +60,10 @@ Each raster suite reserves 60 seconds after warmup and between measured scenario
 The first one-client pair used a 4 GiB server limit and GeoServer's configured 2 GiB initial and maximum G1 heap. GeoServer delivered 16 valid warmup images. Container memory then rose from 2.34 to 3.25 to 3.76 GiB over ten seconds, and Docker recorded an out-of-memory kill (exit 137). All 37 measured WCS attempts and all 30 export attempts failed. This pair supplies no cross-server latency or throughput ratio. The five unstarted pairs remain visible in the evidence. [Per-scenario delivery, errors and container exit](evidence/raster-20261206/moving-memory-limit.json)
 
 Honua completed the seven workloads in this pair. Across the four WCS scenarios its p95 ranged from 4.00 to 6.19 seconds, with seven to nine measured requests in each. Over the entire WCS suite, including warmup, the parent raster's TOAST relation recorded 4,741 buffer reads and 808,833 hits. Native blocks recorded two TOAST reads and 1,535 hits. These are PostgreSQL buffer counters. Per-statement duration logging was active in this diagnostic run. [PostGIS counters and workload configuration](evidence/raster-20261206/moving-memory-limit.json)
+
+With the same 4 GiB container limit, GeoServer 3.0.1 stayed up through two 45-second moving-window trials when started with `GEOSERVER_EXTRA_JAVA_OPTS='-Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m'`. The single-client trial delivered 61 valid TIFFs in 61 attempts. At four clients it delivered 166 in 170 attempts. The other four returned non-200 XML responses. GeoServer logged raster rectangle errors while writing TIFFs. The cgroup reached its memory limit, and its swap peak stayed at zero. These were GeoServer-only capacity trials. [Capacity and error evidence](evidence/raster-20261206/geoserver-memory-calibration.json)
+
+The same process then served seven fixed WCS requests. Five matched the expected source samples, masks and output grid. The 0.1° WCS window produced 27,900 unexpected NoData pixels in its 256 × 256 output. The 30° window had the expected mask but different samples. The campaign retains those workload rows and withholds their cross-server ratios. [Decoded windows](evidence/raster-20261206/geoserver-memory-calibration.json)
 
 ### Honua WCS export query
 

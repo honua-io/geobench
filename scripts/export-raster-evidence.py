@@ -152,6 +152,13 @@ def pair_record(pair):
             row["arms"][server] = {**metrics, **counts, "issue_count": len(arm["issues"])}
         record["scenarios"][name] = row
     for track in TRACKS:
+        for server, resources in pair.get("sampled_containers", {}).get(track, {}).items():
+            if server in SERVERS:
+                fields = ("samples", "first_offset_seconds", "last_offset_seconds", "sampled_peak_memory_bytes",
+                          "sampled_block_read_bytes", "sampled_block_write_bytes")
+                record.setdefault("sampled_containers", {}).setdefault(track, {})[server] = {
+                    **numbers(resources, ("window_seconds",)),
+                    **{role: numbers(resources[role], fields) for role in ("server", "database") if role in resources}}
         if track in pair["database_io"]:
             record["database_io"][track] = {s: database_receipt(pair["database_io"][track][s]) for s in SERVERS}
     return record
@@ -162,7 +169,10 @@ def export(summary):
               "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per "
                        "second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired "
                        "Honua/GeoServer. Database counters span one suite, including warmup and drain. They "
-                       "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas."}
+                       "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. "
+                       "Docker samples report peak observed memory and changes in rounded container device counters "
+                       "between the first and last samples. Time offsets are relative to the suite I/O snapshot. "
+                       "Device counters include unrelated activity in the container and exclude page-cache hits."}
     manifest = summary["manifest"]
     output.update(digest(manifest, "source_sha256"))
     if re.fullmatch(r"[a-z0-9][a-z0-9-]*", manifest.get("campaign") or ""):

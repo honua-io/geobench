@@ -115,7 +115,7 @@
           "fairness_passed": true,
           "scenarios": {
             "wcs/small": {
-              "issue_count": 4,
+              "issue_count": 6,
               "arms": {
                 "honua": {
                   "p95": 4004.0,
@@ -140,14 +140,14 @@
                   "http_failures": 7,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "off-load sample",
               "shape_verdict": "Not comparable"
             },
             "wcs/medium": {
-              "issue_count": 4,
+              "issue_count": 6,
               "arms": {
                 "honua": {
                   "p95": 6191.8,
@@ -172,14 +172,14 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "off-load sample",
               "shape_verdict": "Not comparable"
             },
             "wcs/large": {
-              "issue_count": 4,
+              "issue_count": 6,
               "arms": {
                 "honua": {
                   "p95": 5150.8,
@@ -204,14 +204,14 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "off-load sample",
               "shape_verdict": "Not comparable"
             },
             "wcs/native256": {
-              "issue_count": 2,
+              "issue_count": 4,
               "product_sha256": "c756c7b398422e0a06b5d0824f3d203fd357bc4e091dae58ec374cecb3a8e7df",
               "arms": {
                 "honua": {
@@ -237,14 +237,14 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "fixed timed window",
               "shape_verdict": "Comparable"
             },
             "cog-export/medium": {
-              "issue_count": 4,
+              "issue_count": 6,
               "arms": {
                 "honua": {
                   "p95": 4024.8,
@@ -269,14 +269,14 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "off-load sample",
               "shape_verdict": "Not comparable"
             },
             "cog-export/hd512": {
-              "issue_count": 4,
+              "issue_count": 6,
               "arms": {
                 "honua": {
                   "p95": 5290.9,
@@ -301,14 +301,14 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "off-load sample",
               "shape_verdict": "Not comparable"
             },
             "cog-export/native256": {
-              "issue_count": 2,
+              "issue_count": 4,
               "product_sha256": "c756c7b398422e0a06b5d0824f3d203fd357bc4e091dae58ec374cecb3a8e7df",
               "arms": {
                 "honua": {
@@ -334,7 +334,7 @@
                   "http_failures": 10,
                   "delivered_body_bytes": 0,
                   "delivered_pixels": 0,
-                  "issue_count": 2
+                  "issue_count": 4
                 }
               },
               "audit_scope": "fixed timed window",
@@ -849,6 +849,80 @@
               "oom_killed": true,
               "status": "exited"
             }
+          },
+          "sampled_containers": {
+            "wcs": {
+              "honua": {
+                "window_seconds": 380.177,
+                "server": {
+                  "samples": 82,
+                  "first_offset_seconds": 4.6,
+                  "last_offset_seconds": 379.6,
+                  "sampled_peak_memory_bytes": 381262234,
+                  "sampled_block_read_bytes": 3100000,
+                  "sampled_block_write_bytes": 0
+                },
+                "database": {
+                  "samples": 82,
+                  "first_offset_seconds": 4.6,
+                  "last_offset_seconds": 379.6,
+                  "sampled_peak_memory_bytes": 1259499160,
+                  "sampled_block_read_bytes": 44000000,
+                  "sampled_block_write_bytes": 220000000
+                }
+              },
+              "geoserver": {
+                "window_seconds": 379.111,
+                "server": {
+                  "samples": 2,
+                  "first_offset_seconds": 4.209,
+                  "last_offset_seconds": 9.209,
+                  "sampled_peak_memory_bytes": 4031900549,
+                  "sampled_block_read_bytes": 600000,
+                  "sampled_block_write_bytes": 100000
+                },
+                "database": {
+                  "samples": 83,
+                  "first_offset_seconds": 4.209,
+                  "last_offset_seconds": 377.209,
+                  "sampled_peak_memory_bytes": 115762790,
+                  "sampled_block_read_bytes": 11100000,
+                  "sampled_block_write_bytes": 39000000
+                }
+              }
+            },
+            "cog-export": {
+              "honua": {
+                "window_seconds": 287.206,
+                "server": {
+                  "samples": 62,
+                  "first_offset_seconds": 2.967,
+                  "last_offset_seconds": 284.967,
+                  "sampled_peak_memory_bytes": 419744973,
+                  "sampled_block_read_bytes": 800000,
+                  "sampled_block_write_bytes": 0
+                },
+                "database": {
+                  "samples": 62,
+                  "first_offset_seconds": 2.967,
+                  "last_offset_seconds": 284.967,
+                  "sampled_peak_memory_bytes": 1278826512,
+                  "sampled_block_read_bytes": 8000000,
+                  "sampled_block_write_bytes": 20000000
+                }
+              },
+              "geoserver": {
+                "window_seconds": 288.71,
+                "database": {
+                  "samples": 63,
+                  "first_offset_seconds": 1.671,
+                  "last_offset_seconds": 284.671,
+                  "sampled_peak_memory_bytes": 112721920,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 18000000
+                }
+              }
+            }
           }
         },
         {
@@ -1041,7 +1115,7 @@
       }
     }
   ],
-  "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired Honua/GeoServer. Database counters span one suite, including warmup and drain. They exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas.",
+  "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired Honua/GeoServer. Database counters span one suite, including warmup and drain. They exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. Docker samples report peak observed memory and changes in rounded container device counters between the first and last samples. Time offsets are relative to the suite I/O snapshot. Device counters include unrelated activity in the container and exclude page-cache hits.",
   "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
   "campaign": "raster-moving-20261206"
 }

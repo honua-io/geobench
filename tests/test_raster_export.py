@@ -76,6 +76,31 @@ class RasterExportTests(unittest.TestCase):
                          ["-Xms384m", "-Xmx1200m", "-XX:MaxDirectMemorySize=256m", "-XX:+UseG1GC"])
         self.assertNotIn("sensitive", json.dumps(output))
 
+    def test_resource_samples_are_scoped_to_suite_and_container_lifetime(self):
+        plan = self.fixture.pair(1)
+        self.fixture.change(plan, "diagnostics/geoserver/wcs-run1-io.json", lambda r: r["summary"].update(
+            {"from": "2026-12-06T09:11:10.500000+00:00", "to": "2026-12-06T09:11:18.500000+00:00"}))
+        path = self.fixture.root / plan["results_dir"] / "diagnostics/geoserver/runtime-monitor.ndjson"
+
+        def event(second, memory, io, db_container="database-1"):
+            return json.dumps({"sampledAt": f"2026-12-06T09:11:{second}+00:00", "server": "geoserver",
+                               "services": {"geoserver": "private-container", "postgis-geoserver": db_container},
+                               "dockerStats": [{"Container": "private-container", "MemUsage": memory, "BlockIO": io},
+                                               {"Container": db_container, "MemUsage": "100MiB / 4GiB", "BlockIO": "0B / 0B"}]})
+
+        path.write_text("\n".join([event(10, "3GiB / 4GiB", "0B / 0B"), event(11, "1.5GiB / 4GiB", "1MB / 1kB"),
+                                    "interrupted line", event(15, "2GiB / 4GiB", "4MB / 123kB", "database-2"),
+                                    event(18, "0B / 0B", "0B / 0B"), event(19, "4GiB / 4GiB", "100MB / 10MB")]))
+        pair, = exporter.export(self.summary(plan))["groups"][0]["pairs"]
+        resources = pair["sampled_containers"]["wcs"]["geoserver"]
+        self.assertEqual(resources["window_seconds"], 8)
+        self.assertEqual(resources["server"], {"samples": 2, "first_offset_seconds": .5, "last_offset_seconds": 4.5,
+                                               "sampled_peak_memory_bytes": 2 * 1024**3, "sampled_block_read_bytes": 3_000_000,
+                                               "sampled_block_write_bytes": 122_000})
+        self.assertEqual(resources["database"]["samples"], 3)
+        self.assertNotIn("sampled_block_read_bytes", resources["database"])
+        self.assertNotIn("private-container", json.dumps(pair))
+
     def test_old_rounded_summary_fails_instead_of_publishing_incorrect_rate(self):
         summary = self.summary(self.fixture.pair(1))
         arm = summary["groups"][0]["pairs"][0]["scenarios"]["wcs/small"]["arms"]["honua"]

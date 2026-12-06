@@ -17,6 +17,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from raster_container_stats import sampled_resources
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 SERVERS = ("honua", "geoserver")
@@ -245,6 +246,11 @@ def read_pair(directory, plan, manifest):
                 ).is_file():
                     pair["issues"].append(f"{server}/{track} lacks exactly one raw k6 run")
             pair["database_io"][track] = {s: io_receipt(directory, s, track) for s in SERVERS}
+            for server, io in pair["database_io"][track].items():
+                resources = sampled_resources(directory / "diagnostics" / server / "runtime-monitor.ndjson",
+                                              server, io.get("from"), io.get("to"))
+                if resources:
+                    pair.setdefault("sampled_containers", {}).setdefault(track, {})[server] = resources
             for scenario in selected:
                 pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(
                     report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
