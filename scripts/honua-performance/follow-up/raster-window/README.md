@@ -66,6 +66,7 @@ python3 "$suite/controls.py" --baseline "http://localhost:$HONUA_PORT" \
   --baseline-capture base --source "$GEOBENCH_RASTER_PATH"
 python3 "$suite/resources.py" --baseline "$COMPOSE_PROJECT_NAME-honua-1" \
   --candidate "$COMPOSE_PROJECT_NAME-candidate" --db "$db" --output "$RASTER_STATE/resources.json"
+python3 "$suite/metadata_controls.py" --db "$db" --output "$RASTER_STATE/metadata-controls.json"
 python3 "$suite/evidence.py" archive --state "$RASTER_STATE" --output "$RASTER_STATE/archive"
 bash "$suite/stack.sh" down
 ```
@@ -73,3 +74,6 @@ bash "$suite/stack.sh" down
 If the example created the KMS container and network, remove those two named resources after the study. Keep the state folder for auditing and analysis.
 
 Each SQL plan sample uses a fresh PostgreSQL backend and a prepared statement with the exact Npgsql parameter types and values. One warmup and three measured rounds rotate the four SQL variants. EXPLAIN ANALYZE uses BUFFERS with node timing disabled. Returned bytes and all eight metadata fields are checked before timing each shape. The independent source oracle uses rasterio/GDAL nearest-neighbor resampling, validates CRS, dimensions, transform, bands, data type and nodata, and compares every output cell and validity mask. Each timed HTTP request uses an identity-encoded persistent connection, verifies MIME, status and the entire payload SHA-256. The load process records per-request durations, errors, whole-block throughput, median and nearest-rank p95.
+
+
+The metadata control replays the server's primary-raster metadata query and a native-block nodata lookup separately from the window-export change. It verifies the complete returned row and records PostgreSQL relation accesses and psql execution time from four alternated pairs, the first for warmup. The timed HTTP windows separately identify the primary metadata and export statements using pg_stat_statements.

@@ -10,6 +10,8 @@ SELECT jsonb_pretty(jsonb_build_object(
         'srid', ST_SRID(raster), 'width', ST_Width(raster), 'height', ST_Height(raster),
         'bands', ST_NumBands(raster), 'band1_type', ST_BandPixelType(raster, 1),
         'band1_nodata', ST_BandNoDataValue(raster, 1), 'stored_raster_bytes', pg_column_size(raster))) FROM honua.raster_data),
+    'source_table_toast_heap_bytes', (SELECT pg_relation_size(reltoastrelid) FROM pg_class
+                                     WHERE oid = 'honua.raster_data'::regclass),
     'blocks_by_factor', (SELECT jsonb_object_agg(overview_factor, ct)
                          FROM (SELECT overview_factor, count(*) ct FROM honua.raster_blocks GROUP BY 1) AS levels),
     'presentation_tiles_by_zoom', (SELECT COALESCE(jsonb_object_agg(zoom_level, ct), '{}'::jsonb)

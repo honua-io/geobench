@@ -56,14 +56,16 @@ def summarize(rows):
             "p95_nearest_rank_ms": durations[math.ceil(.95 * len(rows)) - 1]}
 
 
-def sql_snapshot(db):
+def sql_snapshot(db, *, primary=False):
     fields = ("calls", "plans", "rows", "total_exec_time", "total_plan_time", "shared_blks_hit",
               "shared_blks_read", "shared_blks_dirtied", "shared_blks_written", "temp_blks_read",
               "temp_blks_written", "shared_blk_read_time", "shared_blk_write_time", "temp_blk_read_time",
               "temp_blk_write_time")
+    selector = ("query LIKE 'SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,%' "
+                "AND query LIKE '% AS uniform_nodata,%'") if primary else (
+                    "query LIKE 'WITH frame_source AS (%' AND query LIKE '%ST_AsGDALRaster%'")
     statement = (f"SELECT row_to_json(t) FROM (SELECT queryid::text, {', '.join(fields)} "
-                 "FROM pg_stat_statements WHERE query LIKE 'WITH frame_source AS (%' "
-                 "AND query LIKE '%ST_AsGDALRaster%') t")
+                 f"FROM pg_stat_statements WHERE {selector}) t")
     return {row.pop("queryid"): row for row in
             (json.loads(line) for line in sql(db, statement).splitlines())}
 
@@ -120,16 +122,18 @@ def main():
             time.sleep(1.1)  # Allow idle pooled PostgreSQL backends to flush relation statistics.
             tables_before = table_snapshot(args.db)
             before = sql_snapshot(args.db)
+            primary_before = sql_snapshot(args.db, primary=True)
             started = datetime.now(UTC).isoformat()
             rows, elapsed = measure(base, coverage, hashes, args.shapes, args.clients, args.cycles)
             window = delta(before, sql_snapshot(args.db))
+            primary_window = delta(primary_before, sql_snapshot(args.db, primary=True))
             time.sleep(1.1)
             tables = delta(tables_before, table_snapshot(args.db))
             summary = summarize(rows)
             write_json(out, {"arm": arm, "pair": rep + 1, "utc_start": started, "clients": args.clients,
                              "elapsed_s": elapsed, "rps": len(rows) / elapsed, "shapes": args.shapes,
                              "warmup": summarize(warm), "summary": summary, "rows": rows, "export_sql_window": window,
-                             "raster_table_window": tables,
+                             "primary_info_sql_window": primary_window, "raster_table_window": tables,
                              "by_shape": {s: summarize([r for r in rows if r["shape"] == s]) for s in args.shapes}})
             print(out, summary, flush=True)
             if sum(row["calls"] for row in window.values()) != len(rows):
