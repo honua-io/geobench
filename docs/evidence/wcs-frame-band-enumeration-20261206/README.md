@@ -19,6 +19,10 @@ The correctness check also runs each captured canvas and its enclosing frame pro
 
 At `4d0cb93`, `RasterGridFrameSql.BuildCanvasFramedRasterSql` supplies the padding branch of `FrameAlignedRaster`. The WCS window export calls this helper in `PostgresRasterStore`. The map compositor and the numeric and color image-tile expressions call it too. Direct SQL replay here covers the single-coverage export. Exact extent and alignment return the input raster without building the canvas. The independent `FrameAlignedRasterV1` expression is embedded in migration 008 and verified against the installed PostgreSQL function body. The candidate SQL is confined to the runtime helper.
 
+## Cropped multiband NoData restoration
+
+After building the canvas, the runtime helper checks each band of the cropped raster with `ST_BandNoDataValue`. If a multiband raster has a band without a NoData value, the restoration step reads the per-band values again. The multiband fixtures confirm output parity, while all six timed windows have one band. The cost of restoring multiband NoData remains unmeasured. A representative multiband window with mixed NoData values would isolate this step from reads of the original coverage.
+
 ## Source catalog reads on ImageServer
 
 ImageServer export also performs a raster catalog query. At `4d0cb93`, `ImageServerExportHandler` calls `PostgresRasterStore.QueryRastersAsync`, whose projection reads the first band's NoData and checks every source band for uniformity. The primary WCS metadata lookup has its own copy of that expression. Those queries read the original raster, while this experiment enumerates bands on the cropped output raster during framing. An ImageServer comparison needs separate measurements for the catalog lookup and export statement to attribute a change in source TOAST accesses. [Primary WCS metadata measurements](../wcs-raster-window-20261206/README.md#primary-coverage-metadata)
