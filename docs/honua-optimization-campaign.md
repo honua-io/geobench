@@ -52,6 +52,21 @@ Timed pairs keep PostgreSQL block and relation counters enabled. They disable pe
 
 Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
 
+### Honua WCS export query
+
+PostgreSQL evaluated the rendered raster nine times per export. The encoder and the output metadata each referenced the same expression. PostgreSQL also scanned the native block window six times. The candidate computes each raster once. On the 30° window this reduced native block visits from 72 to 12 and shared-buffer hits from 786 to 418. The query still assembles all 12 blocks needed for that window. [Server change](https://github.com/honua-io/honua-server/commit/4d0cb9373562d098973dab3d9512f7f77c4d9230) · [Read path and storage layout](evidence/raster-20261206/remaining-storage-reads.md)
+
+Median SQL execution times below come from three measured rounds after one warmup. Each round rotated four versions of the same captured WCS statement. All four returned identical encoded payload signatures and output metadata on all six windows. All measured plans had zero shared-buffer reads from storage and zero temporary I/O. The SQL times exclude the primary metadata lookup, HTTP and concurrent requests. [Replay](../scripts/honua-performance/follow-up/raster-window/README.md) · [Timing samples](evidence/wcs-raster-window-20261206/plan-samples.json.gz) · [Result signatures](evidence/wcs-raster-window-20261206/sql-signatures.json.gz) · [Plans](evidence/wcs-raster-window-20261206/plans.json.gz)
+
+| 256 × 256 output | Original (ms) | Reuse native window (ms) | Reuse rendered raster (ms) | Reuse both (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1° window | 3,811 | 3,147 | 261 | 171 |
+| 5° window | 3,822 | 3,057 | 295 | 147 |
+| 30° window | 4,190 | 2,785 | 1,001 | 262 |
+| Native-resolution crop | 3,700 | 3,210 | 550 | 182 |
+| Padded at coverage edge | 3,635 | 2,684 | 217 | 107 |
+| Reprojected to EPSG:3857 | 3,803 | 2,868 | 347 | 162 |
+
 ### How GeoServer reads a coverage
 
 GeoServer 3.0.2 was the current stable release on December 6. Its WCS 2 GetCoverage implementation, WCS settings and GeoTIFF response writer have the same Git blob IDs as in the measured 3.0.1 release. GeoTools 35.2 and 35.1 likewise share the GeoTIFF reader and its base grid reader. The timings in this campaign apply to the 3.0.1 image. [Stable release](https://geoserver.org/release/stable/) · [GeoServer release comparison](https://github.com/geoserver/geoserver/compare/3.0.1...3.0.2) · [GeoTools release comparison](https://github.com/geotools/geotools/compare/35.1...35.2)
