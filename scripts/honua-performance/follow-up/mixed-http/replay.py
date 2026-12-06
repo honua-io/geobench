@@ -9,6 +9,7 @@ import json
 import math
 import random
 import statistics
+import sys
 import threading
 import time
 from pathlib import Path
@@ -126,7 +127,11 @@ def run(args):
             end = time.perf_counter_ns()
             expected = ref["cases"][case.name]
             row.update(status=status, bytes=len(body))
-            require(status == expected["status"] and mime == expected["mime"], f"unexpected HTTP {status} {mime}")
+            if status != expected["status"] or mime != expected["mime"]:
+                row["mime"] = mime
+                if "xml" in mime or "json" in mime or mime.startswith("text/"):
+                    row["error_body"] = body[:512].decode("utf-8", errors="replace")
+                raise ValueError(f"unexpected HTTP {status} {mime}")
             require(wire_digest(case, body) == expected["wire_sha256"], "response fingerprint changed")
             if case.name in ("native_item", "native_conditional"):
                 require(tag == ref["etag"], "native item ETag changed")
@@ -141,9 +146,12 @@ def run(args):
     conns = [connect(args.base) for _ in range(args.clients)]
 
     def warmup(worker):
-        for case in schedule(cases, args.warmup, 1000 + worker):
+        failures = []
+        for index, case in enumerate(schedule(cases, args.warmup, 1000 + worker)):
             result, _ = send(conns[worker], case)
-            require("error" not in result, f"warmup failure {result}")
+            if "error" in result:
+                failures.append({"client": worker, "index": index, **result})
+        return failures
 
     requests = schedule(cases, args.cycles, args.pair)
     require(len(requests) >= args.clients, "too few requests to keep every client busy")
@@ -159,7 +167,7 @@ def run(args):
 
     try:
         with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
-            list(pool.map(warmup, range(args.clients)))
+            warmup_failures = [row for part in pool.map(warmup, range(args.clients)) for row in part]
             jobs = [pool.submit(measure, worker) for worker in range(args.clients)]
             utc = now()
             start_ns = time.perf_counter_ns()
@@ -171,14 +179,16 @@ def run(args):
     elapsed = (max(end for _, end in blocks) - start_ns) / 1e9
     out = {"arm": args.arm, "pair": args.pair, "utc_start": utc, "clients": args.clients,
            "cycles": args.cycles, "warmup_cycles_per_client": args.warmup, "elapsed_s": elapsed,
+           "warmup_failures": warmup_failures,
            "fixture_sha256": ref["fixture_sha256"], "oracle_sha256": digest(canonical(ref)),
            "schedule_sha256": digest(canonical([case.name for case in requests])),
            "eligible_cases": [case.name for case in cases if case.eligible],
            "samples": sorted((s for rows, _ in blocks for s in rows), key=lambda s: s["sequence"])}
     save(args.output, out)
     errors = sum("error" in sample for sample in out["samples"])
-    if errors:
-        raise SystemExit(f"{errors} failed measured requests in {args.output}")
+    if errors or warmup_failures:
+        print(f"{len(warmup_failures)} failed warmup and {errors} failed measured requests in {args.output}", file=sys.stderr)
+        raise SystemExit(3)
 
 
 def p95(samples):
@@ -187,12 +197,15 @@ def p95(samples):
 
 def block_metrics(samples, elapsed):
     success = [s for s in samples if "error" not in s]
-    return {"attempts": len(samples), "errors": len(samples) - len(success), "ok_per_s": len(success) / elapsed,
-            "p95_ms": p95([s["latency_us"] for s in samples]) / 1000}
+    return {"attempts": len(samples), "errors": len(samples) - len(success), "attempts_per_s": len(samples) / elapsed,
+            "ok_per_s": len(success) / elapsed,
+            "p95_ms": p95([s["latency_us"] for s in samples]) / 1000,
+            "ok_p95_ms": p95([s["latency_us"] for s in success]) / 1000 if success else None}
 
 
 def range_stats(values):
-    return {"median": statistics.median(values), "min": min(values), "max": max(values)}
+    numbers = [v for v in values if v is not None]
+    return {"median": statistics.median(numbers), "min": min(numbers), "max": max(numbers)} if numbers else None
 
 
 def summarize(args):
@@ -221,15 +234,18 @@ def summarize(args):
             require(all(len(g) == row["cycles"] for g in groups.values()), "unbalanced workload")
             groups["overall"] = samples
             endpoints[arm] = {case: block_metrics(values, row["elapsed_s"]) for case, values in groups.items()}
-            eligible = sum(s["case"] in row["eligible_cases"] for s in samples)
+            eligible = [s for s in samples if s["case"] in row["eligible_cases"]]
+            eligible_successes = sum("error" not in s for s in eligible)
             runs.append({"pair": pair, "arm": arm, "utc_start": row["utc_start"], "elapsed_s": row["elapsed_s"],
-                         "clients": row["clients"], "cycles": row["cycles"], "eligible": eligible,
-                         "eligible_share": eligible / len(samples), "metrics": endpoints[arm]})
+                         "clients": row["clients"], "cycles": row["cycles"], "eligible": len(eligible),
+                         "eligible_successes": eligible_successes, "eligible_errors": len(eligible) - eligible_successes,
+                         "eligible_share": len(eligible) / len(samples), "warmup_errors": len(row.get("warmup_failures", [])),
+                         "metrics": endpoints[arm]})
         for case, baseline in endpoints["baseline"].items():
-            for metric in ("p95_ms", "ok_per_s"):
+            for metric in ("p95_ms", "ok_p95_ms", "attempts_per_s", "ok_per_s"):
                 first = baseline[metric]
-                if first:
-                    candidate = endpoints["candidate"][case][metric]
+                candidate = endpoints["candidate"][case][metric]
+                if first and candidate is not None:
                     changes[case][metric].append(100 * (candidate / first - 1))
     result = {"equivalent_case_count_including_reference": equal, "runs": runs, "variability": {},
               "paired_candidate_change_pct": {case: {m: range_stats(v) for m, v in metrics.items()}
@@ -237,7 +253,7 @@ def summarize(args):
     for arm in probes:
         subset = [run for run in runs if run["arm"] == arm]
         result["variability"][arm] = {
-            case: {m: range_stats([row["metrics"][case][m] for row in subset]) for m in ("p95_ms", "ok_per_s")}
+            case: {m: range_stats([row["metrics"][case][m] for row in subset]) for m in ("p95_ms", "ok_p95_ms", "attempts_per_s", "ok_per_s")}
             for case in sorted(subset[0]["metrics"])}
     save(args.output, result)
 

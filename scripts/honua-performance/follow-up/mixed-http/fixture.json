@@ -3,6 +3,8 @@
   "point_layer": 1,
   "polygon_layer": 2,
   "point_collection": "1",
+  "native_collection": "3",
+  "encoded_polygon_collection": "4",
   "polygon_collection": "2",
   "native_id": 1,
   "id_field": "id",
