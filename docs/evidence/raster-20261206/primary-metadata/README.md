@@ -17,6 +17,12 @@ The selected change uses the raster as the authoritative source and works on dat
 
 The SQL equivalence control covers eleven inputs, including an empty raster, missing NoData, NaN, unequal values, equal values and a difference in only the final band. It compares the first-band NoData and the complete uniformity result with `IS NOT DISTINCT FROM`. The zero-band aggregate remains NULL. The last two columns of the [PostgreSQL output](nodata-semantics.txt) show whether the all-band and single-band alternatives matched the original. Run the [semantic control SQL](nodata-semantics.sql) with `psql -XAt -v ON_ERROR_STOP=1` against PostgreSQL with PostGIS raster enabled.
 
+All ten `PostgresRasterStoreCrudTests` integration tests passed on the candidate in Release. The primary metadata test starts with no raster, inserts a one-band raster with null NoData and then adds a band whose NoData is 255. It verifies that the store returns uniform NoData for the one-band raster and mixed NoData after the update.
+
+## Remaining source reads
+
+The candidate still reads the source raster once for the first band's NoData. The isolated grid-only query matched the original grid fields and took 278.5 ms with 10 source TOAST accesses on a fresh backend. This control omitted both NoData columns. WCS 1.0 and 2.0 use first-band NoData in DescribeCoverage. The raster GetCoverage paths resolve the grid and bands before asking the export store for pixels. A future change could give GetCoverage a narrower metadata contract and recheck both protocol versions, Zarr slices and legacy stores. The 1.18 ms pooled block result assumes that a current native block is available and represents every band’s NoData. Each of these options needs its own endpoint comparison.
+
 ## Reproduction
 
 Follow the [fixture and image build instructions](../../../../scripts/honua-performance/follow-up/raster-window/README.md) using `4d0cb9373562d098973dab3d9512f7f77c4d9230` for the baseline and `9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa` for the candidate. Start both containers under equal limits against one dedicated read-only fixture. The service URL uses hostname `localhost`, as required by the published service's host configuration. Supply source-verified GetCoverage TIFFs from the baseline capture and use a fresh results directory for the paired blocks.
