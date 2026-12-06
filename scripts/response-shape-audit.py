@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from raster_evidence import decoded_raster_pixels, raster_shape
+
 DEFAULT_IMAGE_SIZE = 256
 
 
@@ -316,27 +318,6 @@ def geoservices_feature_shape(payload: Any) -> dict[str, Any]:
         "metadata_flags": flags,
         "summary": summary,
     }
-
-
-def parse_png_dimensions(body: bytes) -> dict[str, int] | None:
-    if len(body) < 24:
-        return None
-    if body[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    if body[12:16] != b"IHDR":
-        return None
-    return {
-        "width": int.from_bytes(body[16:20], "big"),
-        "height": int.from_bytes(body[20:24], "big"),
-    }
-
-
-def raster_shape(body: bytes) -> dict[str, Any]:
-    dimensions = parse_png_dimensions(body)
-    summary = f"bytes={len(body)}"
-    if dimensions:
-        summary += f"; dimensions={dimensions['width']}x{dimensions['height']}"
-    return {"dimensions": dimensions, "summary": summary}
 
 
 def server_config(server: str) -> ServerConfig:
@@ -657,28 +638,59 @@ def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
     ]
 
 
-def wcs_requests(server: ServerConfig) -> list[dict[str, str]]:
-    if server.name != "geoserver":
+def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
+    if server.name not in ("honua", "geoserver"):
         return []
+    honua = server.name == "honua"
+    cog = suite == "cog-export"
+    sizes = {"small": 0.1, "medium": 5.0, "large": 30.0}
+    if cog:
+        sizes["hd512"] = 5.0
+    scenario_env = "COG_EXPORT_SCENARIOS" if cog else "WCS_SCENARIOS"
+    selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
 
-    coverage = env("GEOSERVER_WCS_COVERAGE", env("WCS_COVERAGE", "geobench:bench_raster"))
+    coverage = env("HONUA_WCS_COVERAGE" if honua else "GEOSERVER_WCS_COVERAGE", "")
+    if not cog:
+        coverage = coverage or env("WCS_COVERAGE", "")
+    coverage = coverage or ("bench_raster" if honua else "geobench:bench_raster")
+    export_format = (env("COG_EXPORT_FORMAT", "") or "png").lower()
+    if cog and honua:
+        service = env("HONUA_IMAGESERVER_ID", "") or env("HONUA_COG_SERVICE_ID", "") or "1"
+        path = f"/rest/services/{urllib.parse.quote(service, safe='')}/ImageServer/exportImage"
+        protocol = "imageserver"
+    else:
+        path = (env("HONUA_WCS_PATH", "") or "/ogc/services/default/wcs") if honua else "/geoserver/wcs"
+        protocol = "wcs"
+        if cog:
+            request_format = "GeoTIFF" if export_format == "tiff" else "image/png"
+        else:
+            request_format = env("HONUA_WCS_FORMAT", "") if honua else ""
+            request_format = request_format or env("WCS_FORMAT", "") or ("image/tiff" if honua else "GeoTIFF")
 
-    sample_bbox_4326 = "139.2325,35.2325,139.3325,35.3325"
-    base = f"{server.base_url}/geoserver/wcs"
-    return [
-        {
-            "family": "raster",
-            "protocol": "wcs",
-            "suite": "wcs",
-            "request": "small",
-            "url": (
-                f"{base}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE={urllib.parse.quote(coverage)}"
-                f"&CRS=EPSG:4326&BBOX={sample_bbox_4326}&WIDTH=256&HEIGHT=256&FORMAT=GeoTIFF"
-            ),
-        },
-    ]
-
-
+    # Use the formats required by the k6 checks independently of the HTTP content type.
+    expected_format = "tiff" if not cog or export_format in ("tiff", "geotiff") else "png"
+    requests = []
+    for name, span in sizes.items():
+        if name not in selected:
+            continue
+        bbox = bbox_around_point(139.2825, 35.2825, span / 2)
+        size = 512 if name == "hd512" else DEFAULT_IMAGE_SIZE
+        if protocol == "imageserver":
+            params = {
+                "bbox": bbox, "bboxSR": "4326", "imageSR": "4326",
+                "size": f"{size},{size}", "format": export_format, "f": "image",
+            }
+        else:
+            params = {
+                "SERVICE": "WCS", "VERSION": "1.0.0", "REQUEST": "GetCoverage", "COVERAGE": coverage,
+                "CRS": "EPSG:4326", "BBOX": bbox, "WIDTH": size, "HEIGHT": size, "FORMAT": request_format,
+            }
+        requests.append({
+            "family": "raster", "protocol": protocol, "suite": suite, "request": name,
+            "url": f"{server.base_url}{path}?{urllib.parse.urlencode(params)}",
+            "expected_format": expected_format, "expected_dimensions": {"width": size, "height": size},
+        })
+    return requests
 
 
 def geoservices_identify_requests(server: ServerConfig) -> list[dict[str, str]]:
@@ -978,12 +990,24 @@ def summarize_entry(entry: dict[str, Any], body: bytes, payload: Any | None) -> 
             summary.update(feature_shape(payload))
     else:
         summary.update(raster_shape(body))
+        if "expected_format" in entry:
+            summary.update(expected_format=entry["expected_format"], expected_dimensions=entry["expected_dimensions"])
+            valid = (
+                entry["status"] == 200 and summary["image_format"] == entry["expected_format"]
+                and summary["dimensions"] == entry["expected_dimensions"]
+            )
+            summary["raster_header_valid"] = valid
+            if valid:
+                summary["decoded_pixels"] = decoded_raster_pixels(body, summary["dimensions"], summary["image_format"])
+            else:
+                summary["decoded_pixels"] = {"status": "unverified", "reason": "response header mismatch"}
+            summary["summary"] += f"; header_valid={valid}; pixels={summary['decoded_pixels']['status']}"
 
     return summary
 
 
 def summarize_error(entry: dict[str, Any], error: str) -> dict[str, Any]:
-    return {
+    summary = {
         "family": entry["family"],
         "protocol": entry["protocol"],
         "suite": entry["suite"],
@@ -995,6 +1019,12 @@ def summarize_error(entry: dict[str, Any], error: str) -> dict[str, Any]:
         "sha256": "",
         "summary": f"error={error}",
     }
+    if "expected_format" in entry:
+        summary.update(
+            expected_format=entry["expected_format"], expected_dimensions=entry["expected_dimensions"],
+            raster_header_valid=False, decoded_pixels={"status": "unverified", "reason": "request failed"},
+        )
+    return summary
 
 
 def main() -> int:
@@ -1007,7 +1037,7 @@ def main() -> int:
     server = server_config(args.server)
     enabled_tests = [test for test in args.tests if test]
 
-    requests: list[dict[str, str]] = []
+    requests: list[dict[str, Any]] = []
     if any(test in enabled_tests for test in ("attribute-filter", "spatial-bbox", "concurrent")):
         requests.extend(feature_requests(server))
     if "pagination" in enabled_tests:
@@ -1028,8 +1058,9 @@ def main() -> int:
         requests.extend(wms_filtered_requests(server))
     if "wmts" in enabled_tests:
         requests.extend(wmts_requests(server))
-    if "wcs" in enabled_tests:
-        requests.extend(wcs_requests(server))
+    for suite in ("wcs", "cog-export"):
+        if suite in enabled_tests:
+            requests.extend(coverage_requests(server, suite))
     if "geoservices-identify" in enabled_tests:
         requests.extend(geoservices_identify_requests(server))
 
