@@ -15,7 +15,7 @@ These measurements use one native 7200 × 3600 single-band raster and PostgreSQL
 
 The selected change uses the raster as the authoritative source and works on data without native block metadata. The faster block query would need evidence of block completeness and freshness for custom and legacy stores. See the SQL inputs and isolated measurements in the [storage experiment](../../wcs-raster-window-20261206/README.md).
 
-The SQL equivalence control covers eleven inputs, including an empty raster, missing NoData, NaN, unequal values, equal values and a difference in only the final band. It compares the first-band NoData and the complete uniformity result with `IS NOT DISTINCT FROM`. The zero-band aggregate remains NULL.
+The SQL equivalence control covers eleven inputs, including an empty raster, missing NoData, NaN, unequal values, equal values and a difference in only the final band. It compares the first-band NoData and the complete uniformity result with `IS NOT DISTINCT FROM`. The zero-band aggregate remains NULL. The last two columns of the [PostgreSQL output](nodata-semantics.txt) show whether the all-band and single-band alternatives matched the original. Run the [semantic control SQL](nodata-semantics.sql) with `psql -XAt -v ON_ERROR_STOP=1` against PostgreSQL with PostGIS raster enabled.
 
 ## Reproduction
 
