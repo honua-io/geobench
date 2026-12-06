@@ -1,0 +1,319 @@
+diff --git a/src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/CachingDatabaseConnectionProvider.cs b/src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/CachingDatabaseConnectionProvider.cs
+index 95b8853ea6b..30424250bed 100644
+--- a/src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/CachingDatabaseConnectionProvider.cs
++++ b/src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/CachingDatabaseConnectionProvider.cs
+@@ -71,11 +71,27 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
+         return OpenConnectionCoreAsync(null, acquireDataSource, applyPrimarySchema: false, cancellationToken);
+     }
+ 
++    internal static void Mark(string stage)
++    {
++        for (var activity = System.Diagnostics.Activity.Current; activity is not null; activity = activity.Parent)
++        {
++            if (activity.GetCustomProperty("GeoBench.OgcStages") is Action<string> mark)
++            {
++                mark(stage);
++                return;
++            }
++        }
++    }
++
+     private async Task<DbConnection> OpenConnectionCoreAsync(
+         NpgsqlDataSource? dataSource,
+         Func<(NpgsqlDataSource DataSource, IDisposable Acquisition)>? acquireDataSource,
+         bool applyPrimarySchema, CancellationToken cancellationToken)
+     {
++        if (acquireDataSource is not null)
++        {
++            Mark("admission.begin");
++        }
+         if (_concurrencyGate is not null)
+         {
+             if (!await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false))
+@@ -90,6 +106,10 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
+             Interlocked.Increment(ref _acquiredSlots);
+         }
+ 
++        if (acquireDataSource is not null)
++        {
++            Mark("admission.end");
++        }
+         var slotAcquiredAt = Stopwatch.GetTimestamp();
+         NpgsqlConnection? connection = null;
+         // codeql[cs/missed-using-statement]: ownership moves into the returned lease, or the finally disposes the pin if open fails
+@@ -102,10 +122,18 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
+             var acquired = acquireDataSource?.Invoke();
+             acquisition = acquired?.Acquisition;
+             var source = dataSource ?? acquired!.Value.DataSource;
++            if (acquireDataSource is not null)
++            {
++                Mark("pool.begin");
++            }
+             connection = await source.OpenConnectionWithRetryAsync(
+                 onRetry: (ex, delay, attempt) => DatabaseConnectionRetry(_logger, attempt, ex.Message, ex),
+                 cancellationToken: cancellationToken).ConfigureAwait(false);
+ 
++            if (acquireDataSource is not null)
++            {
++                Mark("pool.end");
++            }
+             if (applyPrimarySchema)
+             {
+                 await SchemaSearchPath.ApplyAsync(
+diff --git a/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.cs b/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.cs
+index a27a959b90b..ae4ca74051f 100644
+--- a/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.cs
++++ b/src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresStorageMappedFeatureReader.cs
+@@ -168,12 +168,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+         return result.Items.Length == 0 ? null : result.Items[0];
+     }
+ 
++    internal static void Mark(string stage)
++    {
++        for (var activity = System.Diagnostics.Activity.Current; activity is not null; activity = activity.Parent)
++        {
++            if (activity.GetCustomProperty("GeoBench.OgcStages") is Action<string> mark)
++            {
++                mark(stage);
++                return;
++            }
++        }
++    }
++
+     public async Task<QueryResult<Feature>> QueryAsync(
+         int layerId,
+         FeatureQuery query,
+         CancellationToken cancellationToken = default)
+     {
+         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
++        Mark("security.end");
+         if (query.IncludeReadStateToken
+             && !query.Distinct
+             && await SupportsManagedWritesAsync(layerId, cancellationToken).ConfigureAwait(false))
+@@ -224,12 +237,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+             return await QueryNearestNeighborsAsync(query, cancellationToken).ConfigureAwait(false);
+         }
+ 
++        Mark("connection.begin");
+         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
++        Mark("connection.end");
+         var offset = query.Offset.GetValueOrDefault();
+         ImmutableArray<Feature> items = default;
+         if (!query.Distinct && offset == 0 && query.Limit is int limit && limit > 0)
+         {
++            Mark("page.begin");
+             items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
++            Mark("page.end");
+             // A short first page proves the exact total in that SELECT's snapshot.
+             // Full pages still need a separate count; as before, the two reads
+             // do not establish a shared snapshot unless the caller supplies one.
+@@ -240,7 +257,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+         }
+ 
+         var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
++        Mark("count.begin");
+         var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
++        Mark("count.end");
+         if (!items.IsDefault)
+         {
+             // READ COMMITTED permits deletes between the page and count snapshots.
+@@ -581,7 +600,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+                 FeatureReadPlanMode.AllowSerial,
+                 BorrowedConnection: borrowedConnection),
+             cancellationToken).ConfigureAwait(false);
++        Mark("page.open");
+         using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
++        Mark("page.rows");
+         return rows.ToImmutable(rows.Count);
+     }
+ 
+@@ -1807,6 +1828,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+     private async Task<NpgsqlConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
+     {
+         var connectionString = await ResolveBoundConnectionStringAsync(cancellationToken).ConfigureAwait(false);
++        Mark("connection.resolved");
+         if (connectionString == null)
+         {
+             // Return the provider's lease intact: for a gated/secure provider the lease's
+@@ -1847,9 +1869,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
+ 
+         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
+         {
++            Mark("decrypt.begin");
+             var decrypted = await _connectionEncryptionService
+                 .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
+                 .ConfigureAwait(false);
++            Mark("decrypt.end");
+             if (!string.IsNullOrWhiteSpace(decrypted))
+             {
+                 return _resolvedBoundConnectionString = decrypted;
+diff --git a/src/Honua.Protocols/OgcApi/Features/GeoBenchStageFilter.cs b/src/Honua.Protocols/OgcApi/Features/GeoBenchStageFilter.cs
+new file mode 100644
+index 00000000000..a82a7639a58
+--- /dev/null
++++ b/src/Honua.Protocols/OgcApi/Features/GeoBenchStageFilter.cs
+@@ -0,0 +1,79 @@
++using System.Collections.Concurrent;
++using System.Diagnostics;
++using System.Globalization;
++using System.Text;
++using Microsoft.AspNetCore.Builder;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Http;
++
++namespace Honua.Protocols.Ogc.Api.Features;
++
++internal sealed class GeoBenchStageFilter : IStartupFilter
++{
++    private readonly ConcurrentQueue<(Guid Id, List<(string Name, long Ticks)> Events)> _completed = new();
++    private int _queued;
++
++    internal static void Mark(string stage)
++    {
++        for (var activity = System.Diagnostics.Activity.Current; activity is not null; activity = activity.Parent)
++        {
++            if (activity.GetCustomProperty("GeoBench.OgcStages") is Action<string> mark)
++            {
++                mark(stage);
++                return;
++            }
++        }
++    }
++
++    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
++    {
++        app.Use(async (HttpContext context, RequestDelegate nextMiddleware) =>
++        {
++            if (context.Request.Path == "/_geobench/ogc-stages" && HttpMethods.IsGet(context.Request.Method))
++            {
++                var lines = new StringBuilder().AppendLine(Stopwatch.Frequency.ToString(CultureInfo.InvariantCulture));
++                while (_completed.TryDequeue(out var sample))
++                {
++                    Interlocked.Decrement(ref _queued);
++                    foreach (var (name, ticks) in sample.Events)
++                    {
++                        lines.Append(sample.Id.ToString("N")).Append(',').Append(name).Append(',')
++                            .AppendLine(ticks.ToString(CultureInfo.InvariantCulture));
++                    }
++                }
++                context.Response.ContentType = "text/plain";
++                await context.Response.WriteAsync(lines.ToString());
++                return;
++            }
++
++            if (!Guid.TryParseExact(context.Request.Headers["X-GeoBench-Stage"].ToString(), "N", out var id))
++            {
++                await nextMiddleware(context);
++                return;
++            }
++
++            var events = new List<(string, long)>(32);
++            void Record(string stage) => events.Add((stage, Stopwatch.GetTimestamp()));
++            Record("enter");
++            using var scope = new Activity("geobench.ogc-stages").Start();
++            scope.SetCustomProperty("GeoBench.OgcStages", (Action<string>)Record);
++            try
++            {
++                await nextMiddleware(context);
++            }
++            finally
++            {
++                Record("exit");
++                if (Interlocked.Increment(ref _queued) <= 5000)
++                {
++                    _completed.Enqueue((id, events));
++                }
++                else
++                {
++                    Interlocked.Decrement(ref _queued);
++                }
++            }
++        });
++        next(app);
++    };
++}
+diff --git a/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs b/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs
+index 47603ccb6b5..641ce4f6918 100644
+--- a/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs
++++ b/src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs
+@@ -70,6 +70,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+         CancellationToken cancellationToken)
+     {
+         Activity? featureActivity = null;
++        GeoBenchStageFilter.Mark("handler");
+         var request = context.Request;
+ 
+         try
+@@ -85,8 +86,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
+ 
+             collectionId = collectionValidation.Value!;
+ 
++            GeoBenchStageFilter.Mark("collection.begin");
+             var (validated, collectionError) = await ResolveValidatedCollectionAsync(
+                 context, collectionId, cancellationToken).ConfigureAwait(false);
++            GeoBenchStageFilter.Mark("collection.end");
+             if (collectionError is not null)
+             {
+                 return collectionError;
+@@ -154,6 +157,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+             }
+ 
+             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
++            GeoBenchStageFilter.Mark("resolver.begin");
+             var featureReader = await ResolveReaderAsync(
+                 snapshot,
+                 service,
+@@ -162,6 +166,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+                 layerId,
+                 FeatureProviderReadOperation.Query,
+                 cancellationToken).ConfigureAwait(false);
++            GeoBenchStageFilter.Mark("resolver.end");
+             var resolvedStreamingFeatureStore = featureReader as IStreamingFeatureStore;
+             var streamingFeatureStore = resolvedStreamingFeatureStore ?? _streamingFeatureStore;
+ 
+@@ -398,7 +403,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
+             }
+             else
+             {
++                GeoBenchStageFilter.Mark("source.begin");
+                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
++                GeoBenchStageFilter.Mark("source.end");
+             }
+ 
+             var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
+@@ -487,6 +494,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+ 
+             if (directFeatureWrite)
+             {
++                GeoBenchStageFilter.Mark("encode.begin");
+                 var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new()
+                 {
+                     Resource = resource,
+@@ -497,6 +505,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+                     NumberMatched = queryTotalCount,
+                     IdFormat = pagedFeatureResult.HasValue ? FeatureIdFormat.StringOrInteger : FeatureIdFormat.AsProvided
+                 });
++                GeoBenchStageFilter.Mark("encode.end");
+                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
+             }
+ 
+@@ -541,6 +550,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
+         }
+         finally
+         {
++            GeoBenchStageFilter.Mark("handler.end");
+             DeferredDisposal.Dispose(featureActivity);
+         }
+     }
+diff --git a/src/Honua.Protocols/OgcApi/Features/OgcFeaturesServiceCollectionExtensions.cs b/src/Honua.Protocols/OgcApi/Features/OgcFeaturesServiceCollectionExtensions.cs
+index 9328f4a7920..55e9880059e 100644
+--- a/src/Honua.Protocols/OgcApi/Features/OgcFeaturesServiceCollectionExtensions.cs
++++ b/src/Honua.Protocols/OgcApi/Features/OgcFeaturesServiceCollectionExtensions.cs
+@@ -17,6 +17,7 @@ internal static class OgcFeaturesServiceCollectionExtensions
+         ArgumentNullException.ThrowIfNull(services);
+         ArgumentNullException.ThrowIfNull(configuration);
+ 
++        services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, GeoBenchStageFilter>();
+         services.Configure<OgcFeaturesOptions>(
+             configuration.GetSection(OgcFeaturesOptions.SectionName));
+ 
