@@ -7,8 +7,8 @@ from pathlib import Path
 
 DRIVER = Path(__file__).resolve().parents[1] / "scripts/honua-performance/follow-up/mixed-http"
 sys.path.insert(0, str(DRIVER))
-import replay
 import oracles
+import replay
 import workload
 
 sys.path.remove(str(DRIVER))
