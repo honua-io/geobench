@@ -2,6 +2,32 @@
 
 Honua resolves the primary raster before serving WCS DescribeCoverage and GetCoverage. After the export change in `4d0cb9373562`, GetCoverage reads pixels from native raster blocks. The preceding metadata query still asks PostGIS for band 1 NoData and compares it with the NoData of every band. On a single-band raster, that equality is true even when NoData is null. Candidate `9de7bd1a2487` checks the actual band count from the raster header and skips the equality calculation when it is one. Its existing first-band NoData lookup and its zero-band and multiband SQL paths remain in use.
 
+## Paired WCS GetCoverage results
+
+Retain the single-band check. All three pairs reduced overall WCS 1.0 GetCoverage p95 and increased throughput on the native single-band fixture. Median p95 fell from 386.9 to 323.0 ms, and throughput rose from 7.85 to 10.33 responses/s. Primary metadata SQL fell from 100.7 to 36.5 ms per request. Each arm completed all 240 measured requests and every timed response matched its expected TIFF digest. Each pair used two simultaneous clients. All measured requests qualified for the single-band shortcut.
+
+Both managed JIT images used fixed database admission of six and disabled exact response caching. Each application and the shared dedicated PostgreSQL fixture had a 4 CPU and 4 GiB limit. The applications' environment differed only by source revision. Before timing, the oracle checked the entire WCS 1.0 and 2.0.1 DescribeCoverage XML responses across revisions and independently checked all 65,536 output samples and validity bits in each of six WCS 1.0 windows per image, including projected and partially out-of-bounds requests. [Resource settings](resources.json) · [Source verification](oracle.json)
+
+Each value is a median across three blocks with the observed range in parentheses. The last column summarizes changes within each pair. Each block has 80 measured requests across five equally weighted windows. With 16 samples per window, its nearest-rank p95 is the slowest response. The large window improved in two pairs and slowed by 10.4% in the third. The projected control was checked before timing.
+
+| Metric | Baseline | Single-band check | Paired change |
+| --- | ---: | ---: | ---: |
+| Overall p95, ms | 386.9 (380.1–409.7) | 323.0 (320.5–330.5) | -16.5% (-19.3% to -15.7%) |
+| Throughput, responses/s | 7.85 (7.53–7.93) | 10.33 (10.21–10.66) | +31.5% (+28.7% to +41.6%) |
+| Small p95, ms | 296.0 (273.6–512.0) | 256.7 (227.8–284.3) | -16.8% (-49.9% to -4.0%) |
+| Medium p95, ms | 237.8 (219.2–289.0) | 199.0 (174.5–222.2) | -20.4% (-23.1% to -16.3%) |
+| Large p95, ms | 458.2 (410.1–602.4) | 381.2 (337.9–452.7) | -26.3% (-36.7% to +10.4%) |
+| Aligned p95, ms | 291.0 (269.3–325.8) | 196.3 (194.4–206.4) | -32.6% (-36.7% to -27.8%) |
+| Padded p95, ms | 223.0 (208.5–252.5) | 148.6 (127.1–156.2) | -41.1% (-43.0% to -25.1%) |
+| Primary metadata SQL, ms/request | 100.7 (99.5–104.9) | 36.5 (36.0–37.0) | -63.8% (-65.7% to -62.8%) |
+| Primary metadata SQL, shared buffer accesses/request | 19,730.0 (19,730.0–19,730.4) | 6,600.0 (6,600.0–6,600.0) | -66.5% (-66.5% to -66.5%) |
+| Export SQL, ms/request | 141.0 (139.0–141.1) | 142.9 (138.5–144.2) | +1.4% (-1.8% to +3.7%) |
+| Export SQL, shared buffer accesses/request | 45.8 (45.8–55.1) | 45.8 (45.8–45.8) | +0.0% (-16.9% to +0.0%) |
+| `raster_data` TOAST accesses/request | 19,496.0 (18,765.0–20,227.0) | 6,916.7 (6,347.4–7,079.4) | -63.7% (-68.6% to -63.1%) |
+| `raster_blocks` TOAST accesses/request | 5.2 (5.0–5.3) | 5.5 (5.3–5.5) | +6.5% (-0.2% to +9.7%) |
+
+Each measured request executed the primary metadata statement once and the export statement once. Neither statement read or wrote any temporary blocks. The primary statement's buffer accesses include all relations it reached. The relation-level TOAST counts cover all activity in the observation interval. PostgreSQL shared accesses count both cached page hits and reads. [Per-request and SQL measurements](http-blocks.json.gz) · [Summary](summary.json)
+
 ## Isolated PostgreSQL controls
 
 These measurements use one native 7200 × 3600 single-band raster and PostgreSQL 17. Each implementation returned the same complete metadata row. The medians cover four measured rotations after a warmup. A fresh backend includes PostGIS initialization costs. A second rotation used prepared statements on one connection to represent pooling. TOAST accesses count PostgreSQL buffer hits and reads for the source raster relation, so they include repeated visits to cached pages.
