@@ -15,7 +15,7 @@ This replay exercises nine integrated changes through public endpoints. A cycle 
 | 1 | WFS GetFeature returns eight GML members with one named property. |
 | 4 | Controls request the OGC point as GML, FeatureServer polygons with geometry, a WMS map at the layer's default time, and WFS GML with geometry. |
 
-Point both servers at the same published fixture with equivalent resource limits, fixed DB admission, and exact-response caching disabled. Use a collection with numeric primary key `objectid` for the native JSON/304 pair, a managed polygon collection with an encoded GeoJSON reader for the complex page, and a mapped `id` point collection for the GML control. Set the published collection IDs, service-local layer IDs and WFS typename in a copy of [fixture.json](fixture.json). Keep that file with the results. Both arms must use the same service and layer identifiers. The driver uses a fixed HTTP Host header so absolute self-links compare across ports.
+Point both servers at the same published fixture with equivalent resource limits, fixed DB admission, and exact-response caching disabled. Use a collection with numeric primary key `objectid` for the native JSON/304 pair, a managed polygon collection with an encoded GeoJSON reader for the complex page, and a mapped `id` point collection for the GML control. Set the published collection IDs, managed polygon starting ID, service-local layer IDs and WFS typename in a copy of [fixture.json](fixture.json). Keep that file with the results. Both arms must use the same service and layer identifiers. The driver uses a fixed HTTP Host header so absolute self-links compare across ports.
 
 ```bash
 BASELINE_URL=http://localhost:18081 CANDIDATE_URL=http://localhost:18082 \

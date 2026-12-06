@@ -5,6 +5,7 @@
   "point_collection": "1",
   "native_collection": "3",
   "encoded_polygon_collection": "4",
+  "encoded_first_id": 100401,
   "polygon_collection": "2",
   "native_id": 1,
   "id_field": "id",

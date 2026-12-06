@@ -176,8 +176,8 @@ def inspect(case, body, f):
         obj.pop("timeStamp", None)
         rows = obj["features"]
         require(len(rows) == 8 and len({r["id"] for r in rows}) == 8, "expected eight distinct polygons")
-        for expected_id, row in enumerate(rows, 1):
-            require(row["id"] == expected_id and row["properties"] == {label: f"polygon-{expected_id}"},
+        for offset, row in enumerate(rows):
+            require(row["id"] == f["encoded_first_id"] + offset and row["properties"] == {label: f"polygon-{offset + 1}"},
                     "wrong polygon page order or attribute projection")
             geometry = row["geometry"]
             require(geometry["type"] in ("Polygon", "MultiPolygon") and row["properties"][label], "expected named polygon")
