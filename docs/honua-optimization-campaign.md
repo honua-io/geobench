@@ -69,6 +69,8 @@ The table reports successful per-endpoint p95, taking the median of the three ti
 | WMS nearest-time lookup | 107.7 → 93.6 ms | Keep the time-only projections. The nearest map matched the exact-time reference and source statements fell from six to four. Paired successful p95 changes ranged from −16.1% to +0.1%. |
 | WFS attribute-only GML | 87.0 → 56.7 ms | Keep geometry projection. The mapped reader omitted WKB and preserved the GML. Both arms also issued a duplicate exact count on this generic writer path. |
 
+**Follow-up implemented.** The mapped WFS GML reader now reuses the exact count already obtained for the page. On the same fixture, both the attribute-only and full-geometry requests went from three source statements to two. Both builds reported 400 matches and returned the same eight features in order. The 3,516-byte attribute response and 150,798-byte geometry response each matched across builds after normalizing the generated WFS timestamp. All 435 OGC Classic unit tests passed. The follow-up's latency impact remains unmeasured. [HTTP and SQL receipt](evidence/honua-mixed-http-20261206/wfs-followup-sql.json) · [Server commit](https://github.com/honua-io/honua-server/commit/405d5706ce09a1e9f102d68e953494d4ebeb157c)
+
 ## Changes and measured effects
 
 | Request or operation | Cost and change | Verification still relevant to deployment |
@@ -101,7 +103,7 @@ Focused server runs passed 37 PostgreSQL integration tests, 70 GeoServices unit 
 
 On real PostGIS, 256 × 256 remained eligible for batching, while 256 × 257 and 257 × 256 both fell back and returned the expected scalar value. Removing the dimension check made both oversized cases fail. The final integrated candidate passed 302 focused raster tests across the PostgreSQL provider (190), GeoServices endpoints (21) and GeoServices units (91). All selected tests ran. The PostGIS checks covered two-band raw values, four-band rendered values, null bands at the edge and outside coverage, and a NAD27 datum conversion.
 
-GeoBench passed all 185 Python tests, Ruff, Python compilation, JavaScript syntax checks and ShellCheck.
+GeoBench passed all 194 Python tests, Ruff, Python compilation, JavaScript syntax checks and ShellCheck.
 
 ## Other investigated paths
 
