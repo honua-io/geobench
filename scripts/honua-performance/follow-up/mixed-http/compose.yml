@@ -1,0 +1,34 @@
+services:
+  mixed-kms:
+    image: localstack/localstack@sha256:231148e6d60d040441ee0b418ab181eaedf30d18bca23ce5b44dfb863c40fb7c
+    environment:
+      SERVICES: kms
+      AWS_DEFAULT_REGION: us-east-1
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+  postgis-honua:
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ${MIXED_SEED:?deterministic point seed required}
+        target: /docker-entrypoint-initdb.d/01-init.sql
+        read_only: true
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+  honua:
+    env_file:
+      - path: ${MIXED_KMS_ENV:?private KMS settings required}
+        required: false
+    ports: !override ["127.0.0.1:${HONUA_PORT:?loopback port required}:8080"]
+    environment:
+      FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
+      PUBLIC_BASE_URL: http://localhost:8080
+    volumes:
+      - mixed-storage:/var/lib/honua/storage
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+volumes:
+  mixed-storage: {}
