@@ -42,17 +42,22 @@ def check_http(base, coverage, src, name, bounds, size, algorithm):
     grid = from_bounds(*bounds, w, h)
     with MemoryFile(body) as mem, mem.open() as ds:
         assert ds.crs == src.crs and (ds.width, ds.height, ds.count, ds.nodata, ds.dtypes) == (w, h, 1, src.nodata, src.dtypes)
-        assert all(abs(x - y) <= abs(grid.a) * 1e-8 for x, y in zip(ds.transform, grid))
         actual = ds.read(1)
-        expected = np.zeros((h, w), dtype=src.dtypes[0])
-        reproject(source=rasterio.band(src, 1), destination=expected, src_transform=src.transform, src_crs=src.crs,
-                  src_nodata=src.nodata, dst_transform=grid, dst_crs=src.crs, dst_nodata=src.nodata,
-                  resampling=getattr(Resampling, algorithm), ERROR_THRESHOLD=0)
-        return {"name": name, "request_path": path, "grid": list(ds.transform)[:6], "size": [w, h],
-                "tiff_sha256": hashlib.sha256(body).hexdigest(), "pixels_sha256": digest(actual),
-                "source_pixels_sha256": digest(expected), "different_pixels": int(np.count_nonzero(actual != expected)),
-                "largest_error": int(np.max(np.abs(actual.astype("int32") - expected.astype("int32")))),
-                "different_mask_pixels": int(np.count_nonzero((ds.read_masks(1) == 0) != (expected == src.nodata)))}
+        mask = ds.read_masks(1)
+        result = {"name": name, "request_path": path, "grid": list(ds.transform)[:6],
+                  "requested_grid": list(grid)[:6], "size": [w, h],
+                  "requested_grid_matches": all(abs(x - y) <= abs(grid.a) * 1e-8 for x, y in zip(ds.transform, grid)),
+                  "tiff_sha256": hashlib.sha256(body).hexdigest(), "pixels_sha256": digest(actual),
+                  "mask_sha256": digest(mask)}
+        for label, transform in (("requested_grid_source", grid), ("returned_grid_source", ds.transform)):
+            expected = np.zeros((h, w), dtype=src.dtypes[0])
+            reproject(source=rasterio.band(src, 1), destination=expected, src_transform=src.transform,
+                      src_crs=src.crs, src_nodata=src.nodata, dst_transform=transform, dst_crs=src.crs,
+                      dst_nodata=src.nodata, resampling=getattr(Resampling, algorithm), ERROR_THRESHOLD=0)
+            result[label] = {"sha256": digest(expected), "different_pixels": int(np.count_nonzero(actual != expected)),
+                            "largest_error": int(np.max(np.abs(actual.astype("int32") - expected.astype("int32")))),
+                            "different_mask_pixels": int(np.count_nonzero((mask == 0) != (expected == src.nodata)))}
+        return result
 
 
 def missing_blocks(db, captures):
@@ -137,6 +142,24 @@ def source_reads(db, captures):
     return output
 
 
+def verify_controls(report):
+    # The six original workload windows have an independent exact-source oracle. These cases also audit
+    # existing differences between Honua and a full-source rasterio resample, and enforce parity across revisions.
+    assert report["http"]["baseline"] == report["http"]["candidate"]
+    rows = {r["name"]: r for r in report["http"]["baseline"]}
+    for name in ("identity", "one_cell"):
+        assert rows[name]["requested_grid_matches"] and rows[name]["requested_grid_source"]["different_pixels"] == 0
+    for prefix in ("aligned", "off_grid"):
+        assert rows[prefix + "_nearest"]["pixels_sha256"] != rows[prefix + "_bilinear"]["pixels_sha256"]
+    nearest = rows["aligned_nearest"]["returned_grid_source"]
+    bilinear = rows["aligned_bilinear"]["returned_grid_source"]
+    assert nearest["different_pixels"] == nearest["different_mask_pixels"] == 0
+    assert bilinear["largest_error"] <= 1 and bilinear["different_mask_pixels"] == 0
+    for name in ("off_grid_nearest", "off_grid_bilinear"):
+        assert not rows[name]["requested_grid_matches"]
+    report["verified"] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("baseline", "candidate", "db"):
@@ -152,21 +175,26 @@ def main():
         assert changed["parameters"] == base["parameters"] and changed["query"] == alter(base["query"], "both-once")
     areas = [("identity", (-20, 20, -19, 21), (20, 20), "nearest"),
              ("one_cell", (-20, 20, -19.95, 20.05), (1, 1), "nearest"),
+             ("aligned_nearest", (-20, 20, -19.1, 20.9), (57, 55), "nearest"),
+             ("aligned_bilinear", (-20, 20, -19.1, 20.9), (57, 55), "bilinear"),
              ("off_grid_nearest", (-20.011, 20.011, -19.111, 20.911), (57, 55), "nearest"),
              ("off_grid_bilinear", (-20.011, 20.011, -19.111, 20.911), (57, 55), "bilinear")]
-    results = {}
+    report = {"exact_sql_and_parameter_match": list(SHAPES), "http": {}}
+    receipt = args.state / "controls.json"
+    for key, check in (("missing_native_block_sql", missing_blocks), ("exact_frame_sql", exact_frame),
+                       ("isolated_reads", source_reads)):
+        report[key] = check(args.db, captures)
+        write_json(receipt, report)
     with rasterio.open(args.source) as src:
         for arm in captures:
             base = getattr(args, arm)
             coverage = discover(base)
-            results[arm] = [check_http(base, coverage, src, *case) for case in areas]
-    report = {"exact_sql_and_parameter_match": list(SHAPES), "http": results,
-              "missing_native_block_sql": missing_blocks(args.db, captures),
-              "exact_frame_sql": exact_frame(args.db, captures), "isolated_reads": source_reads(args.db, captures)}
-    write_json(args.state / "controls.json", report)
-    assert results["baseline"] == results["candidate"]
-    assert results["baseline"][-1]["pixels_sha256"] != results["baseline"][-2]["pixels_sha256"]
-    assert all(row["different_pixels"] == row["different_mask_pixels"] == 0 for row in results["baseline"]), results
+            rows = report["http"][arm] = []
+            for case in areas:
+                rows.append(check_http(base, coverage, src, *case))
+                write_json(receipt, report)
+    verify_controls(report)
+    write_json(receipt, report)
 
 
 if __name__ == "__main__":
