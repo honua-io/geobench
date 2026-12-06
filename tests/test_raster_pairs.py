@@ -79,6 +79,7 @@ class RasterPairTests(unittest.TestCase):
             write(directory / run, {"metrics": {"http_reqs": {"count": 10}}})
             rps = n if server == "honua" else 1
             report["results"][server] = {"wcs": {s: {"p95": h_latency if server == "honua" else g_latency,
+                                                     "waiting_p95_ms": 4.25, "receiving_p95_ms": 0,
                                                      "rps": rps, "error_rate_pct": 0} for s in scenarios}}
             for scenario in scenarios:
                 report["raster_delivery"].append({"run": run, "scenario": scenario, "requests": rps * 10, "errors": 0,
@@ -130,6 +131,7 @@ class RasterPairTests(unittest.TestCase):
                 "http_reqs": {"count": count}, "checks": {"value": 1}, "errors": {"value": 0},
                 "http_req_failed": {"value": 0}, "http_req_duration": {"med": 12, "p(95)": 16, "p(99)": 18},
                 "http_req_duration" + tag: {"med": 12, "p(95)": 16, "p(99)": 18},
+                "http_req_waiting" + tag: {"p(95)": 15}, "http_req_receiving" + tag: {"p(95)": 0},
                 "http_reqs" + tag: {"count": count}, "errors" + tag: {"passes": 0, "fails": count, "value": 0},
                 "http_req_failed" + tag: {"passes": 0, "fails": count, "value": 0},
                 "raster_response_body_bytes" + tag: {"count": 40 * count},
@@ -145,7 +147,16 @@ class RasterPairTests(unittest.TestCase):
         self.assertEqual(result["eligible_pairs"], 1, group["pairs"][0]["scenarios"])
         self.assertEqual(result["honua_over_geoserver"]["p95"]["median"], 1)
         self.assertAlmostEqual(result["arms"]["honua"]["rps"]["median"], 1 / 30)
+        self.assertAlmostEqual(result["arms"]["honua"]["output_mpix_per_second"]["median"], 256**2 / 30e6)
+        self.assertAlmostEqual(result["arms"]["honua"]["body_bytes_per_second"]["median"], 40 / 30)
         self.assertAlmostEqual(result["honua_over_geoserver"]["rps"]["median"], .1)
+
+    def test_missing_time_to_first_byte_prevents_ranking_only_that_scenario(self):
+        plan = self.pair(1)
+        self.change(plan, "report.json", lambda r: r["results"]["honua"]["wcs"]["small"].pop("waiting_p95_ms"))
+        group, = self.summarize(plan)
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/medium"])
 
     def test_off_load_sample_retains_moving_arm_metrics_and_withholds_ratios(self):
         plan = self.pair(1, window_mode="moving")

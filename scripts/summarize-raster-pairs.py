@@ -113,9 +113,20 @@ def collect_scenario(report, shapes, track, scenario, window_mode, duration_seco
                       and d.get("run") == f"{server}-{track}-run1.json"]
         metrics = report.get("results", {}).get(server, {}).get(track, {}).get(scenario, {})
         counts = {key: deliveries[0].get(key) for key in COUNTS} if len(deliveries) == 1 else {}
-        measured = {key: metrics[key] for key in METRICS if key in metrics and key != "rps"}
+        measured = {key: metrics[key] for key in ("p50", "p95", "p99", "waiting_p95_ms", "receiving_p95_ms")
+                    if type(metrics.get(key)) in (int, float) and math.isfinite(metrics[key]) and metrics[key] >= 0}
         if type(counts.get("requests")) is int:
             measured["rps"] = counts["requests"] / duration_seconds
+            # The display report rounds these rates. Derive the paired values from
+            # exact counters so a small output can still register below 0.001 Mpix/s.
+            for total, mean, rate, unit in (
+                ("delivered_body_bytes", "body_bytes_per_request", "body_bytes_per_second", 1),
+                ("delivered_pixels", "output_pixels_per_request", "output_mpix_per_second", 1_000_000),
+            ):
+                if type(counts.get(total)) is int and counts[total] >= 0:
+                    measured[rate] = counts[total] / duration_seconds / unit
+                    if counts["requests"] > 0:
+                        measured[mean] = counts[total] / counts["requests"]
         block["arms"][server] = {"metrics": measured, "delivery": counts, "issues": issues}
         if len(entries) != 1 or entries[0].get("status") != 200:
             issues.append("lacks exactly one HTTP 200 shape audit")
@@ -125,6 +136,9 @@ def collect_scenario(report, shapes, track, scenario, window_mode, duration_seco
                 block["issues"].append(f"{server}: shape audit lacks the aligned timed window")
         if not all(positive(measured.get(key)) for key in ("p95", "rps")) or metrics.get("error_rate_pct") != 0:
             issues.append("incomplete or failing measured HTTP metrics")
+        for key in ("waiting_p95_ms", "receiving_p95_ms"):
+            if key not in measured:
+                issues.append(f"missing or invalid {key}")
         if any(type(counts.get(key)) is not int or counts[key] < 0 for key in COUNTS):
             issues.append("incomplete exact delivery counters")
         elif counts["errors"] or counts["http_failures"] or not counts["requests"] or not counts["delivered_body_bytes"]:
