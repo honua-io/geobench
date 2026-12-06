@@ -8,11 +8,18 @@ import urllib.parse
 from pathlib import Path
 
 from raster_evidence import compare_raster_samples, decoded_raster_pixels, raster_shape
+from wcs_request import window_params
 
 
 def aligned_request_url(spec, bbox, size, server):
     url = urllib.parse.urlsplit(spec["url"])
-    params = dict(urllib.parse.parse_qsl(url.query))
+    pairs = urllib.parse.parse_qsl(url.query, keep_blank_values=True)
+    params = dict(pairs)
+    if spec["protocol"] == "wcs" and params.get("VERSION") == "2.0.1":
+        pairs = [(k, v) for k, v in pairs if k not in {"SUBSET", "SCALESIZE", "FORMAT"}]
+        pairs.extend(window_params("2.0.1", bbox, size, size))
+        pairs.append(("FORMAT", "image/tiff"))
+        return url._replace(query=urllib.parse.urlencode(pairs)).geturl()
     if spec["protocol"] == "wcs":
         params.update(BBOX=bbox, WIDTH=size, HEIGHT=size, FORMAT="image/tiff" if server == "honua" else "GeoTIFF")
     else:

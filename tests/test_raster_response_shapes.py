@@ -126,9 +126,18 @@ class RasterEvidenceTests(unittest.TestCase):
                 self.assertEqual(["small", "large"], [small["request"], large["request"]])
                 url = urlsplit(small["url"])
                 query = parse_qs(url.query)
-                self.assertEqual(["EPSG:4326"], query["CRS"])
-                self.assertEqual(["139.232500,35.232500,139.332500,35.332500"], query["BBOX"])
-                self.assertEqual(["both" if server == "honua" else "gs:layer"], query["COVERAGE"])
+                if server == "honua":
+                    self.assertEqual(["EPSG:4326"], query["CRS"])
+                    self.assertEqual(["139.232500,35.232500,139.332500,35.332500"], query["BBOX"])
+                    self.assertEqual(["both"], query["COVERAGE"])
+                else:
+                    self.assertEqual(["2.0.1"], query["VERSION"])
+                    self.assertEqual(["Long(139.232500,139.332500)", "Lat(35.232500,35.332500)"], query["SUBSET"])
+                    self.assertEqual(["gs__layer"], query["COVERAGEID"])
+                    native = parse_qs(urlsplit(aligned_request_url(small, "1,2,3,4", 64, server)).query)
+                    self.assertEqual(["Long(1,3)", "Lat(2,4)"], native["SUBSET"])
+                    self.assertEqual(["i(64),j(64)"], native["SCALESIZE"])
+                    self.assertNotIn("BBOX", native)
                 self.assertEqual("/custom" if server == "honua" else "/geoserver/wcs", url.path)
                 self.assertEqual("tiff", large["expected_format"])
                 hd, = AUDIT["coverage_requests"](conf, "cog-export")
@@ -139,8 +148,8 @@ class RasterEvidenceTests(unittest.TestCase):
                     self.assertEqual(["512,512"], query["size"])
                     self.assertEqual(["tiff"], query["format"])
                 else:
-                    self.assertEqual(["512"], query["HEIGHT"])
-                    self.assertEqual(["GeoTIFF"], query["FORMAT"])
+                    self.assertEqual(["i(512),j(512)"], query["SCALESIZE"])
+                    self.assertEqual(["image/tiff"], query["FORMAT"])
                 self.assertEqual({"width": 512, "height": 512}, hd["expected_dimensions"])
 
     def test_geoserver_uses_shared_coverage_override_for_both_raster_tracks(self):
@@ -148,7 +157,7 @@ class RasterEvidenceTests(unittest.TestCase):
             server = AUDIT["ServerConfig"]("geoserver", "http://unit")
             for suite in ("wcs", "cog-export"):
                 request = AUDIT["coverage_requests"](server, suite)[0]
-                self.assertEqual(["geobench:custom"], parse_qs(urlsplit(request["url"]).query)["COVERAGE"])
+                self.assertEqual(["geobench__custom"], parse_qs(urlsplit(request["url"]).query)["COVERAGEID"])
 
     def test_end_to_end_writes_both_products_and_reports_each_failed_request(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"WCS_SCENARIOS": ""}, clear=True):

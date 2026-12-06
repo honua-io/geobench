@@ -23,6 +23,7 @@ from typing import Any
 
 from raster_evidence import decoded_raster_pixels, raster_shape
 from raster_source_evidence import verify_source_window
+from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
 
@@ -682,14 +683,12 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
                 "bbox": bbox, "bboxSR": "4326", "imageSR": "4326",
                 "size": f"{size},{size}", "format": export_format, "f": "image",
             }
+            url = f"{server.base_url}{path}?{urllib.parse.urlencode(params)}"
         else:
-            params = {
-                "SERVICE": "WCS", "VERSION": "1.0.0", "REQUEST": "GetCoverage", "COVERAGE": coverage,
-                "CRS": "EPSG:4326", "BBOX": bbox, "WIDTH": size, "HEIGHT": size, "FORMAT": request_format,
-            }
+            url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format)
         requests.append({
             "family": "raster", "protocol": protocol, "suite": suite, "request": name,
-            "url": f"{server.base_url}{path}?{urllib.parse.urlencode(params)}",
+            "url": url,
             "expected_format": expected_format, "expected_dimensions": {"width": size, "height": size},
         })
     return requests
