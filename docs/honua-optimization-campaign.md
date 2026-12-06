@@ -4,6 +4,20 @@ Nine server changes were measured and integrated into one candidate. [Server com
 
 The December campaign covers feature reads and encoders, PostGIS, ImageServer sampling, vector tiles, metadata access and load saturation. The database and PBF experiments use server baseline `49bfdb9d7449`. A separate raster comparison uses the newer block-aware reader at `9d6b788bdbe1`. The OGC API experiments use `9dae50e44379`, which has the same baseline implementation for those paths. Earlier results below identify their own comparison builds. Each measurement describes its own fixture and layer of the stack.
 
+## Overnight raster campaign, December 6
+
+The first GeoServer smoke run made 332 WCS requests including warmup. Every request returned HTTP 200 and failed the raster checks. The four independently sampled WCS and export responses contained the same 506-byte XML body. GeoBench recorded zero delivered pixels. This run is excluded from the throughput and latency comparison.
+
+The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. An invalid-pixel case needs its own fixture.
+
+| Measurement | Design |
+| --- | --- |
+| WCS GetCoverage | Request 0.1°, 5° and 30° square windows at 256 × 256 output to vary the source footprint independently of the response size. |
+| ImageServer export and GeoServer WCS | Request the same 5° footprint at 256 × 256 and 512 × 512 in GeoTIFF. Check each endpoint against the input before comparing products. |
+| Load and variability | Run repeated fresh-stack pairs at one and four clients, alternating product order. Report each block and the range across repetitions. |
+| Delivery cost | Record p95 response time and time to first byte, successful delivered bytes and pixels per second, request and error counts, and per-suite PostGIS I/O. GeoServer's file-backed reads fall outside the PostGIS counters. |
+| Honua reader experiment | Profile the clipped export with the same source, then replay baseline and candidate queries in alternating order. Compare plans, buffer activity, payloads and timings before deciding whether to change the server. [Reader ticket](https://github.com/honua-io/honua-server/issues/10508) · [Storage-layout ticket](https://github.com/honua-io/honua-server/issues/3099) |
+
 ## Honua and GeoServer on source-backed OGC API Features
 
 The comparison uses the integrated Honua candidate in Release JIT mode and GeoServer 3.0.1 with its matching OGC API Features extension. Each attempt provisions a private PostGIS database containing the same 100,000 points. The server, database and k6 each receive 4 CPUs and 4 GiB. Both products have a six-connection source budget. Each query requests up to 100 points with ten attributes, ascending ID order, an exact match count, identity encoding and no exact-response cache. An independent PostGIS oracle checks IDs, order, field values, point coordinates and counts, including a descending-order control. Every preflight case and approximately one in 100 timed responses receive the full check. The remaining responses are checked for status, content type, identity encoding and body length. A separate SQL preflight verifies which relation each server reads.
