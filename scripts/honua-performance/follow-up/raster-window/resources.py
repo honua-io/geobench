@@ -9,7 +9,7 @@ from pathlib import Path
 
 from experiment import write_json
 
-ASSEMBLIES = ("Honua.Server.dll", "Honua.Postgres.dll", "Npgsql.dll",
+ASSEMBLIES = ("Honua.Server.dll", "Honua.Core.dll", "Honua.Postgres.dll", "Honua.Protocols.OgcClassic.dll", "Npgsql.dll",
               "Honua.Server.runtimeconfig.json", "Honua.Server.deps.json")
 
 

@@ -49,6 +49,12 @@ def summarize_archive(folder):
         if (grid["pixels_sha256"] != grid["source_pixels_sha256"] or grid["pixel_mismatches_vs_source"] or
                 grid["mask_mismatches_vs_source"] or (grid["height"], grid["width"]) != (256, 256)):
             raise ValueError(f"{shape} differs from source")
+    if "wcs2_grid" in oracle["baseline"]:
+        grid = oracle["baseline"]["wcs2_grid"]["grid"]
+        aligned = oracle["baseline"]["grids"]["aligned"]
+        if (grid["pixel_mismatches_vs_source"] or grid["mask_mismatches_vs_source"] or
+                any(grid[key] != aligned[key] for key in ("width", "height", "srid", "nodata", "pixels_sha256", "mask_sha256"))):
+            raise ValueError("WCS 2 aligned grid differs from the aligned source reference")
     for block in blocks:
         verify(block, oracle[block["arm"]])
 
