@@ -298,6 +298,7 @@ build_k6_env_flags() {
     WCS_VUS
     WCS_SCENARIOS
     WCS_FORMAT
+    HONUA_SERVICE_NAME
     HONUA_WCS_PATH
     HONUA_WCS_COVERAGE
     HONUA_WCS_FORMAT
@@ -460,6 +461,7 @@ run_adapter() {
       local pg_host_port
       pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null | cut -d: -f2)
       HONUA_URL="http://localhost:${HONUA_PORT:-8081}" \
+      GEOBENCH_TESTS="${TESTS[*]}" \
       HONUA_API_KEY="${HONUA_ADMIN_PASSWORD:-GeoBench-Admin-Key-2026!}" \
       PGURL="postgresql://geobench:geobench_pass@localhost:${pg_host_port}/geobench" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -732,6 +734,14 @@ if [ "${TOTAL_TESTS}" -eq 0 ]; then
   echo "ERROR: no supported server/test combinations selected" >&2
   exit 1
 fi
+
+case " ${TESTS[*]} " in
+  *" wcs "*|*" cog-export "*)
+    python3 "${SCRIPT_DIR}/prepare-raster-fixture.py" "${RESULTS_DIR}"
+    export GEOBENCH_RASTER_PATH="${RESULTS_DIR}/bench_raster.tif"
+    export GEOBENCH_RASTER_ENABLED=1
+    ;;
+esac
 
 write_run_metadata
 copy_system_cards

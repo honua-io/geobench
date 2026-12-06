@@ -34,7 +34,7 @@ var SERVER_NAME = (function () {
 }());
 
 var coverageId = SERVER_NAME === "honua"
-  ? (__ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster")
+  ? (__ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "coverage_0")
   : (__ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster");
 
 var defaultFormat = SERVER_NAME === "honua"
