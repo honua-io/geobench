@@ -1280,10 +1280,13 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 add_overall_section(lines, aggregated_overall, servers, test, heading)
 
     if raster_delivery:
-        lines.extend(["## Raster delivery by run", "",
-                      "Measured requests only. Errors count failed raster checks, including HTTP failures. "
-                      "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
-                      "The payload audit separately checks the source and decoded samples.", ""])
+        lines.extend(["## Raster delivery by run", ""])
+        lines.append(
+            "Measured requests only. Errors count failed raster checks, including HTTP failures. "
+            "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
+            "The payload audit separately checks the source and decoded samples."
+        )
+        lines.append("")
         lines.append(format_table(
             ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
             [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
