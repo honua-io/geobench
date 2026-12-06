@@ -13,7 +13,7 @@ python3 "$suite/canvas_bands.py" --capture "$inputs" --db "$db" --output "$out/c
 python3 "$suite/summarize_canvas.py" --input "$out/canvas.json" --output "$out/summary.json"
 ```
 
-For each shape and connection mode, both statements execute for one warmup pair and three measured pairs. Arm order reverses each round. The fresh-backend mode prepares each statement on a new connection. The pooled mode reuses one warmed connection per shape and forces custom plans throughout. PostgreSQL retains its default JIT setting. EXPLAIN ANALYZE reports planning and execution separately, with BUFFERS enabled and per-node timers disabled. Each arm must reproduce the encoded output digest and eight grid metadata fields from the captured WCS query.
+For each shape and connection mode, both statements execute for one warmup pair and three measured pairs. Arm order reverses each round. The fresh-backend mode prepares each statement on a new connection. The pooled mode reuses one warmed connection per shape and forces custom plans throughout. PostgreSQL retains its default JIT setting. EXPLAIN ANALYZE reports planning and execution separately, with BUFFERS enabled and per-node timers disabled. In a separate execution for each arm and shape, the script compares the encoded output digest and eight grid metadata fields. It records that result alongside the timing observations for that arm and shape.
 
 The correctness check also runs each captured canvas and its enclosing frame projection on synthetic multiband data. It compares padded output WKB, per-band NoData, pixel types, first-cell values in the empty canvas and SQL results for absent or malformed data. The malformed inputs additionally exercise the shared PostGIS WKB parser before either canvas can consume them. [Exact test fixtures](../../../scripts/honua-performance/follow-up/raster-window/canvas-semantics.sql)
 
@@ -36,7 +36,7 @@ Times are the median PostgreSQL execution time in milliseconds from the three me
 | padded | 134.5 | 34.1 | -74.7% | 82.1 | 27.2 | -68.1% |
 | projected | 175.5 | 86.7 | -50.2% | 110.7 | 61.2 | -43.0% |
 
-All 96 executions matched the exported raster digest and grid metadata. The 13 synthetic cases passed in both arms. Across these six windows, the estimated canvas sort cardinality fell from 1,000,000 rows to 995 for one actual band. The estimated query cost fell from 177,222.88 to 425.81, and PostgreSQL compiled 67 and zero JIT functions respectively. The comparison changes both the function invocation and the resulting plan. It measures their combined effect with the host’s default JIT configuration. The direct timing covers a single-band source. The multiband and malformed fixtures check correctness.
+The two SQL statements returned identical raster digests and grid metadata on all six windows. The replay recorded 72 timed and 24 warmup EXPLAIN ANALYZE observations. The 13 synthetic cases passed in both arms. Across these six windows, the estimated canvas sort cardinality fell from 1,000,000 rows to 995 for one actual band. The estimated query cost fell from 177,222.88 to 425.81, and PostgreSQL compiled 67 and zero JIT functions respectively. The comparison changes both the function invocation and the resulting plan. It measures their combined effect with the host’s default JIT configuration. The direct timing covers a single-band source. The multiband and malformed fixtures check correctness.
 
 [Raw SQL observations, semantic results and 12 representative plans](sql-replay.json.gz) · [Per-shape repetitions, medians and ranges](summary.json)
 
