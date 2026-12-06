@@ -75,6 +75,7 @@ def plan_row(shape, connection, rep, arm, query, plan, digest):
 
 
 def run(args):
+    session_setup = 'SET jit=off; ' if args.jit_off else ''
     records = []
     representative_plans = {}
     controls = None
@@ -90,13 +91,14 @@ def run(args):
             controls = semantics(args.db, queries, args.output)
         params = ', '.join(inp['parameters'])
         digests = {}
-        pooled_script = ['SET plan_cache_mode=force_custom_plan;']
+        pooled_script = [session_setup + 'SET plan_cache_mode=force_custom_plan;']
         schedule = []
         for name, query in queries.items():
             ident = name.replace('-', '_')
             pooled_script.append(f'PREPARE {ident}({WCS_PARAMETER_TYPES}) AS {query};')
             check = f'SELECT row_to_json(t) FROM (SELECT {keys} FROM ({query}) o) t'
-            digests[name] = json.loads(sql(args.db, f'PREPARE q({WCS_PARAMETER_TYPES}) AS {check}; EXECUTE q({params});'))
+            check_statement = f'PREPARE q({WCS_PARAMETER_TYPES}) AS {check}; EXECUTE q({params});'
+            digests[name] = json.loads(sql(args.db, session_setup + check_statement))
         for rep in range(4):
             arms = list(queries) if rep % 2 == 0 else list(reversed(queries))
             for name in arms:
@@ -106,7 +108,7 @@ def run(args):
                 pooled_script.append(explain)
                 schedule.append((rep, name))
                 statement = f'PREPARE {ident}({WCS_PARAMETER_TYPES}) AS {query}; {explain}'
-                plan = json.loads(sql(args.db, statement))[0]
+                plan = json.loads(sql(args.db, session_setup + statement))[0]
                 if rep == 0:
                     representative_plans[f'{shape}-{name}'] = plan
                 records.append(plan_row(shape, 'fresh', rep, name, query, plan, digests[name]))
@@ -118,7 +120,11 @@ def run(args):
             records.append(plan_row(shape, 'pooled-custom', rep, name, queries[name], plan[0], digests[name]))
         assert not output
         assert digests['per-band'] == digests['all-band']
-        write_json(args.output, {'semantics': controls, 'samples': records, 'representative_plans': representative_plans})
+        receipt = {'semantics': controls, 'samples': records, 'representative_plans': representative_plans}
+        if args.jit_off:
+            assert all(row['jit_functions'] == 0 for row in records)
+            receipt['session_settings'] = {'jit': 'off'}
+        write_json(args.output, receipt)
         print(shape, flush=True)
 
 
@@ -127,4 +133,6 @@ if __name__ == '__main__':
     p.add_argument('--capture', required=True, type=Path)
     p.add_argument('--db', required=True)
     p.add_argument('--output', required=True, type=Path)
+    p.add_argument('--jit-off', action='store_true',
+                   help='Disable JIT in both timing arms and their output parity checks')
     run(p.parse_args())

@@ -15,9 +15,13 @@ python3 "$suite/summarize_canvas.py" --input "$out/canvas.json" --output "$out/s
 
 For each shape and connection mode, both statements execute for one warmup pair and three measured pairs. Arm order reverses each round. The fresh-backend mode prepares each statement on a new connection. The pooled mode reuses one warmed connection per shape and forces custom plans throughout. PostgreSQL retains its default JIT setting. EXPLAIN ANALYZE reports planning and execution separately, with BUFFERS enabled and per-node timers disabled. In a separate execution for each arm and shape, the script compares the encoded output digest and eight grid metadata fields. It records that result alongside the timing observations for that arm and shape.
 
-The correctness check also runs each captured canvas and its enclosing frame projection on synthetic multiband data. It compares padded output WKB, per-band NoData, pixel types, first-cell values in the empty canvas and SQL results for absent or malformed data. The malformed inputs additionally exercise the shared PostGIS WKB parser before either canvas can consume them. [Exact test fixtures](../../../scripts/honua-performance/follow-up/raster-window/canvas-semantics.sql)
+The correctness check also runs each captured canvas and its enclosing frame projection on synthetic multiband data. It compares padded output WKB, per-band NoData, pixel types, first-cell values in the empty canvas and SQL results for absent or malformed data. Both projections returned PostgreSQL error code `XX000` for zero bands and zero dimensions, and the malformed inputs exercised the shared PostGIS WKB parser. Padding preserved missing NoData values in both positions of the tested two-band rasters and preserved NaN in mixed pixel types. [Exact test fixtures](../../../scripts/honua-performance/follow-up/raster-window/canvas-semantics.sql)
 
 At `4d0cb93`, `RasterGridFrameSql.BuildCanvasFramedRasterSql` supplies the padding branch of `FrameAlignedRaster`. The WCS window export calls this helper in `PostgresRasterStore`. The map compositor and the numeric and color image-tile expressions call it too. Direct SQL replay here covers the single-coverage export. Exact extent and alignment return the input raster without building the canvas. The independent `FrameAlignedRasterV1` expression is embedded in migration 008 and verified against the installed PostgreSQL function body. The candidate SQL is confined to the runtime helper.
+
+## Cropped multiband NoData restoration
+
+After building the canvas, the runtime helper checks each band of the cropped raster with `ST_BandNoDataValue`. If a multiband raster has a band without a NoData value, the restoration step reads the per-band values again. The multiband fixtures confirm output parity, while all six timed windows have one band. The cost of restoring multiband NoData remains unmeasured. A representative multiband window with mixed NoData values would isolate this step from reads of the original coverage.
 
 ## Source catalog reads on ImageServer
 
@@ -40,11 +44,33 @@ The two SQL statements returned identical raster digests and grid metadata on al
 
 [Raw SQL observations, semantic results and 12 representative plans](sql-replay.json.gz) · [Per-shape repetitions, medians and ranges](summary.json)
 
+## Session-local JIT control
+
+A second execution repeated the six windows in both connection modes with PostgreSQL JIT disabled for the study connections. Both arms compiled zero functions. All 96 SQL hashes and attached output checks matched the default-JIT run by shape, connection, arm and round. The 13 semantic fixtures returned identical results across runs. Times are median execution milliseconds across three measured repetitions. Percentages show the median and range of within-pair changes. [Raw observations and plans](jit-off.json.gz)
+
+| Window | Fresh per-band | Fresh all-band | Paired change | Pooled per-band | Pooled all-band | Paired change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| small | 86.2 | 89.0 | -2.2% (-2.4 to +7.8%) | 78.4 | 78.8 | +3.3% (+0.3 to +4.4%) |
+| medium | 51.8 | 49.8 | -2.1% (-6.4 to +1.2%) | 44.6 | 43.4 | -2.7% (-7.1 to -2.6%) |
+| large | 210.9 | 212.0 | -3.1% (-3.9 to +24.2%) | 251.4 | 242.2 | -3.7% (-5.7 to -1.5%) |
+| aligned | 86.2 | 89.4 | -4.2% (-6.3 to +6.9%) | 76.3 | 78.5 | +3.0% (-5.2 to +10.4%) |
+| padded | 31.9 | 33.9 | +22.4% (-5.8 to +163.6%) | 22.9 | 22.6 | -1.4% (-6.8 to -0.7%) |
+| projected | 72.6 | 71.9 | -0.9% (-10.8 to +1.4%) | 52.5 | 49.7 | -5.4% (-16.0 to -4.1%) |
+
+At default settings the large consistent gains coincided with the original query crossing the planner's JIT cost threshold. Disabling JIT removed most of the difference on this one-band fixture. Eleven of the twelve paired median changes were within 5.4% of zero. The fresh padded runs varied widely. The HTTP comparison used the original PostgreSQL configuration throughout.
+
+```bash
+python3 "$suite/canvas_bands.py" --capture "$inputs" --db "$db" --jit-off --output "$out/jit-off.json"
+python3 "$suite/summarize_canvas.py" --input "$out/jit-off.json" --output "$out/jit-summary.json"
+```
+
 ## Managed HTTP results
 
 Honua `4d0cb93` and `9d2c3cc` each served three blocks with two concurrent persistent clients against the same dedicated PostGIS fixture. Arm order reversed in the middle pair. Each block contained ten warmups and 80 measured requests rotating five 256 × 256 WCS 1.0 GetCoverage windows. Each application and the database had four CPUs and 4 GiB of memory. Both builds used fixed six-connection admission and disabled exact response caching. The five workload shapes used the runtime padding expression in the captured plans. [Image, assembly and resource receipts](http/resources.json)
 
 All 480 timed responses returned HTTP 200, the GeoTIFF content type and the expected payload hash. Independent checks matched every decoded pixel and mask to the source across all six windows, including the projected control. Both revisions also returned the same WCS 1.0.0 and 2.0.1 coverage descriptions. [Source and response checks](http/oracle.json)
+
+The live small-window SQL captured from the compiled candidate matched the transformed query text for all six direct-SQL shapes. All seven bound parameters matched the original small-window capture. The candidate passed 56 PostgreSQL integration tests covering export, overviews, grid tiles and map rendering, with zero failures and zero skips. [Compiled SQL receipt](compiled-sql.json) · [Focused server test results](server-tests.json)
 
 Values are medians and ranges across three blocks per arm. Each percentage uses paired block changes. The all-window p95 uses the nearest rank of 80 requests. Each window contributes 16 responses per block, so its nearest-rank p95 is the maximum.
 
