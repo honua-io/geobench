@@ -5,7 +5,48 @@ reads. It is diagnostic work on the shared development host, not a new product
 comparison. The scope is the deterministic 100K-point dataset, 100-feature pages,
 exact counts, and the OGC API Features corpus.
 
-## Versions and runtime evidence
+## December 6 update on GeoServer 3.0.2 and GeoTools 35.2
+
+GeoServer 3.0.2 shipped with GeoTools 35.2 on October 19. A file-by-file
+comparison of the release tags covers 14 Java files on the OGC API Features
+read path. Eleven are byte-identical to the versions reviewed in September.
+The December HTTP campaign exercised GeoServer 3.0.1 with its matching
+extension. The 3.0.2 findings below come from source inspection. [Release
+announcement][release-302] · [Measured image, workloads and results][dec-baseline]
+
+| Component and source revision | Byte-identical files | Files with changes |
+|---|---|---|
+| [GeoServer 3.0.2, `fe9d9b8c`][gs-302] versus 3.0.1 | `GetFeature`, `CountExecutor`, `ResourcePool`, `GeoJSONGetFeatureResponse`, `GeoJSONFeatureWriter` | `FeatureService` |
+| [GeoTools 35.2, `b38c801a`][gt-352] versus 35.1 | `JDBCFeatureReader`, `JDBCDataStoreFactory`, `PostGISDialect`, `PostgisNGDataStoreFactory`, `FilterToSqlHelper`, `LikeFilterImpl` | `JDBCFeatureSource`, `JDBCDataStore` |
+
+The OGC items handler delegates CRS handling to shared helpers, changes how it
+resolves enabled filter languages, and advertises CQL2 JSON. It still turns the
+bbox into a filter and invokes WFS GetFeature with the requested sort, offset
+and limit. In exact-count mode, WFS can reuse the size of a short first page.
+It schedules an unbounded count when a limited first page fills. That logic
+matches the December 3.0.1 SQL trace for the 35-row and 7,603-row viewports.
+[Items handler][items-302] · [Count decision][count-302] · [3.0.1 executed plans][dec-plans]
+
+GeoTools now reports whether the database computed an aggregate separately
+from the aggregate's value. For example, a database-computed maximum over an
+empty selection can succeed and yield null. The count path still uses a
+`CountVisitor`, while the aggregate method still tests whether the filter can
+run in the database. The examined reader, PostGIS bbox SQL encoder and
+GeoJSON writer retain their earlier implementations. Request latency, generated
+SQL and escaped-prefix behavior on 3.0.2 still need runtime evidence.
+[JDBC feature source][jdbc-source-352] · [Aggregate handling][jdbc-store-352]
+
+[release-302]: https://geoserver.org/announcements/vulnerability/2026/10/19/geoserver-3-0-2-released.html
+[gs-302]: https://github.com/geoserver/geoserver/tree/fe9d9b8cbe04b334c90b6afb6fdd7951992cb245
+[gt-352]: https://github.com/geotools/geotools/tree/b38c801a7c5aaa5755661c7b8cbef89430a4491d
+[items-302]: https://github.com/geoserver/geoserver/blob/fe9d9b8cbe04b334c90b6afb6fdd7951992cb245/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeatureService.java#L340-L468
+[count-302]: https://github.com/geoserver/geoserver/blob/fe9d9b8cbe04b334c90b6afb6fdd7951992cb245/src/wfs-core/src/main/java/org/geoserver/wfs/GetFeature.java#L518-L550
+[jdbc-source-352]: https://github.com/geotools/geotools/blob/b38c801a7c5aaa5755661c7b8cbef89430a4491d/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java#L717-L732
+[jdbc-store-352]: https://github.com/geotools/geotools/blob/b38c801a7c5aaa5755661c7b8cbef89430a4491d/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCDataStore.java#L1337-L1458
+[dec-baseline]: ../honua-optimization-campaign.md#honua-and-geoserver-on-source-backed-ogc-api-features
+[dec-plans]: ogc-mixed-20261205/README.md#what-the-plans-show
+
+## September versions and runtime evidence
 
 The reviewed upstream tags match the versioned JARs recorded by
 `results/feature-aot-followup-smoke-20260928/pair1-geoserver/plugins.json`:
