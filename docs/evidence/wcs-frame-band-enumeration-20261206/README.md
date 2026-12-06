@@ -42,9 +42,11 @@ All 96 executions matched the exported raster digest and grid metadata. The 13 s
 
 ## Replaying the managed server comparison
 
-Build the two Honua revisions with the managed Release instructions in the fixture setup. Use `4d0cb9373562d098973dab3d9512f7f77c4d9230` for `RASTER_BASE_IMAGE` and `9d2c3cc689e45a5ec57d3e99341d86c2a9861e18` for `RASTER_CANDIDATE_IMAGE`. The candidate changes the runtime canvas projection. Set the project, KMS, source and per-run state variables from the fixture setup before running the following commands from GeoBench's root. [Fixture and build setup](../../../scripts/honua-performance/follow-up/raster-window/README.md)
+Build the two Honua revisions with the managed Release instructions in the fixture setup. Tag the two local images with the `geobench/honua-wcs-window` repository and their full source revision, as shown below. The candidate changes the runtime canvas projection. Set the project, KMS, source and per-run state variables from the fixture setup before running the following commands from GeoBench's root. [Fixture and build setup](../../../scripts/honua-performance/follow-up/raster-window/README.md)
 
 ```bash
+export RASTER_BASE_IMAGE=geobench/honua-wcs-window:4d0cb9373562d098973dab3d9512f7f77c4d9230
+export RASTER_CANDIDATE_IMAGE=geobench/honua-wcs-window:9d2c3cc689e45a5ec57d3e99341d86c2a9861e18
 suite=scripts/honua-performance/follow-up/raster-window
 base="http://localhost:${HONUA_PORT:-38681}"
 candidate="http://localhost:${RASTER_CANDIDATE_PORT:-38683}"
