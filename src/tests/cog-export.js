@@ -12,7 +12,7 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { rasterSchedule } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
-import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -130,6 +130,9 @@ function runCog(scenario) {
       "content-type is png": function () { return validation.details.contentType.indexOf("image/png") !== -1; },
       "body is valid png with expected dimensions": function () { return validation.ok; },
     });
+  }
+  if (!ok) {
+    logFirstRasterFailure("cog-export", SERVER_NAME, scenario, isTiff ? "tiff" : "png", res, contentType, dimensions);
   }
   recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions);
   errorRate.add(!ok);
