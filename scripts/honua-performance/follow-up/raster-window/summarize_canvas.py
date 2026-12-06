@@ -17,6 +17,7 @@ def aggregate(receipt):
     rows = receipt["samples"]
     controls = receipt["semantics"]
     assert len(rows) == 96 and len(controls["per-band"]) == 13 and controls["per-band"] == controls["all-band"]
+    assert set(receipt["representative_plans"]) == {f"{s}-{a}" for s in SHAPES for a in ("all-band", "per-band")}
     result = {"semantic_cases": [r["name"] for r in controls["per-band"]], "observations": len(rows), "shapes": {}}
     metrics = ("execution_ms", "planning_ms", "plan_cost", "jit_functions", "sort_actual_rows", "sort_estimated_rows",
                "shared_hits", "shared_reads", "temp_reads", "temp_writes")

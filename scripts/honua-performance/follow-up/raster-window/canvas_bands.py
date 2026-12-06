@@ -76,6 +76,7 @@ def plan_row(shape, connection, rep, arm, query, plan, digest):
 
 def run(args):
     records = []
+    representative_plans = {}
     controls = None
     keys = 'md5(data), width, height, srid, band_count, xmin, ymin, xmax, ymax'
     if args.capture.is_file():
@@ -106,6 +107,8 @@ def run(args):
                 schedule.append((rep, name))
                 statement = f'PREPARE {ident}({WCS_PARAMETER_TYPES}) AS {query}; {explain}'
                 plan = json.loads(sql(args.db, statement))[0]
+                if rep == 0:
+                    representative_plans[f'{shape}-{name}'] = plan
                 records.append(plan_row(shape, 'fresh', rep, name, query, plan, digests[name]))
         # Keep one backend initialized across each shape's matched sequence, as a connection pool would.
         output = sql(args.db, '\n'.join(pooled_script))
@@ -115,7 +118,7 @@ def run(args):
             records.append(plan_row(shape, 'pooled-custom', rep, name, queries[name], plan[0], digests[name]))
         assert not output
         assert digests['per-band'] == digests['all-band']
-        write_json(args.output, {'semantics': controls, 'samples': records})
+        write_json(args.output, {'semantics': controls, 'samples': records, 'representative_plans': representative_plans})
         print(shape, flush=True)
 
 
