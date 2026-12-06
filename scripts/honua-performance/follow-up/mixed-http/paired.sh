@@ -29,6 +29,7 @@ for ((pair = 1; pair <= pairs; pair++)); do
         url=$BASELINE_URL
         [[ $arm != candidate ]] || url=$CANDIDATE_URL
         file=$OUT/$arm-$pair.json
+        echo "Pair $pair/$pairs, $arm ($cycles cycles, $clients clients)"
         "${runner[@]}" run --base "$url" --fixture "$fixture" --arm "$arm" --pair "$pair" \
             --oracle "$OUT/$arm-oracle.json" --clients "$clients" --cycles "$cycles" --warmup "$warmup" --output "$file"
         runs+=("$file")
