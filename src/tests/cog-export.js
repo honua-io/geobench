@@ -44,7 +44,7 @@ export function buildCogExportRequest(serverName, params) {
   if (format === "geotiff") format = "tiff";
   if (name === "honua") {
     var baseUrl = __ENV.HONUA_URL || "http://honua:8080";
-    var serviceId = __ENV.HONUA_IMAGESERVER_ID || __ENV.HONUA_COG_SERVICE_ID || "1";
+    var serviceId = __ENV.HONUA_IMAGESERVER_ID || __ENV.HONUA_COG_SERVICE_ID || __ENV.HONUA_SERVICE_NAME || "default";
     var url = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) + "/ImageServer/exportImage" +
       "?bbox=" + encodeURIComponent(params.bbox) +
       "&bboxSR=4326&imageSR=4326" +

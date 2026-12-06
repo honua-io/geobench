@@ -298,6 +298,7 @@ build_k6_env_flags() {
     WCS_VUS
     WCS_SCENARIOS
     WCS_FORMAT
+    HONUA_SERVICE_NAME
     HONUA_WCS_PATH
     HONUA_WCS_COVERAGE
     HONUA_WCS_FORMAT
@@ -733,6 +734,14 @@ if [ "${TOTAL_TESTS}" -eq 0 ]; then
   echo "ERROR: no supported server/test combinations selected" >&2
   exit 1
 fi
+
+case " ${TESTS[*]} " in
+  *" wcs "*|*" cog-export "*)
+    python3 "${SCRIPT_DIR}/prepare-raster-fixture.py" "${RESULTS_DIR}"
+    export GEOBENCH_RASTER_PATH="${RESULTS_DIR}/bench_raster.tif"
+    export GEOBENCH_RASTER_ENABLED=1
+    ;;
+esac
 
 write_run_metadata
 copy_system_cards

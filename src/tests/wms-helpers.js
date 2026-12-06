@@ -17,8 +17,8 @@ var SERVERS = {
       tileFormat: "image/png",
     },
     wcs: {
-      path: __ENV.HONUA_WCS_PATH || "/ogc/services/default/wcs",
-      coverage: __ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster",
+      path: __ENV.HONUA_WCS_PATH || "/ogc/services/" + encodeURIComponent(__ENV.HONUA_SERVICE_NAME || "default") + "/wcs",
+      coverage: __ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "coverage_0",
       format: __ENV.HONUA_WCS_FORMAT || "image/tiff",
       crs: "EPSG:4326",
     },

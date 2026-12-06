@@ -353,17 +353,41 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
   done
 fi
 
-# Optional: register a self-contained COG/GeoTIFF raster for WCS and cog-export tracks
+# Both WCS and ImageServer use the raster imported into the first published layer.
 case " ${GEOBENCH_TESTS:-} " in
   *" wcs "*|*" cog-export "*)
-    if [ -n "${HONUA_COG_URL:-}" ]; then
-      echo "[optional] Registering COG raster from ${HONUA_COG_URL}..."
-      api POST "/api/v1/admin/cloud-rasters" '{
-        "name": "'"${HONUA_WCS_COVERAGE:-bench_raster}"'",
-        "url": "'"${HONUA_COG_URL}"'",
-        "serviceName": "'"${SERVICE_NAME}"'"
-      }' >/dev/null || echo "  (COG raster may already be registered)"
-    fi
+    raster_path="${GEOBENCH_RASTER_PATH:?Raster tracks require GEOBENCH_RASTER_PATH to point to the shared GeoTIFF}"
+    raster_hash="$(sha256sum -- "${raster_path}" | cut -d ' ' -f 1)"
+    description="GeoBench source SHA-256 ${raster_hash}"
+    existing_rasters="$(psql "${PGURL}" -X -At -v ON_ERROR_STOP=1 \
+      -v layer="${LAYER_ID}" -v description="${description}" <<'SQL'
+SELECT CASE WHEN count(*) = 0 THEN 'empty'
+            WHEN count(*) = 1 AND bool_and(name = 'bench_raster' AND description = :'description')
+              THEN 'matched' ELSE 'conflict' END
+FROM honua.raster_data WHERE layer_id = :'layer'::integer;
+SQL
+)"
+    case "${existing_rasters}" in
+      empty)
+        echo "  Importing bench_raster into layer ${LAYER_ID} (SHA-256 ${raster_hash})"
+        result="$(curl --fail-with-body --show-error --silent -H "${HEADER_KEY}" \
+          -F "file=@${raster_path};filename=bench_raster.tif;type=image/tiff" \
+          --form-string "layerId=${LAYER_ID}" --form-string 'name=bench_raster' \
+          --form-string "description=${description}" --form-string 'srid=4326' \
+          --form-string 'tileZoomLevels=0' "${HONUA_URL}/api/v1/admin/import/raster")" || {
+          echo "ERROR: Honua raster import failed: ${result}" >&2
+          exit 1
+        }
+        jq -e --argjson layer "${LAYER_ID}" \
+          '.success == true and .layerId == $layer and .rasterId > 0 and .srid == 4326
+           and .width > 0 and .height > 0 and .bandCount == 1' <<<"${result}" >/dev/null || {
+          echo "ERROR: unexpected raster import result: ${result}" >&2
+          exit 1
+        }
+        ;;
+      matched) echo "  Raster already provisioned (SHA-256 ${raster_hash})" ;;
+      *) echo "ERROR: layer ${LAYER_ID} contains a different raster fixture" >&2; exit 1 ;;
+    esac
     ;;
 esac
 
