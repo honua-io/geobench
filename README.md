@@ -181,6 +181,15 @@ zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
 compatible GeoTIFF. Install Rasterio in the Python environment running the
 harness to audit decoded samples, masks and georeferencing.
 
+Honua's raster importer requires the PostGIS GDAL drivers `GTiff`, `JPEG` and
+`PNG`. Use the same raster-capable `POSTGIS_IMAGE` for all servers in a run.
+The Debian image
+`postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6`
+provides all three. To check another image, run
+`SELECT short_name, can_read, can_write FROM ST_GDALDrivers()` in the benchmark
+database after raster initialization. This checks installed drivers as well as
+the database's `postgis.gdal_enabled_drivers` setting.
+
 The small, medium and large requests span 0.1°, 5° and 30° respectively.
 The export track's `hd512` uses the same 5° span as `medium` at twice the
 output width and height. Use `WCS_VUS` and `COG_EXPORT_VUS` to vary clients.
