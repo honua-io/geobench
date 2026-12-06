@@ -61,9 +61,12 @@ def sql_snapshot(db, *, primary=False):
               "shared_blks_read", "shared_blks_dirtied", "shared_blks_written", "temp_blks_read",
               "temp_blks_written", "shared_blk_read_time", "shared_blk_write_time", "temp_blk_read_time",
               "temp_blk_write_time")
-    selector = ("query LIKE 'SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,%' "
+    # pg_stat_statements retains the first representative text for a query ID. Any
+    # PREPARE used in the independent SQL controls can supply that text.
+    representative = "regexp_replace(query, '^PREPARE [^(]+[(][^)]*[)] AS ', '', 'i')"
+    selector = (f"{representative} LIKE 'SELECT id, layer_id, name, width, height, band_count, pixel_type, srid,%' "
                 "AND query LIKE '% AS uniform_nodata,%'") if primary else (
-                    "query LIKE 'WITH frame_source AS (%' AND query LIKE '%ST_AsGDALRaster%'")
+                    f"{representative} LIKE 'WITH frame_source AS (%' AND query LIKE '%ST_AsGDALRaster%'")
     statement = (f"SELECT row_to_json(t) FROM (SELECT queryid::text, {', '.join(fields)} "
                  f"FROM pg_stat_statements WHERE {selector}) t")
     return {row.pop("queryid"): row for row in
