@@ -11,7 +11,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
+import { NATIVE256_BBOX, buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
@@ -82,6 +82,7 @@ var SCENARIOS = [
   { id: "medium", size: 5.0, width: 256, height: 256, salt: 0xD02, exec: "mediumCog" },
   { id: "large", size: 30.0, width: 256, height: 256, salt: 0xD03, exec: "largeCog" },
   { id: "hd512", size: 5.0, width: 512, height: 512, salt: 0xD04, exec: "hd512Cog" },
+  { id: "native256", width: 256, height: 256, bbox: NATIVE256_BBOX, exec: "native256Cog" },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -123,7 +124,7 @@ export var options = {
 
 function runCog(scenario) {
   var req = buildCogExportRequest(SERVER_NAME, {
-    bbox: buildBbox(scenario.size, scenario.salt),
+    bbox: scenario.bbox || buildBbox(scenario.size, scenario.salt),
     width: scenario.width,
     height: scenario.height,
     format: exportFormat,
@@ -165,6 +166,8 @@ export function smallCog() { runCog(getScenario("small")); }
 export function mediumCog() { runCog(getScenario("medium")); }
 export function largeCog() { runCog(getScenario("large")); }
 export function hd512Cog() { runCog(getScenario("hd512")); }
+
+export function native256Cog() { runCog(getScenario("native256")); }
 
 export function warmupCog() {
   SCENARIOS.forEach(function (scenario) {

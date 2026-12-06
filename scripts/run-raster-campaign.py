@@ -58,8 +58,8 @@ def main():
     parser.add_argument("--vus", nargs="+", type=positive, default=[1, 4])
     parser.add_argument("--duration", type=positive, default=30, help="measured seconds per scenario")
     parser.add_argument("--warmup", type=positive, default=15, help="seconds per suite")
-    parser.add_argument("--wcs", nargs="+", default=["small", "medium", "large"])
-    parser.add_argument("--export", nargs="+", default=["medium", "hd512"])
+    parser.add_argument("--wcs", nargs="+", default=["small", "medium", "large", "native256"])
+    parser.add_argument("--export", nargs="+", default=["medium", "hd512", "native256"])
     parser.add_argument("--only", help="run one planned pair, for example r2-vu4")
     parser.add_argument("--plan", action="store_true", help="print the manifest without starting a stack")
     parser.add_argument("--lock-command", help="optional executable that takes a lock and runs its arguments")
@@ -68,8 +68,8 @@ def main():
         parser.error("campaign names use lowercase letters, digits and hyphens")
     if len(set(args.vus)) != len(args.vus):
         parser.error("each concurrency level must be unique")
-    for selected, choices in ((args.wcs, {"small", "medium", "large"}),
-                              (args.export, {"small", "medium", "large", "hd512"})):
+    for selected, choices in ((args.wcs, {"small", "medium", "large", "native256"}),
+                              (args.export, {"small", "medium", "large", "hd512", "native256"})):
         if len(set(selected)) != len(selected) or set(selected) - choices:
             parser.error(f"expected distinct scenarios from {sorted(choices)}")
     manifest = make_manifest(args)

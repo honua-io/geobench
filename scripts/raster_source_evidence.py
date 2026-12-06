@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import urllib.parse
 from pathlib import Path
@@ -18,6 +19,36 @@ def aligned_request_url(spec, bbox, size, server):
     else:
         params.update(bbox=bbox, size=f"{size},{size}", format="tiff")
     return url._replace(query=urllib.parse.urlencode(params)).geturl()
+
+
+NATIVE256_BBOX = "-61.1,18.3,-48.3,31.1"
+
+
+def source_band(src, window):
+    values = src.read(1, window=window)
+    mask = src.read_masks(1, window=window)
+    expected = {
+        "dtype": values.dtype.name,
+        "sample_sha256": hashlib.sha256(values.astype(values.dtype.newbyteorder("<"), copy=False).tobytes()).hexdigest(),
+        "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest(),
+    }
+    return expected, int((mask != 0).sum())
+
+
+def native256_source(src):
+    from rasterio.windows import Window
+
+    window = src.window(*map(float, NATIVE256_BBOX.split(",")))
+    values = (window.col_off, window.row_off, window.width, window.height)
+    col, row, width, height = map(round, values)
+    if (any(abs(value - round(value)) > 1e-7 for value in values) or (width, height) != (256, 256)
+            or min(col, row) < 0 or col + width > src.width or row + height > src.height):
+        return {"status": "unaligned", "bbox": NATIVE256_BBOX}
+    window = Window(col, row, width, height)
+    expected, valid = source_band(src, window)
+    return {"status": "aligned", "bbox": NATIVE256_BBOX, "column": col, "row": row,
+            "transform": list(src.window_transform(window).to_gdal()),
+            "band": expected, "valid_pixels": valid}
 
 
 def verify_source_window(path: Path, specs, server, fetch):
@@ -42,15 +73,11 @@ def verify_source_window(path: Path, specs, server, fetch):
             window = Window(col, row, size, size)
             transform = src.window_transform(window)
             box = ",".join(format(x, ".15g") for x in src.window_bounds(window))
-            values = src.read(1, window=window)
-            mask = src.read_masks(1, window=window)
-            expected = {
-                "dtype": values.dtype.name,
-                "sample_sha256": hashlib.sha256(values.astype(values.dtype.newbyteorder("<"), copy=False).tobytes()).hexdigest(),
-                "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest(),
-            }
+            expected, valid = source_band(src, window)
             receipt.update(window={"column": col, "row": row, "size": size, "bbox": box, "crs": "EPSG:4326"},
-                           expected=expected, valid_pixels=int((mask != 0).sum()))
+                           expected=expected, valid_pixels=valid)
+            if any(spec.get("request") == "native256" for spec in specs):
+                receipt["native256"] = native256_source(src)
     except (rasterio.errors.RasterioError, ValueError, OSError) as exc:
         return {**receipt, "status": "error", "reason": type(exc).__name__}
 
@@ -106,6 +133,8 @@ def audited_shape_entries(audit, server):
             if status == "verified" and not (isinstance(valid_pixels, int) and valid_pixels > 0):
                 status = "empty"
             entry = {**entry, "source_sha256": source.get("source_sha256"), "source_window_status": status}
+            if entry.get("request") == "native256":
+                entry["native256_source"] = source.get("native256") or {}
         entries.append(entry)
     return entries
 
@@ -127,4 +156,22 @@ def compare_raster_evidence(entries):
         return "Partial", "Saved samples lack a SHA-256 digest for each staged source GeoTIFF"
     if statuses != {"verified"}:
         return "Partial", "The native source window is unverified for one or more sampled endpoints"
+    if entries[0].get("request") == "native256":
+        for entry in entries:
+            source = entry.get("native256_source") or {}
+            if source.get("status") == "unaligned":
+                return "Not comparable", "Fixed native256 bounds do not select a native 256 × 256 source window"
+            if source.get("status") != "aligned" or not source.get("valid_pixels"):
+                return "Partial", "The fixed native256 source crop is unverified or contains no valid pixels"
+            if entry.get("image_format") == "tiff":
+                decoded = entry["decoded_pixels"]
+                band = source.get("band") or {}
+                grid = source.get("transform") or []
+                if len(grid) != 6 or not all(band.get(key) for key in ("dtype", "sample_sha256", "mask_sha256")):
+                    return "Partial", "The fixed native256 source receipt lacks band or grid evidence"
+                if (len(decoded["bands"]) != 1 or any(decoded["bands"][0].get(k) != v for k, v in band.items())
+                        or decoded["crs"] != "EPSG:4326" or any(
+                            not math.isclose(a, b, rel_tol=0, abs_tol=5e-9)
+                            for a, b in zip(grid, decoded["transform"], strict=True))):
+                    return "Not comparable", "Decoded native256 GeoTIFF samples, mask or grid differ from the source crop"
     return "Comparable", "Staged source, native endpoint windows and decoded scenario products verified"

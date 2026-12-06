@@ -8,7 +8,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, parseTiffDimensions } from "./raster-helpers.js";
+import { NATIVE256_BBOX, buildBbox, parseTiffDimensions } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
@@ -58,6 +58,7 @@ var SCENARIOS = [
   { id: "small", width: 256, height: 256, salt: COVERAGE_SALTS.small },
   { id: "medium", width: 256, height: 256, salt: COVERAGE_SALTS.medium },
   { id: "large", width: 256, height: 256, salt: COVERAGE_SALTS.large },
+  { id: "native256", width: 256, height: 256, bbox: NATIVE256_BBOX },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -109,7 +110,7 @@ function findScenario(id) {
 function runCoverage(scenario) {
   var req = buildWcsGetCoverageRequest(SERVER_NAME, {
     coverage: coverageId,
-    bbox: buildBbox(COVERAGE_SIZES[scenario.id], scenario.salt),
+    bbox: scenario.bbox || buildBbox(COVERAGE_SIZES[scenario.id], scenario.salt),
     width: scenario.width,
     height: scenario.height,
     format: defaultFormat,
@@ -154,14 +155,10 @@ export function largeCoverage() {
   runCoverage(findScenario("large"));
 }
 
+export function native256Coverage() {
+  runCoverage(findScenario("native256"));
+}
+
 export function warmupWcs() {
-  if (selectedScenarios.indexOf("small") !== -1) {
-    smallCoverage();
-  }
-  if (selectedScenarios.indexOf("medium") !== -1) {
-    mediumCoverage();
-  }
-  if (selectedScenarios.indexOf("large") !== -1) {
-    largeCoverage();
-  }
+  SCENARIOS.forEach(runCoverage);
 }

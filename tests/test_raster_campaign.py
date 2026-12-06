@@ -27,7 +27,12 @@ class RasterCampaignTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             _, output = self.run_campaign(root, "--plan", "--repetitions", "2")
-            pairs = json.loads(output)["pairs"]
+            manifest = json.loads(output)
+            self.assertEqual(manifest["scenarios"], {"wcs": ["small", "medium", "large", "native256"],
+                                                    "cog-export": ["medium", "hd512", "native256"]})
+            _, subset = self.run_campaign(root, "--plan", "--wcs", "large", "--export", "native256")
+            self.assertEqual(json.loads(subset)["scenarios"], {"wcs": ["large"], "cog-export": ["native256"]})
+            pairs = manifest["pairs"]
             self.assertEqual([(p["pair"], p["vus"], p["servers"][0]) for p in pairs],
                              [(1, 1, "honua"), (1, 4, "geoserver"), (2, 4, "honua"), (2, 1, "geoserver")])
             self.assertEqual(list(root.iterdir()), [])
