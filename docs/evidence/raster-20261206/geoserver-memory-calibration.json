@@ -1,0 +1,317 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-12-06",
+  "scope": "GeoServer-only memory calibration. Round-robin small, medium, large, native256 WCS through the public WCS 2.0.1 service. A 256x256 TIFF signature and dimensions gate delivery.",
+  "compose_equivalent_extra_java_opts": "-Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m",
+  "diagnostics_only_extra_java_opts": "-XX:NativeMemoryTracking=summary -Xlog:gc:stdout:uptime,level,tags",
+  "container": {
+    "memory_limit_bytes": 4294967296,
+    "cpu_limit": 4,
+    "image_id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+    "geoserver": "3.0.1",
+    "geotools": "35.1",
+    "jvm": "21.0.12.1+1",
+    "image_tag": "geobench-geoserver:features-3.0.1-dec05"
+  },
+  "k6_image": "grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+  "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "original_default_profile": {
+    "window_mode": "moving",
+    "heap_options": "-Xms2g -Xmx2g -XX:+UseG1GC",
+    "docker_exit_code": 137,
+    "docker_oom_killed": true,
+    "cgroup_current_bytes_at_oom": 4294967296,
+    "cgroup_anon_bytes_at_oom": 4283338752,
+    "cgroup_file_bytes_at_oom": 40960,
+    "java_anon_rss_kib_at_oom": 4181604,
+    "swap_used_kib": 0,
+    "vus": 1,
+    "wcs_timed_attempts": 37,
+    "wcs_timed_deliveries": 0,
+    "export_timed_attempts": 30,
+    "export_timed_deliveries": 0,
+    "wcs_warmup_successes": 16,
+    "ranking": "unavailable",
+    "reference": "moving-memory-limit.json",
+    "disposition": "The GeoServer process died during warmup. All measured requests failed to deliver raster bytes. Withhold comparison of latency and throughput for those pairs."
+  },
+  "sampling": "Linux cgroup counters at one second. Read-only JVM heap and NMT summaries and process RSS approximately every seven seconds. Diagnostic helpers also used cgroup memory. Startup, readiness and a 64x64 smoke precede each series. Shared host build lock, isolated app network, GeoTIFF directly uploaded.",
+  "trials": {
+    "headroom": {
+      "window_mode": "moving",
+      "post_run_container_state": {
+        "Status": "running",
+        "OOMKilled": false,
+        "ExitCode": 0
+      },
+      "blocks": [
+        {
+          "vus": 1,
+          "duration_config_s": 45,
+          "requests": 61,
+          "valid_rasters": 61,
+          "errors": 0,
+          "pixels": 3997696,
+          "payload_bytes": 8500349,
+          "http_p95_ms_including_failures": 2839.704927,
+          "peak_cgroup_bytes_at_samples": 4294950912,
+          "cumulative_peak_cgroup_bytes": 4294967296,
+          "peak_sampled_anon_bytes": 4215177216,
+          "final_jvm_sample": {
+            "elapsed_s": 42,
+            "anonymous_kib": 4102732,
+            "rss_kib": 4144776,
+            "heap_used_kib": 1054722,
+            "heap_committed_kib": 1228800,
+            "nmt_committed_kib": 1562972,
+            "nmt_other_kib": 1522
+          },
+          "k6_threshold_exit_code": 0
+        },
+        {
+          "vus": 4,
+          "duration_config_s": 45,
+          "requests": 170,
+          "valid_rasters": 166,
+          "errors": 4,
+          "pixels": 10878976,
+          "payload_bytes": 23050358,
+          "http_p95_ms_including_failures": 5157.347175,
+          "peak_cgroup_bytes_at_samples": 4281331712,
+          "cumulative_peak_cgroup_bytes": 4294967296,
+          "peak_sampled_anon_bytes": 4204703744,
+          "final_jvm_sample": {
+            "elapsed_s": 50,
+            "anonymous_kib": 4105872,
+            "rss_kib": 4147976,
+            "heap_used_kib": 1063878,
+            "heap_committed_kib": 1228800,
+            "nmt_committed_kib": 1548993,
+            "nmt_other_kib": 370
+          },
+          "k6_threshold_exit_code": 99
+        }
+      ],
+      "observed_swap_bytes": {
+        "max": 4294967296,
+        "current": 0,
+        "peak": 0
+      },
+      "disposition": "A single GeoServer-only capacity trial. The bounded profile survived both blocks but failed the zero-error threshold at four VUs. It can be tested separately in paired runs. These blocks do not measure a cross-product speedup.",
+      "errors": {
+        "at_4_vus": "Four requests failed both the HTTP 200 and binary-response checks and returned XML. Post-block service remained running.",
+        "geoserver_log": "RasterFormatException and Eclipse Imagen RasterAccessor/AlgebraOpImage bounds failures occurred in the WCS raster processing path, including warp and TIFF writing. The aggregate counters do not link an individual exception to an HTTP request.",
+        "heap_exhaustion": "No Java OutOfMemoryError was found in the bounded-run container log. Process anonymous RSS exceeded the tracked HotSpot memory. These observations do not identify a specific native allocator."
+      },
+      "aligned_source_checks": [
+        {
+          "suite": "wcs",
+          "scenario": "small",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-61.0%29&SUBSET=Lat%2831.0%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 133516,
+          "source_bbox": "-61.1,31.0,-61.0,31.1",
+          "source_width": 2,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 3.552713678800501e-15,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 27900,
+          "expected_sample_sha256": "756e909cc0da39031cb60e6e112f2b39f4bd7275e1a4c3e950eee126a6677c66",
+          "observed_sample_sha256": "458d535da8e6b428236445b5c81860507ad266af345caecca24fec56f3249eff",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "05dca66dbf9ef7b1e1339e616d709f7ec29525dbd89abe4275464e37c2faf438",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": false
+        },
+        {
+          "suite": "wcs",
+          "scenario": "medium",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-56.1%29&SUBSET=Lat%2826.1%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 166356,
+          "source_bbox": "-61.1,26.1,-56.1,31.1",
+          "source_width": 100,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 7.105427357601002e-15,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+          "observed_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": true
+        },
+        {
+          "suite": "wcs",
+          "scenario": "large",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-31.1%29&SUBSET=Lat%281.1%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 131468,
+          "source_bbox": "-61.1,1.1,-31.1,31.1",
+          "source_width": 600,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 0.0,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "791f1fb3130cb8e1e38601517f6aa6414957f0d173ea201e55a953a3248fbb5e",
+          "observed_sample_sha256": "b0344100d62f8ccfdefd61fd2150968c7b28525f19308fd3985b739361fc904a",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": false
+        },
+        {
+          "suite": "wcs",
+          "scenario": "native256",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-48.3%29&SUBSET=Lat%2818.3%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 131468,
+          "source_bbox": "-61.1,18.3,-48.3,31.1",
+          "source_width": 256,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 0.0,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+          "observed_sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": true
+        },
+        {
+          "suite": "cog-export",
+          "scenario": "medium",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-56.1%29&SUBSET=Lat%2826.1%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 166356,
+          "source_bbox": "-61.1,26.1,-56.1,31.1",
+          "source_width": 100,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 7.105427357601002e-15,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+          "observed_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": true
+        },
+        {
+          "suite": "cog-export",
+          "scenario": "hd512",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-56.1%29&SUBSET=Lat%2826.1%2C31.1%29&SCALESIZE=i%28512%29%2Cj%28512%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 512,
+            "height": 512
+          },
+          "http_body_bytes": 664236,
+          "source_bbox": "-61.1,26.1,-56.1,31.1",
+          "source_width": 100,
+          "output_width": 512,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 0.0,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+          "observed_sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+          "expected_mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+          "observed_mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": true
+        },
+        {
+          "suite": "cog-export",
+          "scenario": "native256",
+          "http_request": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long%28-61.1%2C-48.3%29&SUBSET=Lat%2818.3%2C31.1%29&SCALESIZE=i%28256%29%2Cj%28256%29&FORMAT=image%2Ftiff",
+          "http_status": 200,
+          "tiff_dimensions": {
+            "width": 256,
+            "height": 256
+          },
+          "http_body_bytes": 131468,
+          "source_bbox": "-61.1,18.3,-48.3,31.1",
+          "source_width": 256,
+          "output_width": 256,
+          "crs": "EPSG:4326",
+          "dtype": "uint16",
+          "transform_max_absolute_error_in_degrees": 0.0,
+          "expected_invalid_pixels": 0,
+          "observed_invalid_pixels": 0,
+          "expected_sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+          "observed_sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+          "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "observed_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+          "nearest_tie_coordinates_per_axis": 0,
+          "native64": "verified",
+          "aligned_source_match": true
+        }
+      ],
+      "source_check_interpretation": "Single-arm tests validate the public GeoServer GeoTIFFs against native or nearest-neighbour source samples; both suites use its WCS endpoint. The centre of output cell k maps to source coordinate (2k+1)*source_width/(2*output_width). Integer values are boundaries equidistant from adjacent source-cell centres. Neither failing window has any such boundary along either axis. Small introduces invalid pixels and large changes samples with an equal all-valid mask. Neither can be explained by nearest-neighbour ties."
+    }
+  },
+  "fixture": {
+    "width": 7200,
+    "height": 3600,
+    "degrees_per_pixel": 0.05,
+    "crs": "EPSG:4326",
+    "dtype": "uint16",
+    "nodata": 0,
+    "nodata_stripes": false
+  },
+  "reproduction": {
+    "capacity_harness_commit": "e99ffa17a892680da83e928d7979e0d428a5272f",
+    "shape_harness_commit": "04744f72678a165c0c5211c083fb33b6582e5507",
+    "procedure": [
+      "Generate the default file with python3 data/small/generate_raster.py default.tif and verify source_sha256. Start one GeoServer container with the pinned image, --memory 4g --cpus 4, INSTALL_EXTENSIONS=false, STABLE_EXTENSIONS=ogcapi-features, and EXTRA_JAVA_OPTS set to the recorded profile and diagnostic flags.",
+      "Create workspace geobench and PUT the source to /geoserver/rest/workspaces/geobench/coveragestores/bench_raster/file.geotiff?configure=first&coverageName=bench_raster as image/tiff. The coverage reads the uploaded file. Issue a 64x64 WCS 2.0.1 smoke at 139.2325,35.2325,139.3325,35.3325, then begin sampling.",
+      "Place the k6 entrypoint beside the unmodified src/tests/wcs.js at the capacity harness commit. Set SERVER=geoserver, GEOSERVER_URL to the app origin, RASTER_WINDOW_MODE=moving, WCS_SCENARIOS=small,medium,large,native256, TRIAL_DURATION=45s. Run k6 in the isolated app network with TRIAL_VUS=1 then TRIAL_VUS=4 without restarting GeoServer.",
+      "For the sequential post-load audit, use the shape harness commit. Set GEOBENCH_RASTER_PATH to the same TIFF, GEOSERVER_URL to the app origin, RASTER_WINDOW_MODE=aligned, WCS_SCENARIOS=small,medium,large,native256, COG_EXPORT_SCENARIOS=medium,hd512,native256, COG_EXPORT_FORMAT=tiff. Run python3 scripts/response-shape-audit.py --server geoserver --tests wcs cog-export --output aligned-shapes.json with rasterio installed. Compare each audited_shape_entries result with compare_raster_evidence([entry]) from scripts/raster_source_evidence.py."
+    ],
+    "k6_entrypoint": [
+      "import { warmupWcs } from \"./wcs.js\";",
+      "export const options = { scenarios: { replay: {executor:\"constant-vus\", vus:Number(__ENV.TRIAL_VUS), duration:__ENV.TRIAL_DURATION, gracefulStop:\"10s\"} }, thresholds: { errors:[\"rate==0\"] } };",
+      "export default warmupWcs;"
+    ]
+  }
+}
