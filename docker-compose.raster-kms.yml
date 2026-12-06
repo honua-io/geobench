@@ -1,0 +1,19 @@
+# Use with the local emulator environment emitted by Honua's start-test-kms.sh.
+services:
+  postgis-honua:
+    ports: !override
+      - "127.0.0.1:${HONUA_RASTER_DB_PORT:-25432}:5432"
+  honua:
+    env_file:
+      - ${GEOBENCH_TEST_KMS_ENV:?Set the absolute path to the local test KMS environment file}
+    environment:
+      FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
+    tmpfs:
+      - /var/lib/honua/storage:uid=1001,gid=1001,mode=0700
+    networks:
+      - default
+      - test-kms
+networks:
+  test-kms:
+    external: true
+    name: ${GEOBENCH_TEST_KMS_NETWORK:?Set the local test KMS Docker network}

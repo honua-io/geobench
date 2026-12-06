@@ -24,6 +24,30 @@ Run `python3 scripts/run-raster-campaign.py --campaign raster-baseline --window-
 
 Remove `--plan` to run the pairs with the configured images and host ports. Use `GEOBENCH_RASTER_PATH` to supply a specific input, and `--lock-command /path/to/with-build-lock` on a shared host. Each pair gets a dedicated Compose project, an orchestrator log and its own result directory. Concurrent campaigns need separate host ports. The manifest in `results/raster-baseline-manifest.json` retains all planned pairs, including after an interruption. Use the same arguments with `--only r3-vu4` to execute a single unstarted block. Use a new campaign name to repeat a partial block and retain its original evidence.
 
+For a replay of the December image pair, build Honua at `99531f8e44a` using the linked Release JIT packaging instructions. The GeoServer tag below denotes the 3.0.1 image built with the staged OGC API Features extension described later on this page. Its WCS 2 endpoint served the raster requests. The Compose overlay supplies Honua's writable import storage and connects it to a disposable key service. Use the local KMS helper in the Honua checkout to generate the two keys. The example needs Docker Compose with `!override` support, `psql`, and a Python environment with NumPy and Rasterio. [Honua image instructions](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [Local KMS helper](feature-campaigns.md)
+
+```bash
+export GEOBENCH_TEST_KMS_NETWORK=geobench-raster-keyring
+export GEOBENCH_TEST_KMS_ENV="$(mktemp)"
+docker network create "$GEOBENCH_TEST_KMS_NETWORK"
+bash "$HONUA_CHECKOUT/scripts/ci/start-test-kms.sh" \
+  geobench-raster-kms "$GEOBENCH_TEST_KMS_NETWORK" > "$GEOBENCH_TEST_KMS_ENV"
+export COMPOSE_FILE=docker-compose.yml:docker-compose.raster-kms.yml
+export HONUA_IMAGE=geobench/honua-mixed:99531f8e44a GEOSERVER_IMAGE=geobench-geoserver:features-3.0.1
+export POSTGIS_IMAGE=postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
+export K6_IMAGE=grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
+export GEOSERVER_INSTALL_EXTENSIONS=false HONUA_STORAGE_PROFILE=source HONUA_RASTER_TILE_ZOOM_LEVELS=none
+export HONUA_IMAGESERVER_ID=default HONUA_WCS_COVERAGE=coverage_0 HONUA_COLLECTION_ID=1
+python3 data/small/generate.py
+export GEOBENCH_RASTER_PATH="$PWD/results/december-raster-source.tif"
+mkdir -p results
+python3 data/small/generate_raster.py "$GEOBENCH_RASTER_PATH"
+sha256sum "$GEOBENCH_RASTER_PATH"
+python3 scripts/run-raster-campaign.py --campaign december-raster-replay --window-mode aligned
+```
+
+Choose unused ports with `HONUA_PORT`, `GEOSERVER_PORT` and `HONUA_RASTER_DB_PORT` if the defaults are occupied. A source file matching the checksum above reproduces the original compressed input bytes. Keep the same file for both servers. After the last pair, remove the `geobench-raster-kms` container, its network and the temporary KMS environment file.
+
 Timed pairs keep PostgreSQL block and relation counters enabled. They disable per-statement duration logging by default to keep SQL logging overhead out of the comparison. Set `POSTGIS_LOG_MIN_DURATION_STATEMENT` for a separate query-tracing run. The manifest and workload metadata record the setting.
 
 Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
