@@ -1,0 +1,185 @@
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location("raster_pairs", SCRIPTS / "summarize-raster-pairs.py")
+pairs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pairs)
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def shape_audit(server, scenarios):
+    source = {"source_sha256": "b" * 64, "window": {"bbox": "0,0,2,2", "size": 2},
+              "valid_pixels": 3, "endpoints": []}
+    entries = []
+    for idx, name in enumerate(scenarios):
+        url = f"http://{server}/wcs?BBOX={idx},0,1,1&WIDTH=2&HEIGHT=2&FORMAT=tiff"
+        entry = {"suite": "wcs", "request": name, "protocol": "wcs", "family": "raster", "url": url,
+                 "status": 200, "image_format": "tiff", "raster_header_valid": True,
+                 "dimensions": {"width": 2, "height": 2},
+                 "decoded_pixels": {"status": "decoded", "bands": [
+                     {"color": "gray", "dtype": "uint8", "nodata": 0, "invalid_pixels": 1,
+                      "sample_sha256": "a" * 64, "mask_sha256": "c" * 64}],
+                     "crs": "EPSG:4326", "transform": [0, 1, 0, 2, 0, -1]}}
+        entries.append(entry)
+        from raster_source_evidence import aligned_request_url
+        source["endpoints"].append({"protocol": "wcs", "status": "verified",
+                                    "url": aligned_request_url(entry, "0,0,2,2", 2, server)})
+    return {"server": server, "entries": entries, "raster_source": source}
+
+
+class RasterPairTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def pair(self, n, vus=1, profile="baseline", scenarios=("small", "medium"), h_latency=8, g_latency=16):
+        order = ["honua", "geoserver"] if n % 2 else ["geoserver", "honua"]
+        name = f"{profile}-{vus}-{n}"
+        directory = self.root / name
+        settings = {"vus": vus, "selected_scenarios": list(scenarios), "scenario_duration_seconds": 10,
+                    "warmup_duration_seconds": 3, "cache_tier": "baseline"}
+        meta = {"runs": 1, "tests": {"wcs": settings}, "servers": order, "audit_shapes": 1,
+                "server_tuning": {"honua": {"max_concurrent_queries": 6, "max_connection_pool_size": 6,
+                                          "adaptive_admission_enabled": False, "response_caching_enabled": False},
+                                  "geoserver": {"max_connections": 6}}}
+        write(directory / "benchmark-metadata.json", meta)
+        report = {"runs": 1, "valid": True, "invalid_runs": [], "run_metadata": meta, "results": {}, "raster_delivery": []}
+        for server in pairs.SERVERS:
+            write(directory / f"system-cards/{server}.json", {})
+            write(directory / f"{server}-response-shapes.json", shape_audit(server, scenarios))
+            run = f"{server}-wcs-run1.json"
+            write(directory / run, {"metrics": {"http_reqs": {"count": 10}}})
+            rps = n if server == "honua" else 1
+            report["results"][server] = {"wcs": {s: {"p95": h_latency if server == "honua" else g_latency,
+                                                     "rps": rps, "error_rate_pct": 0} for s in scenarios}}
+            for scenario in scenarios:
+                report["raster_delivery"].append({"run": run, "scenario": scenario, "requests": rps * 10, "errors": 0,
+                                                  "http_failures": 0, "delivered_body_bytes": 121 * 10 * rps,
+                                                  "delivered_pixels": 4 * 10 * rps})
+            service = {"image_id": "sha256:" + "1" * 64, "cpus": 4, "memory_bytes": 4294967296,
+                       "configured_image": "example@sha256:" + "1" * 64}
+            write(directory / f"{server}-runtime.json", {"services": {k: service for k in
+                                                                      (server, "k6", f"postgis-{server}")},
+                                                        "geobench_commit": "a" * 40, "geobench_dirty": False,
+                                                        "dataset_sha256": "f" * 64})
+            write(directory / f"diagnostics/{server}/wcs-run1-io.json", {
+                "window": "whole k6 process including warmup and drain",
+                "summary": {"status": "available", "block_size": 8192,
+                            "database": {"blocks_hit": n * 33, "blocks_read": 4, "temp_files": 0, "temp_bytes": 0}}})
+        write(directory / "report.json", report)
+        return {"profile": profile, "vus": vus, "pair": n, "results_dir": name, "servers": order}
+
+    def summarize(self, *plans):
+        return pairs.summarize({"pairs": list(plans)}, self.root)["groups"]
+
+    def change(self, plan, name, fn):
+        path = self.root / plan["results_dir"] / name
+        data = json.loads(path.read_text())
+        fn(data)
+        write(path, data)
+
+    def test_fresh_pairs_retain_dispersion_counts_images_and_whole_process_io(self):
+        a, b, c = self.pair(1, h_latency=4, g_latency=8), self.pair(2, h_latency=18, g_latency=12), self.pair(3)
+        group, = self.summarize(b, a, c)
+        result = group["scenarios"]["wcs/small"]
+        self.assertEqual([p["pair"] for p in group["pairs"]], [1, 2, 3])
+        self.assertEqual(result["honua_over_geoserver"]["p95"], {"blocks": 3, "min": .5, "median": .5, "max": 1.5})
+        self.assertEqual(result["arms"]["honua"]["requests"]["median"], 20)
+        self.assertEqual(result["arms"]["honua"]["p95"]["median"], 8)
+        self.assertEqual(result["arms"]["honua"]["delivered_body_bytes"]["max"], 3630)
+        self.assertTrue(group["pairs"][0]["fairness"]["passed"])
+        self.assertEqual(group["pairs"][0]["provenance"]["honua"]["raster_source_sha256"], "b" * 64)
+        self.assertEqual(group["database_io"]["wcs"]["honua"]["database"]["blocks_hit"]["median"], 66)
+        self.assertNotIn("database_io", result)
+
+    def test_failure_mismatch_and_missing_scenario_are_scoped(self):
+        a, b = self.pair(1), self.pair(2)
+        def mutate(audit):
+            audit["entries"][0]["decoded_pixels"]["bands"][0]["sample_sha256"] = "d" * 64
+        self.change(a, "geoserver-response-shapes.json", mutate)
+        group, = self.summarize(a, b)
+        small = group["scenarios"]["wcs/small"]
+        self.assertEqual(small["eligible_pairs"], 1)
+        self.assertIn("withheld", small)
+        self.assertEqual(small["arms"]["honua"]["p95"]["blocks"], 2)
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/medium"])
+        self.change(b, "report.json", lambda r: r["raster_delivery"][1].update(errors=1))
+        self.change(a, "geoserver-response-shapes.json", lambda r: r["entries"].pop())
+        group, = self.summarize(a, b)
+        self.assertEqual(group["scenarios"]["wcs/medium"]["eligible_pairs"], 0)
+        self.assertEqual(group["pairs"][1]["scenarios"]["wcs/medium"]["arms"]["honua"]["delivery"]["errors"], 1)
+
+    def test_source_drift_missing_pair_and_reset_counter(self):
+        a, b = self.pair(1), self.pair(2)
+        self.change(b, "diagnostics/honua/wcs-run1-io.json", lambda r: r.update(summary={"status": "reset"}))
+        group, = self.summarize(a, b)
+        self.assertEqual(group["database_io"]["wcs"]["honua"], {"available_blocks": 1, "planned_blocks": 2})
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+        for server in pairs.SERVERS:
+            self.change(b, f"{server}-response-shapes.json", lambda r: r["raster_source"].update(source_sha256="e" * 64))
+        group, = self.summarize(a, b)
+        self.assertTrue(group["issues"])
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+        group, = self.summarize(a, {**b, "results_dir": "never-ran"})
+        self.assertEqual(group["scenarios"]["wcs/small"]["eligible_pairs"], 1)
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+
+    def test_declared_source_server_order_and_workload_must_match_every_block(self):
+        a = self.pair(1)
+        manifest = {"pairs": [{**a, "servers": list(reversed(a["servers"]))}], "source_sha256": "c" * 64,
+                    "scenarios": {"wcs": ["medium", "small"]}, "warmup_seconds": 5, "scenario_seconds": 11}
+        group, = pairs.summarize(manifest, self.root)["groups"]
+        self.assertTrue(all("withheld" in s for s in group["scenarios"].values()))
+        reasons = group["pairs"][0]["issues"]
+        self.assertIn("observed server order differs from manifest", reasons)
+        self.assertIn("wcs selected scenarios differ from manifest", reasons)
+        self.assertIn("wcs warmup_duration_seconds differs from manifest", reasons)
+        self.assertIn("wcs scenario_duration_seconds differs from manifest", reasons)
+        self.assertIn("honua raster source differs from manifest", reasons)
+        self.assertIn("geoserver raster source differs from manifest", reasons)
+        manifest["pairs"] = [{**a, "results_dir": "missing"}]
+        group, = pairs.summarize(manifest, self.root)["groups"]
+        self.assertEqual(group["scenarios"]["wcs/small"]["eligible_pairs"], 0)
+        self.assertIn("withheld", group["scenarios"]["wcs/medium"])
+        self.assertEqual(group["database_io"]["wcs"]["honua"]["available_blocks"], 0)
+
+    def test_separate_profiles_and_vus_reject_duplicate_input(self):
+        a = self.pair(1)
+        b = self.pair(1, 2)
+        c = self.pair(1, 1, "alternate-fixture")
+        self.assertEqual(len(self.summarize(a, b, c)), 3)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.summarize(a, {**a, "pair": 2})
+
+    def test_baseline_profile_rejects_adaptive_or_undocumented_cache_evidence(self):
+        a = self.pair(1)
+        self.change(a, "benchmark-metadata.json", lambda r: r["server_tuning"]["honua"].update(adaptive_admission_enabled=True))
+        group, = self.summarize(a)
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+        group, = self.summarize({**a, "profile": "adaptive"})
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+
+    def test_budget_failure_and_stale_report(self):
+        a = self.pair(1)
+        self.change(a, "benchmark-metadata.json", lambda r: r["server_tuning"]["geoserver"].update(max_connections=4))
+        group, = self.summarize(a)
+        self.assertFalse(group["pairs"][0]["fairness"]["passed"])
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+        self.change(a, "report.json", lambda r: r.update(runs=3, valid=False, invalid_runs=["honua-wcs-run1.json"]))
+        group, = self.summarize(a)
+        self.assertIn("pair report is invalid", group["pairs"][0]["issues"])
+
+
+if __name__ == "__main__":
+    unittest.main()
