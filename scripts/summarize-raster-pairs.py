@@ -66,6 +66,8 @@ def provenance(directory, server):
                 and positive(service.get("cpus")) and positive(service.get("memory_bytes"))):
             raise ValueError(f"{name} is missing an image ID or resource limits")
         services[role] = {key: service[key] for key in ("configured_image", "image_id", "cpus", "memory_bytes")}
+        if name == "geoserver" and "glibc_allocator" in service:
+            services[role]["glibc_allocator"] = service["glibc_allocator"]
         revision = (service.get("oci_labels") or {}).get("org.opencontainers.image.revision")
         if revision:
             services[role]["revision"] = revision

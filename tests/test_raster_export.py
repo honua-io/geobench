@@ -65,6 +65,8 @@ class RasterExportTests(unittest.TestCase):
                        {"status": "exited", "exit_code": 137, "oom_killed": True, "restart_count": 0, "error": "sensitive"})
         self.fixture.change(plan, "benchmark-metadata.json", lambda meta: meta["server_tuning"]["geoserver"].update(
             extra_java_opts="-Xms384m -Xmx1200m -XX:MaxDirectMemorySize=256m -XX:+UseG1GC -Dsensitive=1"))
+        self.fixture.change(plan, "geoserver-runtime.json", lambda runtime: runtime["services"]["geoserver"].update(
+            glibc_allocator={"MALLOC_ARENA_MAX": 2, "MALLOC_TRIM_THRESHOLD_": 131072, "private": "sensitive"}))
         output = exporter.export(self.summary(plan))
         group, = output["groups"]
         pair, = group["pairs"]
@@ -74,6 +76,8 @@ class RasterExportTests(unittest.TestCase):
         config, = output["configurations"].values()
         self.assertEqual(config["server_tuning"]["geoserver"]["configured_jvm_resource_flags"],
                          ["-Xms384m", "-Xmx1200m", "-XX:MaxDirectMemorySize=256m", "-XX:+UseG1GC"])
+        self.assertEqual(config["provenance"]["geoserver"]["services"]["server"]["glibc_allocator"],
+                         {"MALLOC_ARENA_MAX": 2, "MALLOC_TRIM_THRESHOLD_": 131072})
         self.assertNotIn("sensitive", json.dumps(output))
 
     def test_resource_samples_are_scoped_to_suite_and_container_lifetime(self):

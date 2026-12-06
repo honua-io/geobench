@@ -46,6 +46,8 @@ def configuration(pair):
             service = data["services"][role]
             services[role] = {**digest(service, "image_id"), **digest(service, "revision"),
                               **numbers(service, ("cpus", "memory_bytes"))}
+            if server == "geoserver" and role == "server" and "glibc_allocator" in service:
+                services[role]["glibc_allocator"] = numbers(service["glibc_allocator"], ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"))
             # A configured tag identifies custom server builds with no source-revision label.
             # Keep only its portable tag component. Registries and repository names stay local.
             tag = re.fullmatch(r"[^:@]+:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})",

@@ -36,6 +36,13 @@ def main():
             "memory_bytes": container["HostConfig"]["Memory"],
         }
         if service == "geoserver":
+            # An opt-in raster profile controls native allocations outside the Java heap.
+            allocator = {}
+            for entry in container["Config"].get("Env") or ():
+                name, _, value = entry.partition("=")
+                if name in ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_") and value.isascii() and value.isdecimal():
+                    allocator[name] = int(value)
+            services[service]["glibc_allocator"] = allocator
             # Extensions are installed at startup and are not covered by the
             # base image digest. Capture every installed JAR's content hash.
             services[service]["jar_sha256"] = command(
