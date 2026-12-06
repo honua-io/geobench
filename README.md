@@ -190,6 +190,15 @@ provides all three. To check another image, run
 database after raster initialization. This checks installed drivers as well as
 the database's `postgis.gdal_enabled_drivers` setting.
 
+The Honua adapter imports source pixels with an explicitly empty
+`tileZoomLevels` list (a comma in the multipart form), checks the importer
+reported zero generated display tiles, and verifies the tile table is empty
+for the imported raster. It records the source hash, storage layer and raster
+IDs in `honua-raster-publication.json`. For WCS, the adapter also saves the
+GetCapabilities and DescribeCoverage documents and passes the verified public
+coverage name to the workload. Set `HONUA_WCS_COVERAGE` when a service
+advertises multiple coverages.
+
 The small, medium and large requests span 0.1°, 5° and 30° respectively.
 The export track's `hd512` uses the same 5° span as `medium` at twice the
 output width and height. Use `WCS_VUS` and `COG_EXPORT_VUS` to vary clients.

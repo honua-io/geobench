@@ -462,6 +462,7 @@ run_adapter() {
       pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null | cut -d: -f2)
       HONUA_URL="http://localhost:${HONUA_PORT:-8081}" \
       GEOBENCH_TESTS="${TESTS[*]}" \
+      GEOBENCH_RASTER_RECEIPT_DIR="${RESULTS_DIR}" \
       HONUA_API_KEY="${HONUA_ADMIN_PASSWORD:-GeoBench-Admin-Key-2026!}" \
       PGURL="postgresql://geobench:geobench_pass@localhost:${pg_host_port}/geobench" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -766,6 +767,10 @@ for server in "${SERVERS[@]}"; do
   # 2. Run adapter
   echo "[2/4] Setting up ${server}..."
   run_adapter "${server}"
+  if [ "${server}" = honua ] && [[ " ${TESTS[*]} " == *" wcs "* ]]; then
+    HONUA_WCS_COVERAGE="$(jq -er '.wcs_coverage' "${RESULTS_DIR}/honua-raster-publication.json")"
+    export HONUA_WCS_COVERAGE
+  fi
 
   # 2b. Capture lightweight response shapes before timed load
   run_response_shape_audit "${server}"

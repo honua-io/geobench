@@ -17,6 +17,39 @@ from raster_source_evidence import verify_source_window
 prepare = runpy.run_path(str(SCRIPTS / "prepare-raster-fixture.py"))["prepare"]
 
 
+discover_coverage = runpy.run_path(str(SCRIPTS / "record-honua-raster-publication.py"))["discover_coverage"]
+
+
+class RasterPublicationTests(unittest.TestCase):
+    @staticmethod
+    def responses(available, described):
+        def fetch(operation, query):
+            if operation == "GetCapabilities":
+                assert not query
+                tag, ids = "CoverageOfferingBrief", available
+            else:
+                assert operation == "DescribeCoverage"
+                assert query.get("coverage") in available
+                tag, ids = "CoverageOffering", described
+            rows = "".join(f"<{tag}><name>{key}</name></{tag}>" for key in ids)
+            return f'<root xmlns="http://www.opengis.net/wcs">{rows}</root>'
+
+        return fetch
+
+    def test_public_id_is_discovered_and_description_must_match(self):
+        self.assertEqual("coverage_0", discover_coverage(self.responses(["coverage_0"], ["coverage_0"])))
+        with self.assertRaisesRegex(ValueError, "DescribeCoverage"):
+            discover_coverage(self.responses(["coverage_0"], ["coverage_1"]))
+
+    def test_require_unique_coverage_or_explicit_advertised_name(self):
+        fetch = self.responses(["coverage_0", "coverage_2"], ["coverage_2"])
+        with self.assertRaisesRegex(ValueError, "advertised"):
+            discover_coverage(fetch)
+        with self.assertRaisesRegex(ValueError, "advertised"):
+            discover_coverage(fetch, "coverage_1")
+        self.assertEqual("coverage_2", discover_coverage(fetch, "coverage_2"))
+
+
 class RasterStagingTests(unittest.TestCase):
     def test_resume_reuses_identical_fixture_and_rejects_missing_or_changed_bytes(self):
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
