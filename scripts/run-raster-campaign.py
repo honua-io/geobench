@@ -43,6 +43,7 @@ def make_manifest(args):
     return {
         "campaign": args.campaign,
         "source_sha256": digest,
+        "postgis_log_min_duration_statement": os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1",
         "warmup_seconds": args.warmup,
         "scenario_seconds": args.duration,
         "scenarios": {"wcs": args.wcs, "cog-export": args.export},
@@ -107,6 +108,7 @@ def main():
             STRICT_PAYLOAD_COMPARABLE="1", CONTINUE_ON_K6_FAILURE="1", RESUME_EXISTING="0",
             WCS_SCENARIOS=",".join(args.wcs), COG_EXPORT_SCENARIOS=",".join(args.export),
             COG_EXPORT_FORMAT="geotiff",
+            POSTGIS_LOG_MIN_DURATION_STATEMENT=manifest["postgis_log_min_duration_statement"],
         )
         for suite in ("WCS", "COG_EXPORT"):
             env[f"{suite}_VUS"] = str(row["vus"])

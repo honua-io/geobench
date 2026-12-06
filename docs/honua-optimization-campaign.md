@@ -22,6 +22,8 @@ The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both se
 
 Run `python3 scripts/run-raster-campaign.py --campaign raster-baseline --plan` to preview the ten pairs. Remove `--plan` to run them with the configured images and host ports. Use `GEOBENCH_RASTER_PATH` to supply a specific input, and `--lock-command /path/to/with-build-lock` on a shared host. Each pair gets a dedicated Compose project, an orchestrator log and its own result directory. Concurrent campaigns need separate host ports. The manifest in `results/raster-baseline-manifest.json` retains all planned pairs, including after an interruption. Use the same arguments with `--only r3-vu4` to execute a single unstarted block. Use a new campaign name to repeat a partial block and retain its original evidence.
 
+Timed pairs keep PostgreSQL block and relation counters enabled. They disable per-statement duration logging by default to keep SQL logging overhead out of the comparison. Set `POSTGIS_LOG_MIN_DURATION_STATEMENT` for a separate query-tracing run. The manifest and workload metadata record the setting.
+
 Each raster suite reserves 60 seconds after warmup and between measured scenarios for outstanding HTTP requests to finish. A fast response can leave part of that interval idle. Each warmup iteration issues one request and rotates through the selected windows. Throughput counts responses to requests issued during the configured load interval, including completions during drain. This schedule keeps a slow WCS request from increasing load on the next window.
 
 ## Honua and GeoServer on source-backed OGC API Features

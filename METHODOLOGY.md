@@ -235,7 +235,7 @@ messier than the primary track. They should be published separately with explici
 | Feature | WFS filtered queries | Yes | Yes | Pending | Secondary | Current harness uses the shared Honua/GeoServer WFS 2.0 + FES 2.0 profile; QGIS needs a separate 1.1-equivalent row |
 | Feature | WMS GetMap with OGC `FILTER` | Yes | Yes | No | Secondary | Deterministic equality/range/like filter patterns on raster rendering |
 | Raster/Tiles | WMTS tile fetch | No | Yes | No | Secondary | Published only as an explicit warm-tile-cache row; cache-fill or uncached behavior belongs in a separate diagnostic track |
-| Raster | WCS coverage access | No | Yes | No | Experimental | Requires explicit coverage configuration and shared sample coverage data |
+| Raster | WCS coverage access | Yes | Yes | No | Experimental | Honua WCS 1.0 and GeoServer WCS 2.0.1 serve the same checksummed GeoTIFF. Paired timings require matching decoded grids, samples and masks for the measured window. |
 
 ### Supplemental Native Track
 

@@ -19,7 +19,7 @@ class RasterCampaignTests(unittest.TestCase):
     def run_campaign(self, root, *args):
         stdout = io.StringIO()
         with patch.object(campaign, "ROOT", root), patch.object(sys, "argv", ["run", "--campaign", "raster", *args]), \
-                patch.dict(os.environ, {"GEOBENCH_RASTER_PATH": ""}), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                patch.dict(os.environ, {"GEOBENCH_RASTER_PATH": "", "POSTGIS_LOG_MIN_DURATION_STATEMENT": ""}), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
             code = campaign.main()
         return code, stdout.getvalue()
 
@@ -42,7 +42,7 @@ class RasterCampaignTests(unittest.TestCase):
             root = Path(temp)
             (root / "scripts").mkdir()
             harness = root / "scripts/run-benchmark.sh"
-            harness.write_text('#!/bin/sh\nprintenv RESULT_TIMESTAMP COMPOSE_PROJECT_NAME SERVERS WCS_VUS COG_EXPORT_FORMAT\n')
+            harness.write_text('#!/bin/sh\nprintenv RESULT_TIMESTAMP COMPOSE_PROJECT_NAME SERVERS WCS_VUS COG_EXPORT_FORMAT POSTGIS_LOG_MIN_DURATION_STATEMENT\n')
             harness.chmod(0o755)
             args = ["--repetitions", "2", "--only", "r2-vu1"]
             code, _ = self.run_campaign(root, *args)
@@ -52,7 +52,8 @@ class RasterCampaignTests(unittest.TestCase):
             self.assertEqual(len(manifest["pairs"]), 4)
             log = results / "raster-r2-vu1/orchestrator.log"
             before = log.read_text()
-            self.assertEqual(before.splitlines(), ["raster-r2-vu1", "gb-raster-r2-vu1", "geoserver honua", "1", "geotiff"])
+            self.assertEqual(before.splitlines(), ["raster-r2-vu1", "gb-raster-r2-vu1", "geoserver honua", "1", "geotiff", "-1"])
+            self.assertEqual(manifest["postgis_log_min_duration_statement"], "-1")
             with self.assertRaises(SystemExit):
                 self.run_campaign(root, *args)
             self.assertEqual(log.read_text(), before)

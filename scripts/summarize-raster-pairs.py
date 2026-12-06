@@ -190,6 +190,9 @@ def read_pair(directory, plan, manifest):
         pair["configuration_sha256"] = fingerprint([pins, tests, tuning])
         for track, settings in tests.items():
             selected = settings["selected_scenarios"]
+            if ("postgis_log_min_duration_statement" in manifest and
+                    settings.get("postgis_log_min_duration_statement") != manifest["postgis_log_min_duration_statement"]):
+                pair["issues"].append(f"{track} database statement logging differs from manifest")
             window_mode = settings.get("window_mode", "moving")
             if window_mode not in ("moving", "aligned") or window_mode != manifest.get("window_mode", window_mode):
                 pair["issues"].append(f"{track} window mode is invalid or differs from manifest")
