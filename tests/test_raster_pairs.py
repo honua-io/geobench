@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class RasterPairTests(unittest.TestCase):
                                           "adaptive_admission_enabled": False, "response_caching_enabled": False},
                                   "geoserver": {"max_connections": 6}}}
         write(directory / "benchmark-metadata.json", meta)
-        report = {"runs": 1, "valid": True, "invalid_runs": [], "run_metadata": meta, "results": {}, "raster_delivery": []}
+        report = {"runs": 1, "valid": True, "invalid_runs": {}, "run_metadata": meta, "results": {}, "raster_delivery": []}
         for server in pairs.SERVERS:
             write(directory / f"system-cards/{server}.json", {})
             write(directory / f"{server}-response-shapes.json", shape_audit(server, scenarios))
@@ -102,6 +103,29 @@ class RasterPairTests(unittest.TestCase):
         self.assertEqual(group["pairs"][0]["provenance"]["honua"]["raster_source_sha256"], "b" * 64)
         self.assertEqual(group["database_io"]["wcs"]["honua"]["database"]["blocks_hit"]["median"], 66)
         self.assertNotIn("database_io", result)
+
+    def test_real_report_is_eligible_when_k6_runs_are_valid(self):
+        plan = self.pair(1, scenarios=("small",))
+        directory = self.root / plan["results_dir"]
+        for server in pairs.SERVERS:
+            tag = "{bbox_size:small}"
+            metrics = {
+                "http_reqs": {"count": 2}, "checks": {"value": 1}, "errors": {"value": 0},
+                "http_req_failed": {"value": 0}, "http_req_duration": {"med": 12, "p(95)": 16, "p(99)": 18},
+                "http_req_duration" + tag: {"med": 12, "p(95)": 16, "p(99)": 18},
+                "http_reqs" + tag: {"count": 2}, "errors" + tag: {"passes": 0, "fails": 2, "value": 0},
+                "http_req_failed" + tag: {"passes": 0, "fails": 2, "value": 0},
+                "raster_response_body_bytes" + tag: {"count": 80}, "raster_output_pixels" + tag: {"count": 8},
+            }
+            write(directory / f"{server}-wcs-run1.json", {"metrics": metrics})
+        subprocess.run([sys.executable, str(SCRIPTS / "generate-report.py"), "--results-dir", str(directory),
+                        "--output", str(directory / "report.md"), "--runs", "1", "--servers", "honua,geoserver"],
+                       check=True, capture_output=True, text=True)
+        group, = self.summarize(plan)
+        self.assertEqual(group["pairs"][0]["issues"], [])
+        result = group["scenarios"]["wcs/small"]
+        self.assertEqual(result["eligible_pairs"], 1, group["pairs"][0]["scenarios"])
+        self.assertEqual(result["honua_over_geoserver"]["p95"]["median"], 1)
 
     def test_failure_mismatch_and_missing_scenario_are_scoped(self):
         a, b = self.pair(1), self.pair(2)
@@ -176,7 +200,7 @@ class RasterPairTests(unittest.TestCase):
         group, = self.summarize(a)
         self.assertFalse(group["pairs"][0]["fairness"]["passed"])
         self.assertIn("withheld", group["scenarios"]["wcs/small"])
-        self.change(a, "report.json", lambda r: r.update(runs=3, valid=False, invalid_runs=["honua-wcs-run1.json"]))
+        self.change(a, "report.json", lambda r: r.update(runs=3, valid=False, invalid_runs={"honua-wcs-run1.json": ["k6 checks failed"]}))
         group, = self.summarize(a)
         self.assertIn("pair report is invalid", group["pairs"][0]["issues"])
 

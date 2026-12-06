@@ -137,7 +137,7 @@ def read_pair(directory, plan, manifest):
         meta = read_object(directory / "benchmark-metadata.json")
         tests = {t: meta["tests"][t] for t in TRACKS if t in meta["tests"]}
         report = read_object(directory / "report.json")
-        if report.get("valid") is not True or report.get("invalid_runs") != []:
+        if report.get("valid") is not True or report.get("invalid_runs") != {}:
             pair["issues"].append("pair report is invalid")
         if meta.get("runs") != 1 or report.get("runs") != 1:
             pair["issues"].append("each pair needs one fresh run per server")
