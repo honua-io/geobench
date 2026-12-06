@@ -98,14 +98,17 @@ Median SQL execution times below come from three measured rounds after one warmu
 
 ### Honua WCS under concurrent HTTP load
 
-Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison used three counterbalanced pairs, with 80 timed requests per build per pair. Every measured TIFF matched its reference payload. Across the two independent experiments, all 960 measured responses passed. A separate source check covered edge padding and reprojection. The table gives the median of three block-level measurements for each build.
+Two clients rotated through five WCS 1.0 `GetCoverage` windows. Each comparison used three counterbalanced pairs, with 80 timed requests per build per pair. Every measured TIFF matched its reference payload. Across three independent experiments, all 1,440 measured responses passed. A separate source check covered edge padding and reprojection. The table gives the median of three block-level measurements for each build.
 
 | Change | HTTP p95 | Successful requests/s | Measured database effect |
 | --- | ---: | ---: | --- |
 | Evaluate each native window and rendered raster once | 5,887 → 427 ms | 0.39 → 7.29 | Native window scans fell from six to one and render evaluations from nine to one. |
 | Read NoData once on a single-band source, on top of the export change | 387 → 323 ms | 7.85 → 10.33 | Primary metadata SQL fell from 101 to 37 ms per request and shared-buffer accesses fell from 19,730 to 6,600. |
+| Read only the primary grid for GetCoverage | 326 → 294 ms | 10.31 → 12.98 | Primary metadata SQL fell from 36.75 to 0.35 ms per request. Whole-source TOAST buffer accesses fell from 6,673 to 17 per request. |
 
-Retain both changes. The first reduced p95 by 90.1–93.3% across pairs. The second reduced p95 by 15.7–19.3%, while the 30° window regressed by 10.4% in one pair. Its WCS 1 and WCS 2 descriptions matched across builds. The two experiments measured their shared middle revision independently. Their buffer counters describe warm-cache access. [Export replay, plans and I/O](evidence/wcs-raster-window-20261206/README.md) · [Metadata replay, per-window results and multiband checks](evidence/raster-20261206/primary-metadata/README.md) · [Metadata server change](https://github.com/honua-io/honua-server/commit/9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa)
+Retain the three changes. The first reduced p95 by 90.1–93.3% across pairs. The second reduced p95 by 15.7–19.3%, while the 30° window regressed by 10.4% in one pair. Its WCS 1 and WCS 2 descriptions matched across builds. Each experiment measured its own baseline. Their buffer counters describe warm-cache access. [Export replay, plans and I/O](evidence/wcs-raster-window-20261206/README.md) · [Metadata replay, per-window results and multiband checks](evidence/raster-20261206/primary-metadata/README.md) · [Metadata server change](https://github.com/honua-io/honua-server/commit/9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa)
+
+The grid lookup reduced overall p95 by 2.2–16.1% in each pair. The large window had a median paired p95 increase of 2.4%, ranging from a 15.5% reduction to a 20.4% increase. WCS 1 and WCS 2 DescribeCoverage still returned the same grid and NoData values. [Grid-only replay and per-window results](evidence/raster-20261206/getcoverage-grid/README.md) · [Grid-only server change](https://github.com/honua-io/honua-server/commit/346dbd05c86dd2aa2ac4497b37f5608808af21d8)
 
 ### How GeoServer reads a coverage
 
