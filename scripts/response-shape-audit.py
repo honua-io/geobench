@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from raster_evidence import decoded_raster_pixels, raster_shape
-from raster_source_evidence import NATIVE256_BBOX, verify_source_window
+from raster_source_evidence import aligned_bbox, verify_source_window
 from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
@@ -651,6 +651,9 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
     scenario_env = "COG_EXPORT_SCENARIOS" if cog else "WCS_SCENARIOS"
     selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
     sizes["native256"] = 12.8
+    mode = env("RASTER_WINDOW_MODE", "") or "moving"
+    if mode not in ("moving", "aligned"):
+        raise ValueError("RASTER_WINDOW_MODE must be moving or aligned")
 
     coverage = env("HONUA_WCS_COVERAGE" if honua else "GEOSERVER_WCS_COVERAGE", "")
     coverage = coverage or env("WCS_COVERAGE", "") or ("coverage_0" if honua else "geobench:bench_raster")
@@ -677,7 +680,8 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
     for name, span in sizes.items():
         if name not in selected:
             continue
-        bbox = NATIVE256_BBOX if name == "native256" else bbox_around_point(139.2825, 35.2825, span / 2)
+        fixed = mode == "aligned" or name == "native256"
+        bbox = aligned_bbox(name) if fixed else bbox_around_point(139.2825, 35.2825, span / 2)
         size = 512 if name == "hd512" else DEFAULT_IMAGE_SIZE
         if protocol == "imageserver":
             params = {
@@ -689,7 +693,7 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
             url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format)
         requests.append({
             "family": "raster", "protocol": protocol, "suite": suite, "request": name,
-            "url": url,
+            "url": url, "window_mode": mode,
             "expected_format": expected_format, "expected_dimensions": {"width": size, "height": size},
         })
     return requests
@@ -985,6 +989,9 @@ def summarize_entry(entry: dict[str, Any], body: bytes, payload: Any | None) -> 
         "sha256": sha256_bytes(body),
     }
 
+    if "window_mode" in entry:
+        summary["window_mode"] = entry["window_mode"]
+
     if entry["family"] == "feature":
         if entry.get("protocol") == "geoservices-rest":
             summary.update(geoservices_feature_shape(payload))
@@ -1021,6 +1028,8 @@ def summarize_error(entry: dict[str, Any], error: str) -> dict[str, Any]:
         "sha256": "",
         "summary": f"error={error}",
     }
+    if "window_mode" in entry:
+        summary["window_mode"] = entry["window_mode"]
     if "expected_format" in entry:
         summary.update(
             expected_format=entry["expected_format"], expected_dimensions=entry["expected_dimensions"],

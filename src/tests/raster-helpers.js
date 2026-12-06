@@ -160,6 +160,15 @@ export function buildBbox(sizeDeg, salt) {
   return randomBbox(sizeDeg, salt);
 }
 
+// Coverage windows use the northwest source cell edge shared by all fixed scenarios.
+export function coverageBbox(sizeDeg, salt, fixedBbox) {
+  var mode = __ENV.RASTER_WINDOW_MODE || "moving";
+  if (mode !== "moving" && mode !== "aligned") throw new Error("Unknown raster window mode: " + mode);
+  if (fixedBbox) return fixedBbox;
+  if (mode === "moving") return buildBbox(sizeDeg, salt);
+  return ["-61.1", (31.1 - sizeDeg).toFixed(1), (-61.1 + sizeDeg).toFixed(1), "31.1"].join(",");
+}
+
 function parseBbox(bbox) {
   var parts = String(bbox).split(",").map(function (value) {
     return parseFloat(value);
