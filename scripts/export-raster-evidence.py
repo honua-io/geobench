@@ -61,6 +61,13 @@ def configuration(pair):
         for key in ("adaptive_admission_enabled", "response_caching_enabled", "prepared_statements"):
             if type(tuning.get(key)) is bool:
                 selected[key] = tuning[key]
+        if server == "geoserver":
+            # Only publish recognized resource flags. Free-form options may contain local paths or secrets.
+            options = tuning.get("extra_java_opts", "").split()
+            flags = [flag for flag in options if re.fullmatch(
+                r"(?:-Xm[sx]|-XX:MaxDirectMemorySize=)[0-9]+[kKmMgG]?|-XX:\+Use(?:G1|Serial|Parallel|Z|Shenandoah)GC", flag)]
+            if flags:
+                selected["configured_jvm_resource_flags"] = flags
         config["server_tuning"][server] = selected
     for track in TRACKS:
         if track not in pair["workload"]:
@@ -113,6 +120,18 @@ def pair_record(pair):
               "scenarios": {}, "database_io": {}}
     if isinstance(order, list) and sorted(order) == sorted(SERVERS):
         record["observed_server_order"] = order
+    if pair.get("server_state"):
+        record["server_state"] = {}
+        for server in SERVERS:
+            state = pair["server_state"].get(server, {})
+            if not state:
+                continue
+            selected = numbers(state, ("exit_code", "restart_count"))
+            if type(state.get("oom_killed")) is bool:
+                selected["oom_killed"] = state["oom_killed"]
+            if state.get("status") in ("created", "running", "paused", "restarting", "removing", "exited", "dead"):
+                selected["status"] = state["status"]
+            record["server_state"][server] = selected
     for name, source in pair["scenarios"].items():
         track, _ = scenario_name(name).split("/")
         duration = pair["workload"][track]["scenario_duration_seconds"]

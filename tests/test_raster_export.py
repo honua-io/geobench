@@ -58,6 +58,24 @@ class RasterExportTests(unittest.TestCase):
         self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
         self.assertNotIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
 
+    def test_container_failure_excludes_pair_and_retains_only_public_state(self):
+        plan = self.fixture.pair(1)
+        directory = self.fixture.root / plan["results_dir"]
+        fixtures.write(directory / "diagnostics/geoserver/server-state.json",
+                       {"status": "exited", "exit_code": 137, "oom_killed": True, "restart_count": 0, "error": "sensitive"})
+        self.fixture.change(plan, "benchmark-metadata.json", lambda meta: meta["server_tuning"]["geoserver"].update(
+            extra_java_opts="-Xms384m -Xmx1200m -XX:MaxDirectMemorySize=256m -XX:+UseG1GC -Dsensitive=1"))
+        output = exporter.export(self.summary(plan))
+        group, = output["groups"]
+        pair, = group["pairs"]
+        self.assertEqual(pair["server_state"]["geoserver"],
+                         {"status": "exited", "exit_code": 137, "oom_killed": True, "restart_count": 0})
+        self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+        config, = output["configurations"].values()
+        self.assertEqual(config["server_tuning"]["geoserver"]["configured_jvm_resource_flags"],
+                         ["-Xms384m", "-Xmx1200m", "-XX:MaxDirectMemorySize=256m", "-XX:+UseG1GC"])
+        self.assertNotIn("sensitive", json.dumps(output))
+
     def test_old_rounded_summary_fails_instead_of_publishing_incorrect_rate(self):
         summary = self.summary(self.fixture.pair(1))
         arm = summary["groups"][0]["pairs"][0]["scenarios"]["wcs/small"]["arms"]["honua"]

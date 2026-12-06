@@ -186,6 +186,14 @@ write_diagnostics_artifacts() {
     server_service="qgis-server"
   fi
 
+  # Inspect before Compose removes the container, including servers that have exited.
+  local container_id state
+  container_id="$(docker compose --profile "${server}" ps --all --quiet "${server_service}")" || container_id=""
+  if [ -n "${container_id}" ] && state="$(docker inspect --format \
+    '{"status":{{json .State.Status}},"oom_killed":{{.State.OOMKilled}},"exit_code":{{.State.ExitCode}},"restart_count":{{.RestartCount}}}' "${container_id}")"; then
+    printf '%s\n' "${state}" > "${diag_dir}/server-state.json"
+  fi
+
   docker compose --profile "${server}" logs --no-color "${server_service}" > "${diag_dir}/server.log" 2>&1 || true
   docker compose --profile "${server}" logs --no-color "postgis-${server}" > "${diag_dir}/postgis.log" 2>&1 || true
   grep -E "duration: .*statement:" "${diag_dir}/postgis.log" > "${diag_dir}/sql-statements.log" 2>/dev/null || true
@@ -212,6 +220,7 @@ cleanup_on_exit() {
   if [ "${STACK_ACTIVE}" = "1" ] && [ "${status}" -ne 0 ]; then
     echo ""
     echo "Cleaning up benchmark stack after failure..."
+    write_diagnostics_artifacts "${server}" || true
   fi
 
   cleanup_stack

@@ -148,6 +148,17 @@ def collect_scenario(report, shapes, track, scenario, window_mode, duration_seco
 def read_pair(directory, plan, manifest):
     pair = {**plan, "issues": [], "scenarios": {}, "database_io": {}}
     try:
+        # Older runs have no snapshot. A captured failure invalidates the pair
+        # even when k6 happened to finish before the server died.
+        pair["server_state"] = {}
+        for server in SERVERS:
+            path = directory / "diagnostics" / server / "server-state.json"
+            if path.is_file():
+                state = read_object(path)
+                pair["server_state"][server] = state
+                if (state.get("status") != "running" or state.get("oom_killed") is not False
+                        or state.get("exit_code") != 0 or state.get("restart_count") != 0):
+                    pair["issues"].append(f"{server} failed its end-of-run container state check")
         meta = read_object(directory / "benchmark-metadata.json")
         tests = {t: meta["tests"][t] for t in TRACKS if t in meta["tests"]}
         report = read_object(directory / "report.json")
