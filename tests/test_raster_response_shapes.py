@@ -66,11 +66,14 @@ class RasterEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             sample = Path(temp) / "probe.tif"
             command = [sys.executable, str(SCRIPTS / "raster_evidence.py"), str(sample), "64", "64"]
+            service_exception = (
+                b"<ServiceExceptionReport><ServiceException>Unknown coverage</ServiceException>"
+                b"</ServiceExceptionReport>"
+            )
             for body, error in [
                 (tiff_header(">", True, 64, 64), None),
                 (tiff_header("<", False, 64, 32), "64x32"),
-                (b"<ServiceExceptionReport><ServiceException>Unknown coverage</ServiceException>"
-                 b"</ServiceExceptionReport>", "Unknown coverage"),
+                (service_exception, "Unknown coverage"),
                 (b"<malformed", "bytes=10"),
             ]:
                 with self.subTest(error=error):
