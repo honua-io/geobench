@@ -181,6 +181,7 @@ TEST_DEFINITIONS = {
             {"id": "small", "label": "small", "tag_key": "bbox_size", "tag_value": "small"},
             {"id": "medium", "label": "medium", "tag_key": "bbox_size", "tag_value": "medium"},
             {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
+            {"id": "native256", "label": "native256 (repeated fixed window)", "tag_key": "bbox_size", "tag_value": "native256"},
         ],
     },
     "geoservices-query": {
@@ -259,6 +260,7 @@ TEST_DEFINITIONS = {
             {"id": "medium", "label": "medium", "tag_key": "bbox_size", "tag_value": "medium"},
             {"id": "large", "label": "large", "tag_key": "bbox_size", "tag_value": "large"},
             {"id": "hd512", "label": "hd512", "tag_key": "bbox_size", "tag_value": "hd512"},
+            {"id": "native256", "label": "native256 (repeated fixed window)", "tag_key": "bbox_size", "tag_value": "native256"},
         ],
     },
     "mixed-read-write": {
@@ -768,6 +770,10 @@ def add_scenario_section(lines, aggregated, servers, test, heading, first_column
 
     for definition in TEST_DEFINITIONS[test]["scenarios"]:
         scenario = definition["id"]
+        if scenario == "native256" and not any(
+            scenario in aggregated.get(server, {}).get(test, {}) for server in servers
+        ):
+            continue
         labels = [
             ("rps", "req/s"),
             ("p50", "p50 ms"),

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from raster_evidence import decoded_raster_pixels, raster_shape
-from raster_source_evidence import verify_source_window
+from raster_source_evidence import NATIVE256_BBOX, verify_source_window
 from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
@@ -650,6 +650,7 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
         sizes["hd512"] = 5.0
     scenario_env = "COG_EXPORT_SCENARIOS" if cog else "WCS_SCENARIOS"
     selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
+    sizes["native256"] = 12.8
 
     coverage = env("HONUA_WCS_COVERAGE" if honua else "GEOSERVER_WCS_COVERAGE", "")
     coverage = coverage or env("WCS_COVERAGE", "") or ("coverage_0" if honua else "geobench:bench_raster")
@@ -676,7 +677,7 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
     for name, span in sizes.items():
         if name not in selected:
             continue
-        bbox = bbox_around_point(139.2825, 35.2825, span / 2)
+        bbox = NATIVE256_BBOX if name == "native256" else bbox_around_point(139.2825, 35.2825, span / 2)
         size = 512 if name == "hd512" else DEFAULT_IMAGE_SIZE
         if protocol == "imageserver":
             params = {

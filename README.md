@@ -213,6 +213,16 @@ checks. Representative responses are separately decoded for comparison.
 A fast response containing an exception or a different grid cannot earn a
 performance ranking.
 
+Set `WCS_SCENARIOS=native256` or `COG_EXPORT_SCENARIOS=native256` for a repeated
+fixed window. Both tracks request 256 × 256 pixels at EPSG:4326 bounds
+`-61.1,18.3,-48.3,31.1`. On the default source this reads columns 2378–2633
+and rows 1178–1433 (zero-based) at native resolution. The shape audit checks
+source alignment and compares decoded GeoTIFF samples, validity masks and grid
+to that source crop. The raster campaign matrix includes this control by default.
+Warmup and measurement repeat the same URL. The baseline disables exact-response
+caching while allowing database, reader and filesystem caches to warm. Record
+cache-assisted measurements in a separate profile.
+
 With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
 hits and reads, relation and TOAST activity, and temporary bytes across its
 warmup and timed requests. These are database counters. They include other
