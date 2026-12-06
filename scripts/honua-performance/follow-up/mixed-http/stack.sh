@@ -89,21 +89,23 @@ unset -f psql
 pg < "$here/fixture.sql"
 bash "$here/configure-polygons.sh"
 pg < "$here/raster.sql"
-pg -Atc "SELECT json_build_object(
-    'point_count', (SELECT count(*) FROM public.bench_points),
-    'polygon_count', count(*), 'min_polygon_vertices', min(ST_NPoints(geom)),
-    'max_polygon_vertices', max(ST_NPoints(geom)), 'unique_temporal_dates', count(DISTINCT event_time),
-    'raster_block', (SELECT json_build_array(ST_Width(raster), ST_Height(raster), ST_NumBands(raster))
-                    FROM honua.raster_data WHERE name = 'mixed_http_block'),
-    'vector_bindings', (SELECT json_object_agg(layer_name, json_build_object(
-        'schema', table_schema, 'table', table_name, 'source_backed', (storage_options->>'sourceBacked')::boolean))
-        FROM honua.layers WHERE layer_name IN ('bench_points', 'bench_polygons')))
-    FROM public.bench_polygons" > "$state/data.json"
+pg < "$here/ogc-data.sql"
+bash "$here/configure-ogc.sh"
+pg < "$here/ogc-encoded-graph.sql"
+dc restart honua
+dc up -d --wait --wait-timeout 240 honua
+pg -Atf - < "$here/fixture-evidence.sql" > "$state/data.json"
 jq -e '.point_count == 100000 and .polygon_count == 400 and .min_polygon_vertices == 513 and
        .max_polygon_vertices == 513 and .unique_temporal_dates == 400 and .raster_block == [256,256,2] and
-       (.vector_bindings | keys == ["bench_points","bench_polygons"] and
-         all(to_entries[]; .value.schema == "public" and .value.table == .key and .value.source_backed == true))' \
+       .native_point_count == 8 and .encoded_count == 8 and .encoded_last_id == .encoded_first_id + 7 and
+       .encoded_min_vertices == 513 and .encoded_max_vertices == 513 and
+       .encoded_primary_binding == "binding-layer-4" and .encoded_uses_inherited_binding and
+       .vector_bindings.bench_encoded_polygons.table == "features" and
+       (.vector_bindings | keys == ["bench_encoded_polygons","bench_native_points","bench_points","bench_polygons"] and
+         all(to_entries[] | select(.key != "bench_encoded_polygons");
+             .value.schema == "public" and .value.table == .key and .value.source_backed == true))' \
    "$state/data.json" >/dev/null
+encoded_first_id=$(jq -er '.encoded_first_id' "$state/data.json")
 # Honua generates a public WFS typename per service connection. Discover it from capabilities.
 wfs_type=$(curl -fsS "$HONUA_URL/wfs?service=WFS&request=GetCapabilities" | python3 -c '
 import sys, xml.etree.ElementTree as ET
@@ -113,8 +115,8 @@ print(names[0])')
 layers=$(curl -fsS "$HONUA_URL/rest/services/default/FeatureServer?f=json")
 point_index=$(jq -er '.layers[] | select(.name=="bench_points").id' <<< "$layers")
 polygon_index=$(jq -er '.layers[] | select(.name=="bench_polygons").id' <<< "$layers")
-jq --arg wfs "$wfs_type" --argjson point "$point_index" --argjson poly "$polygon_index" \
-  '.wfs_type=$wfs | .point_layer=$point | .polygon_layer=$poly | .wms_layer=($poly|tostring)' \
+jq --argjson encoded "$encoded_first_id" --arg wfs "$wfs_type" --argjson point "$point_index" --argjson poly "$polygon_index" \
+  '.native_collection="3" | .encoded_polygon_collection="4" | .encoded_first_id=$encoded | .wfs_type=$wfs | .point_layer=$point | .polygon_layer=$poly | .wms_layer=($poly|tostring)' \
   "$here/fixture.json" > "$state/fixture.json"
 candidate=$COMPOSE_PROJECT_NAME-candidate
 HONUA_IMAGE=$candidate_image dc run -d --no-deps --name "$candidate" -p "127.0.0.1:$4:8080" honua > "$state/candidate-container"
@@ -130,5 +132,5 @@ docker inspect "$(dc ps -q honua)" "$candidate" "$(dc ps -q postgis-honua)" "$(d
     runtime_compilation:.Config.Labels["honua.runtime.compilation"],entrypoint:.Config.Entrypoint,cpu_nano:.HostConfig.NanoCpus,
     memory_bytes:.HostConfig.Memory,health:.State.Health.Status,settings:[.Config.Env[]|select(test("^(PUBLIC_BASE_URL|Cache__|Limits__Connections__)"))]}]' \
   > "$state/containers.json"
-sha256sum "$MIXED_SEED" "$here/"{fixture,raster}.sql > "$state/fixture.sha256"
+sha256sum "$MIXED_SEED" "$here/"{fixture,raster,ogc-data,ogc-encoded-graph}.sql > "$state/fixture.sha256"
 echo "Baseline $HONUA_URL, candidate http://localhost:$4, fixture $state/fixture.json"

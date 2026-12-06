@@ -59,19 +59,27 @@ tags. The fixture uses Bash, Python 3, curl, jq, and sha256sum.
 state=/tmp/honua-mixed-state
 "$mixed/stack.sh" up "$state" 58987 58988 \
   geobench/honua-mixed:9d6b788bdbe1 geobench/honua-mixed:99531f8e44a
+python3 "$mixed/trace-paths.py" "$state" "$state/eligibility-sql.json"
 BASELINE_URL=http://localhost:58987 CANDIDATE_URL=http://localhost:58988 \
   FIXTURE="$state/fixture.json" OUT=/tmp/honua-mixed-results "$mixed/paired.sh"
 "$mixed/stack.sh" down "$state"
 ```
 
-The fixture publishes 100,000 GeoBench points and 400 EPSG:4326 polygons.
-Both layers have source-backed catalog bindings to their public PostgreSQL tables.
-The polygons form a 20 by 20 grid. Each polygon has a 513-vertex ring and
-a unique UTC date. A single 256 by 256 native EPSG:4326 raster has two bands
-and four distinct sample values in band one. The fixture records Honua's
-advertised WFS typename and service-local layer indices, both servers' actual image IDs,
-runtime labels and resource limits, source bindings, SQL row counts, geometry and
-raster dimensions, and the SHA-256 digests of the input SQL in the state directory.
+The fixture publishes the 100,000 GeoBench points and 400 EPSG:4326 polygons
+with source-backed bindings to PostgreSQL. The polygons form a 20 by 20 grid.
+Each has a 513-vertex ring and a unique UTC date. Two extra OGC collections
+contain copies of eight points with the canonical `objectid` primary key and
+eight managed polygons. The polygon collection inherits its resource binding
+through a seeded catalog revision. A single 256 by 256 native EPSG:4326 raster
+has two bands and four distinct sample values in band one.
+
+The state records the discovered WFS typename and service-local layer indices,
+managed object IDs, image IDs, runtime labels and resource limits, layer bindings,
+row counts, geometry and raster dimensions, and the input SQL checksums.
+Before timing, the optional trace command runs a serial pass through the
+private stack and restores its SQL logging configuration. Run it with exclusive
+access to both arms. The response and SQL receipts document the eligibility of
+each timed case. [HTTP path eligibility](ELIGIBILITY.md)
 
 If setup is interrupted after stack.json is created, run the same down command
 to remove that private project's containers and PostgreSQL volume. The state
