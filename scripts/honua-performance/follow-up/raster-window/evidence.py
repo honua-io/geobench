@@ -25,6 +25,10 @@ def archive_timings(args):
     out.mkdir(parents=True, exist_ok=True)
     for name in ("fixture", "resources", "metadata-controls", "jit-control"):
         write_json(out / f"{name}.json", read(state / f"{name}.json"))
+    controls = read(state / "controls.json")
+    assert controls["verified"] and controls["http"]["baseline"] == controls["http"]["candidate"]
+    assert len(controls["http"]["baseline"]) == 6
+    write_json(out / "controls.json", controls)
     pack(out / "plan-samples.json.gz", read(base / "plans.json"))
     pack(out / "plans.json.gz", {p.stem: read(p) for p in sorted(base.glob("plan-*.json"))})
     pack(out / "query-inputs.json.gz", {arm: {s: read(d / f"{s}.json") for s in SHAPES}
@@ -122,7 +126,6 @@ def main():
     args = p.parse_args()
     if args.mode == "archive":
         archive_timings(args)
-        write_json(args.output / "controls.json", read(args.state / "controls.json"))
     else:
         summary(args.output)
 
