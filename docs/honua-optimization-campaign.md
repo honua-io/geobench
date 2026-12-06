@@ -10,7 +10,7 @@ The first GeoServer smoke run made 332 WCS requests including warmup. Every requ
 
 The GeoServer 3.0.1 image returned an XML exception for WCS 1.0.0 GetCoverage. Its WCS 2.0.1 DescribeCoverage advertised coverage `geobench__bench_raster` and grid axes `i` and `j`. Using longitude and latitude subsets plus those scale axes returned GeoTIFFs. A 64 × 64 native window and a 100 × 100 source window scaled to 256 × 256 and 512 × 512 matched the source's nearest-neighbor samples, validity masks and requested EPSG:4326 grids. [GeoServer preflight receipts](evidence/raster-20261206/geoserver-wcs-preflight.json)
 
-The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. A second fixture generated with `--nodata-stripes` (SHA-256 `6326d2eabacbfa804aa85ed1264d56674e1dd60cc34eead7aac2cfa7a276b477`) has 512 invalid pixels in the same 4,096-pixel window. These counts were verified directly against the input files.
+The campaign uses the same 7,200 × 3,600 single-band UInt16 GeoTIFF for both servers, SHA-256 `24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b`. The source oracle requests a 64 × 64 native-resolution window from each endpoint and compares the grid, samples and validity mask with the input. Each scenario also gets a decoded cross-server comparison. The fixture's NoData value is zero and every source pixel is valid. A second fixture generated with `--nodata-stripes` (SHA-256 `6326d2eabacbfa804aa85ed1264d56674e1dd60cc34eead7aac2cfa7a276b477`) has 512 invalid pixels in the same 4,096-pixel window. The original Honua build and GeoServer both reproduced the 8,192 invalid pixels, 57,344 valid samples and grid of the striped 256 × 256 native crop in both suites. This was a single short control with four measured Honua requests per suite. [Decoded crop, mask and control results](evidence/raster-20261206/masked-native-control.json)
 
 | Measurement | Design |
 | --- | --- |
@@ -24,7 +24,7 @@ Run `python3 scripts/run-raster-campaign.py --campaign raster-baseline --window-
 
 Remove `--plan` to run the pairs with the configured images and host ports. Use `GEOBENCH_RASTER_PATH` to supply a specific input, and `--lock-command /path/to/with-build-lock` on a shared host. Each pair gets a dedicated Compose project, an orchestrator log and its own result directory. Concurrent campaigns need separate host ports. The manifest in `results/raster-baseline-manifest.json` retains all planned pairs, including after an interruption. Use the same arguments with `--only r3-vu4` to execute a single unstarted block. Use a new campaign name to repeat a partial block and retain its original evidence.
 
-For a replay of the December image pair, build Honua at `99531f8e44a` using the linked Release JIT packaging instructions. The GeoServer tag below denotes the 3.0.1 image built with the staged OGC API Features extension described later on this page. Its WCS 2 endpoint served the raster requests. The Compose overlay supplies Honua's writable import storage and connects it to a disposable key service. Use the local KMS helper in the Honua checkout to generate the two keys. The example needs Docker Compose with `!override` support, `psql`, and a Python environment with NumPy and Rasterio. [Honua image instructions](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [Local KMS helper](feature-campaigns.md)
+For a replay of the aligned nearest-neighbor campaign, build Honua at `9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa` using the linked Release JIT packaging instructions and tag that image as shown below. The earlier capacity and default-interpolation controls used `99531f8e44a`. The GeoServer tag below denotes the 3.0.1 image built with the staged OGC API Features extension described later on this page. Its WCS 2 endpoint served the raster requests. The Compose overlay supplies Honua's writable import storage and connects it to a disposable key service. Use the local KMS helper in the Honua checkout to generate the two keys. The example needs Docker Compose with `!override` support, `psql`, and a Python environment with NumPy and Rasterio. [Honua image instructions](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [Local KMS helper](feature-campaigns.md)
 
 ```bash
 export GEOBENCH_TEST_KMS_NETWORK=geobench-raster-keyring
@@ -32,19 +32,25 @@ export GEOBENCH_TEST_KMS_ENV="$(mktemp)"
 docker network create "$GEOBENCH_TEST_KMS_NETWORK"
 bash "$HONUA_CHECKOUT/scripts/ci/start-test-kms.sh" \
   geobench-raster-kms "$GEOBENCH_TEST_KMS_NETWORK" > "$GEOBENCH_TEST_KMS_ENV"
-export COMPOSE_FILE=docker-compose.yml:docker-compose.raster-kms.yml
-export HONUA_IMAGE=geobench/honua-mixed:99531f8e44a GEOSERVER_IMAGE=geobench-geoserver:features-3.0.1
+export COMPOSE_FILE=docker-compose.yml:docker-compose.raster-kms.yml:docker-compose.raster-allocator.yml
+export HONUA_IMAGE=geobench/honua-wcs-window:9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa
+export GEOSERVER_IMAGE=geobench-geoserver:features-3.0.1-dec05
 export POSTGIS_IMAGE=postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
 export K6_IMAGE=grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755
 export GEOSERVER_INSTALL_EXTENSIONS=false HONUA_STORAGE_PROFILE=source HONUA_RASTER_TILE_ZOOM_LEVELS=none
-export GEOSERVER_EXTRA_JAVA_OPTS='-Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m'
+export GEOSERVER_EXTRA_JAVA_OPTS='-Xms256m -Xmx768m -XX:+UseG1GC -XX:MaxDirectMemorySize=128m'
+export POSTGIS_LOG_MIN_DURATION_STATEMENT=-1
 export HONUA_IMAGESERVER_ID=default HONUA_WCS_COVERAGE=coverage_0 HONUA_COLLECTION_ID=1
 python3 data/small/generate.py
 export GEOBENCH_RASTER_PATH="$PWD/results/december-raster-source.tif"
 mkdir -p results
 python3 data/small/generate_raster.py "$GEOBENCH_RASTER_PATH"
 sha256sum "$GEOBENCH_RASTER_PATH"
-python3 scripts/run-raster-campaign.py --campaign december-raster-replay --window-mode aligned
+python3 scripts/run-raster-campaign.py --campaign december-raster-replay \
+  --repetitions 5 --vus 1 4 --warmup 15 --duration 30 --window-mode aligned \
+  --wcs medium native256 source16 source384 --export medium hd512 native256
+python3 scripts/summarize-raster-pairs.py --manifest results/december-raster-replay-manifest.json \
+  --output results/december-raster-replay-summary.json
 ```
 
 Choose unused ports with `HONUA_PORT`, `GEOSERVER_PORT` and `HONUA_RASTER_DB_PORT` if the defaults are occupied. A source file matching the checksum above reproduces the original compressed input bytes. Keep the same file for both servers. After the last pair, remove the `geobench-raster-kms` container, its network and the temporary KMS environment file.
@@ -68,6 +74,8 @@ The same process then served seven fixed WCS requests. Five matched the expected
 ### Aligned windows and default interpolation
 
 Repeatedly requesting the same 2 × 2 source window at 256 × 256 output exhausted the 4 GiB GeoServer container even at one client with a 1,200 MiB heap. It delivered 21 warmup responses, then nine rasters in 617 measured attempts on that window. Sampled container memory peaked at 3.98 GiB before Docker recorded an out-of-memory kill. Every later request in that stack failed. Honua delivered all 61 measured responses across the seven scenarios. The original pair and the nine unstarted pairs are retained in the manifest. [Delivery counts, PostGIS I/O and container state](evidence/raster-20261206/aligned-default-interpolation.json)
+
+The next GeoServer control used a 768 MiB heap limit, a 128 MiB direct-memory limit, two glibc arenas and a 128 KiB trim threshold. Repeating the same 2 × 2 source window for 60 seconds at one client returned 21 TIFFs in 22 attempts. At four clients it returned 37 in 38. Each block kept the container running and peak cgroup memory stayed below 1.88 GB. These controls changed several memory settings together, so they establish the behavior of the combined configuration. [Per-block memory, delivery and allocator evidence](evidence/raster-20261206/geoserver-memory-calibration.json)
 
 The preflight caught a separate interpolation difference. Honua WCS matched the nearest-neighbor source oracle on all four windows. Its ImageServer export matched at native resolution. The 100 × 100 source window exported to 256 × 256 or 512 × 512 with the endpoint’s default interpolation produced different samples. The follow-up sends `RSP_NearestNeighbor` explicitly on ImageServer requests. [Request and audit change](https://github.com/honua-io/geobench/commit/b105670)
 
