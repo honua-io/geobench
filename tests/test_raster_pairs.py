@@ -18,19 +18,35 @@ def write(path, data):
     path.write_text(json.dumps(data))
 
 
-def shape_audit(server, scenarios):
+def shape_audit(server, scenarios, window_mode):
     source = {"source_sha256": "b" * 64, "window": {"bbox": "0,0,2,2", "size": 2},
               "valid_pixels": 3, "endpoints": []}
+    crops = {"small": ("-61.1,31.0,-61.0,31.1", 2), "medium": ("-61.1,26.1,-56.1,31.1", 100),
+             "native256": ("-61.1,18.3,-48.3,31.1", 256)}
+    source["aligned_windows"] = {}
     entries = []
-    for idx, name in enumerate(scenarios):
-        url = f"http://{server}/wcs?BBOX={idx},0,1,1&WIDTH=2&HEIGHT=2&FORMAT=tiff"
+    for name in scenarios:
+        box, width = crops[name]
+        west, south, east, north = box.split(",")
+        url = (f"http://{server}/wcs?BBOX={box}&WIDTH=256&HEIGHT=256&FORMAT=image/tiff"
+               if server == "honua" else
+               f"http://{server}/wcs?VERSION=2.0.1&SUBSET=Long({west},{east})&SUBSET=Lat({south},{north})"
+               "&SCALESIZE=i(256),j(256)&FORMAT=image/tiff")
+        scale = width * .05 / 256
+        grid = [float(west), scale, 0, float(north), 0, -scale]
+        band = {"dtype": "uint8", "sample_sha256": "a" * 64, "mask_sha256": "c" * 64}
+        reference = {"status": "aligned", "bbox": box, "column": 2378, "row": 1178, "source_width": width,
+                     "source_height": width, "output_size": 256, "transform": grid, "band": band, "valid_pixels": 65535}
+        if name == "native256":
+            source["native256"] = reference
+        elif window_mode == "aligned":
+            source["aligned_windows"][name] = reference
         entry = {"suite": "wcs", "request": name, "protocol": "wcs", "family": "raster", "url": url,
-                 "status": 200, "image_format": "tiff", "raster_header_valid": True,
-                 "dimensions": {"width": 2, "height": 2},
-                 "decoded_pixels": {"status": "decoded", "bands": [
-                     {"color": "gray", "dtype": "uint8", "nodata": 0, "invalid_pixels": 1,
-                      "sample_sha256": "a" * 64, "mask_sha256": "c" * 64}],
-                     "crs": "EPSG:4326", "transform": [0, 1, 0, 2, 0, -1]}}
+                 "status": 200, "image_format": "tiff", "raster_header_valid": True, "window_mode": window_mode,
+                 "dimensions": {"width": 256, "height": 256},
+                 "decoded_pixels": {"status": "decoded", "bands": [{**band, "color": "gray", "nodata": 0,
+                                                                    "invalid_pixels": 1}],
+                                    "crs": "EPSG:4326", "transform": grid}}
         entries.append(entry)
         from raster_source_evidence import aligned_request_url
         source["endpoints"].append({"protocol": "wcs", "status": "verified",
@@ -44,12 +60,12 @@ class RasterPairTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def pair(self, n, vus=1, profile="baseline", scenarios=("small", "medium"), h_latency=8, g_latency=16):
+    def pair(self, n, vus=1, profile="baseline", scenarios=("small", "medium"), h_latency=8, g_latency=16, window_mode="aligned"):
         order = ["honua", "geoserver"] if n % 2 else ["geoserver", "honua"]
         name = f"{profile}-{vus}-{n}"
         directory = self.root / name
         settings = {"vus": vus, "selected_scenarios": list(scenarios), "scenario_duration_seconds": 10,
-                    "warmup_duration_seconds": 3, "cache_tier": "baseline"}
+                    "warmup_duration_seconds": 3, "cache_tier": "baseline", "window_mode": window_mode}
         meta = {"runs": 1, "tests": {"wcs": settings}, "servers": order, "audit_shapes": 1,
                 "server_tuning": {"honua": {"max_concurrent_queries": 6, "max_connection_pool_size": 6,
                                           "adaptive_admission_enabled": False, "response_caching_enabled": False},
@@ -58,7 +74,7 @@ class RasterPairTests(unittest.TestCase):
         report = {"runs": 1, "valid": True, "invalid_runs": {}, "run_metadata": meta, "results": {}, "raster_delivery": []}
         for server in pairs.SERVERS:
             write(directory / f"system-cards/{server}.json", {})
-            write(directory / f"{server}-response-shapes.json", shape_audit(server, scenarios))
+            write(directory / f"{server}-response-shapes.json", shape_audit(server, scenarios, window_mode))
             run = f"{server}-wcs-run1.json"
             write(directory / run, {"metrics": {"http_reqs": {"count": 10}}})
             rps = n if server == "honua" else 1
@@ -67,7 +83,7 @@ class RasterPairTests(unittest.TestCase):
             for scenario in scenarios:
                 report["raster_delivery"].append({"run": run, "scenario": scenario, "requests": rps * 10, "errors": 0,
                                                   "http_failures": 0, "delivered_body_bytes": 121 * 10 * rps,
-                                                  "delivered_pixels": 4 * 10 * rps})
+                                                  "delivered_pixels": 256**2 * 10 * rps})
             service = {"image_id": "sha256:" + "1" * 64, "cpus": 4, "memory_bytes": 4294967296,
                        "configured_image": "example@sha256:" + "1" * 64}
             write(directory / f"{server}-runtime.json", {"services": {k: service for k in
@@ -115,7 +131,7 @@ class RasterPairTests(unittest.TestCase):
                 "http_req_duration" + tag: {"med": 12, "p(95)": 16, "p(99)": 18},
                 "http_reqs" + tag: {"count": 2}, "errors" + tag: {"passes": 0, "fails": 2, "value": 0},
                 "http_req_failed" + tag: {"passes": 0, "fails": 2, "value": 0},
-                "raster_response_body_bytes" + tag: {"count": 80}, "raster_output_pixels" + tag: {"count": 8},
+                "raster_response_body_bytes" + tag: {"count": 80}, "raster_output_pixels" + tag: {"count": 2 * 256**2},
             }
             write(directory / f"{server}-wcs-run1.json", {"metrics": metrics})
         subprocess.run([sys.executable, str(SCRIPTS / "generate-report.py"), "--results-dir", str(directory),
@@ -126,6 +142,32 @@ class RasterPairTests(unittest.TestCase):
         result = group["scenarios"]["wcs/small"]
         self.assertEqual(result["eligible_pairs"], 1, group["pairs"][0]["scenarios"])
         self.assertEqual(result["honua_over_geoserver"]["p95"]["median"], 1)
+
+    def test_off_load_sample_retains_moving_arm_metrics_and_withholds_ratios(self):
+        plan = self.pair(1, window_mode="moving")
+        group, = self.summarize(plan)
+        result = group["scenarios"]["wcs/small"]
+        self.assertEqual(result["audit_scopes"], ["off-load sample"])
+        self.assertEqual(result["eligible_pairs"], 0)
+        self.assertEqual(result["arms"]["honua"]["p95"]["median"], 8)
+        self.assertNotIn("honua_over_geoserver", result)
+
+    def test_fixed_native_control_can_qualify_in_a_moving_campaign(self):
+        plan = self.pair(1, scenarios=("native256",), window_mode="moving")
+        group, = self.summarize(plan)
+        result = group["scenarios"]["wcs/native256"]
+        self.assertEqual(result["audit_scopes"], ["fixed timed window"])
+        self.assertIn("honua_over_geoserver", result)
+
+    def test_aligned_workload_requires_corresponding_audit_and_manifest(self):
+        plan = self.pair(1)
+        self.change(plan, "geoserver-response-shapes.json", lambda a: a["entries"][0].pop("window_mode"))
+        group, = self.summarize(plan)
+        self.assertNotIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+        self.assertEqual(group["scenarios"]["wcs/medium"]["audit_scopes"], ["fixed timed window"])
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/medium"])
+        group, = pairs.summarize({"pairs": [plan], "window_mode": "moving"}, self.root)["groups"]
+        self.assertIn("wcs window mode is invalid or differs from manifest", group["pairs"][0]["issues"])
 
     def test_failure_mismatch_and_missing_scenario_are_scoped(self):
         a, b = self.pair(1), self.pair(2)

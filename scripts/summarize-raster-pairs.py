@@ -93,8 +93,11 @@ def io_receipt(directory, server, track):
         return {"path": str(path), "status": "unavailable", "reason": str(exc)}
 
 
-def collect_scenario(report, shapes, track, scenario):
-    block = {"issues": [], "arms": {}}
+def collect_scenario(report, shapes, track, scenario, window_mode):
+    fixed_window = scenario == "native256" or window_mode == "aligned"
+    block = {"issues": [], "arms": {}, "audit_scope": "fixed timed window" if fixed_window else "off-load sample"}
+    if not fixed_window:
+        block["issues"].append("The off-load sample does not verify the moving windows used under load")
     samples = []
     for server in SERVERS:
         issues = []
@@ -109,6 +112,8 @@ def collect_scenario(report, shapes, track, scenario):
             issues.append("lacks exactly one HTTP 200 shape audit")
         else:
             samples.append(entries[0])
+            if scenario != "native256" and window_mode == "aligned" and entries[0].get("window_mode") != "aligned":
+                block["issues"].append(f"{server}: shape audit lacks the aligned timed window")
         if not all(positive(metrics.get(key)) for key in ("p95", "rps")) or metrics.get("error_rate_pct") != 0:
             issues.append("incomplete or failing measured HTTP metrics")
         if any(type(counts.get(key)) is not int or counts[key] < 0 for key in COUNTS):
@@ -185,6 +190,9 @@ def read_pair(directory, plan, manifest):
         pair["configuration_sha256"] = fingerprint([pins, tests, tuning])
         for track, settings in tests.items():
             selected = settings["selected_scenarios"]
+            window_mode = settings.get("window_mode", "moving")
+            if window_mode not in ("moving", "aligned") or window_mode != manifest.get("window_mode", window_mode):
+                pair["issues"].append(f"{track} window mode is invalid or differs from manifest")
             if (settings.get("vus") != plan["vus"] or not isinstance(selected, list) or not selected
                     or len(set(selected)) != len(selected) or not positive(settings.get("scenario_duration_seconds"))):
                 raise ValueError(f"invalid {track} settings or VUs differ from manifest")
@@ -201,7 +209,7 @@ def read_pair(directory, plan, manifest):
                     pair["issues"].append(f"{server}/{track} lacks exactly one raw k6 run")
             pair["database_io"][track] = {s: io_receipt(directory, s, track) for s in SERVERS}
             for scenario in selected:
-                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(report, shapes, track, scenario)
+                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(report, shapes, track, scenario, window_mode)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         pair["issues"].append(str(exc))
     return pair
@@ -216,7 +224,8 @@ def summarize_group(profile, vus, pairs, planned):
     for name in sorted(expected | {name for pair in pairs for name in pair["scenarios"]}):
         rows = [p["scenarios"].get(name) for p in pairs]
         valid = [row for pair, row in zip(pairs, rows) if not pair["issues"] and row and not row["issues"]]
-        result = {"eligible_pairs": len(valid), "planned_pairs": len(pairs), "arms": {}}
+        result = {"eligible_pairs": len(valid), "planned_pairs": len(pairs), "arms": {},
+                  "audit_scopes": sorted({r["audit_scope"] for r in rows if r})}
         group["scenarios"][name] = result
         for server in SERVERS:
             arms = [row["arms"][server] for p, row in zip(pairs, rows)
