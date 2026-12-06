@@ -1,0 +1,784 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-12-06",
+  "measurement": "One serial public GeoServer WCS GET per discovery window; a separate serial Honua sample checks the original controls, the identity and selected candidate windows. Null means untested. This experiment checks response content; it has no timed blocks.",
+  "source": {
+    "sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+    "source_grid": [
+      7200,
+      3600
+    ],
+    "type": "UInt16 / one band / NoData=0 / every input cell valid",
+    "wgs84_origin": [
+      -180,
+      90
+    ],
+    "native_degrees": 0.05,
+    "source_window_start_column_row": [
+      2378,
+      1178
+    ],
+    "band_value": "1 + (row + column) % 2047",
+    "overviews": []
+  },
+  "outputs": {
+    "dimensions": [
+      256,
+      256
+    ],
+    "crs": "EPSG:4326",
+    "expected_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+    "grid_transform_max_error_degrees": 5e-09,
+    "sample_hash_encoding": "Row-major little-endian UInt16; mask hashes use row-major UInt8 (255 valid, 0 invalid).",
+    "nearest_oracle": "For a source window n cells wide, output centre k maps to source index floor((2*k + 1)*n/512) on each axis. Its nearest neighbours tie only when (2*k + 1)*n is divisible by 512."
+  },
+  "profiles": {
+    "geoserver": {
+      "version": "3.0.1 / GeoTools 35.1",
+      "image_id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+      "heap": "-Xms384m -Xmx1200m -XX:+UseG1GC -XX:MaxDirectMemorySize=256m",
+      "resource_budget": "4 CPUs / 4 GiB",
+      "storage": "GeoTIFF upload from source file",
+      "protocol": "WCS 2.0.1",
+      "url_template": "/geoserver/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long(W,E)&SUBSET=Lat(S,N)&SCALESIZE=i(256),j(256)&FORMAT=image/tiff"
+    },
+    "honua": {
+      "revision": "99531f8e44a",
+      "image_id": "sha256:9924b5755ff5c8ead80c6fe78c02a22a8da09712921929ea13b4d31b41a07f42",
+      "storage": "Native imported PostGIS raster",
+      "protocol": "WCS 1.0.0",
+      "url_template": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG:4326&BBOX=W,S,E,N&WIDTH=256&HEIGHT=256&FORMAT=image/tiff"
+    }
+  },
+  "rows": [
+    {
+      "source_cells_per_axis": 2,
+      "bbox": "-61.1,31.00,-61.00,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 3,
+      "expected_sample_sha256": "756e909cc0da39031cb60e6e112f2b39f4bd7275e1a4c3e950eee126a6677c66",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 27900,
+        "invalid_pixels": 27900,
+        "mask_mismatches": 27900,
+        "sample_sha256": "458d535da8e6b428236445b5c81860507ad266af345caecca24fec56f3249eff",
+        "mask_sha256": "05dca66dbf9ef7b1e1339e616d709f7ec29525dbd89abe4275464e37c2faf438"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "756e909cc0da39031cb60e6e112f2b39f4bd7275e1a4c3e950eee126a6677c66",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": false
+    },
+    {
+      "source_cells_per_axis": 4,
+      "bbox": "-61.1,30.90,-60.90,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 7,
+      "expected_sample_sha256": "c95490acb12f1bb04eae55efa06173b900b47dd8d98924c05dd809def39ec72e",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 13552,
+        "invalid_pixels": 13552,
+        "mask_mismatches": 13552,
+        "sample_sha256": "a58a41e8e1fa4ca95c5fa93fd7d7a0a7f20e2f94d7244bd51e4fe2f3ffee7442",
+        "mask_sha256": "d46758728c6031c3ac307b107265fbca5e6a7edc92c34467694d3296bd54c204"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 8,
+      "bbox": "-61.1,30.70,-60.70,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 15,
+      "expected_sample_sha256": "07d67aa1466d59d4a93607599e52a89d15ae485bd28eb8e657eeefa8c9f45826",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 4032,
+        "invalid_pixels": 4032,
+        "mask_mismatches": 4032,
+        "sample_sha256": "cc8227d4e0ffc1900c19244959e878539f8710f8e85f35f760e47e793ab073c1",
+        "mask_sha256": "0f375add06a695702890871cb0a4084fb1530472e0bac922053c07889df5b8a5"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 16,
+      "bbox": "-61.1,30.30,-60.30,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 31,
+      "expected_sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": true
+    },
+    {
+      "source_cells_per_axis": 32,
+      "bbox": "-61.1,29.50,-59.50,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 63,
+      "expected_sample_sha256": "797bf0560080e63b4c73bd6d0460abe977f99fe7d2a2a524eea02df7d9a4203a",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "797bf0560080e63b4c73bd6d0460abe977f99fe7d2a2a524eea02df7d9a4203a",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 64,
+      "bbox": "-61.1,27.90,-57.90,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 127,
+      "expected_sample_sha256": "bc185092ae938633cc202c89e1813c9eb25f4e9a87515176f35cc7a90672b01d",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "bc185092ae938633cc202c89e1813c9eb25f4e9a87515176f35cc7a90672b01d",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 100,
+      "bbox": "-61.1,26.10,-56.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 199,
+      "expected_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 256,
+      "bbox": "-61.1,18.30,-48.30,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 511,
+      "expected_sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": true
+    },
+    {
+      "source_cells_per_axis": 258,
+      "bbox": "-61.1,18.20,-48.20,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 515,
+      "expected_sample_sha256": "1f8f0fa9bd622634bd712834e76fa043d016b7eb532ec70758da2c63eb4dc994",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "1f8f0fa9bd622634bd712834e76fa043d016b7eb532ec70758da2c63eb4dc994",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 264,
+      "bbox": "-61.1,17.90,-47.90,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 527,
+      "expected_sample_sha256": "5a116d67a3fdc7d5107ea17aa0126296a7a001b0544c0423f00a9799b831eaa1",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "5a116d67a3fdc7d5107ea17aa0126296a7a001b0544c0423f00a9799b831eaa1",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 272,
+      "bbox": "-61.1,17.50,-47.50,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 543,
+      "expected_sample_sha256": "7ee08622d407205fc3d44f7ca95bdf3b6374e08babdf4dbedcd81db37ab47cd7",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "7ee08622d407205fc3d44f7ca95bdf3b6374e08babdf4dbedcd81db37ab47cd7",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 280,
+      "bbox": "-61.1,17.10,-47.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 559,
+      "expected_sample_sha256": "894d4e8b40a9f56b2fb14401c4c1dee38162be336983ddb2ca03dbc742c65b6b",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "894d4e8b40a9f56b2fb14401c4c1dee38162be336983ddb2ca03dbc742c65b6b",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 288,
+      "bbox": "-61.1,16.70,-46.70,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 575,
+      "expected_sample_sha256": "afbb61a62cc77dda80a821acd244f24e949c210f62a4902c319f343092f07352",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "afbb61a62cc77dda80a821acd244f24e949c210f62a4902c319f343092f07352",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 300,
+      "bbox": "-61.1,16.10,-46.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 599,
+      "expected_sample_sha256": "1a030582581f9efaea3677f6c9394fd42b6e43dd1adbe294bdd8cdd7b6d9cb28",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "1a030582581f9efaea3677f6c9394fd42b6e43dd1adbe294bdd8cdd7b6d9cb28",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 320,
+      "bbox": "-61.1,15.10,-45.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 639,
+      "expected_sample_sha256": "4af59983ef8c36852a38e4a8e550b45799997c26b807092fe3769ddaf4c55dbd",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "4af59983ef8c36852a38e4a8e550b45799997c26b807092fe3769ddaf4c55dbd",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 384,
+      "bbox": "-61.1,11.90,-41.90,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 765,
+      "expected_sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": true
+    },
+    {
+      "source_cells_per_axis": 400,
+      "bbox": "-61.1,11.10,-41.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 797,
+      "expected_sample_sha256": "c0b9a3e11141c381a83491782133b36af9f3ca13414470295b4732b17206617b",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "c0b9a3e11141c381a83491782133b36af9f3ca13414470295b4732b17206617b",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 448,
+      "bbox": "-61.1,8.70,-38.70,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 889,
+      "expected_sample_sha256": "10572e6f4d26eeae85a2ddbde7c4801801929246f0a6f77ceee0ad063d1e0589",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "10572e6f4d26eeae85a2ddbde7c4801801929246f0a6f77ceee0ad063d1e0589",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 480,
+      "bbox": "-61.1,7.10,-37.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 945,
+      "expected_sample_sha256": "4056923e6bc6d9d933418cbb2e60cc0d92c641204b4fab154a2934000f897d01",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "4056923e6bc6d9d933418cbb2e60cc0d92c641204b4fab154a2934000f897d01",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "4056923e6bc6d9d933418cbb2e60cc0d92c641204b4fab154a2934000f897d01",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": true
+    },
+    {
+      "source_cells_per_axis": 576,
+      "bbox": "-61.1,2.30,-32.30,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 889,
+      "expected_sample_sha256": "515ae239a0b6c8e9f85523dd17291e4caa86308e3fe5eed8f0e3774851da0185",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 49152,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "f705baf1fe3a9f0787487d38845e29dbd087b6ef0e643a4be88657dfbb23c2e7",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 600,
+      "bbox": "-61.1,1.10,-31.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 993,
+      "expected_sample_sha256": "791f1fb3130cb8e1e38601517f6aa6414957f0d173ea201e55a953a3248fbb5e",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 49152,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "b0344100d62f8ccfdefd61fd2150968c7b28525f19308fd3985b739361fc904a",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "791f1fb3130cb8e1e38601517f6aa6414957f0d173ea201e55a953a3248fbb5e",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "both_exact": false
+    },
+    {
+      "source_cells_per_axis": 640,
+      "bbox": "-61.1,-0.90,-29.10,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 765,
+      "expected_sample_sha256": "82c8f610f14843d4cd5517df008870633732b017ca5590185baea497718d9e43",
+      "geoserver": {
+        "grid": true,
+        "encoding": true,
+        "value_mismatches": 49152,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "a83ae76af42c9e224f29303b37bfc3611ce817176125fa8056a6f6978b1e1518",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    },
+    {
+      "source_cells_per_axis": 768,
+      "bbox": "-61.1,-7.30,-22.70,31.1",
+      "output_grid_ties_per_axis": 0,
+      "source_distinct_output_values": 511,
+      "expected_sample_sha256": "8c98410a5b245fd9627dea7d0dd46df474bf973fe8e2a3fad82de7403a1be411",
+      "geoserver": {
+        "grid": false,
+        "encoding": true,
+        "value_mismatches": 0,
+        "invalid_pixels": 0,
+        "mask_mismatches": 0,
+        "sample_sha256": "8c98410a5b245fd9627dea7d0dd46df474bf973fe8e2a3fad82de7403a1be411",
+        "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+      },
+      "honua": null,
+      "both_exact": null
+    }
+  ],
+  "geoserver_default_scaling_diagnostics": {
+    "2": {
+      "valid_window": {
+        "rows": [
+          62,
+          255
+        ],
+        "cols": [
+          62,
+          255
+        ],
+        "whole_rectangle_valid": true
+      },
+      "valid_modular_delta_values": {
+        "0": 37636
+      },
+      "unique_valid_values": 3,
+      "mid_row_value_counts": [
+        [
+          0,
+          62
+        ],
+        [
+          1511,
+          66
+        ],
+        [
+          1512,
+          128
+        ]
+      ],
+      "mid_col_value_counts": [
+        [
+          0,
+          62
+        ],
+        [
+          1511,
+          66
+        ],
+        [
+          1512,
+          128
+        ]
+      ]
+    },
+    "600": {
+      "valid_window": {
+        "rows": [
+          0,
+          255
+        ],
+        "cols": [
+          0,
+          255
+        ],
+        "whole_rectangle_valid": true
+      },
+      "valid_modular_delta_values": {
+        "-2": 16384,
+        "-1": 32768,
+        "0": 16384
+      },
+      "unique_valid_values": 599,
+      "best_in_window_decimation_models": [
+        [
+          0,
+          2,
+          0,
+          0
+        ],
+        [
+          256,
+          2,
+          -1,
+          1
+        ],
+        [
+          256,
+          2,
+          1,
+          -1
+        ]
+      ],
+      "row_adjacent_modular_increments": {
+        "2": 211,
+        "4": 44
+      },
+      "col_adjacent_modular_increments": {
+        "2": 211,
+        "4": 44
+      },
+      "additively_separable_pixels": 65536
+    }
+  },
+  "disposable_geoserver_without_wcs_read_subsampling": {
+    "2": {
+      "grid": true,
+      "encoding": true,
+      "value_mismatches": 27900,
+      "invalid_pixels": 27900,
+      "mask_mismatches": 27900,
+      "sample_sha256": "458d535da8e6b428236445b5c81860507ad266af345caecca24fec56f3249eff",
+      "mask_sha256": "05dca66dbf9ef7b1e1339e616d709f7ec29525dbd89abe4275464e37c2faf438"
+    },
+    "600": {
+      "grid": true,
+      "encoding": true,
+      "value_mismatches": 49152,
+      "invalid_pixels": 0,
+      "mask_mismatches": 0,
+      "sample_sha256": "b0344100d62f8ccfdefd61fd2150968c7b28525f19308fd3985b739361fc904a",
+      "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+    },
+    "384": {
+      "grid": true,
+      "encoding": true,
+      "value_mismatches": 0,
+      "invalid_pixels": 0,
+      "mask_mismatches": 0,
+      "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+      "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+    },
+    "768": {
+      "grid": false,
+      "encoding": true,
+      "value_mismatches": 0,
+      "invalid_pixels": 0,
+      "mask_mismatches": 0,
+      "sample_sha256": "8c98410a5b245fd9627dea7d0dd46df474bf973fe8e2a3fad82de7403a1be411",
+      "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+    },
+    "300": {
+      "grid": true,
+      "encoding": true,
+      "value_mismatches": 0,
+      "invalid_pixels": 0,
+      "mask_mismatches": 0,
+      "sample_sha256": "1a030582581f9efaea3677f6c9394fd42b6e43dd1adbe294bdd8cdd7b6d9cb28",
+      "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+    }
+  },
+  "honua_imageserver_interpolation": {
+    "source_window_cells": [
+      100,
+      100
+    ],
+    "bbox": "-61.1,26.1,-56.1,31.1",
+    "method": "Paired serial public exportImage GETs to the same 99531f8 server and coverage for each output size. The second request adds interpolation=RSP_NearestNeighbor. All other parameters are identical. Both decoded outputs are compared to the original native source grid and independently computed nearest samples.",
+    "sizes": [
+      {
+        "size": 256,
+        "expected_nearest_sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+        "expected_source_mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+        "expected_distinct_sample_values": 199,
+        "outputs": {
+          "default": {
+            "relative_request": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image",
+            "http_status": 200,
+            "media_type": "image/tiff",
+            "shape": [
+              256,
+              256,
+              1
+            ],
+            "dtype": "uint16",
+            "crs": "EPSG:4326",
+            "nodata": 0.0,
+            "expected_grid": true,
+            "sample_sha256": "8e7a1acc59e2601a2bf5f80e20398371ef56cc974886f9b2bc13b480dcd473ef",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+            "sample_mismatches": 16226,
+            "mask_mismatches": 0,
+            "invalid_pixels": 0,
+            "bytes": 131546
+          },
+          "RSP_NearestNeighbor": {
+            "relative_request": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+            "http_status": 200,
+            "media_type": "image/tiff",
+            "shape": [
+              256,
+              256,
+              1
+            ],
+            "dtype": "uint16",
+            "crs": "EPSG:4326",
+            "nodata": 0.0,
+            "expected_grid": true,
+            "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+            "sample_mismatches": 0,
+            "mask_mismatches": 0,
+            "invalid_pixels": 0,
+            "bytes": 131546
+          }
+        }
+      },
+      {
+        "size": 512,
+        "expected_nearest_sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+        "expected_source_mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+        "expected_distinct_sample_values": 199,
+        "outputs": {
+          "default": {
+            "relative_request": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=512%2C512&format=tiff&f=image",
+            "http_status": 200,
+            "media_type": "image/tiff",
+            "shape": [
+              512,
+              512,
+              1
+            ],
+            "dtype": "uint16",
+            "crs": "EPSG:4326",
+            "nodata": 0.0,
+            "expected_grid": true,
+            "sample_sha256": "b51625c110f2f34e2a7fe90d4f0a1d036de808a3af5e0c2b137426c493559325",
+            "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+            "sample_mismatches": 65121,
+            "mask_mismatches": 0,
+            "invalid_pixels": 0,
+            "bytes": 525050
+          },
+          "RSP_NearestNeighbor": {
+            "relative_request": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=512%2C512&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+            "http_status": 200,
+            "media_type": "image/tiff",
+            "shape": [
+              512,
+              512,
+              1
+            ],
+            "dtype": "uint16",
+            "crs": "EPSG:4326",
+            "nodata": 0.0,
+            "expected_grid": true,
+            "sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+            "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+            "sample_mismatches": 0,
+            "mask_mismatches": 0,
+            "invalid_pixels": 0,
+            "bytes": 525050
+          }
+        }
+      }
+    ]
+  },
+  "wcs_service_subsampling_setting": {
+    "before": "Unset in original WCS REST representation",
+    "after": false,
+    "scope": "Changed only on a disposable isolated GeoServer after its default probes."
+  },
+  "diagnostic_units": {
+    "valid_window": "Inclusive zero-based bounds on the returned GeoTIFF. Rows increase southward and columns eastward.",
+    "valid_modular_delta_values": "Counts grouped by (returned - expected), reduced modulo 2047 on pixels valid in both rasters. The source ramp repeats every 2047.",
+    "best_in_window_decimation_models": "[number of unequal valid pixels, integer factor q, column phase, row phase]. Nearest samples from floor((2*k+1)*(n/q)/512)*q plus each tested integer phase. Explanatory fits to a simple value ramp can be nonunique.",
+    "mid_row_col": "[returned sample, occurrences] along row/column 128.",
+    "adjacent_modular_increments": "Counts of modular differences between consecutive samples along the top row or leftmost column.",
+    "additively_separable_pixels": "Count of cells whose value equals top-row plus left-column samples less the top-left sample, modulo the source ramp period 2047."
+  },
+  "findings": {
+    "small_2_to_256": "GeoServer filled the top 62 rows and leftmost 62 columns with NoData. All 37,636 cells in the remaining rectangle have the expected nearest source value. Honua matched all 65,536 cells. The expected crop is fully valid. Both returned grid transforms match the source crop, and no pixel centres fall on ties.",
+    "large_600_to_256": "Both returned expected transforms and fully valid masks. Honua matched every source sample. GeoServer differed at 49,152 of 65,536 pixels; 32,768 values are one ramp step lower, and 16,384 are two steps lower (modulo 2047). Selecting phase-zero cells from a 2x-decimated input reproduces the entire output on this additive ramp. This observation identifies the returned samples; the internal code path was not traced. Setting WCS subsamplingEnabled=false explicitly on the disposable server reproduced these two mismatches.",
+    "matched_alternatives": "Both products matched all source samples, validity bits and grid transforms for 16\u2192256 (31 distinct output values), 384\u2192256 (765 distinct output values), 480\u2192256 (945 distinct output values). All three windows are free of nearest-neighbour ties. Each arm contributed one decoded TIFF per listed alternative.",
+    "imageserver": "Honua 99531f8 returns the expected nearest samples for the medium and HD exports after specifying interpolation=RSP_NearestNeighbor. The default differs on 16,226/65,536 and 65,121/262,144 sample values, respectively. All four returned expected transforms, dimensions and valid masks."
+  }
+}
