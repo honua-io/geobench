@@ -359,6 +359,10 @@ def audit_payload_shapes(
 
     if audit_shapes:
         expected = set().union(*coverage_samples.values())
+        if isinstance(tests, dict):
+            for suite in coverage_suites.intersection(tests):
+                selected = tests[suite].get("selected_scenarios", []) if isinstance(tests[suite], dict) else []
+                expected.update((suite, request) for request in selected)
         for server, actual in coverage_samples.items():
             for suite in sorted(coverage_suites.intersection(tests)):
                 if not any(sample[0] == suite for sample in expected):

@@ -145,11 +145,14 @@ class RasterEvidenceTests(unittest.TestCase):
             (directory / "geoserver-response-shapes.json").write_text(json.dumps({"entries": []}))
             findings = []
             FAIRNESS["audit_payload_shapes"](findings, directory, ["honua", "geoserver"],
-                                             {"audit_shapes": 1, "tests": {"wcs": {}, "cog-export": {}}},
+                                             {"audit_shapes": 1, "tests": {
+                                                 "wcs": {}, "cog-export": {"selected_scenarios": ["small", "hd512"]},
+                                             }},
                                              argparse.Namespace(strict_payload_comparable=True))
             self.assertTrue(all(level == "FAIL" for level, note in findings))
             notes = " ".join(note for level, note in findings)
-            for message in ("geoserver/cog-export/small", "honua/wcs", "geoserver/wcs", "pixels are unverified"):
+            for message in ("geoserver/cog-export/small", "honua/cog-export/hd512", "geoserver/cog-export/hd512",
+                            "honua/wcs", "geoserver/wcs", "pixels are unverified"):
                 self.assertIn(message, notes)
             lines = []
             REPORT["add_payload_comparability_section"](lines, {"honua": [row], "geoserver": [row]},
