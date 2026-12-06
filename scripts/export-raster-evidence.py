@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Publish a field-limited JSON extract from a paired raster summary."""
+
+import argparse
+import json
+import math
+import re
+from pathlib import Path
+
+SERVERS = ("honua", "geoserver")
+TRACKS = ("wcs", "cog-export")
+SCENARIOS = ("small", "medium", "large", "hd512", "native256")
+METRICS = ("p95", "waiting_p95_ms", "receiving_p95_ms", "rps")
+COUNTS = ("requests", "errors", "http_failures", "delivered_body_bytes", "delivered_pixels")
+DB_COUNTS = ("blocks_hit", "blocks_read", "temp_files", "temp_bytes")
+RELATION_COUNTS = ("heap_read", "heap_hit", "index_read", "index_hit", "toast_read", "toast_hit",
+                   "toast_index_read", "toast_index_hit")
+DISTRIBUTION = ("blocks", "min", "median", "max")
+
+
+def numbers(data, keys):
+    return {k: data[k] for k in keys if type(data.get(k)) in (int, float) and math.isfinite(data[k])}
+
+
+def digest(data, key):
+    value = data.get(key)
+    if isinstance(value, str) and re.fullmatch(r"(?:sha256:)?(?:[0-9a-f]{40}|[0-9a-f]{64})", value):
+        return {key: value}
+    return {}
+
+
+def scenario_name(name):
+    track, _, scenario = name.partition("/")
+    if track not in TRACKS or scenario not in SCENARIOS:
+        raise ValueError("unknown raster track/scenario in summary")
+    return name
+
+
+def configuration(pair):
+    config = {"provenance": {}, "workload": {}, "server_tuning": {}}
+    for server, data in pair["provenance"].items():
+        if server not in SERVERS:
+            continue
+        services = {}
+        for role in ("server", "database", "driver"):
+            service = data["services"][role]
+            services[role] = {**digest(service, "image_id"), **digest(service, "revision"),
+                              **numbers(service, ("cpus", "memory_bytes"))}
+            # A configured tag identifies custom server builds with no source-revision label.
+            # Keep only its portable tag component. Registries and repository names stay local.
+            tag = re.fullmatch(r"[^:@]+:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})",
+                               service.get("configured_image", "").rsplit("/", 1)[-1])
+            if tag:
+                services[role]["configured_tag"] = tag.group(1)
+        config["provenance"][server] = {**digest(data, "geobench_commit"), **digest(data, "dataset_sha256"),
+                                        **digest(data, "raster_source_sha256"), "services": services,
+                                        "geobench_dirty": data.get("geobench_dirty") if type(data.get("geobench_dirty")) is bool else None}
+        tuning = pair["server_tuning"].get(server, {})
+        selected = numbers(tuning, ("max_concurrent_queries", "max_connection_pool_size", "min_connection_pool_size",
+                                    "max_connections", "min_connections"))
+        for key in ("adaptive_admission_enabled", "response_caching_enabled", "prepared_statements"):
+            if type(tuning.get(key)) is bool:
+                selected[key] = tuning[key]
+        config["server_tuning"][server] = selected
+    for track in TRACKS:
+        if track not in pair["workload"]:
+            continue
+        data = pair["workload"][track]
+        workload = numbers(data, ("vus", "scenario_duration_seconds", "warmup_duration_seconds"))
+        workload["window_mode"] = data.get("window_mode", "moving")
+        if workload["window_mode"] not in ("aligned", "moving"):
+            raise ValueError("unknown window mode")
+        if data.get("cache_tier") is not None:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", data["cache_tier"]):
+                raise ValueError("cache tier must be a portable identifier")
+            workload["cache_tier"] = data["cache_tier"]
+        if "postgis_log_min_duration_statement" in data:
+            threshold = str(data["postgis_log_min_duration_statement"])
+            if re.fullmatch(r"(?:-1|[0-9]+(?:ms|s|min)?)", threshold):
+                workload["postgis_log_min_duration_statement"] = threshold
+        workload["selected_scenarios"] = [s for s in data["selected_scenarios"] if s in SCENARIOS]
+        if workload["selected_scenarios"] != data["selected_scenarios"]:
+            raise ValueError("unknown selected raster scenario")
+        config["workload"][track] = workload
+    return config
+
+
+def database_receipt(data):
+    if data["status"] != "available":
+        return {"status": "unavailable"}
+    if data.get("window") != "whole k6 process including warmup and drain":
+        raise ValueError("unknown database measurement window")
+    receipt = {"status": "available", **numbers(data, ("block_size",)), "database": numbers(data["database"], DB_COUNTS)}
+    if isinstance(data.get("changed_tables"), dict):
+        receipt["changed_tables"] = {}
+        for name, counters in data["changed_tables"].items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*", name):
+                raise ValueError("unsupported database relation identifier")
+            receipt["changed_tables"][name] = numbers(counters, RELATION_COUNTS)
+        if all(len(counters) == len(RELATION_COUNTS) for counters in receipt["changed_tables"].values()):
+            receipt["absent_relation_counters_are_zero"] = True
+            receipt["changed_tables"] = {name: {k: v for k, v in counters.items() if v}
+                                         for name, counters in receipt["changed_tables"].items()}
+    else:
+        receipt["relation_counters_available"] = False
+    return receipt
+
+
+def pair_record(pair):
+    order = pair.get("observed_server_order")
+    record = {**numbers(pair, ("pair",)), **digest(pair, "configuration_sha256"),
+              "issue_count": len(pair["issues"]), "fairness_passed": pair.get("fairness", {}).get("passed") is True,
+              "scenarios": {}, "database_io": {}}
+    if isinstance(order, list) and sorted(order) == sorted(SERVERS):
+        record["observed_server_order"] = order
+    for name, source in pair["scenarios"].items():
+        track, _ = scenario_name(name).split("/")
+        duration = pair["workload"][track]["scenario_duration_seconds"]
+        row = {"issue_count": len(source["issues"]), **digest(source, "product_sha256"), "arms": {}}
+        if source.get("audit_scope") in ("fixed timed window", "off-load sample"):
+            row["audit_scope"] = source["audit_scope"]
+        verdict = source.get("shape", {}).get("verdict")
+        row["shape_verdict"] = verdict if verdict in ("Comparable", "Not comparable", "Partial") else "Unavailable"
+        for server in SERVERS:
+            arm = source["arms"][server]
+            metrics = numbers(arm["metrics"], METRICS)
+            counts = numbers(arm["delivery"], COUNTS)
+            if "requests" in counts and (duration <= 0 or metrics.get("rps") != counts["requests"] / duration):
+                raise ValueError("regenerate the paired summary using exact completion rates")
+            if duration > 0 and "delivered_body_bytes" in counts and "delivered_pixels" in counts:
+                metrics["body_bytes_per_second"] = counts["delivered_body_bytes"] / duration
+                metrics["output_mpix_per_second"] = counts["delivered_pixels"] / duration / 1_000_000
+            row["arms"][server] = {**metrics, **counts, "issue_count": len(arm["issues"])}
+        record["scenarios"][name] = row
+    for track in TRACKS:
+        if track in pair["database_io"]:
+            record["database_io"][track] = {s: database_receipt(pair["database_io"][track][s]) for s in SERVERS}
+    return record
+
+
+def export(summary):
+    output = {"schema_version": 1, "configurations": {}, "groups": [],
+              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Requests per "
+                       "second, body bytes/s and output Mpix/s divide delivery counts by configured scenario seconds. Ratios are paired "
+                       "Honua/GeoServer. Database counters span one suite, including warmup and drain. They "
+                       "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas."}
+    manifest = summary["manifest"]
+    output.update(digest(manifest, "source_sha256"))
+    if re.fullmatch(r"[a-z0-9][a-z0-9-]*", manifest.get("campaign") or ""):
+        output["campaign"] = manifest["campaign"]
+    for group in summary["groups"]:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", group["profile"]):
+            raise ValueError("profile must be a portable identifier")
+        public = {"profile": group["profile"], **numbers(group, ("vus", "planned_pairs")),
+                  "issue_count": len(group["issues"]), "pairs": [], "scenarios": {}}
+        for pair in group["pairs"]:
+            record = pair_record(pair)
+            identity = record.get("configuration_sha256")
+            if identity and identity not in output["configurations"]:
+                output["configurations"][identity] = configuration(pair)
+            public["pairs"].append(record)
+        for name, source in group["scenarios"].items():
+            row = numbers(source, ("eligible_pairs", "planned_pairs"))
+            row["arms"] = {s: {k: numbers(a[k], DISTRIBUTION) for k in METRICS if k in a}
+                           for s, a in source["arms"].items() if s in SERVERS}
+            if "honua_over_geoserver" in source and "withheld" not in source:
+                row["honua_over_geoserver"] = {k: numbers(source["honua_over_geoserver"][k], DISTRIBUTION)
+                                               for k in ("p95", "rps")}
+            else:
+                row["withheld"] = True
+                if source.get("withheld") in ("one or more planned pairs is missing, invalid or lacks comparable products",
+                                              "pair configurations or audited products changed across blocks"):
+                    row["withheld_reason"] = source["withheld"]
+            public["scenarios"][scenario_name(name)] = row
+        output["groups"].append(public)
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--summary", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        public = export(json.loads(args.summary.read_text()))
+        args.output.write_text(json.dumps(public, indent=2, allow_nan=False) + "\n")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        parser.exit(2, f"{exc}\n")
+
+
+if __name__ == "__main__":
+    main()
