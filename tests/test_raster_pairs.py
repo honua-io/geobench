@@ -28,7 +28,7 @@ def shape_audit(server, scenarios, window_mode):
     for name in scenarios:
         box, width = crops[name]
         west, south, east, north = box.split(",")
-        url = (f"http://{server}/wcs?BBOX={box}&WIDTH=256&HEIGHT=256&FORMAT=image/tiff"
+        url = (f"http://{server}/wcs?VERSION=1.0.0&CRS=EPSG:4326&BBOX={box}&WIDTH=256&HEIGHT=256&FORMAT=image/tiff"
                if server == "honua" else
                f"http://{server}/wcs?VERSION=2.0.1&SUBSET=Long({west},{east})&SUBSET=Lat({south},{north})"
                "&SCALESIZE=i(256),j(256)&FORMAT=image/tiff")
@@ -39,7 +39,7 @@ def shape_audit(server, scenarios, window_mode):
                      "source_height": width, "output_size": 256, "transform": grid, "band": band, "valid_pixels": 65535}
         if name == "native256":
             source["native256"] = reference
-        elif window_mode == "aligned":
+        if window_mode == "aligned":
             source["aligned_windows"][name] = reference
         entry = {"suite": "wcs", "request": name, "protocol": "wcs", "family": "raster", "url": url,
                  "status": 200, "image_format": "tiff", "raster_header_valid": True, "window_mode": window_mode,
@@ -122,16 +122,18 @@ class RasterPairTests(unittest.TestCase):
 
     def test_real_report_is_eligible_when_k6_runs_are_valid(self):
         plan = self.pair(1, scenarios=("small",))
+        self.change(plan, "benchmark-metadata.json", lambda m: m["tests"]["wcs"].update(scenario_duration_seconds=30))
         directory = self.root / plan["results_dir"]
-        for server in pairs.SERVERS:
+        for server, count in (("honua", 1), ("geoserver", 10)):
             tag = "{bbox_size:small}"
             metrics = {
-                "http_reqs": {"count": 2}, "checks": {"value": 1}, "errors": {"value": 0},
+                "http_reqs": {"count": count}, "checks": {"value": 1}, "errors": {"value": 0},
                 "http_req_failed": {"value": 0}, "http_req_duration": {"med": 12, "p(95)": 16, "p(99)": 18},
                 "http_req_duration" + tag: {"med": 12, "p(95)": 16, "p(99)": 18},
-                "http_reqs" + tag: {"count": 2}, "errors" + tag: {"passes": 0, "fails": 2, "value": 0},
-                "http_req_failed" + tag: {"passes": 0, "fails": 2, "value": 0},
-                "raster_response_body_bytes" + tag: {"count": 80}, "raster_output_pixels" + tag: {"count": 2 * 256**2},
+                "http_reqs" + tag: {"count": count}, "errors" + tag: {"passes": 0, "fails": count, "value": 0},
+                "http_req_failed" + tag: {"passes": 0, "fails": count, "value": 0},
+                "raster_response_body_bytes" + tag: {"count": 40 * count},
+                "raster_output_pixels" + tag: {"count": count * 256**2},
             }
             write(directory / f"{server}-wcs-run1.json", {"metrics": metrics})
         subprocess.run([sys.executable, str(SCRIPTS / "generate-report.py"), "--results-dir", str(directory),
@@ -142,6 +144,8 @@ class RasterPairTests(unittest.TestCase):
         result = group["scenarios"]["wcs/small"]
         self.assertEqual(result["eligible_pairs"], 1, group["pairs"][0]["scenarios"])
         self.assertEqual(result["honua_over_geoserver"]["p95"]["median"], 1)
+        self.assertAlmostEqual(result["arms"]["honua"]["rps"]["median"], 1 / 30)
+        self.assertAlmostEqual(result["honua_over_geoserver"]["rps"]["median"], .1)
 
     def test_off_load_sample_retains_moving_arm_metrics_and_withholds_ratios(self):
         plan = self.pair(1, window_mode="moving")
