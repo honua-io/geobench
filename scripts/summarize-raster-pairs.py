@@ -87,8 +87,15 @@ def io_receipt(directory, server, track):
             type(value) is not int or value < 0 for value in counters.values()
         ):
             raise ValueError("invalid database counters or window")
-        return {"path": str(path), "window": data["window"], "status": "available", "database": counters,
-                "block_size": summary["block_size"], "from": summary.get("from"), "to": summary.get("to")}
+        receipt = {"path": str(path), "window": data["window"], "status": "available", "database": counters,
+                   "block_size": summary["block_size"], "from": summary.get("from"), "to": summary.get("to")}
+        # Whole-database activity also includes background work. Retain the
+        # measured relation deltas so a reader can identify raster heap/TOAST I/O.
+        if isinstance(summary.get("changed_tables"), dict):
+            receipt["changed_tables"] = summary["changed_tables"]
+        else:
+            receipt["tables_unavailable"] = summary.get("tables_unavailable", "no relation-level evidence")
+        return receipt
     except (KeyError, OSError, TypeError, ValueError) as exc:
         return {"path": str(path), "status": "unavailable", "reason": str(exc)}
 

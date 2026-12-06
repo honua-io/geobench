@@ -201,6 +201,17 @@ class RasterPairTests(unittest.TestCase):
         self.assertEqual(group["scenarios"]["wcs/small"]["eligible_pairs"], 1)
         self.assertIn("withheld", group["scenarios"]["wcs/small"])
 
+    def test_io_receipts_distinguish_measured_zero_from_missing_relation_stats(self):
+        plan = self.pair(1)
+        io = "diagnostics/honua/wcs-run1-io.json"
+        directory = self.root / plan["results_dir"]
+        self.assertIn("tables_unavailable", pairs.io_receipt(directory, "honua", "wcs"))
+        for changed in ({}, {"honua.raster_data": {"toast_hit": 15, "toast_read": 0}}):
+            self.change(plan, io, lambda r: r["summary"].update(changed_tables=changed))
+            receipt = pairs.io_receipt(directory, "honua", "wcs")
+            self.assertEqual(receipt["changed_tables"], changed)
+            self.assertNotIn("tables_unavailable", receipt)
+
     def test_declared_source_server_order_and_workload_must_match_every_block(self):
         a = self.pair(1)
         manifest = {"pairs": [{**a, "servers": list(reversed(a["servers"]))}], "source_sha256": "c" * 64,
