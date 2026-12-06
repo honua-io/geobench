@@ -5,6 +5,7 @@ import json
 import os
 import runpy
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,26 @@ def summarize(body, fmt="png", dims=(2, 2), status=200):
 
 
 class RasterEvidenceTests(unittest.TestCase):
+    def test_geoserver_setup_probe_validates_dimensions_and_surfaces_service_exception(self):
+        with tempfile.TemporaryDirectory() as temp:
+            sample = Path(temp) / "probe.tif"
+            command = [sys.executable, str(SCRIPTS / "raster_evidence.py"), str(sample), "64", "64"]
+            for body, error in [
+                (tiff_header(">", True, 64, 64), None),
+                (tiff_header("<", False, 64, 32), "64x32"),
+                (b"<ServiceExceptionReport><ServiceException>Unknown coverage</ServiceException>"
+                 b"</ServiceExceptionReport>", "Unknown coverage"),
+                (b"<malformed", "bytes=10"),
+            ]:
+                with self.subTest(error=error):
+                    sample.write_bytes(body)
+                    result = subprocess.run(command, capture_output=True, text=True, check=False)
+                    if error is None:
+                        self.assertEqual(0, result.returncode, result.stderr)
+                    else:
+                        self.assertNotEqual(0, result.returncode)
+                        self.assertIn(error, result.stderr)
+
     def test_little_and_big_endian_classic_tiff_and_bigtiff(self):
         for endian in ("<", ">"):
             for big in (False, True):

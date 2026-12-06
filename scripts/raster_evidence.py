@@ -6,8 +6,11 @@ import hashlib
 import json
 import math
 import struct
+import sys
 import warnings
+import xml.etree.ElementTree as ET
 import zlib
+from pathlib import Path
 from typing import Any
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -170,3 +173,17 @@ def compare_raster_samples(entries: list[dict[str, Any]]) -> tuple[str, str]:
     if data_bands and all(band.get("invalid_pixels") == area for band in data_bands):
         return "Partial", "All pixels are invalid in the sampled window"
     return "Comparable", "Decoded samples, band metadata and validity masks match"
+
+
+if __name__ == "__main__":
+    body = Path(sys.argv[1]).read_bytes()
+    width, height = map(int, sys.argv[2:])
+    shape = raster_shape(body)
+    if shape["image_format"] != "tiff" or shape["dimensions"] != {"width": width, "height": height}:
+        detail = shape["summary"]
+        if body.lstrip().startswith(b"<") and len(body) < 65536:
+            try:
+                detail = " ".join(" ".join(ET.fromstring(body).itertext()).split())[:500] or detail
+            except ET.ParseError:
+                pass
+        sys.exit(f"Expected a {width}x{height} GeoTIFF. Received {detail}")

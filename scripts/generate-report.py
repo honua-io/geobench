@@ -540,6 +540,17 @@ def measured_overall_from_summary(metrics):
     return
 
 
+def raster_summary_metrics(metrics, tags, requests, duration_seconds):
+    def field(name, key):
+        return (metric_for_tags(metrics, name, tags) or {}).get(key)
+
+    return raster_metrics(
+        requests, duration_seconds,
+        field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
+        field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
+    )
+
+
 def parse_k6_summary(data, test, run_metadata=None):
     """Parse a k6 summary-export JSON object into scenario and overall metrics."""
     metrics = data.get("metrics", {})
@@ -568,12 +579,8 @@ def parse_k6_summary(data, test, run_metadata=None):
         )
         if parsed:
             if test in RASTER_TRACKS:
-                def field(name, key):
-                    return (metric_for_tags(metrics, name, {tag_key: tag_value}) or {}).get(key)
-                parsed.update(raster_metrics(
-                    request_metric.get("count"), scenario_duration_seconds,
-                    field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
-                    field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
+                parsed.update(raster_summary_metrics(
+                    metrics, {tag_key: tag_value}, request_metric.get("count"), scenario_duration_seconds,
                 ))
             by_scenario[scenario_id] = parsed
 

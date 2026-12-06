@@ -166,12 +166,12 @@ if [ "${ENABLE_WCS}" = "1" ]; then
   WCS_VERIFY_PATH="${TMPDIR}/verify.tif"
   WCS_VERIFY_CODE="$({ curl -s -o "${WCS_VERIFY_PATH}" -w "%{http_code}" "${WCS_VERIFY_URL}"; } || true)"
   WCS_VERIFY_SIZE="$(wc -c < "${WCS_VERIFY_PATH}" 2>/dev/null | tr -d ' ' || echo 0)"
-  if [ "${WCS_VERIFY_CODE}" != "200" ] || [ "${WCS_VERIFY_SIZE}" -le 0 ]; then
+  if [ "${WCS_VERIFY_CODE}" != "200" ] || ! python3 "${SCRIPT_DIR}/../../scripts/raster_evidence.py" "${WCS_VERIFY_PATH}" 64 64; then
     echo "ERROR: WCS GetCoverage verification failed for ${WCS_COVERAGE_ID} (HTTP ${WCS_VERIFY_CODE}, bytes ${WCS_VERIFY_SIZE})" >&2
     rm -rf "${TMPDIR}"
     exit 1
   fi
-  echo "  OK: WCS GetCoverage returned ${WCS_VERIFY_SIZE} byte(s)"
+  echo "  OK: WCS GetCoverage returned a 64x64 GeoTIFF (${WCS_VERIFY_SIZE} bytes)"
   rm -rf "${TMPDIR}"
 fi
 
