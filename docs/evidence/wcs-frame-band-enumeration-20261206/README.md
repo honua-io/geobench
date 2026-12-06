@@ -39,3 +39,25 @@ Times are the median PostgreSQL execution time in milliseconds from the three me
 All 96 executions matched the exported raster digest and grid metadata. The 13 synthetic cases passed in both arms. Across these six windows, the estimated canvas sort cardinality fell from 1,000,000 rows to 995 for one actual band. The estimated query cost fell from 177,222.88 to 425.81, and PostgreSQL compiled 67 and zero JIT functions respectively. The comparison changes both the function invocation and the resulting plan. It measures their combined effect with the host’s default JIT configuration. The direct timing covers a single-band source. The multiband and malformed fixtures check correctness.
 
 [Raw SQL observations, semantic results and 12 representative plans](sql-replay.json.gz) · [Per-shape repetitions, medians and ranges](summary.json)
+
+## Replaying the managed server comparison
+
+Build the two Honua revisions with the managed Release instructions in the fixture setup. Use `4d0cb9373562d098973dab3d9512f7f77c4d9230` for `RASTER_BASE_IMAGE` and `9d2c3cc689e45a5ec57d3e99341d86c2a9861e18` for `RASTER_CANDIDATE_IMAGE`. The candidate changes the runtime canvas projection. Set the project, KMS, source and per-run state variables from the fixture setup before running the following commands from GeoBench's root. [Fixture and build setup](../../../scripts/honua-performance/follow-up/raster-window/README.md)
+
+```bash
+suite=scripts/honua-performance/follow-up/raster-window
+base="http://localhost:${HONUA_PORT:-38681}"
+candidate="http://localhost:${RASTER_CANDIDATE_PORT:-38683}"
+db="$COMPOSE_PROJECT_NAME-postgis-honua-1"
+bash "$suite/stack.sh" up
+bash "$suite/stack.sh" candidate
+python3 "$suite/experiment.py" capture --base "$base" --db "$db" --output "$RASTER_STATE/base"
+python3 "$suite/verify_primary.py" --source "$GEOBENCH_RASTER_PATH" --baseline "$base" \
+  --candidate "$candidate" --output "$RASTER_STATE/oracle.json"
+python3 "$suite/resources.py" --baseline "$COMPOSE_PROJECT_NAME-honua-1" \
+  --candidate "$COMPOSE_PROJECT_NAME-candidate" --db "$db" --output "$RASTER_STATE/resources.json"
+python3 "$suite/replay_http.py" --baseline "$base" --candidate "$candidate" --db "$db" \
+  --capture "$RASTER_STATE/base" --output "$RASTER_STATE/paired" --clients 2 --cycles 8 --pairs 3
+python3 "$suite/primary_evidence.py" --state "$RASTER_STATE" --output "$RASTER_STATE/archive"
+bash "$suite/stack.sh" down
+```
