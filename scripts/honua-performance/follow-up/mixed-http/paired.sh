@@ -20,6 +20,7 @@ done
 oracles=(--baseline-oracle "$OUT/baseline-oracle.json" --candidate-oracle "$OUT/candidate-oracle.json")
 "${runner[@]}" check "${oracles[@]}"
 runs=()
+failed=0
 for ((pair = 1; pair <= pairs; pair++)); do
     arms=(baseline candidate)
     if ((pair % 2 == 0)); then
@@ -30,9 +31,16 @@ for ((pair = 1; pair <= pairs; pair++)); do
         [[ $arm != candidate ]] || url=$CANDIDATE_URL
         file=$OUT/$arm-$pair.json
         echo "Pair $pair/$pairs, $arm ($cycles cycles, $clients clients)"
+        rc=0
         "${runner[@]}" run --base "$url" --fixture "$fixture" --arm "$arm" --pair "$pair" \
-            --oracle "$OUT/$arm-oracle.json" --clients "$clients" --cycles "$cycles" --warmup "$warmup" --output "$file"
+            --oracle "$OUT/$arm-oracle.json" --clients "$clients" --cycles "$cycles" --warmup "$warmup" --output "$file" || rc=$?
+        if ((rc == 3)); then
+            failed=1
+        elif ((rc != 0)); then
+            exit "$rc"
+        fi
         runs+=("$file")
     done
 done
 "${runner[@]}" summarize "${oracles[@]}" --runs "${runs[@]}" --output "$OUT/summary.json"
+exit "$failed"

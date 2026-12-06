@@ -22,8 +22,10 @@ def build(f):
     poly = geo + f"/{f['polygon_layer']}/query"
     point = geo + f"/{f['point_layer']}/query"
     collections = "/ogc/features/collections/"
-    item = collections + quote(f["point_collection"], safe="") + "/items/" + str(f["native_id"])
-    page = collections + quote(f["polygon_collection"], safe="") + "/items"
+    item_suffix = "/items/" + str(f["native_id"])
+    item = collections + quote(f["native_collection"], safe="") + item_suffix
+    mapped_item = collections + quote(f["point_collection"], safe="") + item_suffix
+    page = collections + quote(f["encoded_polygon_collection"], safe="") + "/items"
     name = f["name_field"]
     key = f["id_field"]
     query = {"where": "1=1", "outFields": f"{key},{name}", "orderByFields": key, "resultRecordCount": 16}
@@ -49,7 +51,7 @@ def build(f):
         make("estimates", geo + f"/{f['polygon_layer']}/getEstimates", {"f": "json"}, "json"),
         make("wms_nearest", map_path, dict(wms, TIME=f["wms_time"]), "png"),
         make("wfs_attributes", "/wfs", dict(wfs, propertyName=name), "xml"),
-        make("control_item_gml", item, {"f": "gml"}, "xml", False),
+        make("control_item_gml", mapped_item, {"f": "gml"}, "xml", False),
         make("control_attributes_geometry", poly, dict(query, f="json", returnGeometry="true"), "json", False),
         make("control_wms_default", map_path, wms, "png", False),
         make("control_wfs_geometry", "/wfs", wfs, "xml", False),
