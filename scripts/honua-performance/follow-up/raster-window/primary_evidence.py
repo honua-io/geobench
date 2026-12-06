@@ -17,6 +17,15 @@ def verify(block, oracle):
     summary = summarize(rows)
     if summary != block["summary"] or summary["n"] != 80 or summary["errors"] or block["warmup"]["errors"]:
         raise ValueError("unexpected measured request count, oracle failure or duration summary")
+    if block["clients"] != 2 or block["warmup"]["n"] != 10 or block["rps"] != len(rows) / block["elapsed_s"]:
+        raise ValueError("unexpected client count, warmup count or throughput")
+    shapes = ["small", "medium", "large", "aligned", "padded"]
+    if block["shapes"] != shapes or set(block["by_shape"]) != set(shapes):
+        raise ValueError("unexpected measured shapes")
+    for shape in shapes:
+        subset = [r for r in rows if r["shape"] == shape]
+        if len(subset) != 16 or summarize(subset) != block["by_shape"][shape]:
+            raise ValueError(f"incorrect request count or latency summary for {shape}")
     for row in rows:
         if (row["status"] != 200 or row["mime"] != "image/tiff" or
                 row["sha256"] != oracle["grids"][row["shape"]]["tiff_sha256"]):
@@ -36,6 +45,10 @@ def summarize_archive(folder):
     oracle = read(folder / "oracle.json")
     if oracle["baseline"] != oracle["candidate"] or set(oracle["baseline"]["grids"]) != set(SHAPES):
         raise ValueError("incomplete or unequal WCS oracle")
+    for shape, grid in oracle["baseline"]["grids"].items():
+        if (grid["pixels_sha256"] != grid["source_pixels_sha256"] or grid["pixel_mismatches_vs_source"] or
+                grid["mask_mismatches_vs_source"] or (grid["height"], grid["width"]) != (256, 256)):
+            raise ValueError(f"{shape} differs from source")
     for block in blocks:
         verify(block, oracle[block["arm"]])
 
