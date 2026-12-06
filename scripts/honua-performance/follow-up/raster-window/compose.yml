@@ -1,0 +1,16 @@
+services:
+  postgis-honua:
+    ports: !override ["127.0.0.1:${RASTER_DB_PORT:?required}:5432"]
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_preload_libraries=pg_stat_statements,auto_explain", "-c", "pg_stat_statements.track_planning=on"]
+  honua:
+    networks: ["default", "raster-kms"]
+    env_file: ["${RASTER_KMS_ENV:?required}"]
+    ports: !override ["127.0.0.1:${HONUA_PORT:?required}:8080"]
+    tmpfs: !override ["/tmp:noexec,nosuid,size=100m", "/var/lib/honua/storage:uid=1001,gid=1001,mode=0700"]
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgis-honua;Port=5432;Database=geobench;Username=geobench;Password=geobench_pass;Command Timeout=300"
+      FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
+networks:
+  raster-kms:
+    external: true
+    name: ${RASTER_KMS_NETWORK:?required}
