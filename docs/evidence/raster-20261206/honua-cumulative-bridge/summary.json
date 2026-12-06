@@ -1,0 +1,1208 @@
+{
+  "started_utc": "2026-12-06T15:48:52.564818+00:00",
+  "finished_utc": "2026-12-06T15:56:08.964471+00:00",
+  "pins": {
+    "baseline": [
+      "9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa",
+      "sha256:b2e6576240c1adce6abef25173de4edf5215bf0ec6c3ce186ec30a9f99969019"
+    ],
+    "candidate": [
+      "e13ab22dfe821bf6a01a80961cd8fbd249e09e7e",
+      "sha256:2368dcf90c95dd75207e947b798b8933f082c0d0e8d666b18e7cd4f15d54ce7a"
+    ]
+  },
+  "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "harness_revision": "8d1d85fe3dc61d02cc239eed978063887ce39ba6",
+  "python": "3.14.4",
+  "machine": "x86_64",
+  "repeats": 3,
+  "attempts_per_block": 24,
+  "warm_per_client": 2,
+  "resources_before": {
+    "baseline": {
+      "container_id": "d58b367da488bcf941026a9a20ca279d3bd33b2aebbcd5344ada126edd76f2bf",
+      "image_id": "sha256:b2e6576240c1adce6abef25173de4edf5215bf0ec6c3ce186ec30a9f99969019",
+      "image": "geobench/honua-wcs-window:9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {
+        "Cache__ResponseCachingEnabled": "false",
+        "Limits__Connections__MaxConcurrentQueries": "6",
+        "Limits__Connections__MaxConnectionPoolSize": "6",
+        "Limits__Connections__MinConnectionPoolSize": "3",
+        "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+        "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+      },
+      "source_revision": "9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa"
+    },
+    "database": {
+      "container_id": "a47413e63c11acf3d0a147a4a57bd996ba8437b423df160a22be82db21b42aa9",
+      "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+      "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {},
+      "postgres_options": [
+        "postgres",
+        "-c",
+        "max_connections=200",
+        "-c",
+        "shared_preload_libraries=pg_stat_statements,auto_explain",
+        "-c",
+        "pg_stat_statements.track_planning=on"
+      ]
+    },
+    "candidate": {
+      "container_id": "23da1134faa71e5c32450f3be48b1c516ebd072716ab7e7368d34d0c9fc9b90a",
+      "image_id": "sha256:2368dcf90c95dd75207e947b798b8933f082c0d0e8d666b18e7cd4f15d54ce7a",
+      "image": "geobench/honua-raster-combined:e13ab22dfe821bf6a01a80961cd8fbd249e09e7e",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {
+        "Cache__ResponseCachingEnabled": "false",
+        "Limits__Connections__MaxConcurrentQueries": "6",
+        "Limits__Connections__MaxConnectionPoolSize": "6",
+        "Limits__Connections__MinConnectionPoolSize": "3",
+        "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+        "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+      },
+      "source_revision": "e13ab22dfe821bf6a01a80961cd8fbd249e09e7e"
+    }
+  },
+  "resources_after": {
+    "baseline": {
+      "container_id": "d58b367da488bcf941026a9a20ca279d3bd33b2aebbcd5344ada126edd76f2bf",
+      "image_id": "sha256:b2e6576240c1adce6abef25173de4edf5215bf0ec6c3ce186ec30a9f99969019",
+      "image": "geobench/honua-wcs-window:9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {
+        "Cache__ResponseCachingEnabled": "false",
+        "Limits__Connections__MaxConcurrentQueries": "6",
+        "Limits__Connections__MaxConnectionPoolSize": "6",
+        "Limits__Connections__MinConnectionPoolSize": "3",
+        "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+        "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+      },
+      "source_revision": "9de7bd1a24873eeebe93ccb8c6f1ba1a4fb9ddaa"
+    },
+    "database": {
+      "container_id": "a47413e63c11acf3d0a147a4a57bd996ba8437b423df160a22be82db21b42aa9",
+      "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+      "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {},
+      "postgres_options": [
+        "postgres",
+        "-c",
+        "max_connections=200",
+        "-c",
+        "shared_preload_libraries=pg_stat_statements,auto_explain",
+        "-c",
+        "pg_stat_statements.track_planning=on"
+      ]
+    },
+    "candidate": {
+      "container_id": "23da1134faa71e5c32450f3be48b1c516ebd072716ab7e7368d34d0c9fc9b90a",
+      "image_id": "sha256:2368dcf90c95dd75207e947b798b8933f082c0d0e8d666b18e7cd4f15d54ce7a",
+      "image": "geobench/honua-raster-combined:e13ab22dfe821bf6a01a80961cd8fbd249e09e7e",
+      "state": "running",
+      "oom_killed": false,
+      "restarts": 0,
+      "cpu_nanos": 4000000000,
+      "memory_bytes": 4294967296,
+      "settings": {
+        "Cache__ResponseCachingEnabled": "false",
+        "Limits__Connections__MaxConcurrentQueries": "6",
+        "Limits__Connections__MaxConnectionPoolSize": "6",
+        "Limits__Connections__MinConnectionPoolSize": "3",
+        "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+        "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+      },
+      "source_revision": "e13ab22dfe821bf6a01a80961cd8fbd249e09e7e"
+    }
+  },
+  "resource_errors": [],
+  "cells": [
+    {
+      "product": "wcs/medium",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 50.940255,
+            "median": 56.828929,
+            "max": 58.234789
+          },
+          "headers_p95_ms": {
+            "min": 50.845306,
+            "median": 56.733024,
+            "max": 58.114167
+          },
+          "passed_s": {
+            "min": 18.515832408423787,
+            "median": 18.745523847159166,
+            "max": 20.766648272781012
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.131744,
+            "median": 0.167082,
+            "max": 0.172685
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 148.585956,
+            "median": 178.781129,
+            "max": 180.487929
+          },
+          "headers_p95_ms": {
+            "min": 148.48273,
+            "median": 178.645957,
+            "max": 180.361551
+          },
+          "passed_s": {
+            "min": 7.0079896869863125,
+            "median": 7.173319354422886,
+            "max": 7.353034445567437
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.11986,
+            "median": 0.142876,
+            "max": 0.254909
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.32573230365940914,
+        0.31486276846802314,
+        0.34283357843052137
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.3253035667636184,
+        0.3145516529739756,
+        0.3424324566230699
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.5812084327470233,
+        2.6748789145579375,
+        2.824228340899393
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/medium",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 67.311004,
+            "median": 75.498836,
+            "max": 96.849343
+          },
+          "headers_p95_ms": {
+            "min": 67.264656,
+            "median": 75.397239,
+            "max": 96.741791
+          },
+          "passed_s": {
+            "min": 38.40818585983594,
+            "median": 57.457720663952216,
+            "max": 66.68154609799889
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.155786,
+            "median": 0.205196,
+            "max": 0.2862
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 187.692281,
+            "median": 212.225602,
+            "max": 259.866323
+          },
+          "headers_p95_ms": {
+            "min": 187.63066,
+            "median": 212.147952,
+            "max": 259.585256
+          },
+          "passed_s": {
+            "min": 21.497761494079377,
+            "median": 21.92518274939009,
+            "max": 23.469519598521085
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.090924,
+            "median": 0.111374,
+            "max": 0.281067
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.40224795392624585,
+        0.3726890883048359,
+        0.31716721906153433
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.4018385854422726,
+        0.3726782964899979,
+        0.31706483784486406
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        1.6365135084510296,
+        2.6727303993849056,
+        3.0413222484931772
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/native256",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 81.11897,
+            "median": 82.092322,
+            "max": 92.562526
+          },
+          "headers_p95_ms": {
+            "min": 81.015011,
+            "median": 81.996033,
+            "max": 92.458618
+          },
+          "passed_s": {
+            "min": 12.142383968247739,
+            "median": 12.881656843340586,
+            "max": 13.024683783742274
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.130289,
+            "median": 0.132438,
+            "max": 0.206758
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 161.726103,
+            "median": 170.864138,
+            "max": 179.227592
+          },
+          "headers_p95_ms": {
+            "min": 161.67826,
+            "median": 170.744727,
+            "max": 179.133228
+          },
+          "passed_s": {
+            "min": 5.889835623657473,
+            "median": 6.323060550703281,
+            "max": 6.506855181915787
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.133568,
+            "median": 0.138704,
+            "max": 0.144637
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.5164524332838217,
+        0.5015824192585658,
+        0.48045378603671646
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.5161444307808711,
+        0.5010878457004672,
+        0.480225857867927
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.0615828257542366,
+        2.001686439855185,
+        2.0372502746170644
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/native256",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 106.634688,
+            "median": 108.445929,
+            "max": 147.871627
+          },
+          "headers_p95_ms": {
+            "min": 106.562195,
+            "median": 108.395169,
+            "max": 147.655167
+          },
+          "passed_s": {
+            "min": 35.52384881008502,
+            "median": 42.034924128223,
+            "max": 43.167344861927006
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.21646,
+            "median": 0.282652,
+            "max": 0.358664
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 211.781215,
+            "median": 259.091623,
+            "max": 267.98647
+          },
+          "headers_p95_ms": {
+            "min": 211.686009,
+            "median": 259.019286,
+            "max": 267.9264
+          },
+          "passed_s": {
+            "min": 17.954220324527963,
+            "median": 18.23273922512212,
+            "max": 19.971112318594148
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.097032,
+            "median": 0.202132,
+            "max": 0.24447
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.39791071541783435,
+        0.6982282493751865,
+        0.41856208141472795
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.3977293577639232,
+        0.6975197260202491,
+        0.4184830043891017
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.341228043792993,
+        1.7787616555043086,
+        2.3675732060297636
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/source16",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 43.497479,
+            "median": 45.50944,
+            "max": 48.526223
+          },
+          "headers_p95_ms": {
+            "min": 43.372851,
+            "median": 45.407506,
+            "max": 48.425132
+          },
+          "passed_s": {
+            "min": 23.399493829169337,
+            "median": 23.422433633932325,
+            "max": 25.953091631707952
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.120895,
+            "median": 0.134761,
+            "max": 0.143633
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 132.276361,
+            "median": 136.373798,
+            "max": 153.364008
+          },
+          "headers_p95_ms": {
+            "min": 132.167994,
+            "median": 136.263633,
+            "max": 153.229237
+          },
+          "passed_s": {
+            "min": 7.895231351090745,
+            "median": 8.177944162352754,
+            "max": 8.336296385941843
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.133374,
+            "median": 0.152952,
+            "max": 0.176745
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.31641206846915476,
+        0.3189577443608339,
+        0.34404817048149666
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.3160306280191162,
+        0.31830100258665495,
+        0.34355901626228813
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.963750242218886,
+        3.113264023994481,
+        2.8640980139920407
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/source16",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 48.540716,
+            "median": 49.70337,
+            "max": 54.170824
+          },
+          "headers_p95_ms": {
+            "min": 48.478526,
+            "median": 49.651968,
+            "max": 54.116212
+          },
+          "passed_s": {
+            "min": 81.1293873272618,
+            "median": 86.57697330710705,
+            "max": 92.05907085355157
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.183397,
+            "median": 0.249295,
+            "max": 0.455847
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 162.064331,
+            "median": 211.994692,
+            "max": 247.929899
+          },
+          "headers_p95_ms": {
+            "min": 162.026843,
+            "median": 211.91458,
+            "max": 247.839808
+          },
+          "passed_s": {
+            "min": 20.138561999703896,
+            "median": 24.05844754434734,
+            "max": 26.72600647824143
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.153685,
+            "median": 0.195269,
+            "max": 0.337306
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.3342550681309387,
+        0.19578403490576987,
+        0.23445572873117032
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.33399534915334983,
+        0.1956042751614785,
+        0.23430180216953453
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        3.0355970838109334,
+        4.571283235362344,
+        3.598610140887863
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/source384",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 132.412792,
+            "median": 146.609632,
+            "max": 153.036919
+          },
+          "headers_p95_ms": {
+            "min": 132.319414,
+            "median": 145.895288,
+            "max": 152.94209
+          },
+          "passed_s": {
+            "min": 7.44507504998753,
+            "median": 8.098910361666412,
+            "max": 8.417726572198328
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.127478,
+            "median": 0.136826,
+            "max": 0.1395
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 197.194501,
+            "median": 202.530277,
+            "max": 206.748591
+          },
+          "headers_p95_ms": {
+            "min": 197.097742,
+            "median": 202.434124,
+            "max": 206.61031
+          },
+          "passed_s": {
+            "min": 5.179741827271963,
+            "median": 5.245447534931797,
+            "max": 5.330960512147455
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.108768,
+            "median": 0.145236,
+            "max": 0.15485
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.6537925783807622,
+        0.7434772838822722,
+        0.740207796627741
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.6536418435065819,
+        0.7402179574436727,
+        0.7402442307937102
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        1.6251247365028865,
+        1.5192216005374146,
+        1.4193402946855198
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "wcs/source384",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 148.897048,
+            "median": 149.35177,
+            "max": 194.965268
+          },
+          "headers_p95_ms": {
+            "min": 148.85012,
+            "median": 149.301874,
+            "max": 194.876818
+          },
+          "passed_s": {
+            "min": 24.342511453460993,
+            "median": 28.721118630990073,
+            "max": 28.846964993685127
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.105795,
+            "median": 0.152706,
+            "max": 0.161411
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 256.159622,
+            "median": 281.282148,
+            "max": 369.063431
+          },
+          "headers_p95_ms": {
+            "min": 255.957397,
+            "median": 281.164511,
+            "max": 369.009513
+          },
+          "passed_s": {
+            "min": 13.19609103939661,
+            "median": 15.927099129566182,
+            "max": 16.627985169522198
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.180794,
+            "median": 0.202917,
+            "max": 0.226411
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.5282703503615345,
+        0.5812666603638258,
+        0.5309678238094228
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.5281078431167707,
+        0.5815425603816404,
+        0.5310125145915019
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        1.8446759256803409,
+        1.7272759350082683,
+        1.8111876342965194
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/medium",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 86.475636,
+            "median": 86.549072,
+            "max": 94.877769
+          },
+          "headers_p95_ms": {
+            "min": 86.374166,
+            "median": 86.411833,
+            "max": 94.773818
+          },
+          "passed_s": {
+            "min": 11.797676269906985,
+            "median": 12.302621072650615,
+            "max": 12.538552149152586
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.140306,
+            "median": 0.147703,
+            "max": 0.162214
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 198.857458,
+            "median": 210.022145,
+            "max": 229.726644
+          },
+          "headers_p95_ms": {
+            "min": 198.71989,
+            "median": 209.915758,
+            "max": 229.603016
+          },
+          "passed_s": {
+            "min": 5.145042879083195,
+            "median": 5.183716383947531,
+            "max": 5.332755076629128
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.133578,
+            "median": 0.139442,
+            "max": 0.16164
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.4771144615556737,
+        0.3764284128923243,
+        0.4120949816982395
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.476921650872492,
+        0.37618916120857926,
+        0.4116500534466783
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.212304165554211,
+        2.39116006645271,
+        2.418834523428182
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/medium",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 105.494459,
+            "median": 114.962857,
+            "max": 115.892105
+          },
+          "headers_p95_ms": {
+            "min": 105.385726,
+            "median": 114.904911,
+            "max": 115.807203
+          },
+          "passed_s": {
+            "min": 36.63159593286106,
+            "median": 39.50814564542906,
+            "max": 42.110967716442495
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.084902,
+            "median": 0.118884,
+            "max": 0.235229
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 258.458761,
+            "median": 261.775366,
+            "max": 330.392581
+          },
+          "headers_p95_ms": {
+            "min": 258.391169,
+            "median": 261.711412,
+            "max": 330.312441
+          },
+          "passed_s": {
+            "min": 14.178805250151639,
+            "median": 16.34706398138469,
+            "max": 16.47534010942151
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.086193,
+            "median": 0.138837,
+            "max": 0.169767
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.4427158550892829,
+        0.40816747163776745,
+        0.3479583489799972
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.442499630088733,
+        0.40785343557929415,
+        0.3478673423626814
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.3980169989229005,
+        2.576056946029978,
+        2.583546024265288
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/hd512",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 151.987293,
+            "median": 164.533012,
+            "max": 165.319551
+          },
+          "headers_p95_ms": {
+            "min": 151.597037,
+            "median": 164.235437,
+            "max": 164.941319
+          },
+          "passed_s": {
+            "min": 6.642049259790256,
+            "median": 6.743910245676199,
+            "max": 7.052291848118891
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.565681,
+            "median": 1.168277,
+            "max": 1.333994
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 275.031573,
+            "median": 286.948074,
+            "max": 307.59315
+          },
+          "headers_p95_ms": {
+            "min": 274.347423,
+            "median": 286.573858,
+            "max": 307.232004
+          },
+          "passed_s": {
+            "min": 3.724401437637515,
+            "median": 3.9064623916389345,
+            "max": 3.9974000070899884
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.496376,
+            "median": 0.589852,
+            "max": 0.592504
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.5526176189233373,
+        0.5374617445154419,
+        0.573389497641305
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.5525732129803895,
+        0.5368624259600246,
+        0.5730998568613331
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        1.8052885555005027,
+        1.7833870411143116,
+        1.6870741566305256
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/hd512",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 200.611701,
+            "median": 224.268763,
+            "max": 273.716132
+          },
+          "headers_p95_ms": {
+            "min": 199.813564,
+            "median": 222.322476,
+            "max": 272.664132
+          },
+          "passed_s": {
+            "min": 17.57399567307577,
+            "median": 20.88300406607751,
+            "max": 22.028355519690294
+          },
+          "body_transfer_p95_ms": {
+            "min": 1.165792,
+            "median": 1.41454,
+            "max": 1.967125
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 368.047471,
+            "median": 413.527378,
+            "max": 414.847106
+          },
+          "headers_p95_ms": {
+            "min": 367.373995,
+            "median": 412.875556,
+            "max": 413.884474
+          },
+          "passed_s": {
+            "min": 9.913712357080147,
+            "median": 11.458033196519324,
+            "max": 11.825444909243503
+          },
+          "body_transfer_p95_ms": {
+            "min": 1.237129,
+            "median": 2.297166,
+            "max": 3.2286
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.48357984929512804,
+        0.5423311125968545,
+        0.7436979019480887
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.4827761768130496,
+        0.5384733311748783,
+        0.7421976942053289
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.2220087416555057,
+        1.8225644583069691,
+        1.4861170812557627
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/native256",
+      "clients": 1,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 122.102714,
+            "median": 125.679141,
+            "max": 130.775122
+          },
+          "headers_p95_ms": {
+            "min": 122.000733,
+            "median": 125.581592,
+            "max": 130.614621
+          },
+          "passed_s": {
+            "min": 8.383448988828151,
+            "median": 8.609157660654638,
+            "max": 8.639414754986047
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.118309,
+            "median": 0.139556,
+            "max": 0.144934
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 6,
+          "warm_passed": 6,
+          "p95_ms": {
+            "min": 235.857348,
+            "median": 236.625885,
+            "max": 263.613719
+          },
+          "headers_p95_ms": {
+            "min": 235.751478,
+            "median": 236.533544,
+            "max": 263.494251
+          },
+          "passed_s": {
+            "min": 4.291863547479654,
+            "median": 4.446181495098288,
+            "max": 4.573482015198448
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.122166,
+            "median": 0.138933,
+            "max": 0.154146
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.4960861767592604,
+        0.5160158788206962,
+        0.5328608248406151
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.49570197643515185,
+        0.5157861795703699,
+        0.5326863401467201
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.0129751702053627,
+        1.9363036956871513,
+        1.8330560743364779
+      ],
+      "database_counts_qualified": true
+    },
+    {
+      "product": "cog-export/native256",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 142.277855,
+            "median": 143.538006,
+            "max": 148.159435
+          },
+          "headers_p95_ms": {
+            "min": 142.142708,
+            "median": 143.492871,
+            "max": 148.034786
+          },
+          "passed_s": {
+            "min": 28.88370909043076,
+            "median": 29.694673979978205,
+            "max": 30.02974179410748
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.159225,
+            "median": 0.187141,
+            "max": 0.192546
+          }
+        },
+        "baseline": {
+          "attempted": 72,
+          "passed": 72,
+          "warm_attempted": 24,
+          "warm_passed": 24,
+          "p95_ms": {
+            "min": 357.456052,
+            "median": 368.957289,
+            "max": 387.435516
+          },
+          "headers_p95_ms": {
+            "min": 355.994106,
+            "median": 368.735673,
+            "max": 387.372867
+          },
+          "passed_s": {
+            "min": 11.707175724728604,
+            "median": 12.38865191927117,
+            "max": 13.513685736916086
+          },
+          "body_transfer_p95_ms": {
+            "min": 0.253961,
+            "median": 0.352193,
+            "max": 0.389618
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.40156256406144614,
+        0.4015542755448997,
+        0.3672297688888181
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.4014658652242741,
+        0.40307653576714,
+        0.3669402792736126
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        2.3969253614904336,
+        2.1373672329472284,
+        2.5650714143358115
+      ],
+      "database_counts_qualified": true
+    }
+  ]
+}

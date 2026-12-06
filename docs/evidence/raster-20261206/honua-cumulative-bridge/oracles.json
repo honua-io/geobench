@@ -1,0 +1,898 @@
+{
+  "wcs/medium": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "4b551916aa6f31b300661c8f3bbdbe6272ad59d649365ec35b5388f98d148721",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.01953125,
+            0.0,
+            31.1,
+            0.0,
+            -0.01953125
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C26.1%2C-56.1%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.01953125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.01953125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "4b551916aa6f31b300661c8f3bbdbe6272ad59d649365ec35b5388f98d148721",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.01953125,
+            0.0,
+            31.1,
+            0.0,
+            -0.01953125
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C26.1%2C-56.1%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.01953125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.01953125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  },
+  "wcs/native256": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "48a84b86446546c02a2de2008e25bd93665ba600574ef7b70e622069e4124387",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.05000000000000002,
+            0.0,
+            31.1,
+            0.0,
+            -0.05
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C18.3%2C-48.3%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,18.3,-48.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 256,
+          "source_height": 256,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.05,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.05
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "48a84b86446546c02a2de2008e25bd93665ba600574ef7b70e622069e4124387",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.05000000000000002,
+            0.0,
+            31.1,
+            0.0,
+            -0.05
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C18.3%2C-48.3%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,18.3,-48.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 256,
+          "source_height": 256,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.05,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.05
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  },
+  "wcs/source16": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "ee1d691559703d3520ae2b372a83f39b5e7addb7ba5c842607d6bbf7d200a465",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.0031250000000000167,
+            0.0,
+            31.1,
+            0.0,
+            -0.0031250000000000028
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C30.3%2C-60.3%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,30.3,-60.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 16,
+          "source_height": 16,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.003125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.003125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "ee1d691559703d3520ae2b372a83f39b5e7addb7ba5c842607d6bbf7d200a465",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.0031250000000000167,
+            0.0,
+            31.1,
+            0.0,
+            -0.0031250000000000028
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C30.3%2C-60.3%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,30.3,-60.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 16,
+          "source_height": 16,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.003125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.003125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "2ca86564e4b4b9f1412ea1d1587afe31d65f76445881057cce1ce0065cb71602",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  },
+  "wcs/source384": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "627fad860d817163d803801703a3f0f7e23c89d1c57ece513c92a604b7398020",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.07500000000000001,
+            0.0,
+            31.1,
+            0.0,
+            -0.07500000000000001
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C11.9%2C-41.9%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,11.9,-41.9,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 384,
+          "source_height": 384,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.07500000000000001,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.07500000000000001
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "wcs",
+        "status": 200,
+        "sha256": "627fad860d817163d803801703a3f0f7e23c89d1c57ece513c92a604b7398020",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.07500000000000001,
+            0.0,
+            31.1,
+            0.0,
+            -0.07500000000000001
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/ogc/services/default/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG%3A4326&BBOX=-61.1%2C11.9%2C-41.9%2C31.1&WIDTH=256&HEIGHT=256&FORMAT=image%2Ftiff&INTERPOLATION=nearest+neighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,11.9,-41.9,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 384,
+          "source_height": 384,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.07500000000000001,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.07500000000000001
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "c3216b86f074a6542e8e937b06814798a6666fdd7d4d7dd982f8cd523f400fe7",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  },
+  "cog-export/medium": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "4b551916aa6f31b300661c8f3bbdbe6272ad59d649365ec35b5388f98d148721",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.01953125,
+            0.0,
+            31.1,
+            0.0,
+            -0.01953125
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.01953125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.01953125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "4b551916aa6f31b300661c8f3bbdbe6272ad59d649365ec35b5388f98d148721",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.01953125,
+            0.0,
+            31.1,
+            0.0,
+            -0.01953125
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.01953125,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.01953125
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "efd785e032c7c741abd5dcd622ad02842acf9ec54f0b83d184a6f9a241d18577",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  },
+  "cog-export/hd512": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "d15800a1ed0cf95239063da62cf20f303f12718245dd967afd221ddbc0aabf2c",
+        "bytes": 525050,
+        "dimensions": {
+          "width": 512,
+          "height": 512
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+              "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.009765625,
+            0.0,
+            31.1,
+            0.0,
+            -0.009765625
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=512%2C512&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 512,
+          "transform": [
+            -61.099999999999994,
+            0.009765625,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.009765625
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+            "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b"
+          },
+          "valid_pixels": 262144
+        }
+      },
+      "candidate": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "d15800a1ed0cf95239063da62cf20f303f12718245dd967afd221ddbc0aabf2c",
+        "bytes": 525050,
+        "dimensions": {
+          "width": 512,
+          "height": 512
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+              "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.009765625,
+            0.0,
+            31.1,
+            0.0,
+            -0.009765625
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C26.1%2C-56.1%2C31.1&bboxSR=4326&imageSR=4326&size=512%2C512&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,26.1,-56.1,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 100,
+          "source_height": 100,
+          "output_size": 512,
+          "transform": [
+            -61.099999999999994,
+            0.009765625,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.009765625
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "05eabfe486a61b015c7efaf388aa4cd64524ba3d3ebfb05ee9ce07b0eb306a65",
+            "mask_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b"
+          },
+          "valid_pixels": 262144
+        }
+      }
+    }
+  },
+  "cog-export/native256": {
+    "verdict": "Comparable",
+    "reason": "Staged source, native endpoint windows and decoded scenario products verified",
+    "arms": {
+      "baseline": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "48a84b86446546c02a2de2008e25bd93665ba600574ef7b70e622069e4124387",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.05000000000000002,
+            0.0,
+            31.1,
+            0.0,
+            -0.05
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C18.3%2C-48.3%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,18.3,-48.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 256,
+          "source_height": 256,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.05,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.05
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      },
+      "candidate": {
+        "protocol": "imageserver",
+        "status": 200,
+        "sha256": "48a84b86446546c02a2de2008e25bd93665ba600574ef7b70e622069e4124387",
+        "bytes": 131546,
+        "dimensions": {
+          "width": 256,
+          "height": 256
+        },
+        "decoded_pixels": {
+          "status": "decoded",
+          "decoder": "rasterio",
+          "gdal_version": "3.12.2",
+          "bands": [
+            {
+              "dtype": "uint16",
+              "color": "gray",
+              "nodata": 0.0,
+              "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+              "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063",
+              "invalid_pixels": 0
+            }
+          ],
+          "crs": "EPSG:4326",
+          "transform": [
+            -61.1,
+            0.05000000000000002,
+            0.0,
+            31.1,
+            0.0,
+            -0.05
+          ]
+        },
+        "source_window_status": "verified",
+        "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+        "raster_header_valid": true,
+        "route": "/rest/services/default/ImageServer/exportImage?bbox=-61.1%2C18.3%2C-48.3%2C31.1&bboxSR=4326&imageSR=4326&size=256%2C256&format=tiff&f=image&interpolation=RSP_NearestNeighbor",
+        "source": {
+          "status": "aligned",
+          "bbox": "-61.1,18.3,-48.3,31.1",
+          "column": 2378,
+          "row": 1178,
+          "source_width": 256,
+          "source_height": 256,
+          "output_size": 256,
+          "transform": [
+            -61.099999999999994,
+            0.05,
+            0.0,
+            31.099999999999994,
+            0.0,
+            -0.05
+          ],
+          "band": {
+            "dtype": "uint16",
+            "sample_sha256": "3f58ec783b0f90d9ca4d47ad33441263727553ce090f65d30fe5fa45fab91613",
+            "mask_sha256": "71189f7fb6aed638640078fba3a35fda6c39c8962e74dcc75935aac948da9063"
+          },
+          "valid_pixels": 65536
+        }
+      }
+    }
+  }
+}
