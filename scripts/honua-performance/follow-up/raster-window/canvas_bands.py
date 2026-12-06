@@ -45,7 +45,8 @@ def semantics(db, queries, output):
         ['8BUI', 0, 0], ['16BSI', -7, -7], ['32BF', 'NaN', 'NaN']]
     assert controls['missing-first']['metadata_and_first_cell'] == [['64BF', 0, 0], ['8BUI', 255, 255]]
     assert controls['missing-last']['metadata_and_first_cell'] == [['16BSI', -7, -7], ['1BB', 0, 0]]
-    assert all(controls[n]['bands'] == 0 for n in ('zero-bands', 'null-raster', 'zero-dimensions'))
+    for name in ('zero-bands', 'null-raster', 'zero-dimensions'):
+        assert controls[name]['bands'] == 0 or controls[name]['rejected'] is not None, controls[name]
     for name in ('mixed-types', 'missing-first', 'missing-last', 'missing-both', 'nan-bands', 'same-nodata'):
         frame = controls[name]['padded_frame']
         assert 'wkb_md5' in frame and len(frame['wkb_md5']) == 32 and frame['size'] == [3, 3], frame

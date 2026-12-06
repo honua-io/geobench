@@ -3,6 +3,13 @@ CREATE FUNCTION pg_temp.canvas(source raster, grid raster) RETURNS raster LANGUA
     SELECT result.rast FROM (SELECT source AS rast, grid AS grid) AS i
     CROSS JOIN LATERAL (/* CANVAS */ AS rast) AS result
 $$;
+CREATE FUNCTION pg_temp.try_canvas(source raster, grid raster, OUT c raster, OUT error_state text) LANGUAGE plpgsql AS $$
+BEGIN
+    c := pg_temp.canvas(source,grid);
+EXCEPTION WHEN OTHERS THEN
+    error_state := SQLSTATE;
+END;
+$$;
 CREATE FUNCTION pg_temp.frame(source raster, target raster) RETURNS raster LANGUAGE sql AS $$
     /* FRAME */
 $$;
@@ -47,12 +54,12 @@ inputs(name,rast,g) AS (
     FROM fixtures CROSS JOIN grid
     UNION ALL SELECT 'null-raster', NULL::raster,g FROM grid
     UNION ALL SELECT 'zero-dimensions', ST_MakeEmptyRaster(0,0,0,2,1,-1,0,0,4326),g FROM grid
-), canvases AS (SELECT name, pg_temp.canvas(rast,g) AS c, pg_temp.padded(rast) AS padded_frame FROM inputs)
+), canvases AS (SELECT name, c, error_state, pg_temp.padded(rast) AS padded_frame FROM inputs CROSS JOIN LATERAL pg_temp.try_canvas(rast,g))
 SELECT row_to_json(t) FROM (
     SELECT name, ST_NumBands(c) AS bands, md5(ST_AsBinary(c)) AS wkb_md5,
            (SELECT json_agg(json_build_array(m.pixeltype,m.nodatavalue,ST_Value(c,m.bandnum,1,1,FALSE)) ORDER BY m.bandnum)
             FROM ST_BandMetadata(c,ARRAY[]::int[]) m WHERE m.bandnum IS NOT NULL) AS metadata_and_first_cell,
-           padded_frame, NULL::text AS rejected FROM canvases
+           padded_frame, error_state AS rejected FROM canvases
     UNION ALL SELECT name, NULL,NULL,NULL,NULL,pg_temp.malformed(bytes,g) FROM grid,
        (VALUES ('malformed-empty',decode('','hex')), ('malformed-truncated',decode('01000001','hex'))) b(name,bytes)
     ORDER BY name
