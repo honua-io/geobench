@@ -59,6 +59,11 @@ def summary(folder):
         assert b["summary"] == summarize(b["rows"]) and b["summary"]["errors"] == 0 and b["warmup"]["errors"] == 0
         assert all(row["status"] == 200 and row["mime"] == "image/tiff" and row["sha256"] == hashes[row["shape"]] for row in b["rows"])
         assert b["summary"]["n"] == sum(v["calls"] for v in b["export_sql_window"].values()) == 80
+        assert sum(v["calls"] for v in b["primary_info_sql_window"].values()) == 80
+        assert b["clients"] == 2 and b["warmup"]["n"] == 10 and len(b["shapes"]) == 5
+        for shape in b["shapes"]:
+            sample = [row for row in b["rows"] if row["shape"] == shape]
+            assert len(sample) == 16 and summarize(sample) == b["by_shape"][shape]
     def metric(fn):
         return compare([[fn(b) for b in pair] for pair in rows.values()])
 
