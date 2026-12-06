@@ -199,11 +199,21 @@ assert.ok(gsWmts.url.includes('TILEMATRIX=EPSG%3A900913%3A2'));
 const honuaWcs = wmsCtx.buildWcsGetCoverageRequest('honua', {coverage: 'bench_raster', bbox: '0,0,1,1', width: 256, height: 256});
 assert.ok(honuaWcs.url.includes('/ogc/services/default/wcs?'));
 assert.ok(honuaWcs.url.includes('COVERAGE=bench_raster'));
+const gc = new URL(wmsCtx.buildWcsGetCoverageRequest('geoserver', {
+  coverage: 'gs:test raster', bbox: '-61.1,18.3,-48.3,31.1', width: 128, height: 512,
+}).url).searchParams;
+assert.equal(gc.get('VERSION'), '2.0.1');
+assert.equal(gc.get('COVERAGEID'), 'gs__test raster');
+assert.deepEqual(gc.getAll('SUBSET'), ['Long(-61.1,-48.3)', 'Lat(18.3,31.1)']);
+assert.equal(gc.get('SCALESIZE'), 'i(128),j(512)');
+assert.equal(gc.get('FORMAT'), 'image/tiff');
 
 // 2. wcs.js and wmts.js accept SERVER=honua without throwing
 class FakeMetric { add() {} }
 const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric});
-const stub = {rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+const rasterHelpers = evalModule("src/tests/raster-helpers.js");
+const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});
+const stub = {rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
 evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
 evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
 
@@ -226,7 +236,8 @@ const cogCtx = evalModule('src/tests/cog-export.js', {SERVER: 'honua'}, {...stub
 const cogReq = cogCtx.buildCogExportRequest('honua', {bbox: '0,0,1,1', width: 512, height: 512, format: 'png'});
 assert.ok(cogReq.url.includes('/ImageServer/exportImage'));
 assert.ok(cogReq.url.includes('size=512,512'));
-assert.match(cogCtx.buildCogExportRequest('geoserver', {bbox: '0,0,1,1', format: 'geotiff'}).url, /FORMAT=GeoTIFF/);
+assert.equal(new URL(cogReq.url).searchParams.get('interpolation'), 'RSP_NearestNeighbor');
+assert.match(cogCtx.buildCogExportRequest('geoserver', {bbox: '0,0,1,1', format: 'geotiff'}).url, /FORMAT=image%2Ftiff/);
 
 // 6. RBAC/RLS + field masking validation
 const rbacCtx = evalModule('src/tests/rbac-rls.js', {SERVER: 'honua', RBAC_READER_TOKEN: 'tok'}, {...stub, buildItemsUrl: () => ({url: 'http://honua'}), randomBbox: () => '0,0,1,1'});

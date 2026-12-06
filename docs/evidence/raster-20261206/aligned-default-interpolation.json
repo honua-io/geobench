@@ -1,0 +1,1181 @@
+{
+  "schema_version": 1,
+  "configurations": {
+    "5e8b8612c9339795f7a38505d47d2cc3508368386e6411e13b50626525672570": {
+      "provenance": {
+        "honua": {
+          "geobench_commit": "451546eb699aeeb16a66624ea02d16263f46deac",
+          "dataset_sha256": "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276",
+          "raster_source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+          "services": {
+            "server": {
+              "image_id": "sha256:9924b5755ff5c8ead80c6fe78c02a22a8da09712921929ea13b4d31b41a07f42",
+              "revision": "99531f8e44a309934fee865534e728f8b60ea769",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296,
+              "configured_tag": "99531f8e44a"
+            },
+            "database": {
+              "image_id": "sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296
+            },
+            "driver": {
+              "image_id": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296
+            }
+          },
+          "geobench_dirty": false
+        },
+        "geoserver": {
+          "geobench_commit": "451546eb699aeeb16a66624ea02d16263f46deac",
+          "dataset_sha256": "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276",
+          "raster_source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+          "services": {
+            "server": {
+              "image_id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296,
+              "configured_tag": "features-3.0.1-dec05"
+            },
+            "database": {
+              "image_id": "sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296
+            },
+            "driver": {
+              "image_id": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+              "cpus": 4.0,
+              "memory_bytes": 4294967296
+            }
+          },
+          "geobench_dirty": false
+        }
+      },
+      "workload": {
+        "wcs": {
+          "vus": 1,
+          "scenario_duration_seconds": 30.0,
+          "warmup_duration_seconds": 15.0,
+          "window_mode": "aligned",
+          "cache_tier": "baseline",
+          "postgis_log_min_duration_statement": "-1",
+          "selected_scenarios": [
+            "small",
+            "medium",
+            "large",
+            "native256"
+          ]
+        },
+        "cog-export": {
+          "vus": 1,
+          "scenario_duration_seconds": 30.0,
+          "warmup_duration_seconds": 15.0,
+          "window_mode": "aligned",
+          "cache_tier": "baseline",
+          "postgis_log_min_duration_statement": "-1",
+          "selected_scenarios": [
+            "medium",
+            "hd512",
+            "native256"
+          ]
+        }
+      },
+      "server_tuning": {
+        "honua": {
+          "max_concurrent_queries": 6,
+          "max_connection_pool_size": 6,
+          "min_connection_pool_size": 3,
+          "adaptive_admission_enabled": false,
+          "response_caching_enabled": false
+        },
+        "geoserver": {
+          "max_connections": 6,
+          "min_connections": 3,
+          "prepared_statements": true,
+          "configured_jvm_resource_flags": [
+            "-Xms384m",
+            "-Xmx1200m",
+            "-XX:+UseG1GC",
+            "-XX:MaxDirectMemorySize=256m"
+          ]
+        }
+      }
+    }
+  },
+  "groups": [
+    {
+      "profile": "baseline",
+      "vus": 1,
+      "planned_pairs": 5,
+      "issue_count": 0,
+      "pairs": [
+        {
+          "pair": 1,
+          "configuration_sha256": "5e8b8612c9339795f7a38505d47d2cc3508368386e6411e13b50626525672570",
+          "issue_count": 2,
+          "fairness_passed": true,
+          "scenarios": {
+            "wcs/small": {
+              "issue_count": 5,
+              "arms": {
+                "honua": {
+                  "p95": 4153.2,
+                  "waiting_p95_ms": 4152.73,
+                  "receiving_p95_ms": 1.011,
+                  "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
+                  "body_bytes_per_second": 39463.8,
+                  "output_mpix_per_second": 0.0196608,
+                  "requests": 9,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1183914,
+                  "delivered_pixels": 589824,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 20.566666666666666,
+                  "checked_rasters_per_second": 0.3,
+                  "body_bytes_per_second": 40054.8,
+                  "output_mpix_per_second": 0.0196608,
+                  "requests": 617,
+                  "errors": 608,
+                  "http_failures": 608,
+                  "delivered_body_bytes": 1201644,
+                  "delivered_pixels": 589824,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Not comparable"
+            },
+            "wcs/medium": {
+              "issue_count": 4,
+              "product_sha256": "daf7620c701f385e2f123509e6cb7b337464539793d542cd6153421fb17d9584",
+              "arms": {
+                "honua": {
+                  "p95": 3790.7,
+                  "waiting_p95_ms": 3790.291,
+                  "receiving_p95_ms": 1.126,
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.3333333333333333,
+                  "body_bytes_per_second": 43848.666666666664,
+                  "output_mpix_per_second": 0.02184533333333333,
+                  "requests": 10,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1315460,
+                  "delivered_pixels": 655360,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.23333333333333334,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 7,
+                  "errors": 7,
+                  "http_failures": 7,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Comparable"
+            },
+            "wcs/large": {
+              "issue_count": 5,
+              "arms": {
+                "honua": {
+                  "p95": 4680.8,
+                  "waiting_p95_ms": 4680.374,
+                  "receiving_p95_ms": 0.606,
+                  "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
+                  "body_bytes_per_second": 35078.933333333334,
+                  "output_mpix_per_second": 0.017476266666666667,
+                  "requests": 8,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1052368,
+                  "delivered_pixels": 524288,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 10,
+                  "errors": 10,
+                  "http_failures": 10,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Not comparable"
+            },
+            "wcs/native256": {
+              "issue_count": 4,
+              "product_sha256": "c756c7b398422e0a06b5d0824f3d203fd357bc4e091dae58ec374cecb3a8e7df",
+              "arms": {
+                "honua": {
+                  "p95": 4661.7,
+                  "waiting_p95_ms": 4660.98,
+                  "receiving_p95_ms": 0.815,
+                  "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
+                  "body_bytes_per_second": 35078.933333333334,
+                  "output_mpix_per_second": 0.017476266666666667,
+                  "requests": 8,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1052368,
+                  "delivered_pixels": 524288,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 10,
+                  "errors": 10,
+                  "http_failures": 10,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Comparable"
+            },
+            "cog-export/medium": {
+              "issue_count": 5,
+              "arms": {
+                "honua": {
+                  "p95": 3584.2,
+                  "waiting_p95_ms": 3583.455,
+                  "receiving_p95_ms": 1.135,
+                  "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
+                  "body_bytes_per_second": 39463.8,
+                  "output_mpix_per_second": 0.0196608,
+                  "requests": 9,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1183914,
+                  "delivered_pixels": 589824,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 10,
+                  "errors": 10,
+                  "http_failures": 10,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Not comparable"
+            },
+            "cog-export/hd512": {
+              "issue_count": 5,
+              "arms": {
+                "honua": {
+                  "p95": 4049.7,
+                  "waiting_p95_ms": 4048.339,
+                  "receiving_p95_ms": 2.357,
+                  "rps": 0.26666666666666666,
+                  "checked_rasters_per_second": 0.26666666666666666,
+                  "body_bytes_per_second": 140013.33333333334,
+                  "output_mpix_per_second": 0.06990506666666667,
+                  "requests": 8,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 4200400,
+                  "delivered_pixels": 2097152,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 10,
+                  "errors": 10,
+                  "http_failures": 10,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Not comparable"
+            },
+            "cog-export/native256": {
+              "issue_count": 4,
+              "product_sha256": "c756c7b398422e0a06b5d0824f3d203fd357bc4e091dae58ec374cecb3a8e7df",
+              "arms": {
+                "honua": {
+                  "p95": 4627.2,
+                  "waiting_p95_ms": 4626.598,
+                  "receiving_p95_ms": 0.672,
+                  "rps": 0.3,
+                  "checked_rasters_per_second": 0.3,
+                  "body_bytes_per_second": 39463.8,
+                  "output_mpix_per_second": 0.0196608,
+                  "requests": 9,
+                  "errors": 0,
+                  "http_failures": 0,
+                  "delivered_body_bytes": 1183914,
+                  "delivered_pixels": 589824,
+                  "issue_count": 0
+                },
+                "geoserver": {
+                  "rps": 0.3333333333333333,
+                  "checked_rasters_per_second": 0.0,
+                  "body_bytes_per_second": 0.0,
+                  "output_mpix_per_second": 0.0,
+                  "requests": 10,
+                  "errors": 10,
+                  "http_failures": 10,
+                  "delivered_body_bytes": 0,
+                  "delivered_pixels": 0,
+                  "issue_count": 4,
+                  "attempt_timing_ms": {
+                    "duration_p95": 0,
+                    "waiting_p95": 0,
+                    "receiving_p95": 0
+                  }
+                }
+              },
+              "audit_scope": "fixed timed window",
+              "shape_verdict": "Comparable"
+            }
+          },
+          "database_io": {
+            "wcs": {
+              "honua": {
+                "status": "available",
+                "block_size": 8192,
+                "database": {
+                  "blocks_hit": 1191316,
+                  "blocks_read": 402,
+                  "temp_files": 0,
+                  "temp_bytes": 0
+                },
+                "changed_tables": {
+                  "public.spatial_ref_sys": {
+                    "heap_hit": 40,
+                    "index_hit": 80
+                  },
+                  "public.schema_versions": {
+                    "heap_hit": 159,
+                    "index_hit": 9
+                  },
+                  "honua.service_layers": {
+                    "index_hit": 190
+                  },
+                  "honua.raster_data": {
+                    "heap_hit": 80,
+                    "index_hit": 80,
+                    "toast_read": 4,
+                    "toast_hit": 872148,
+                    "toast_index_hit": 168641
+                  },
+                  "honua.raster_blocks": {
+                    "heap_read": 9,
+                    "heap_hit": 2423,
+                    "index_read": 4,
+                    "index_hit": 878,
+                    "toast_read": 189,
+                    "toast_hit": 1450,
+                    "toast_index_hit": 1801
+                  },
+                  "honua.layers": {
+                    "index_hit": 152
+                  },
+                  "honua.ops_health_rollup_vitals": {
+                    "heap_hit": 35,
+                    "index_read": 2,
+                    "index_hit": 53
+                  },
+                  "honua.alert_channel_state": {
+                    "index_read": 1,
+                    "index_hit": 4
+                  },
+                  "honua.ops_health_rollup_latency": {
+                    "index_hit": 184
+                  },
+                  "honua.network_topology_rebuild_attempts": {
+                    "index_hit": 65
+                  },
+                  "honua.alert_dispatch": {
+                    "index_read": 5,
+                    "index_hit": 20
+                  },
+                  "honua.feature_change_outbox": {
+                    "index_hit": 386
+                  },
+                  "honua.alert_audit_outbox": {
+                    "index_hit": 52
+                  },
+                  "honua.migration_batch_runs": {
+                    "index_hit": 161
+                  },
+                  "honua.import_attachment_cleanup": {
+                    "index_hit": 13
+                  },
+                  "honua.leases": {
+                    "heap_hit": 645,
+                    "index_read": 2,
+                    "index_hit": 342
+                  },
+                  "honua.operation_proposals": {
+                    "index_read": 3,
+                    "index_hit": 88
+                  },
+                  "honua.operation_instances": {
+                    "index_read": 3,
+                    "index_hit": 30
+                  },
+                  "honua.workflow_operations": {
+                    "index_hit": 780
+                  },
+                  "honua.operation_progress": {
+                    "index_hit": 26
+                  },
+                  "honua.configuration_generation": {
+                    "heap_hit": 382,
+                    "index_hit": 382
+                  },
+                  "honua.feature_changes": {
+                    "heap_hit": 38,
+                    "index_hit": 456
+                  },
+                  "honua.realtime_log_heads": {
+                    "heap_hit": 249,
+                    "index_read": 1,
+                    "index_hit": 17
+                  },
+                  "honua.realtime_events": {
+                    "heap_hit": 18,
+                    "index_read": 2,
+                    "index_hit": 25,
+                    "toast_hit": 23,
+                    "toast_index_read": 1,
+                    "toast_index_hit": 32
+                  },
+                  "honua.ops_external_events": {
+                    "index_read": 3,
+                    "index_hit": 39
+                  },
+                  "honua.catalog_activation_watches": {
+                    "heap_hit": 27,
+                    "index_hit": 58
+                  },
+                  "honua.workflow_definitions": {
+                    "index_hit": 7
+                  },
+                  "honua.workflow_runs": {
+                    "index_hit": 16
+                  },
+                  "honua.audit_log": {
+                    "heap_read": 1,
+                    "heap_hit": 1
+                  },
+                  "honua.ai_monthly_actor_notices": {
+                    "index_hit": 39
+                  },
+                  "honua.execution_jobs": {
+                    "heap_hit": 166,
+                    "index_hit": 199
+                  },
+                  "honua.attachment_mutation_receipts": {
+                    "index_hit": 32
+                  },
+                  "honua.cdn_purge_budget": {
+                    "index_read": 1,
+                    "index_hit": 41
+                  },
+                  "honua.attachment_upload_cleanup_ledger": {
+                    "index_hit": 65
+                  },
+                  "honua.attachment_upload_sessions": {
+                    "index_hit": 78
+                  },
+                  "honua.attachment_cleanup_retries": {
+                    "index_hit": 13
+                  },
+                  "honua.ai_incident_notices": {
+                    "index_hit": 39
+                  },
+                  "honua.admin_api_keys": {
+                    "index_read": 4,
+                    "index_hit": 428
+                  },
+                  "honua.authentication_failure_windows": {
+                    "index_hit": 163
+                  },
+                  "honua.work_task_attachments": {
+                    "index_read": 3,
+                    "index_hit": 40
+                  },
+                  "honua.feature_change_prefix": {
+                    "heap_hit": 772,
+                    "index_hit": 810
+                  },
+                  "honua.work_task_request_photos": {
+                    "index_read": 5,
+                    "index_hit": 62
+                  },
+                  "honua.layer_extent_refresh_cursor": {
+                    "heap_hit": 152,
+                    "index_hit": 114
+                  },
+                  "honua.ops_notification_schedules": {
+                    "index_read": 2,
+                    "index_hit": 54
+                  }
+                },
+                "absent_relation_counters_are_zero": true
+              },
+              "geoserver": {
+                "status": "available",
+                "block_size": 8192,
+                "database": {
+                  "blocks_hit": 67592,
+                  "blocks_read": 5725,
+                  "temp_files": 0,
+                  "temp_bytes": 0
+                },
+                "changed_tables": {
+                  "public.spatial_ref_sys": {
+                    "heap_read": 1725,
+                    "heap_hit": 867,
+                    "index_hit": 1
+                  },
+                  "public.bench_points": {
+                    "heap_read": 3033,
+                    "heap_hit": 6072,
+                    "index_read": 506,
+                    "index_hit": 5
+                  },
+                  "tiger.state_lookup": {
+                    "heap_read": 1,
+                    "heap_hit": 8,
+                    "index_read": 8
+                  },
+                  "tiger.street_type_lookup": {
+                    "heap_read": 4
+                  },
+                  "tiger.pagc_gaz": {
+                    "heap_read": 7
+                  },
+                  "tiger.pagc_lex": {
+                    "heap_read": 26,
+                    "heap_hit": 49,
+                    "index_read": 1
+                  },
+                  "tiger.pagc_rules": {
+                    "heap_read": 78,
+                    "heap_hit": 192,
+                    "index_read": 27
+                  }
+                },
+                "absent_relation_counters_are_zero": true
+              }
+            },
+            "cog-export": {
+              "honua": {
+                "status": "available",
+                "block_size": 8192,
+                "database": {
+                  "blocks_hit": 734701,
+                  "blocks_read": 63,
+                  "temp_files": 0,
+                  "temp_bytes": 0
+                },
+                "changed_tables": {
+                  "public.spatial_ref_sys": {
+                    "heap_hit": 31,
+                    "index_hit": 64
+                  },
+                  "public.schema_versions": {
+                    "heap_hit": 129,
+                    "index_hit": 7
+                  },
+                  "honua.service_layers": {
+                    "index_hit": 150
+                  },
+                  "honua.raster_data": {
+                    "heap_hit": 62,
+                    "index_hit": 76,
+                    "toast_hit": 605368,
+                    "toast_index_hit": 9736
+                  },
+                  "honua.raster_blocks": {
+                    "heap_hit": 1482,
+                    "index_hit": 748,
+                    "toast_hit": 678,
+                    "toast_index_hit": 986
+                  },
+                  "honua.layers": {
+                    "index_hit": 120
+                  },
+                  "honua.ops_health_rollup_vitals": {
+                    "heap_hit": 28,
+                    "index_hit": 30
+                  },
+                  "honua.alert_channel_state": {
+                    "index_hit": 2
+                  },
+                  "honua.ops_health_rollup_latency": {
+                    "heap_hit": 19,
+                    "index_hit": 103
+                  },
+                  "honua.network_topology_rebuild_attempts": {
+                    "index_hit": 50
+                  },
+                  "honua.alert_dispatch": {
+                    "index_hit": 10
+                  },
+                  "honua.feature_change_outbox": {
+                    "index_hit": 151
+                  },
+                  "honua.alert_audit_outbox": {
+                    "index_hit": 40
+                  },
+                  "honua.migration_batch_runs": {
+                    "index_hit": 130
+                  },
+                  "honua.import_attachment_cleanup": {
+                    "index_hit": 9
+                  },
+                  "honua.leases": {
+                    "heap_hit": 528,
+                    "index_hit": 236
+                  },
+                  "honua.execution_job_log_streams": {
+                    "index_read": 2,
+                    "index_hit": 2
+                  },
+                  "honua.geoprocessing_result_packages": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.operation_proposals": {
+                    "index_hit": 71
+                  },
+                  "honua.operation_instances": {
+                    "index_hit": 30
+                  },
+                  "honua.operation_secrets": {
+                    "index_read": 2,
+                    "index_hit": 2
+                  },
+                  "honua.workflow_operations": {
+                    "index_hit": 543
+                  },
+                  "honua.token_replay": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.idempotency_reservations": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.operation_progress": {
+                    "heap_read": 2,
+                    "heap_hit": 2,
+                    "index_read": 3,
+                    "index_hit": 22
+                  },
+                  "honua.version_jobs": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.tile_generation_checkpoints": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.package_drafts": {
+                    "index_read": 3,
+                    "index_hit": 3
+                  },
+                  "honua.mcp_sessions": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.configuration_generation": {
+                    "heap_hit": 291,
+                    "index_read": 1,
+                    "index_hit": 292
+                  },
+                  "honua.feature_changes": {
+                    "heap_hit": 30,
+                    "index_hit": 360
+                  },
+                  "honua.realtime_log_heads": {
+                    "heap_hit": 184,
+                    "index_read": 1,
+                    "index_hit": 13
+                  },
+                  "honua.realtime_events": {
+                    "heap_hit": 15,
+                    "index_read": 3,
+                    "index_hit": 21,
+                    "toast_hit": 20,
+                    "toast_index_hit": 22
+                  },
+                  "honua.ops_external_events": {
+                    "index_hit": 30
+                  },
+                  "honua.catalog_activation_watches": {
+                    "heap_hit": 20,
+                    "index_hit": 46
+                  },
+                  "honua.workflow_definitions": {
+                    "index_hit": 3
+                  },
+                  "honua.workflow_runs": {
+                    "index_hit": 16
+                  },
+                  "honua.ai_monthly_actor_notices": {
+                    "index_hit": 30
+                  },
+                  "honua.execution_jobs": {
+                    "heap_hit": 126,
+                    "index_read": 6,
+                    "index_hit": 162
+                  },
+                  "honua.feature_locks": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.attachment_mutation_receipts": {
+                    "index_hit": 12
+                  },
+                  "honua.cdn_purge_budget": {
+                    "index_hit": 30
+                  },
+                  "honua.attachment_upload_cleanup_ledger": {
+                    "index_hit": 50
+                  },
+                  "honua.attachment_upload_sessions": {
+                    "index_hit": 60
+                  },
+                  "honua.attachment_cleanup_retries": {
+                    "index_hit": 9
+                  },
+                  "honua.ai_incident_notices": {
+                    "index_hit": 30
+                  },
+                  "honua.proposal_evidence_consumptions": {
+                    "index_read": 2,
+                    "index_hit": 2
+                  },
+                  "honua.admin_api_keys": {
+                    "index_hit": 308
+                  },
+                  "honua.security_tokens": {
+                    "index_read": 2,
+                    "index_hit": 3
+                  },
+                  "honua.authentication_failure_windows": {
+                    "index_hit": 145
+                  },
+                  "honua.work_task_attachments": {
+                    "index_hit": 17
+                  },
+                  "honua.feature_change_prefix": {
+                    "heap_hit": 598,
+                    "index_hit": 630
+                  },
+                  "honua.work_task_request_photos": {
+                    "index_hit": 25
+                  },
+                  "honua.embed_analytics_events": {
+                    "index_read": 3,
+                    "index_hit": 3
+                  },
+                  "honua.layer_extent_refresh_cursor": {
+                    "heap_hit": 129,
+                    "index_hit": 74
+                  },
+                  "honua.ops_notification_schedules": {
+                    "index_hit": 42
+                  }
+                },
+                "absent_relation_counters_are_zero": true
+              },
+              "geoserver": {
+                "status": "available",
+                "block_size": 8192,
+                "database": {
+                  "blocks_hit": 39355,
+                  "blocks_read": 0,
+                  "temp_files": 0,
+                  "temp_bytes": 0
+                },
+                "changed_tables": {},
+                "absent_relation_counters_are_zero": true
+              }
+            }
+          },
+          "observed_server_order": [
+            "honua",
+            "geoserver"
+          ],
+          "server_state": {
+            "honua": {
+              "exit_code": 0,
+              "restart_count": 0,
+              "oom_killed": false,
+              "status": "running"
+            },
+            "geoserver": {
+              "exit_code": 137,
+              "restart_count": 0,
+              "oom_killed": true,
+              "status": "exited"
+            }
+          },
+          "sampled_containers": {
+            "wcs": {
+              "honua": {
+                "window_seconds": 380.776,
+                "server": {
+                  "samples": 83,
+                  "first_offset_seconds": 4.168,
+                  "last_offset_seconds": 379.168,
+                  "sampled_peak_memory_bytes": 397620019,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 0
+                },
+                "database": {
+                  "samples": 83,
+                  "first_offset_seconds": 4.168,
+                  "last_offset_seconds": 379.168,
+                  "sampled_peak_memory_bytes": 1173599814,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 80000000
+                }
+              },
+              "geoserver": {
+                "window_seconds": 378.769,
+                "server": {
+                  "samples": 22,
+                  "first_offset_seconds": 0.01,
+                  "last_offset_seconds": 96.01,
+                  "sampled_peak_memory_bytes": 4272418718,
+                  "sampled_block_read_bytes": 3000000,
+                  "sampled_block_write_bytes": 800000
+                },
+                "database": {
+                  "samples": 84,
+                  "first_offset_seconds": 0.01,
+                  "last_offset_seconds": 376.01,
+                  "sampled_peak_memory_bytes": 127401984,
+                  "sampled_block_read_bytes": 800000,
+                  "sampled_block_write_bytes": 39000000
+                }
+              }
+            },
+            "cog-export": {
+              "honua": {
+                "window_seconds": 290.888,
+                "server": {
+                  "samples": 63,
+                  "first_offset_seconds": 2.884,
+                  "last_offset_seconds": 286.884,
+                  "sampled_peak_memory_bytes": 426141286,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 0
+                },
+                "database": {
+                  "samples": 63,
+                  "first_offset_seconds": 2.884,
+                  "last_offset_seconds": 286.884,
+                  "sampled_peak_memory_bytes": 1278826512,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 50000000
+                }
+              },
+              "geoserver": {
+                "window_seconds": 288.821,
+                "database": {
+                  "samples": 64,
+                  "first_offset_seconds": 0.657,
+                  "last_offset_seconds": 284.657,
+                  "sampled_peak_memory_bytes": 117440512,
+                  "sampled_block_read_bytes": 0,
+                  "sampled_block_write_bytes": 18000000
+                }
+              }
+            }
+          }
+        },
+        {
+          "pair": 2,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 3,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 4,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 5,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        }
+      ],
+      "scenarios": {
+        "cog-export/hd512": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "cog-export/medium": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "cog-export/native256": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/large": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/medium": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/native256": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/small": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        }
+      }
+    },
+    {
+      "profile": "baseline",
+      "vus": 4,
+      "planned_pairs": 5,
+      "issue_count": 0,
+      "pairs": [
+        {
+          "pair": 1,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 2,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 3,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 4,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        },
+        {
+          "pair": 5,
+          "issue_count": 1,
+          "fairness_passed": false,
+          "scenarios": {},
+          "database_io": {}
+        }
+      ],
+      "scenarios": {
+        "cog-export/hd512": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "cog-export/medium": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "cog-export/native256": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/large": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/medium": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/native256": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        },
+        "wcs/small": {
+          "eligible_pairs": 0,
+          "planned_pairs": 5,
+          "arms": {
+            "honua": {},
+            "geoserver": {}
+          },
+          "withheld": true,
+          "withheld_reason": "one or more planned pairs is missing, invalid or lacks comparable products"
+        }
+      }
+    }
+  ],
+  "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts all completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. Checked rasters/s counts responses passing the timed HTTP and format checks. Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired Honua/GeoServer. Database counters span one suite, including warmup and drain. They exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. Docker samples report peak observed memory and changes in rounded container device counters between the first and last samples. Time offsets are relative to the suite I/O snapshot. Device counters include unrelated activity in the container and exclude page-cache hits.",
+  "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "campaign": "raster-aligned-bounded-20261206"
+}

@@ -1,0 +1,39 @@
+{
+  "docker_engine": {
+    "OperatingSystem": "Docker Desktop (containerized)",
+    "OSType": "linux",
+    "Architecture": "x86_64",
+    "KernelVersion": "6.18.58.1-microsoft-standard-WSL2",
+    "NCPU": 18,
+    "MemTotal": 42058665984,
+    "ServerVersion": "29.8.0",
+    "CgroupDriver": "cgroupfs",
+    "CgroupVersion": "2"
+  },
+  "geoserver": {
+    "container": "49df70f0ac486702700192318dd0c8a5d57070a01997434490ff1722710ea2a9",
+    "image": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": [
+      "STABLE_EXTENSIONS=ogcapi-features",
+      "COMMUNITY_EXTENSIONS=",
+      "EXTRA_JAVA_OPTS=-Xms2g -Xmx2g -XX:+UseG1GC",
+      "INSTALL_EXTENSIONS=false"
+    ]
+  },
+  "postgis-geoserver": {
+    "container": "1f91c721d91a3f7121eee05d9846f173832364a1ad79136f2ab7e79054d756c7",
+    "image": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": []
+  },
+  "k6": {
+    "container": "0dbd9dc4b379774dae32b35d48ef300cee3d63f405b86e3dfe420e5c578821f1",
+    "image": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": []
+  }
+}

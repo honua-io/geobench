@@ -1,0 +1,295 @@
+{
+  "requests": 480,
+  "warmups": 60,
+  "p95_ms": {
+    "baseline": {
+      "median": 386.88579096924514,
+      "min": 380.11762499809265,
+      "max": 409.7190969623625
+    },
+    "candidate": {
+      "median": 322.96403602231294,
+      "min": 320.5040139728226,
+      "max": 330.54904895834625
+    },
+    "paired_percent_change": {
+      "median": -16.522125247037966,
+      "min": -19.32300656498054,
+      "max": -15.682937886810489
+    }
+  },
+  "rps": {
+    "baseline": {
+      "median": 7.85026724089142,
+      "min": 7.525933531794223,
+      "max": 7.929216200139579
+    },
+    "candidate": {
+      "median": 10.325351549901352,
+      "min": 10.207908615424607,
+      "max": 10.656259275150447
+    },
+    "paired_percent_change": {
+      "median": 31.528663076811124,
+      "min": 28.73792765601366,
+      "max": 41.59385317624427
+    }
+  },
+  "per_shape_p95_ms": {
+    "small": {
+      "baseline": {
+        "median": 296.0355950053781,
+        "min": 273.63611198961735,
+        "max": 512.0174909825437
+      },
+      "candidate": {
+        "median": 256.6882679820992,
+        "min": 227.7540789800696,
+        "max": 284.26156303612515
+      },
+      "paired_percent_change": {
+        "median": -16.767535789022126,
+        "min": -49.86728529731994,
+        "max": -3.9772352270810774
+      }
+    },
+    "medium": {
+      "baseline": {
+        "median": 237.7818759996444,
+        "min": 219.18425796320662,
+        "max": 289.0356019488536
+      },
+      "candidate": {
+        "median": 198.99259699741378,
+        "min": 174.47276995517313,
+        "max": 222.17336401809007
+      },
+      "paired_percent_change": {
+        "median": -20.39904162074403,
+        "min": -23.132872725691122,
+        "max": -16.312967016160908
+      }
+    },
+    "large": {
+      "baseline": {
+        "median": 458.23743799701333,
+        "min": 410.0822570035234,
+        "max": 602.396271948237
+      },
+      "candidate": {
+        "median": 381.2062459765002,
+        "min": 337.92235900182277,
+        "max": 452.71893503377214
+      },
+      "paired_percent_change": {
+        "median": -26.256056144407548,
+        "min": -36.71835903903856,
+        "max": 10.397103825411879
+      }
+    },
+    "aligned": {
+      "baseline": {
+        "median": 291.0211159614846,
+        "min": 269.31611995678395,
+        "max": 325.7607049890794
+      },
+      "candidate": {
+        "median": 196.26404799055308,
+        "min": 194.4014159962535,
+        "max": 206.3589959871024
+      },
+      "paired_percent_change": {
+        "median": -32.56020363260246,
+        "min": -36.65319578860186,
+        "max": -27.816643122792538
+      }
+    },
+    "padded": {
+      "baseline": {
+        "median": 222.97024104045704,
+        "min": 208.5261380416341,
+        "max": 252.483777992893
+      },
+      "candidate": {
+        "median": 148.60014204168692,
+        "min": 127.07911996403709,
+        "max": 156.1968209571205
+      },
+      "paired_percent_change": {
+        "median": -41.144677403444994,
+        "min": -43.00624183252369,
+        "max": -25.094847857425716
+      }
+    }
+  },
+  "statements_per_http": {
+    "primary_info_sql_window": {
+      "calls": {
+        "baseline": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "candidate": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "paired_percent_change": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      },
+      "execution_ms": {
+        "baseline": {
+          "median": 100.73002730000007,
+          "min": 99.49825290000008,
+          "max": 104.91565878749934
+        },
+        "candidate": {
+          "median": 36.45791522499999,
+          "min": 35.96242762500002,
+          "max": 36.9637943875
+        },
+        "paired_percent_change": {
+          "median": -63.806308603075344,
+          "min": -65.72253556750776,
+          "max": -62.849805589400475
+        }
+      },
+      "shared_accesses": {
+        "baseline": {
+          "median": 19730.0,
+          "min": 19730.0,
+          "max": 19730.4375
+        },
+        "candidate": {
+          "median": 6600.0,
+          "min": 6600.0,
+          "max": 6600.0
+        },
+        "paired_percent_change": {
+          "median": -66.54840344652813,
+          "min": -66.54914519761664,
+          "max": -66.54840344652813
+        }
+      },
+      "temp_io": {
+        "baseline": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "candidate": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "paired_percent_change": null
+      }
+    },
+    "export_sql_window": {
+      "calls": {
+        "baseline": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "candidate": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "paired_percent_change": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      },
+      "execution_ms": {
+        "baseline": {
+          "median": 141.01069352500016,
+          "min": 139.04843043750034,
+          "max": 141.07958149999922
+        },
+        "candidate": {
+          "median": 142.92789891249976,
+          "min": 138.54296566249977,
+          "max": 144.20283177500022
+        },
+        "paired_percent_change": {
+          "median": 1.3596170188040935,
+          "min": -1.7980035172555864,
+          "max": 3.70691083767154
+        }
+      },
+      "shared_accesses": {
+        "baseline": {
+          "median": 45.8,
+          "min": 45.8,
+          "max": 55.125
+        },
+        "candidate": {
+          "median": 45.8,
+          "min": 45.8,
+          "max": 45.8
+        },
+        "paired_percent_change": {
+          "median": 0.0,
+          "min": -16.91609977324263,
+          "max": 0.0
+        }
+      },
+      "temp_io": {
+        "baseline": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "candidate": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "paired_percent_change": null
+      }
+    }
+  },
+  "relation_toast_accesses_per_http": {
+    "raster_data": {
+      "baseline": {
+        "median": 19496.0,
+        "min": 18764.975,
+        "max": 20227.025
+      },
+      "candidate": {
+        "median": 6916.725,
+        "min": 6347.4,
+        "max": 7079.4
+      },
+      "paired_percent_change": {
+        "median": -63.68793598686911,
+        "min": -68.61921117910322,
+        "max": -63.14023866272137
+      }
+    },
+    "raster_blocks": {
+      "baseline": {
+        "median": 5.2,
+        "min": 5.0,
+        "max": 5.325
+      },
+      "candidate": {
+        "median": 5.4875,
+        "min": 5.3125,
+        "max": 5.5375
+      },
+      "paired_percent_change": {
+        "median": 6.490384615384603,
+        "min": -0.23474178403756207,
+        "max": 9.749999999999993
+      }
+    }
+  }
+}

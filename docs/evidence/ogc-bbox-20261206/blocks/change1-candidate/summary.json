@@ -1,0 +1,90 @@
+{
+  "server": "candidate",
+  "role": "honua",
+  "scenario": "bbox-small",
+  "tag": "change1-candidate",
+  "image": "sha256:8a61bae5e8983f191176ac973ebc6d62b8d037545f70c7337b276d0388bb8c58",
+  "measurement_start_utc": "2026-12-06T10:27:37.212927+00:00",
+  "measurement_end_utc": "2026-12-06T10:28:08.052290+00:00",
+  "duration_seconds": 30,
+  "warmup_seconds": 30,
+  "clients": 10,
+  "database_preflights": 1,
+  "sql_window_http_requests": 6505,
+  "oracle": {
+    "id": "bbox-small",
+    "failure": null,
+    "countMetadata": "number",
+    "encoding": "identity"
+  },
+  "feature_count": 35,
+  "warmup": {
+    "counts": {
+      "started": 7554,
+      "completed": 7554,
+      "warmup": 7544,
+      "invalid": 0,
+      "validated_full": 76,
+      "drain": 10,
+      "cancelled": 0
+    },
+    "requests": {
+      "bbox-small": 7544
+    },
+    "throughput": 251.46666666666667,
+    "latency_ms": {
+      "p50": 38.721660000000654,
+      "p95": 58.38720500000005,
+      "p99": 72.153373
+    },
+    "failures": [],
+    "http_req_duration_ms": {
+      "p50": 38.420941,
+      "p95": 58.080954,
+      "p99": 71.679155
+    }
+  },
+  "measurement": {
+    "counts": {
+      "started": 6504,
+      "completed": 6504,
+      "measurement": 6494,
+      "invalid": 0,
+      "validated_full": 65,
+      "drain": 10,
+      "cancelled": 0
+    },
+    "requests": {
+      "bbox-small": 6494
+    },
+    "throughput": 216.46666666666667,
+    "latency_ms": {
+      "p50": 40.91104300000092,
+      "p95": 89.54390299999976,
+      "p99": 119.08652399999997
+    },
+    "failures": [],
+    "http_req_duration_ms": {
+      "p50": 40.530645,
+      "p95": 88.67804,
+      "p99": 117.73136
+    }
+  },
+  "sha256": {
+    "measurement.jsonl": "308bc49ec2a11bbddcf24c5628da96f78d9270458392498d3be10276e1f88d09",
+    "warmup.jsonl": "551537e7eb6246039d0a7531461f3ee8593ba0c397839a202a33349f1f75bfe4",
+    "measurement-input.json": "ccf7498474261d6a3daf334fd59f7fe3bf677161a78b480274a421b0a1cb4f88",
+    "before.json": "28a110ce3d188fdd9e8debdb8df4d8b50e0b8995a27b72ab44d07f004ef10907",
+    "after.json": "93c5a2cbef72fe9caef8a49e113cb7ee55d21e5d9826a24d5dd36eab98c9cb52"
+  },
+  "native_http_duration_samples": {
+    "warmup": 7544,
+    "measurement": 6494
+  },
+  "verification_sha256": {
+    "warmup-input.json": "8885a7ef7a4a1de9b2daefd1ed32c3b36a7139f7bbe6880e3f2220ef51f62e12",
+    "warmup-preflight.json": "c41f387da665fe5f9c22ef02f4891f9cd937bf3df77258bf7c29df8440d859c4",
+    "measurement-preflight.json": "c41f387da665fe5f9c22ef02f4891f9cd937bf3df77258bf7c29df8440d859c4",
+    "sql-diff.json": "b774e0b4c0b633344e62b3b89f3afe5532572053e3a565f8869c7ba116c8c572"
+  }
+}

@@ -363,31 +363,42 @@ case " ${GEOBENCH_TESTS:-} " in
       -v layer="${LAYER_ID}" -v description="${description}" <<'SQL'
 SELECT CASE WHEN count(*) = 0 THEN 'empty'
             WHEN count(*) = 1 AND bool_and(name = 'bench_raster' AND description = :'description')
-              THEN 'matched' ELSE 'conflict' END
+              THEN max(id)::text ELSE 'conflict' END
 FROM honua.raster_data WHERE layer_id = :'layer'::integer;
 SQL
 )"
     case "${existing_rasters}" in
       empty)
         echo "  Importing bench_raster into layer ${LAYER_ID} (SHA-256 ${raster_hash})"
+        # An explicit empty CSV list requests zero display-tile zoom levels.
+        # A missing or whitespace-only form value activates Honua's default pyramid.
         result="$(curl --fail-with-body --show-error --silent -H "${HEADER_KEY}" \
           -F "file=@${raster_path};filename=bench_raster.tif;type=image/tiff" \
           --form-string "layerId=${LAYER_ID}" --form-string 'name=bench_raster' \
           --form-string "description=${description}" --form-string 'srid=4326' \
-          --form-string 'tileZoomLevels=0' "${HONUA_URL}/api/v1/admin/import/raster")" || {
+          --form-string 'tileZoomLevels=,' "${HONUA_URL}/api/v1/admin/import/raster")" || {
           echo "ERROR: Honua raster import failed: ${result}" >&2
           exit 1
         }
         jq -e --argjson layer "${LAYER_ID}" \
           '.success == true and .layerId == $layer and .rasterId > 0 and .srid == 4326
-           and .width > 0 and .height > 0 and .bandCount == 1' <<<"${result}" >/dev/null || {
+           and .width > 0 and .height > 0 and .bandCount == 1 and .tilesGenerated == 0' <<<"${result}" >/dev/null || {
           echo "ERROR: unexpected raster import result: ${result}" >&2
           exit 1
         }
+        raster_id="$(jq -er '.rasterId' <<<"${result}")"
         ;;
-      matched) echo "  Raster already provisioned (SHA-256 ${raster_hash})" ;;
-      *) echo "ERROR: layer ${LAYER_ID} contains a different raster fixture" >&2; exit 1 ;;
+      conflict) echo "ERROR: layer ${LAYER_ID} contains a different raster fixture" >&2; exit 1 ;;
+      *) raster_id="${existing_rasters}"; echo "  Raster ${raster_id} already provisioned (SHA-256 ${raster_hash})" ;;
     esac
+    display_tiles="$(psql "${PGURL}" -X -At -v ON_ERROR_STOP=1 -v raster="${raster_id}" <<'SQL'
+SELECT count(*) FROM honua.raster_tiles WHERE raster_data_id = :'raster'::integer;
+SQL
+)"
+    if [ "${display_tiles}" != "0" ]; then
+      echo "ERROR: raster ${raster_id} has ${display_tiles} display tiles; source-only provisioning requires zero" >&2
+      exit 1
+    fi
     ;;
 esac
 
@@ -408,6 +419,17 @@ if [ "${VERIFY}" = "FAILED" ] || [ "${VERIFY}" = "0" ]; then
   exit 1
 else
   echo "  OK: OGC items returned ${VERIFY} feature(s)"
+fi
+
+if [ -n "${raster_id:-}" ]; then
+  publication_args=("${HONUA_URL}" "${SERVICE_NAME}" "${LAYER_ID}" "${raster_id}" "${raster_hash}")
+  if [[ " ${GEOBENCH_TESTS:-} " == *" wcs "* ]]; then
+    publication_args+=(--wcs)
+  fi
+  if [ -n "${GEOBENCH_RASTER_RECEIPT_DIR:-}" ]; then
+    publication_args+=(--output-dir "${GEOBENCH_RASTER_RECEIPT_DIR}")
+  fi
+  python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/record-honua-raster-publication.py" "${publication_args[@]}"
 fi
 
 echo "=== Honua adapter complete ==="

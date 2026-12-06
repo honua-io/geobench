@@ -10,8 +10,8 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
+import { rasterSchedule } from "./raster-schedule.js";
+import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
@@ -46,7 +46,7 @@ export function buildCogExportRequest(serverName, params) {
     var serviceId = __ENV.HONUA_IMAGESERVER_ID || __ENV.HONUA_COG_SERVICE_ID || __ENV.HONUA_SERVICE_NAME || "default";
     var url = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) + "/ImageServer/exportImage" +
       "?bbox=" + encodeURIComponent(params.bbox) +
-      "&bboxSR=4326&imageSR=4326" +
+      "&bboxSR=4326&imageSR=4326&interpolation=RSP_NearestNeighbor" +
       "&size=" + width + "," + height +
       "&format=" + encodeURIComponent(format) +
       "&f=image";
@@ -82,6 +82,7 @@ var SCENARIOS = [
   { id: "medium", size: 5.0, width: 256, height: 256, salt: 0xD02, exec: "mediumCog" },
   { id: "large", size: 30.0, width: 256, height: 256, salt: 0xD03, exec: "largeCog" },
   { id: "hd512", size: 5.0, width: 512, height: 512, salt: 0xD04, exec: "hd512Cog" },
+  { id: "native256", width: 256, height: 256, bbox: NATIVE256_BBOX, exec: "native256Cog" },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -90,40 +91,18 @@ if (SCENARIOS.length === 0) {
   throw new Error("No COG export scenarios selected");
 }
 
-function buildScenarios() {
-  var scenarios = {
-    warmup: {
-      executor: "constant-vus",
-      vus: Math.max(1, Math.min(5, scenarioVus)),
-      duration: warmupDuration,
-      exec: "warmupCog",
-      tags: { phase: "warmup" },
-      startTime: "0s",
-    },
-  };
-  var offsetSeconds = durationToSeconds(warmupDuration);
-  SCENARIOS.forEach(function (scenario) {
-    scenarios[scenario.id + "_cog"] = {
-      executor: "constant-vus",
-      vus: scenarioVus,
-      duration: scenarioDuration,
-      exec: scenario.exec,
-      tags: { bbox_size: scenario.id },
-      startTime: String(offsetSeconds) + "s",
-    };
-    offsetSeconds += durationToSeconds(scenarioDuration);
-  });
-  return scenarios;
-}
-
 export var options = {
-  scenarios: buildScenarios(),
+  scenarios: rasterSchedule(SCENARIOS, {
+    vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
+    warmupExec: "warmupCog", suffix: "cog",
+    exec: function (scenario) { return scenario.exec; },
+  }),
   thresholds: rasterThresholds(SCENARIOS),
 };
 
 function runCog(scenario) {
   var req = buildCogExportRequest(SERVER_NAME, {
-    bbox: buildBbox(scenario.size, scenario.salt),
+    bbox: coverageBbox(scenario.size, scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
     format: exportFormat,
@@ -166,8 +145,8 @@ export function mediumCog() { runCog(getScenario("medium")); }
 export function largeCog() { runCog(getScenario("large")); }
 export function hd512Cog() { runCog(getScenario("hd512")); }
 
+export function native256Cog() { runCog(getScenario("native256")); }
+
 export function warmupCog() {
-  SCENARIOS.forEach(function (scenario) {
-    runCog(scenario);
-  });
+  runCog(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }

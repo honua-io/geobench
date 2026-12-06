@@ -26,6 +26,11 @@ else
   TESTS=("attribute-filter" "spatial-bbox" "concurrent")
 fi
 RUNS="${RUNS:-5}"
+export RASTER_WINDOW_MODE="${RASTER_WINDOW_MODE:-moving}"
+case "${RASTER_WINDOW_MODE}" in
+  moving|aligned) ;;
+  *) echo "RASTER_WINDOW_MODE must be moving or aligned" >&2; exit 2 ;;
+esac
 AUDIT_SHAPES="${AUDIT_SHAPES:-1}"
 DIAGNOSTICS="${DIAGNOSTICS:-0}"
 DIAGNOSTICS_INTERVAL_SECONDS="${DIAGNOSTICS_INTERVAL_SECONDS:-2}"
@@ -181,6 +186,14 @@ write_diagnostics_artifacts() {
     server_service="qgis-server"
   fi
 
+  # Inspect before Compose removes the container, including servers that have exited.
+  local container_id state
+  container_id="$(docker compose --profile "${server}" ps --all --quiet "${server_service}")" || container_id=""
+  if [ -n "${container_id}" ] && state="$(docker inspect --format \
+    '{"status":{{json .State.Status}},"oom_killed":{{.State.OOMKilled}},"exit_code":{{.State.ExitCode}},"restart_count":{{.RestartCount}}}' "${container_id}")"; then
+    printf '%s\n' "${state}" > "${diag_dir}/server-state.json"
+  fi
+
   docker compose --profile "${server}" logs --no-color "${server_service}" > "${diag_dir}/server.log" 2>&1 || true
   docker compose --profile "${server}" logs --no-color "postgis-${server}" > "${diag_dir}/postgis.log" 2>&1 || true
   grep -E "duration: .*statement:" "${diag_dir}/postgis.log" > "${diag_dir}/sql-statements.log" 2>/dev/null || true
@@ -207,6 +220,7 @@ cleanup_on_exit() {
   if [ "${STACK_ACTIVE}" = "1" ] && [ "${status}" -ne 0 ]; then
     echo ""
     echo "Cleaning up benchmark stack after failure..."
+    write_diagnostics_artifacts "${server}" || true
   fi
 
   cleanup_stack
@@ -297,6 +311,7 @@ build_k6_env_flags() {
     WCS_WARMUP
     WCS_VUS
     WCS_SCENARIOS
+    RASTER_WINDOW_MODE
     WCS_FORMAT
     HONUA_SERVICE_NAME
     HONUA_WCS_PATH
@@ -462,6 +477,7 @@ run_adapter() {
       pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null | cut -d: -f2)
       HONUA_URL="http://localhost:${HONUA_PORT:-8081}" \
       GEOBENCH_TESTS="${TESTS[*]}" \
+      GEOBENCH_RASTER_RECEIPT_DIR="${RESULTS_DIR}" \
       HONUA_API_KEY="${HONUA_ADMIN_PASSWORD:-GeoBench-Admin-Key-2026!}" \
       PGURL="postgresql://geobench:geobench_pass@localhost:${pg_host_port}/geobench" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -620,6 +636,9 @@ for test in tests:
             entry["vus"] = int(os.environ.get(vus_env, vus_default))
         if scenarios_env:
             entry["selected_scenarios"] = csv_values(scenarios_env, scenarios_default)
+    if test in ("wcs", "cog-export"):
+        entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
+        entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
     if test == "geoservices-query-diagnostics":
         entry["id_field_by_server"] = {
             server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")
@@ -766,6 +785,10 @@ for server in "${SERVERS[@]}"; do
   # 2. Run adapter
   echo "[2/4] Setting up ${server}..."
   run_adapter "${server}"
+  if [ "${server}" = honua ] && [[ " ${TESTS[*]} " == *" wcs "* ]]; then
+    HONUA_WCS_COVERAGE="$(jq -er '.wcs_coverage' "${RESULTS_DIR}/honua-raster-publication.json")"
+    export HONUA_WCS_COVERAGE
+  fi
 
   # 2b. Capture lightweight response shapes before timed load
   run_response_shape_audit "${server}"

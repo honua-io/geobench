@@ -5,6 +5,7 @@ import json
 import os
 import runpy
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from raster_evidence import compare_raster_samples, raster_shape
+from raster_source_evidence import aligned_request_url
 
 AUDIT = runpy.run_path(str(SCRIPTS / "response-shape-audit.py"))
 FAIRNESS = runpy.run_path(str(SCRIPTS / "audit-fairness.py"))
@@ -60,6 +62,29 @@ def summarize(body, fmt="png", dims=(2, 2), status=200):
 
 
 class RasterEvidenceTests(unittest.TestCase):
+    def test_geoserver_setup_probe_validates_dimensions_and_surfaces_service_exception(self):
+        with tempfile.TemporaryDirectory() as temp:
+            sample = Path(temp) / "probe.tif"
+            command = [sys.executable, str(SCRIPTS / "raster_evidence.py"), str(sample), "64", "64"]
+            service_exception = (
+                b"<ServiceExceptionReport><ServiceException>Unknown coverage</ServiceException>"
+                b"</ServiceExceptionReport>"
+            )
+            for body, error in [
+                (tiff_header(">", True, 64, 64), None),
+                (tiff_header("<", False, 64, 32), "64x32"),
+                (service_exception, "Unknown coverage"),
+                (b"<malformed", "bytes=10"),
+            ]:
+                with self.subTest(error=error):
+                    sample.write_bytes(body)
+                    result = subprocess.run(command, capture_output=True, text=True, check=False)
+                    if error is None:
+                        self.assertEqual(0, result.returncode, result.stderr)
+                    else:
+                        self.assertNotEqual(0, result.returncode)
+                        self.assertIn(error, result.stderr)
+
     def test_little_and_big_endian_classic_tiff_and_bigtiff(self):
         for endian in ("<", ">"):
             for big in (False, True):
@@ -101,9 +126,18 @@ class RasterEvidenceTests(unittest.TestCase):
                 self.assertEqual(["small", "large"], [small["request"], large["request"]])
                 url = urlsplit(small["url"])
                 query = parse_qs(url.query)
-                self.assertEqual(["EPSG:4326"], query["CRS"])
-                self.assertEqual(["139.232500,35.232500,139.332500,35.332500"], query["BBOX"])
-                self.assertEqual(["both" if server == "honua" else "gs:layer"], query["COVERAGE"])
+                if server == "honua":
+                    self.assertEqual(["EPSG:4326"], query["CRS"])
+                    self.assertEqual(["139.232500,35.232500,139.332500,35.332500"], query["BBOX"])
+                    self.assertEqual(["both"], query["COVERAGE"])
+                else:
+                    self.assertEqual(["2.0.1"], query["VERSION"])
+                    self.assertEqual(["Long(139.232500,139.332500)", "Lat(35.232500,35.332500)"], query["SUBSET"])
+                    self.assertEqual(["gs__layer"], query["COVERAGEID"])
+                    native = parse_qs(urlsplit(aligned_request_url(small, "1,2,3,4", 64, server)).query)
+                    self.assertEqual(["Long(1,3)", "Lat(2,4)"], native["SUBSET"])
+                    self.assertEqual(["i(64),j(64)"], native["SCALESIZE"])
+                    self.assertNotIn("BBOX", native)
                 self.assertEqual("/custom" if server == "honua" else "/geoserver/wcs", url.path)
                 self.assertEqual("tiff", large["expected_format"])
                 hd, = AUDIT["coverage_requests"](conf, "cog-export")
@@ -112,10 +146,11 @@ class RasterEvidenceTests(unittest.TestCase):
                 if server == "honua":
                     self.assertEqual("/rest/services/folder%2Fimage/ImageServer/exportImage", url.path)
                     self.assertEqual(["512,512"], query["size"])
+                    self.assertEqual(["RSP_NearestNeighbor"], query["interpolation"])
                     self.assertEqual(["tiff"], query["format"])
                 else:
-                    self.assertEqual(["512"], query["HEIGHT"])
-                    self.assertEqual(["GeoTIFF"], query["FORMAT"])
+                    self.assertEqual(["i(512),j(512)"], query["SCALESIZE"])
+                    self.assertEqual(["image/tiff"], query["FORMAT"])
                 self.assertEqual({"width": 512, "height": 512}, hd["expected_dimensions"])
 
     def test_geoserver_uses_shared_coverage_override_for_both_raster_tracks(self):
@@ -123,7 +158,7 @@ class RasterEvidenceTests(unittest.TestCase):
             server = AUDIT["ServerConfig"]("geoserver", "http://unit")
             for suite in ("wcs", "cog-export"):
                 request = AUDIT["coverage_requests"](server, suite)[0]
-                self.assertEqual(["geobench:custom"], parse_qs(urlsplit(request["url"]).query)["COVERAGE"])
+                self.assertEqual(["geobench__custom"], parse_qs(urlsplit(request["url"]).query)["COVERAGEID"])
 
     def test_end_to_end_writes_both_products_and_reports_each_failed_request(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"WCS_SCENARIOS": ""}, clear=True):
@@ -166,6 +201,76 @@ class RasterEvidenceTests(unittest.TestCase):
                                                         ["honua", "geoserver"])
             self.assertIn("Partial", "\n".join(lines))
             self.assertIn("pixels are unverified", "\n".join(lines))
+
+    def test_source_attestations_gate_each_coverage_scenario_in_fairness_and_report(self):
+        dims = {"width": 2, "height": 2}
+        band = {"dtype": "uint16", "sample_sha256": "1" * 64, "mask_sha256": "2" * 64,
+                "color": "gray", "invalid_pixels": 0}
+        product = {"family": "raster", "request": "small", "status": 200, "raster_header_valid": True,
+                   "dimensions": dims, "image_format": "tiff", "decoded_pixels": {
+                       "status": "decoded", "crs": "EPSG:4326", "transform": [-2, 1, 0, 2, 0, -1], "bands": [band],
+                   }}
+        servers = ["honua", "geoserver"]
+
+        def write_audit(folder, server, wcs_status="verified", export_status="verified", digest="d" * 64,
+                        legacy=False, distinct_export_coverage=False):
+            wcs = {"suite": "wcs", "protocol": "wcs", "url": f"http://{server}/wcs?COVERAGE=base"}
+            if server == "honua":
+                export = {"suite": "cog-export", "protocol": "imageserver", "url": f"http://{server}/export?f=image"}
+            else:
+                export = {**wcs, "suite": "cog-export"}
+                if distinct_export_coverage:
+                    export["url"] += "-alternate"
+            audit = {"server": server, "entries": [{**product, **spec} for spec in (wcs, export)]}
+            if not legacy:
+                probes = {}
+                for spec, status in ((wcs, wcs_status), (export, export_status)):
+                    if status is None:
+                        continue
+                    url = aligned_request_url(spec, "0,1,2,3", 64, server)
+                    probes[url] = {"protocol": spec["protocol"], "url": url, "status": status}
+                audit["raster_source"] = {
+                    "source_sha256": digest, "valid_pixels": 4096, "window": {"size": 64, "bbox": "0,1,2,3"},
+                    "endpoints": list(probes.values()),
+                    "status": "verified" if {wcs_status, export_status} == {"verified"} else "unverified",
+                }
+            (folder / f"{server}-response-shapes.json").write_text(json.dumps(audit))
+
+        def verdicts(folder, failed_suites):
+            findings = []
+            FAIRNESS["audit_payload_shapes"](findings, folder, servers, {"audit_shapes": 1},
+                                             argparse.Namespace(strict_payload_comparable=True))
+            self.assertCountEqual(failed_suites, [next(s for s in ("wcs", "cog-export") if f"{s}/small" in note)
+                                                   for severity, note in findings if severity == "FAIL"])
+            lines = []
+            REPORT["add_payload_comparability_section"](lines, REPORT["collect_shape_audits"](folder), servers)
+            return {row[1].strip().split(" / ")[0]: row[3].strip()
+                    for row in (line.split("|") for line in "\n".join(lines).splitlines()) if len(row) > 3
+                    and row[1].strip().endswith(" / small")}
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            write_audit(folder, "geoserver")
+            write_audit(folder, "honua", export_status=None)
+            self.assertEqual({"wcs": "Comparable", "cog-export": "Partial"}, verdicts(folder, ["cog-export"]))
+
+            # Mutually identical decoded products can both be wrong against the staged source.
+            for server in servers:
+                write_audit(folder, server, "mismatch", "mismatch")
+            rejected = {"wcs": "Not comparable", "cog-export": "Not comparable"}
+            self.assertEqual(rejected, verdicts(folder, list(rejected)))
+
+            write_audit(folder, "honua")
+            write_audit(folder, "geoserver", digest="a" * 64)
+            self.assertEqual(rejected, verdicts(folder, list(rejected)))
+
+            write_audit(folder, "geoserver", legacy=True)
+            partial = {"wcs": "Partial", "cog-export": "Partial"}
+            self.assertEqual(partial, verdicts(folder, list(partial)))
+
+            # Reusing the WCS handler does not establish source identity for another coverage ID.
+            write_audit(folder, "geoserver", export_status=None, distinct_export_coverage=True)
+            self.assertEqual({"wcs": "Comparable", "cog-export": "Partial"}, verdicts(folder, ["cog-export"]))
 
     @unittest.skipUnless(importlib.util.find_spec("rasterio"), "optional Rasterio decoder")
     def test_png_compression_independent_pixel_comparison_and_truncated_body(self):

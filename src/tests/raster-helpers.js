@@ -2,6 +2,8 @@
 
 import { randomBbox } from "./helpers.js";
 
+export var NATIVE256_BBOX = "-61.1,18.3,-48.3,31.1";
+
 var PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 var SERVERS = {
@@ -156,6 +158,15 @@ export function parseTiffDimensions(body) {
 
 export function buildBbox(sizeDeg, salt) {
   return randomBbox(sizeDeg, salt);
+}
+
+// Coverage windows use the northwest source cell edge shared by all fixed scenarios.
+export function coverageBbox(sizeDeg, salt, fixedBbox) {
+  var mode = __ENV.RASTER_WINDOW_MODE || "moving";
+  if (mode !== "moving" && mode !== "aligned") throw new Error("Unknown raster window mode: " + mode);
+  if (fixedBbox) return fixedBbox;
+  if (mode === "moving") return buildBbox(sizeDeg, salt);
+  return ["-61.1", (31.1 - sizeDeg).toFixed(1), (-61.1 + sizeDeg).toFixed(1), "31.1"].join(",");
 }
 
 function parseBbox(bbox) {
