@@ -236,6 +236,7 @@ const cogCtx = evalModule('src/tests/cog-export.js', {SERVER: 'honua'}, {...stub
 const cogReq = cogCtx.buildCogExportRequest('honua', {bbox: '0,0,1,1', width: 512, height: 512, format: 'png'});
 assert.ok(cogReq.url.includes('/ImageServer/exportImage'));
 assert.ok(cogReq.url.includes('size=512,512'));
+assert.equal(new URL(cogReq.url).searchParams.get('interpolation'), 'RSP_NearestNeighbor');
 assert.match(cogCtx.buildCogExportRequest('geoserver', {bbox: '0,0,1,1', format: 'geotiff'}).url, /FORMAT=image%2Ftiff/);
 
 // 6. RBAC/RLS + field masking validation

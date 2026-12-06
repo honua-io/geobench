@@ -146,6 +146,7 @@ class RasterEvidenceTests(unittest.TestCase):
                 if server == "honua":
                     self.assertEqual("/rest/services/folder%2Fimage/ImageServer/exportImage", url.path)
                     self.assertEqual(["512,512"], query["size"])
+                    self.assertEqual(["RSP_NearestNeighbor"], query["interpolation"])
                     self.assertEqual(["tiff"], query["format"])
                 else:
                     self.assertEqual(["i(512),j(512)"], query["SCALESIZE"])

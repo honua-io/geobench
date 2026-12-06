@@ -46,7 +46,7 @@ export function buildCogExportRequest(serverName, params) {
     var serviceId = __ENV.HONUA_IMAGESERVER_ID || __ENV.HONUA_COG_SERVICE_ID || __ENV.HONUA_SERVICE_NAME || "default";
     var url = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) + "/ImageServer/exportImage" +
       "?bbox=" + encodeURIComponent(params.bbox) +
-      "&bboxSR=4326&imageSR=4326" +
+      "&bboxSR=4326&imageSR=4326&interpolation=RSP_NearestNeighbor" +
       "&size=" + width + "," + height +
       "&format=" + encodeURIComponent(format) +
       "&f=image";

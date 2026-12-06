@@ -687,6 +687,7 @@ def coverage_requests(server: ServerConfig, suite: str) -> list[dict[str, Any]]:
             params = {
                 "bbox": bbox, "bboxSR": "4326", "imageSR": "4326",
                 "size": f"{size},{size}", "format": export_format, "f": "image",
+                "interpolation": "RSP_NearestNeighbor",
             }
             url = f"{server.base_url}{path}?{urllib.parse.urlencode(params)}"
         else:
