@@ -1,8 +1,7 @@
-// GeoBench: Native COG / ImageServer exportImage raster benchmark.
+// GeoBench: ImageServer and WCS windowed raster exports.
 //
-// Exercises Cloud-Optimized GeoTIFF window reads and dynamic raster export via
-// Honua ImageServer (/rest/services/{id}/ImageServer/exportImage) and optional
-// GeoServer WCS/GeoTIFF comparison.
+// The local adapters import the same GeoTIFF into Honua PostGIS Raster and a
+// GeoServer coverage store. A separately provisioned source may use a COG reader.
 //
 // Usage:
 //   k6 run --env SERVER=honua cog-export.js
