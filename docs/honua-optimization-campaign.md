@@ -65,6 +65,12 @@ With the same 4 GiB container limit, GeoServer 3.0.1 stayed up through two 45-se
 
 The same process then served seven fixed WCS requests. Five matched the expected source samples, masks and output grid. The 0.1° WCS window produced 27,900 unexpected NoData pixels in its 256 × 256 output. The 30° window had the expected mask but different samples. The campaign retains those workload rows and withholds their cross-server ratios. [Decoded windows](evidence/raster-20261206/geoserver-memory-calibration.json)
 
+### Aligned windows and default interpolation
+
+Repeatedly requesting the same 2 × 2 source window at 256 × 256 output exhausted the 4 GiB GeoServer container even at one client with a 1,200 MiB heap. It delivered 21 warmup responses, then nine rasters in 617 measured attempts on that window. Sampled container memory peaked at 3.98 GiB before Docker recorded an out-of-memory kill. Every later request in that stack failed. Honua delivered all 61 measured responses across the seven scenarios. The original pair and the nine unstarted pairs are retained in the manifest. [Delivery counts, PostGIS I/O and container state](evidence/raster-20261206/aligned-default-interpolation.json)
+
+The preflight caught a separate interpolation difference. Honua WCS matched the nearest-neighbor source oracle on all four windows. Its ImageServer export matched at native resolution. The 100 × 100 source window exported to 256 × 256 or 512 × 512 with the endpoint’s default interpolation produced different samples. The follow-up sends `RSP_NearestNeighbor` explicitly on ImageServer requests. [Request and audit change](https://github.com/honua-io/geobench/commit/b105670)
+
 ### Honua WCS export query
 
 PostgreSQL evaluated the rendered raster nine times per export. The encoder and the output metadata each referenced the same expression. PostgreSQL also scanned the native block window six times. The candidate computes each raster once. On the 30° window this reduced native block visits from 72 to 12 and shared-buffer hits from 786 to 418. The query still assembles all 12 blocks needed for that window. [Server change](https://github.com/honua-io/honua-server/commit/4d0cb9373562d098973dab3d9512f7f77c4d9230) · [Read path and storage layout](evidence/raster-20261206/remaining-storage-reads.md)
