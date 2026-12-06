@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from raster_remote_k6 import K6_IMAGE, generator_config
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -64,6 +66,10 @@ def main():
     parser.add_argument("--warmup", type=positive, default=15, help="seconds per suite")
     parser.add_argument("--wcs", nargs="+", default=["small", "medium", "large", "native256"])
     parser.add_argument("--export", nargs="+", default=["medium", "hd512", "native256"])
+    parser.add_argument("--generator-host", default=os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"),
+                        help="run timed k6 on a separate host using its SSH alias or user@host")
+    parser.add_argument("--sut-host", default=os.environ.get("GEOBENCH_RASTER_SUT_HOST"),
+                        help="address of the Docker server reachable from the generator")
     parser.add_argument("--only", help="run one planned pair, for example r2-vu4")
     parser.add_argument("--plan", action="store_true", help="print the manifest without starting a stack")
     parser.add_argument("--lock-command", help="optional executable that takes a lock and runs its arguments")
@@ -79,6 +85,11 @@ def main():
         if len(set(selected)) != len(selected) or set(selected) - choices:
             parser.error(f"expected distinct scenarios from {sorted(choices)}")
     manifest = make_manifest(args)
+    if args.generator_host or args.sut_host:
+        try:
+            manifest["generator"] = generator_config(args.generator_host, args.sut_host, os.environ.get("K6_IMAGE") or K6_IMAGE)
+        except ValueError as exc:
+            parser.error(str(exc))
     pairs = [row for row in manifest["pairs"]
              if not args.only or args.only == f"r{row['pair']}-vu{row['vus']}"]
     if not pairs:
@@ -115,6 +126,9 @@ def main():
             COG_EXPORT_FORMAT="geotiff", RASTER_WINDOW_MODE=args.window_mode,
             POSTGIS_LOG_MIN_DURATION_STATEMENT=manifest["postgis_log_min_duration_statement"],
         )
+        if "generator" in manifest:
+            env.update(GEOBENCH_RASTER_GENERATOR_HOST=args.generator_host, GEOBENCH_RASTER_SUT_HOST=args.sut_host,
+                       K6_IMAGE=manifest["generator"]["k6_image"])
         for suite in ("WCS", "COG_EXPORT"):
             env[f"{suite}_VUS"] = str(row["vus"])
             env[f"{suite}_WARMUP"] = f"{args.warmup}s"

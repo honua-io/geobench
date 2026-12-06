@@ -62,6 +62,7 @@ from feature_runtime import (
     sql,
 )
 from feature_sql_evidence import validate_source_trace
+from generator_ssh import scp_base_args, ssh_base_args
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -295,24 +296,6 @@ def preflight_results(log):
         if message.startswith("PREFLIGHT "):
             return json.loads(message[len("PREFLIGHT "):])
     raise ValueError("Missing semantic preflight receipt")
-
-
-def ssh_base_args(remote):
-    args = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-p", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
-
-
-def scp_base_args(remote):
-    args = ["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-P", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
 
 
 def k6_script_files(protocol):

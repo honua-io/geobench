@@ -1,0 +1,158 @@
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import raster_remote_k6 as remote
+
+
+class RasterRemoteTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.output = Path(temp.name) / "honua-wcs-run1.json"
+        self.config = remote.generator_config("tester@load", "192.0.2.10", remote.K6_IMAGE)
+        self.args = Namespace(output=self.output, server="honua", suite="wcs", sut_port=18081, run=1)
+        self.commands = []
+        self.summary = {"metrics": {"http_reqs": {"count": 1}}}
+        self.k6_status = 0
+        self.copy_status = 0
+        self.upload_status = 0
+        self.cleanup_status = 0
+
+    def transport(self, cmd, **kwargs):
+        self.commands.append(cmd)
+        code = 0
+        if cmd[0] == "scp":
+            if cmd[-1].endswith("/tests/"):
+                code = self.upload_status
+            else:
+                Path(cmd[-1]).write_text(json.dumps(self.summary))
+                code = self.copy_status
+        elif cmd[-1].startswith("docker run"):
+            code = self.k6_status
+        elif cmd[-1].startswith("docker rm"):
+            code = self.cleanup_status
+        if kwargs.get("check") and code:
+            raise subprocess.CalledProcessError(code, cmd)
+        return subprocess.CompletedProcess(cmd, code)
+
+    def run_workload(self, remote_engine="other-engine"):
+        env = {"WCS_COVERAGE": "qualified:layer with spaces", "RASTER_WINDOW_MODE": "aligned",
+               "HONUA_URL": "http://localhost:8081", "HONUA_API_KEY": "should-never-be-forwarded"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(remote.subprocess, "check_output", side_effect=[
+                    "local-engine\n", f"other-boot\n{remote_engine}\n1001\n1002\n"]), \
+                patch.object(remote.subprocess, "run", side_effect=self.transport):
+            return remote.run(self.args, self.config)
+
+    def test_stages_workload_and_all_imports_and_returns_standard_summary(self):
+        for suite, server in (("wcs", "honua"), ("cog-export", "geoserver")):
+            with self.subTest(suite=suite):
+                self.output = self.output.parent / f"{server}-{suite}-run1.json"
+                self.args.output = self.output
+                self.args.server, self.args.suite = server, suite
+                self.commands.clear()
+                self.assertEqual(self.run_workload(), 0)
+                uploads = next(c for c in self.commands if c[0] == "scp" and c[-1].endswith("/tests/"))
+                sources = {Path(arg) for arg in uploads if arg.endswith(".js")}
+                self.assertIn(remote.TESTS / f"{suite}.js", sources)
+                for source in sources:
+                    for dep in re.findall(r'from "\./([^"]+)"', source.read_text()):
+                        self.assertIn(remote.TESTS / dep, sources)
+                docker = shlex.split(next(c[-1] for c in self.commands if c[-1].startswith("docker run")))
+                for flag in (remote.K6_IMAGE, "--pull=never", "--memory=4294967296", "--cpus=4", "1001:1002",
+                             "--summary-export", "/results/summary.json", "RASTER_WINDOW_MODE=aligned",
+                             "WCS_COVERAGE=qualified:layer with spaces", f"{server.upper()}_URL=http://192.0.2.10:18081",
+                             f"SERVER={server}", f"test={suite}", f"/tests/{suite}.js"):
+                    self.assertIn(flag, docker)
+                self.assertFalse(any("should-never-be-forwarded" in arg or "localhost" in arg for arg in docker))
+                self.assertIn("docker rm -f", self.commands[-1][-1])
+                self.assertEqual(json.loads(self.output.read_text()), self.summary)
+                receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
+                self.assertEqual(receipt["k6_image"], remote.K6_IMAGE)
+                self.assertNotEqual(receipt["generator_docker_id"], receipt["sut_docker_id"])
+        self.assertEqual(len(list(self.output.parent.glob("*-run*.json"))), 2)
+
+    def test_threshold_exit_retains_diagnostic_summary(self):
+        self.k6_status = 99
+        self.assertEqual(self.run_workload(), 99)
+        self.assertEqual(json.loads(self.output.read_text()), self.summary)
+
+    def test_cleanup_failure_preserves_threshold_exit_but_fails_an_otherwise_successful_run(self):
+        self.cleanup_status = 255
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_workload()
+        self.output.unlink()
+        self.k6_status = 99
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(self.run_workload(), 99)
+        self.assertIn("cleanup also failed", errors.getvalue())
+
+    def test_harness_refuses_to_relabel_preexisting_measurements(self):
+        with tempfile.TemporaryDirectory() as temp:
+            results = Path(temp) / "results/reused"
+            results.mkdir(parents=True)
+            (results / "local-wcs-run1.json").write_text("{}")
+            scripts = Path(temp) / "scripts"
+            scripts.mkdir()
+            harness = scripts / "run-benchmark.sh"
+            harness.write_bytes((SCRIPTS / "run-benchmark.sh").read_bytes())
+            env = dict(os.environ, GEOBENCH_RASTER_GENERATOR_HOST="load", GEOBENCH_RASTER_SUT_HOST="sut",
+                       RESULT_TIMESTAMP="reused", SERVERS="honua", TESTS="wcs", RESUME_EXISTING="1", BENCHMARK_MODE="")
+            result = subprocess.run(["bash", harness], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("fresh result directory", result.stderr)
+
+    def test_copy_failures_leave_no_partial_summary_or_success(self):
+        self.copy_status = 23
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.run_workload()
+        self.assertEqual(failure.exception.returncode, 23)
+        self.assertFalse(self.output.exists())
+        self.k6_status = 99
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(self.run_workload(), 99)
+            self.copy_status = 0
+            self.summary = {"metrics": {}}
+            self.assertEqual(self.run_workload(), 99)
+        self.assertIn("no metrics", errors.getvalue())
+        self.assertFalse(self.output.exists())
+        self.assertIn("docker rm -f", self.commands[-1][-1])
+
+    def test_empty_summary_and_failed_upload_clean_remote_stage(self):
+        self.summary = {"metrics": {}}
+        with self.assertRaisesRegex(ValueError, "no metrics"):
+            self.run_workload()
+        self.assertFalse(self.output.exists())
+        self.assertIn("docker rm -f", self.commands[-1][-1])
+        self.commands.clear()
+        self.upload_status = 1
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_workload()
+        self.assertFalse(any(c[-1].startswith("docker run") for c in self.commands))
+        self.assertIn("docker rm -f", self.commands[-1][-1])
+
+    def test_same_engine_refused_before_staging(self):
+        with self.assertRaisesRegex(ValueError, "separate host and Docker engine"):
+            self.run_workload(remote_engine="local-engine")
+        self.assertEqual(self.commands, [])
+
+    def test_config_rejects_unusable_hosts_and_unpinned_image(self):
+        for host, sut, image in (("-i", "sut", remote.K6_IMAGE), ("load", None, remote.K6_IMAGE),
+                                 ("load", "localhost.", remote.K6_IMAGE), ("load", "::1", remote.K6_IMAGE),
+                                 ("load", "0.0.0.0", remote.K6_IMAGE), ("load", "sut", "grafana/k6:latest")):
+            with self.subTest(host=host, sut=sut, image=image), self.assertRaises(ValueError):
+                remote.generator_config(host, sut, image)
+        self.assertEqual(remote.generator_config("load", "2001:db8::1", remote.K6_IMAGE)["sut_host"], "[2001:db8::1]")

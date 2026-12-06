@@ -25,6 +25,24 @@ if [ -n "${TESTS:-}" ]; then
 else
   TESTS=("attribute-filter" "spatial-bbox" "concurrent")
 fi
+if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_RASTER_SUT_HOST:-}" ]]; then
+  if [[ -z "${GEOBENCH_RASTER_GENERATOR_HOST:-}" || -z "${GEOBENCH_RASTER_SUT_HOST:-}" ]]; then
+    echo "Isolated raster k6 needs both generator and SUT hosts" >&2
+    exit 2
+  fi
+  if compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null; then
+    echo "Isolated raster measurements need a fresh result directory" >&2
+    exit 2
+  fi
+  K6_IMAGE="$(python3 "${SCRIPT_DIR}/raster_remote_k6.py" image)"
+  export K6_IMAGE
+  for test in "${TESTS[@]}"; do
+    case "${test}" in wcs|cog-export) ;; *) echo "Unsupported isolated raster suite: ${test}" >&2; exit 2 ;; esac
+  done
+  for server in "${SERVERS[@]}"; do
+    case "${server}" in honua|geoserver) ;; *) echo "Unsupported isolated raster server: ${server}" >&2; exit 2 ;; esac
+  done
+fi
 RUNS="${RUNS:-5}"
 export RASTER_WINDOW_MODE="${RASTER_WINDOW_MODE:-moving}"
 case "${RASTER_WINDOW_MODE}" in
@@ -709,6 +727,9 @@ metadata = {
     "tests": test_metadata,
 }
 
+if os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"):
+    metadata["load_generator"] = {"mode": "ssh", "receipt_glob": "generators/*-run*.json"}
+
 with open(output_path, "w") as f:
     json.dump(metadata, f, indent=2)
 PY2
@@ -823,18 +844,20 @@ for server in "${SERVERS[@]}"; do
         RASTER_IO_PATH="$(diagnostics_dir_for_server "${server}")/${test}-run${run}-io.json"
         python3 "${SCRIPT_DIR}/raster_db_io.py" start "${server}" "${RASTER_IO_PATH}"
       fi
+      if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}" ]]; then
+        # Compose may publish both IPv4 and IPv6; both have the same configured host port.
+        published="$(docker compose --profile "${server}" port "${server}" 8080)"
+        published="${published%%$'\n'*}"
+        K6_COMMAND=(python3 "${SCRIPT_DIR}/raster_remote_k6.py" run --server "${server}" --suite "${test}"
+          --run "${run}" --sut-port "${published##*:}" --output "${HOST_RESULT_PATH}")
+      else
+        K6_COMMAND=(docker compose --profile "${server}" exec -T k6 k6 run
+          --summary-trend-stats "avg,min,med,max,p(90),p(95),p(99)"
+          --summary-export "${RESULT_PATH}" --env "SERVER=${server}" "${K6_ENV_FLAGS[@]}"
+          --tag "server=${server}" --tag "test=${test}" --tag "run=${run}" --quiet "/tests/${test}.js")
+      fi
       set +e
-      docker compose --profile "${server}" exec -T k6 \
-        k6 run \
-          --summary-trend-stats "avg,min,med,max,p(90),p(95),p(99)" \
-          --summary-export "${RESULT_PATH}" \
-          --env "SERVER=${server}" \
-          "${K6_ENV_FLAGS[@]}" \
-          --tag "server=${server}" \
-          --tag "test=${test}" \
-          --tag "run=${run}" \
-          --quiet \
-          "/tests/${test}.js" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
+      "${K6_COMMAND[@]}" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
       k6_status=${PIPESTATUS[0]}
       set -e
       if [[ -n "${RASTER_IO_PATH}" ]]; then

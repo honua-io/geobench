@@ -244,6 +244,22 @@ off-grid extent or missing evidence prevents an exact comparison. The default
 `moving` mode keeps the deterministic sequence of request windows and audits
 a representative sample. Run metadata records the mode for both coverage tracks.
 
+To run timed raster requests from a separate Linux Docker host, set the SSH
+alias for the generator and the SUT address reachable from its containers.
+
+```bash
+python3 scripts/run-raster-campaign.py --campaign native256-isolated \
+  --generator-host bench-load --sut-host bench-sut.internal --vus 4 \
+  --wcs native256 --export native256 --window-mode aligned --plan
+```
+
+Pull the k6 image digest from the plan on the generator, confirm it can reach
+each server's published port, and remove `--plan` to measure. SSH uses the
+alias's configured identity and port. The local harness provisions the SUT and
+audits response shapes. Each timed workload records both hosts' boot and Docker
+engine IDs in `generators/` and copies its k6 summary back for reporting.
+Calibrate the generator's headroom and network path before publishing rates.
+
 With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
 hits and reads, relation and TOAST activity, and temporary bytes across its
 warmup and timed requests. These are database counters. They include other
