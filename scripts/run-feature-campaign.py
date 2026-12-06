@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import random
+import re
 import shlex
 import shutil
 import signal
@@ -122,7 +123,28 @@ def resolve_images(args):
     return images
 
 
-def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1"):
+def read_test_kms(network, env_file):
+    """Read the local emulator settings emitted by Honua's start-test-kms.sh."""
+    if network is None and env_file is None:
+        return None
+    if not env_file or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", network or ""):
+        raise ValueError("Specify both a private Docker --test-kms-network and --test-kms-env")
+    env = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+    fixed = {"AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+             "Operations__SecretChannel__KeyRingProvider": "AwsKms"}
+    ring = "Operations__SecretChannel__AwsKmsKeyArn"
+    connection = "Operations__SecretChannel__AwsKmsConnectionKeyArn"
+    arn = r"arn:aws:kms:us-east-1:000000000000:key/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if (set(env) != set(fixed) | {ring, connection, "AWS_ENDPOINT_URL_KMS"}
+            or any(env[key] != value for key, value in fixed.items())
+            or not re.fullmatch(r"http://[a-z0-9][a-z0-9-]*:4566", env["AWS_ENDPOINT_URL_KMS"])
+            or not all(re.fullmatch(arn, env[key]) for key in (ring, connection))
+            or env[ring] == env[connection]):
+        raise ValueError("Expected a disposable local KMS with two distinct emulator keys")
+    return {"network": network, "environment": env}
+
+
+def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1", test_kms=None):
     load_budget = generator_budget(generator_cpus)
     if control_host not in CONTROL_HOSTS:
         raise ValueError(f"Unknown control host: {control_host}")
@@ -170,11 +192,23 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
                 service["volumes"] = volumes
         if name == "k6":
             service["user"] = f"{os.getuid()}:{os.getgid()}"
+    networks = {"default": {"labels": labels}}
     # Compare the same exact count-metadata policy unless OmitWhenExpensive is explicitly selected.
     if server == "honua":
         services[server]["environment"]["OgcFeatures__NumberMatchedPolicy"] = number_matched_policy
         # Owned, isolated databases use production connection reset behavior.
         services[server]["environment"]["HONUA_TEST_SCHEMA_HEADERS"] = "false"
+        if test_kms:
+            service = services[server]
+            networks["test-kms"] = {"external": True, "name": test_kms["network"]}
+            service["networks"]["test-kms"] = {}
+            service["environment"].update(test_kms["environment"])
+            service["environment"].pop("Operations__SecretChannel__KeyRingSecret", None)
+            service["environment"].pop("GEOBENCH_OPERATION_KEYRING_SECRET", None)
+            storage = "/var/lib/honua/storage"
+            service["environment"]["FileStorage__LocalStorage__BasePath"] = storage
+            uid, _, gid = service.get("user", "1001:1001").partition(":")
+            service.setdefault("tmpfs", []).append(f"{storage}:uid={uid},gid={gid or uid},mode=0700")
         next_host_index = 2
         seen_hosts = {"localhost", "honua"}
         for host in ([control_host] if control_host == "host.docker.internal" else []) + (
@@ -188,7 +222,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         services[server]["environment"].update(HONUA_PROFILES[honua_profile])
     return {"services": services,
             "volumes": {f"pgdata-{server}": {"labels": labels}},
-            "networks": {"default": {"labels": labels}}}
+            "networks": networks}
 
 
 def record_resources(owner):
@@ -407,7 +441,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                                generator_cpus, manifest.get("control_host", "localhost"),
                                sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
                                number_matched_policy=manifest.get("number_matched_policy", "Exact"),
-                               corpus_key=corpus_key)
+                               corpus_key=corpus_key, test_kms=manifest.get("test_kms"))
     for volume in composition["services"]["k6"]["volumes"]:
         if volume.get("target") == "/tests":
             volume["source"] = str(directory / "harness" / "src/tests")
@@ -648,6 +682,8 @@ def main():
                         help="Interface IP to bind the ephemeral SUT port when --generator-host is set (default 0.0.0.0)")
     parser.add_argument("--ssh-key", help="Optional SSH private key path for --generator-host")
     parser.add_argument("--ssh-port", type=int, help="Optional SSH port for --generator-host")
+    parser.add_argument("--test-kms-network", help="Private Docker network for a diagnostic Honua KMS emulator")
+    parser.add_argument("--test-kms-env", type=Path, help="Local emulator environment from Honua start-test-kms.sh")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--prepare-only", action="store_true", help="Write immutable inputs and calibration binding without starting stacks")
@@ -663,7 +699,10 @@ def main():
     try:
         load_budget = generator_budget(args.generator_cpus)
         sample_rate = validation_sample_rate(args.validation_sample_rate)
-    except ValueError as exc:
+        test_kms = read_test_kms(args.test_kms_network, args.test_kms_env)
+        if test_kms and (args.mode != "diagnostic" or "honua" not in args.servers):
+            parser.error("The test KMS requires a diagnostic campaign with Honua")
+    except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if bool(args.generator_host) != bool(args.sut_host):
         parser.error("--generator-host and --sut-host must be specified together")
@@ -734,7 +773,9 @@ def main():
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
-                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key) for s in args.servers}}
+                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, test_kms=test_kms) for s in args.servers}}
+    if test_kms:
+        manifest["test_kms"] = test_kms
     if isolated_generator:
         manifest["isolated_generator"] = isolated_generator
     if corpus_key == "v2":

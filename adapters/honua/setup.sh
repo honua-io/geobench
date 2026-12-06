@@ -15,7 +15,8 @@ COLLECTION_ID="${HONUA_COLLECTION_ID:-1}"
 POINT_STYLE_COLOR="${HONUA_POINT_STYLE_COLOR:-#2D69A5}"
 POINT_STYLE_RADIUS="${HONUA_POINT_STYLE_RADIUS:-3}"
 case "${HONUA_STORAGE_PROFILE:-imported}" in
-  source|imported) ;;
+  source) storage_option='"storageMode": "source",' ;;
+  imported) storage_option='' ;;
   *) echo "ERROR: unknown HONUA_STORAGE_PROFILE" >&2; exit 1 ;;
 esac
 
@@ -184,6 +185,7 @@ if [ -z "${LAYER_ID}" ]; then
       "schema": "public",
       "table": "bench_points",
       "layerName": "bench_points",
+      '"${storage_option}"'
       "description": "GeoBench 100K point dataset",
       "geometryColumn": "geom",
       "geometryType": "Point",
@@ -335,6 +337,7 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
       "schema": "public",
       "table": "'"${tbl}"'",
       "layerName": "'"${tbl}"'",
+      '"${storage_option}"'
       "description": "GeoBench complex geometry layer ('"${tbl}"')",
       "geometryColumn": "geom",
       "geometryType": "'"${gtype}"'",

@@ -153,6 +153,33 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
             with self.assertRaises(ValueError):
                 runner.verify_snapshot(root, manifest)
 
+    def test_disposable_kms_is_private_to_honua_and_rejects_other_credentials(self):
+        runner = load('run-feature-campaign')
+        self.assertIsNone(runner.read_test_kms(None, None))
+        env = {"AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+               "AWS_ENDPOINT_URL_KMS": "http://private-kms:4566",
+               "Operations__SecretChannel__KeyRingProvider": "AwsKms"}
+        for i, key in enumerate(("AwsKmsKeyArn", "AwsKmsConnectionKeyArn")):
+            env["Operations__SecretChannel__" + key] = (
+                "arn:aws:kms:us-east-1:000000000000:key/aaaaaaaa-bbbb-cccc-dddd-" + str(i) * 12)
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "kms.env"
+            file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+            kms = runner.read_test_kms("private-network", file)
+            file.write_text(file.read_text().replace("AWS_SECRET_ACCESS_KEY=test", "AWS_SECRET_ACCESS_KEY=other"))
+            with self.assertRaisesRegex(ValueError, "disposable"):
+                runner.read_test_kms("private-network", file)
+        original = {'services': {name: {'environment': {}} for name in
+                    ('honua', 'geoserver', 'postgis-honua', 'postgis-geoserver', 'k6')}}
+        with patch.object(runner, 'command', return_value=json.dumps(original)):
+            geo = runner.make_compose('owned', 'geoserver', {})
+            self.assertEqual(geo, runner.make_compose('owned', 'geoserver', {}, test_kms=kms))
+            compose = runner.make_compose('owned', 'honua', {}, test_kms=kms)
+            self.assertEqual(compose["networks"]["test-kms"], {"external": True, "name": "private-network"})
+            for name, service in compose["services"].items():
+                self.assertEqual("test-kms" in service["networks"], name == "honua")
+                self.assertEqual("AWS_ENDPOINT_URL_KMS" in service["environment"], name == "honua")
+
     def test_planner_profiles_are_isolated_and_have_distinct_configuration_fingerprints(self):
         runner = load('run-feature-campaign')
         original = {'services': {name: {'environment': {'keep': 'value'}} for name in

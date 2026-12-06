@@ -74,6 +74,23 @@ The runner checks the inspected keys against the selected profile before traffic
 and at the final drift check. Missing, changed, duplicated or unrequested planner
 options fail the attempt. Executed-SQL proof remains a separate requirement.
 
+For diagnostic runs of Honua revisions that require an external key ring at
+startup, create a private Docker network and use the matching server checkout's
+test KMS helper. Keep the emulator running for the entire campaign.
+
+```bash
+docker network create geobench-feature-keyring
+(umask 077; bash "$HONUA_CHECKOUT/scripts/ci/start-test-kms.sh" \
+  geobench-feature-kms geobench-feature-keyring > /tmp/geobench-feature-kms.env)
+```
+
+Add `--test-kms-network geobench-feature-keyring --test-kms-env /tmp/geobench-feature-kms.env`
+to the diagnostic command. The runner attaches only Honua to that network,
+supplies its two disposable KMS keys and mounts private temporary storage for
+the app user. The effective configuration is archived with the attempt. Once
+the campaign finishes, remove the named emulator container, its network and
+the temporary environment file.
+
 For **separate community GSR evidence**, build with a compatible community
 GeoServer base digest and `--build-arg COMMUNITY=gsr`, then run with
 `--protocol gsr`. Both extension versions must match the core and pass the
