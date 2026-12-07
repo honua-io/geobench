@@ -1,8 +1,11 @@
 """Export the source-credential HTTP diagnostic after verifying each measured block."""
 import argparse
+import hashlib
 import json
 import re
 import statistics
+import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -18,13 +21,46 @@ WARM_SECONDS = 15
 SECONDS = 20
 
 
-def verify(state, output):
+def published_files(container):
+    command = ["docker", "cp", f"{container}:/candidate/.", "-"]
+    files = {}
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        with tarfile.open(fileobj=process.stdout, mode="r|*") as archive:
+            for member in archive:
+                if member.isfile():
+                    with archive.extractfile(member) as source:
+                        files[str(Path(member.name))] = hashlib.file_digest(source, "sha256").hexdigest()
+        check(process.wait() == 0 and files, f"Could not read the publish from {container}")
+    return files
+
+
+def verify_fixtures(state, output, *, capture=False):
     fixture(state, output, ("honua", "candidate"), CANDIDATE)
     images = exp.read(output / "images.json")
     check(images["honua"]["revision"] == BASE, "Wrong baseline revision")
     # image.sh copies the pinned base, work directory, runtime and finally the publish.
     check(images["honua"]["layers"][:-1] == images["candidate"]["layers"][:-1],
           "Runtime or base image layers differ")
+    manifests = {}
+    for arm in ("honua", "candidate"):
+        manifest = state / arm / "publish-files.json"
+        if capture:
+            container = exp.read(state / arm / "handoff.json")["ids"]["honua"]
+            persist(manifest, published_files(container))
+        manifests[arm] = exp.read(manifest)
+        persist(output / "arms" / arm / manifest.name, manifests[arm])
+        check(all(manifests[arm].get(name) == sha for name, sha in images[arm]["file_sha256"].items()),
+              f"Publish files do not match the installed assembly and runtime receipts for {arm}")
+    before, after = manifests.values()
+    check(before.keys() == after.keys(), "The sets of installed files differ")
+    changed = [name for name in before if before[name] != after[name]]
+    check("Honua.Postgres.dll" in changed and
+          all(re.fullmatch(r"Honua\.[A-Za-z.]+\.(dll|pdb)", name) for name in changed),
+          "Unexpected differences in the published files")
+
+
+def verify(state, output):
+    verify_fixtures(state, output)
     windows = []
     last_end = ""
     for clients in CLIENTS:
@@ -81,6 +117,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--verify-fixtures", action="store_true",
+                        help="Check running arms and capture the full publish inventories before starting k6")
     args = parser.parse_args()
     if args.state is None:
         print(table(json.loads((args.output / "windows.json").read_text())), end="")
@@ -90,8 +128,11 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
         out = Path(staging) / "evidence"
-        windows = verify(args.state.resolve(), out)
-        (out / "table.md").write_text(table(windows))
+        if args.verify_fixtures:
+            verify_fixtures(args.state.resolve(), out, capture=True)
+        else:
+            windows = verify(args.state.resolve(), out)
+            (out / "table.md").write_text(table(windows))
         out.rename(args.output)
 
 

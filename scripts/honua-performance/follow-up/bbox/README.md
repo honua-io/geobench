@@ -53,6 +53,7 @@ The credential experiment compares the same Honua parent with server commit `3a8
 Build both revisions with the linked mixed HTTP recipe. Start a dedicated KMS and the two Honua fixture arms using the commands above. Pass the immutable image IDs to `setup_arm honua` and `setup_arm candidate`. Use a fresh state directory and run the matrix under the shared host reservation.
 
 ```bash
+python3 "$bbox/credentials.py" --state "$state" --output "$state/fixture-parity" --verify-fixtures
 for clients in 1 10; do
   for shape in bbox-small bbox-medium; do
     run_blocks --second candidate --prefix "$shape-${clients}vu-" --shape "$shape" \
