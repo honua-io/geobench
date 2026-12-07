@@ -1,0 +1,19 @@
+{
+  "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "honua": {
+    "id": 1,
+    "layer_id": 1,
+    "description": "GeoBench source SHA-256 24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+    "width": 7200,
+    "height": 3600,
+    "native_blocks": 435
+  },
+  "geoserver_files": [
+    "/opt/geoserver_data/data/geobench/bench_raster/bench_raster.geotiff"
+  ],
+  "geoserver_postgis_pool": {
+    "min connections": "3",
+    "max connections": "6",
+    "preparedStatements": "true"
+  }
+}

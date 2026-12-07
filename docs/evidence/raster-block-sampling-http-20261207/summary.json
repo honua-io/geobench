@@ -1,0 +1,746 @@
+{
+  "design": "uncalibrated shared-host loopback diagnostic, six order permutations, four clients, two warmups per client",
+  "started_utc": "2026-12-07T04:01:45.168845+00:00",
+  "finished_utc": "2026-12-07T04:03:15.703119+00:00",
+  "source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "repetitions": 6,
+  "attempts_per_block": 32,
+  "clients": 4,
+  "warm_per_client": 2,
+  "client_software": {
+    "python": "3.14.4",
+    "rasterio": "1.5.2",
+    "gdal": "3.12.2",
+    "numpy": "2.5.5",
+    "machine": "x86_64"
+  },
+  "script_sha256": {
+    "replay-block-copy-raster-export.py": "288eecdba53fb5e1d1bd21295da81d32f528d505c1726b80c4c45f84a4cc42b4",
+    "replay-guarded-raster-export.py": "0f186701a95256d691c72aed7264ed0023165aa80fa292b25083383f7a4c9784",
+    "replay-raster-products.py": "c1648d92d9443c87876c9e373f309fd9f33bb614d9281c25d4dabf5fb46ad055",
+    "replay-honua-raster-bridge.py": "d56b5d8dd36458e6321defc68951f72f481c81fa2079f276baef733c2b36b688"
+  },
+  "resources": {
+    "baseline": {
+      "honua": {
+        "container_id": "e3e13b12b8d571e9f3a7be200d9aaf3b8197d751b4e0426c9fcaeb5023be4f95",
+        "image_id": "sha256:09f01f4a8197b19cf93729024f3c3f3a735c7371cfbd21e06d8344eadae950f5",
+        "image": "geobench/honua-raster-http:5d26b13bed030165d35c8509baaad7ce31d1f712",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {
+          "Cache__ResponseCachingEnabled": "false",
+          "Limits__Connections__MaxConcurrentQueries": "6",
+          "Limits__Connections__MaxConnectionPoolSize": "6",
+          "Limits__Connections__MinConnectionPoolSize": "3",
+          "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+          "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+        },
+        "source_revision": "5d26b13bed030165d35c8509baaad7ce31d1f712"
+      },
+      "honua-db": {
+        "container_id": "aa590ed0dc581921fca795afbd8ba7ed206575a685ef3b36c57a20b548df8278",
+        "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {},
+        "postgres_options": [
+          "postgres",
+          "-c",
+          "max_connections=200",
+          "-c",
+          "shared_preload_libraries=pg_stat_statements,auto_explain",
+          "-c",
+          "pg_stat_statements.track_planning=on"
+        ]
+      },
+      "geoserver": {
+        "container_id": "63579825d13948a2466a60a73594973550f9142a8f68226be903f9817a6d039b",
+        "image_id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+        "image": "geobench-geoserver:features-3.0.1-dec05",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {
+          "MALLOC_ARENA_MAX": "2",
+          "MALLOC_TRIM_THRESHOLD_": "131072",
+          "EXTRA_JAVA_OPTS": "-Xms256m -Xmx768m -XX:+UseG1GC -XX:MaxDirectMemorySize=128m"
+        }
+      },
+      "geoserver-db": {
+        "container_id": "54d1b6f34b6c8e7280fa29b0994c00cccee00d9b8b63791f011136c867b7b081",
+        "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {},
+        "postgres_options": [
+          "postgres",
+          "-c",
+          "max_connections=200",
+          "-c",
+          "shared_preload_libraries=pg_stat_statements,auto_explain",
+          "-c",
+          "pg_stat_statements.track_planning=on"
+        ]
+      }
+    },
+    "candidate": {
+      "honua": {
+        "container_id": "a082320d09b13c33ceb6afa8da9ee20451392f8c32bb3dc913988e8a935f9e4a",
+        "image_id": "sha256:04db0f932622081c5564388517eff9265232568c1c667d1f945dfbf0a9a09a61",
+        "image": "geobench/honua-raster-http:62113a08d64fa61a8bddfc316ff7ef1ca4d99256",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {
+          "Cache__ResponseCachingEnabled": "false",
+          "Limits__Connections__MaxConcurrentQueries": "6",
+          "Limits__Connections__MaxConnectionPoolSize": "6",
+          "Limits__Connections__MinConnectionPoolSize": "3",
+          "Limits__Connections__AnonymousPressureAdmissionEnabled": "false",
+          "Limits__Connections__AdaptiveConcurrencyEnabled": "false"
+        },
+        "source_revision": "62113a08d64fa61a8bddfc316ff7ef1ca4d99256"
+      },
+      "honua-db": {
+        "container_id": "aa590ed0dc581921fca795afbd8ba7ed206575a685ef3b36c57a20b548df8278",
+        "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {},
+        "postgres_options": [
+          "postgres",
+          "-c",
+          "max_connections=200",
+          "-c",
+          "shared_preload_libraries=pg_stat_statements,auto_explain",
+          "-c",
+          "pg_stat_statements.track_planning=on"
+        ]
+      },
+      "geoserver": {
+        "container_id": "63579825d13948a2466a60a73594973550f9142a8f68226be903f9817a6d039b",
+        "image_id": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+        "image": "geobench-geoserver:features-3.0.1-dec05",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {
+          "MALLOC_ARENA_MAX": "2",
+          "MALLOC_TRIM_THRESHOLD_": "131072",
+          "EXTRA_JAVA_OPTS": "-Xms256m -Xmx768m -XX:+UseG1GC -XX:MaxDirectMemorySize=128m"
+        }
+      },
+      "geoserver-db": {
+        "container_id": "54d1b6f34b6c8e7280fa29b0994c00cccee00d9b8b63791f011136c867b7b081",
+        "image_id": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "image": "postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+        "state": "running",
+        "oom_killed": false,
+        "restarts": 0,
+        "cpu_nanos": 4000000000,
+        "memory_bytes": 4294967296,
+        "settings": {},
+        "postgres_options": [
+          "postgres",
+          "-c",
+          "max_connections=200",
+          "-c",
+          "shared_preload_libraries=pg_stat_statements,auto_explain",
+          "-c",
+          "pg_stat_statements.track_planning=on"
+        ]
+      }
+    }
+  },
+  "revisions": {
+    "baseline": "5d26b13bed030165d35c8509baaad7ce31d1f712",
+    "candidate": "62113a08d64fa61a8bddfc316ff7ef1ca4d99256"
+  },
+  "copied_products": [
+    "wcs/medium",
+    "wcs/native256",
+    "cog-export/hd512",
+    "cog-export/native256"
+  ],
+  "errors": [],
+  "cells": [
+    {
+      "product": "wcs/medium",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 7.534578,
+            "median": 12.2842515,
+            "max": 25.25802
+          },
+          "headers_p95_ms": {
+            "min": 7.34438,
+            "median": 11.831515,
+            "max": 25.026351
+          },
+          "passed_s": {
+            "min": 245.3120916775443,
+            "median": 440.19729856280765,
+            "max": 608.3773716165948
+          },
+          "stage_ms_per_request": {
+            "copy": 1.7445215156250171,
+            "export": 0.0,
+            "selection": 0.0,
+            "primary_info": 0.6927317656250018
+          }
+        },
+        "baseline": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 151.586121,
+            "median": 181.237312,
+            "max": 199.182292
+          },
+          "headers_p95_ms": {
+            "min": 151.313361,
+            "median": 181.0949545,
+            "max": 198.75022
+          },
+          "passed_s": {
+            "min": 27.929168538921026,
+            "median": 34.18401454788382,
+            "max": 35.502497231232354
+          },
+          "stage_ms_per_request": {
+            "copy": 0.0,
+            "export": 98.33474815625141,
+            "selection": 0.0,
+            "primary_info": 0.6676679062499957
+          }
+        },
+        "geoserver": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 58.060577,
+            "median": 161.6899785,
+            "max": 262.161778
+          },
+          "headers_p95_ms": {
+            "min": 57.25577,
+            "median": 160.069173,
+            "max": 261.609267
+          },
+          "passed_s": {
+            "min": 48.27206966328221,
+            "median": 66.93715401241882,
+            "max": 95.24834435681613
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.12680856187757897,
+        0.07869119495445101,
+        0.10327332111987819,
+        0.04230938821201837,
+        0.06854976370226394,
+        0.055492843782657175
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.1259186077882077,
+        0.07594162818179685,
+        0.10216608520379311,
+        0.04127982347358565,
+        0.06605443687274236,
+        0.053810717718088236
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        8.783365367131738,
+        12.294166583836736,
+        11.36813862009121,
+        17.13618531265996,
+        14.114281703103813,
+        15.053885960759716
+      ],
+      "paired_baseline_over_geoserver_p95_ms": [
+        3.4305944289875034,
+        1.9147087766349988,
+        0.661021871006688,
+        2.644079735231659,
+        0.7550519147250705,
+        0.7493008040789343
+      ],
+      "paired_baseline_over_geoserver_passed_s": [
+        0.2932247140621544,
+        0.44432512945856867,
+        0.6811559575056837,
+        0.38800052161156495,
+        0.6336243146141174,
+        0.6179577424596218
+      ],
+      "paired_candidate_over_geoserver_p95_ms": [
+        0.4350287459251395,
+        0.15067072162318307,
+        0.06826592395173639,
+        0.11186939598144702,
+        0.05175863033734553,
+        0.04158083246697171
+      ],
+      "paired_candidate_over_geoserver_passed_s": [
+        2.575499798280634,
+        5.462607158948467,
+        7.74347534682557,
+        6.648848839744503,
+        8.943152070399732,
+        9.30266538355567
+      ]
+    },
+    {
+      "product": "wcs/native256",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 15.294483,
+            "median": 17.583585499999998,
+            "max": 31.139643
+          },
+          "headers_p95_ms": {
+            "min": 15.090472,
+            "median": 17.306029000000002,
+            "max": 29.922715
+          },
+          "passed_s": {
+            "min": 208.7508554300191,
+            "median": 290.66035179766175,
+            "max": 329.70802530661587
+          },
+          "stage_ms_per_request": {
+            "copy": 4.7657665937500155,
+            "export": 0.0,
+            "selection": 0.0,
+            "primary_info": 0.7163857812500076
+          }
+        },
+        "baseline": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 154.042907,
+            "median": 164.2814945,
+            "max": 233.085569
+          },
+          "headers_p95_ms": {
+            "min": 153.696004,
+            "median": 164.1272645,
+            "max": 232.624099
+          },
+          "passed_s": {
+            "min": 24.1459112789759,
+            "median": 28.766063499540337,
+            "max": 32.96564320253361
+          },
+          "stage_ms_per_request": {
+            "copy": 0.0,
+            "export": 110.30862343749959,
+            "selection": 0.0,
+            "primary_info": 0.7313104843750047
+          }
+        },
+        "geoserver": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 54.380968,
+            "median": 66.67742,
+            "max": 172.3469
+          },
+          "headers_p95_ms": {
+            "min": 53.318922,
+            "median": 65.4877845,
+            "max": 171.821613
+          },
+          "passed_s": {
+            "min": 56.6749354157674,
+            "median": 89.16181322589082,
+            "max": 100.84518952105913
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.1825111412050205,
+        0.18592000603956216,
+        0.11388915167642219,
+        0.09902427345321271,
+        0.09926264281964448,
+        0.07560894943264378
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.17555913988872426,
+        0.18250162262523692,
+        0.11292015763793053,
+        0.09832235924034062,
+        0.09816631705849155,
+        0.07418268818313618
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        7.585130539574971,
+        7.401978386758334,
+        9.673123511284567,
+        12.293952508794215,
+        8.949742082195478,
+        12.05255711612592
+      ],
+      "paired_baseline_over_geoserver_p95_ms": [
+        0.9899671244449421,
+        2.1960903987361484,
+        2.7505003311019243,
+        2.7813804484590605,
+        2.8333617930449493,
+        3.132683726912684
+      ],
+      "paired_baseline_over_geoserver_passed_s": [
+        0.48559496003677194,
+        0.3889976795939006,
+        0.3112180123967734,
+        0.28350843228548506,
+        0.32689356189518115,
+        0.3116193205187239
+      ],
+      "paired_candidate_over_geoserver_p95_ms": [
+        0.1806800296378989,
+        0.4082971401964492,
+        0.3132521493949165,
+        0.2754241781056294,
+        0.2812469796418482,
+        0.23685892549660714
+      ],
+      "paired_candidate_over_geoserver_passed_s": [
+        3.6833011612386066,
+        2.8793524168531954,
+        3.01045027285048,
+        3.485439202360454,
+        2.925613067292075,
+        3.7558096590402696
+      ]
+    },
+    {
+      "product": "cog-export/hd512",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 15.069558,
+            "median": 19.424370500000002,
+            "max": 24.856352
+          },
+          "headers_p95_ms": {
+            "min": 13.619673,
+            "median": 17.930016,
+            "max": 23.414575
+          },
+          "passed_s": {
+            "min": 257.432370183372,
+            "median": 294.3286342537805,
+            "max": 347.8655583539528
+          },
+          "stage_ms_per_request": {
+            "copy": 1.776060140624999,
+            "export": 0.0,
+            "selection": 0.9479775312499932,
+            "primary_info": 0.0
+          }
+        },
+        "baseline": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 269.487887,
+            "median": 320.4574255,
+            "max": 410.491732
+          },
+          "headers_p95_ms": {
+            "min": 268.210827,
+            "median": 318.9603445,
+            "max": 407.427051
+          },
+          "passed_s": {
+            "min": 12.905699683371402,
+            "median": 15.962999273670054,
+            "max": 16.4911194304056
+          },
+          "stage_ms_per_request": {
+            "copy": 0.0,
+            "export": 221.3147448437503,
+            "selection": 0.8442139843749956,
+            "primary_info": 0.0
+          }
+        },
+        "geoserver": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 179.327289,
+            "median": 298.48499649999997,
+            "max": 348.88565
+          },
+          "headers_p95_ms": {
+            "min": 175.364728,
+            "median": 295.20809799999995,
+            "max": 344.577749
+          },
+          "passed_s": {
+            "min": 28.781863051434414,
+            "median": 30.52603174462788,
+            "max": 35.079004704188804
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.0750572497038715,
+        0.05453978440019104,
+        0.05728647091288374,
+        0.06510997408989255,
+        0.0460396456358658,
+        0.0600794585553309
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.07106332364018579,
+        0.049033470167317766,
+        0.050779728590151216,
+        0.06152973254469924,
+        0.04441623916806341,
+        0.054821597989574825
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        18.29572374782175,
+        18.581665277308822,
+        21.094114309339947,
+        19.548911265411068,
+        19.992808730443187,
+        20.388443160676438
+      ],
+      "paired_baseline_over_geoserver_p95_ms": [
+        0.8584428645947513,
+        0.8988557310969941,
+        0.9834699373045681,
+        1.1820915374570113,
+        1.2041017331572972,
+        2.2890645048451046
+      ],
+      "paired_baseline_over_geoserver_passed_s": [
+        0.5257616957502445,
+        0.5526193714759021,
+        0.5056587598869383,
+        0.43061649880705133,
+        0.46887605257886456,
+        0.4322038175437155
+      ],
+      "paired_candidate_over_geoserver_p95_ms": [
+        0.06443236044439499,
+        0.049023397780906156,
+        0.05633952195709374,
+        0.07696594937570726,
+        0.0554364171040938,
+        0.13752575604932052
+      ],
+      "paired_candidate_over_geoserver_passed_s": [
+        9.619190742632782,
+        10.268588186521997,
+        10.666423682574157,
+        8.418083724601038,
+        9.37414923749446,
+        8.811962967817415
+      ]
+    },
+    {
+      "product": "cog-export/native256",
+      "clients": 4,
+      "arms": {
+        "candidate": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 12.651303,
+            "median": 18.648304500000002,
+            "max": 21.911033
+          },
+          "headers_p95_ms": {
+            "min": 12.291902,
+            "median": 18.137045,
+            "max": 21.615235
+          },
+          "passed_s": {
+            "min": 267.3927784413436,
+            "median": 311.5529359681952,
+            "max": 407.33638284019116
+          },
+          "stage_ms_per_request": {
+            "copy": 4.416990140624996,
+            "export": 0.0,
+            "selection": 0.9229293906250113,
+            "primary_info": 0.0
+          }
+        },
+        "baseline": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 164.178207,
+            "median": 185.0193365,
+            "max": 225.96542
+          },
+          "headers_p95_ms": {
+            "min": 164.027556,
+            "median": 184.748142,
+            "max": 225.378712
+          },
+          "passed_s": {
+            "min": 23.415487001200088,
+            "median": 27.591058781549155,
+            "max": 30.482090560608825
+          },
+          "stage_ms_per_request": {
+            "copy": 0.0,
+            "export": 114.35355882812382,
+            "selection": 0.9070730937499931,
+            "primary_info": 0.0
+          }
+        },
+        "geoserver": {
+          "attempted": 192,
+          "passed": 192,
+          "warm_attempted": 48,
+          "warm_passed": 48,
+          "p95_ms": {
+            "min": 66.905951,
+            "median": 80.330679,
+            "max": 281.488844
+          },
+          "headers_p95_ms": {
+            "min": 64.330708,
+            "median": 79.20249150000001,
+            "max": 273.117263
+          },
+          "passed_s": {
+            "min": 53.27953929129095,
+            "median": 66.58404685532085,
+            "max": 84.22436460053642
+          }
+        }
+      },
+      "qualified": true,
+      "withheld_reasons": [],
+      "paired_candidate_over_baseline_p95_ms": [
+        0.08515593483316211,
+        0.07705835769055512,
+        0.120465331843966,
+        0.09749157644054231,
+        0.10749888590922246,
+        0.08000835703091208
+      ],
+      "paired_candidate_over_baseline_headers_p95_ms": [
+        0.08274127659614973,
+        0.0749380305343329,
+        0.1190264966400504,
+        0.09445912328989253,
+        0.10638706930779272,
+        0.07841421597972394
+      ],
+      "paired_candidate_over_baseline_passed_s": [
+        12.149126775380337,
+        13.363138004930045,
+        9.412034999675827,
+        12.11016233840897,
+        11.75715469692486,
+        11.652814680175375
+      ],
+      "paired_baseline_over_geoserver_p95_ms": [
+        0.6574265337492381,
+        2.205779686876897,
+        2.66594828808693,
+        2.2859614423862387,
+        0.8987191358689729,
+        3.377359063321587
+      ],
+      "paired_baseline_over_geoserver_passed_s": [
+        0.5150635926657621,
+        0.3737058017581256,
+        0.37621437808869784,
+        0.43058279921858017,
+        0.48114607119803976,
+        0.27801322232890974
+      ],
+      "paired_candidate_over_geoserver_p95_ms": [
+        0.05598377106554177,
+        0.1699737600979206,
+        0.32115434520324515,
+        0.2228619847005303,
+        0.09661130585121372,
+        0.27021694975982036
+      ],
+      "paired_candidate_over_geoserver_passed_s": [
+        6.257572884679202,
+        4.993882202136862,
+        3.540942893952099,
+        5.214427598663561,
+        5.6569087908929765,
+        3.23963655843718
+      ]
+    }
+  ]
+}
