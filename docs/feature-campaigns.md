@@ -74,6 +74,50 @@ The runner checks the inspected keys against the selected profile before traffic
 and at the final drift check. Missing, changed, duplicated or unrequested planner
 options fail the attempt. Executed-SQL proof remains a separate requirement.
 
+### Managed saved connections for AWS comparison runs
+
+On a dedicated EC2 SUT, add `--aws-kms-instance-profile` to the feature campaign
+command. Set `HONUA_IMAGE`, `GEOSERVER_IMAGE`, `POSTGIS_IMAGE` and `K6_IMAGE`
+to the immutable references prepared above. Export both approved KMS key ARNs
+in the coordinator process that runs Compose, calibration and resume. The same
+selectors apply to every fresh stack.
+
+```bash
+export GEOBENCH_AWS_KMS_KEYRING_ARN="<key ARN for the data-protection key ring>"
+export GEOBENCH_AWS_KMS_CONNECTION_ARN="<distinct key ARN for saved connections>"
+python3 scripts/run-feature-campaign.py --mode comparison --aws-kms-instance-profile \
+  --generator-host "$GENERATOR_SSH" --sut-host "$PRIVATE_SUT_NAME" --sut-bind-ip "$PRIVATE_SUT_IP" \
+  --output results/managed-comparison --prepare-only
+```
+
+Use two existing, enabled, symmetric `ENCRYPT_DECRYPT` keys in one AWS region.
+The SUT instance profile needs `kms:Encrypt` and `kms:Decrypt` under both key
+policies. Honua sends the `HonuaPurpose` encryption context
+`Honua.Server.DataProtectionKeyRing.v1` for the first key and
+`Honua.Server.SavedConnection.v1` plus `ConnectionId` for the second.
+Configure the SUT to require IMDSv2 and permit metadata responses to reach the
+Honua container through its Docker bridge. The container also needs access to
+the regional AWS KMS endpoint over TLS. The operator supplies the dedicated
+role, keys and private routes before the campaign. The EC2 role belongs to the
+node, so any other container with metadata access on that host also shares the
+role.
+
+Preparation binds the provider, region and SHA-256 of each selector without
+calling KMS. Keep the selectors exported when running
+`python3 scripts/run-observer-calibration.py --campaign results/managed-comparison`.
+Complete the separate generator calibration described below. Resume with the
+original campaign flags and images, replacing `--prepare-only` with
+`--calibration <receipt> --resume`.
+Compose resolves the selectors only for Honua. The runner checks the inspected
+container's provider settings before and after timing. It also checks each
+corpus table's active publication, storage binding and saved encrypted
+connection in PostGIS before traffic. The report requires the matching
+runtime fingerprint and a hashed boolean source receipt. This evidence
+identifies the configured credential path and successful provisioning. Cloud
+audit logs are needed to attribute calls to a specific IAM principal. Keep raw
+campaign directories private, including provisioning logs, Docker inspection
+output and any cloud audit records. Review exported evidence before publishing.
+
 For diagnostic runs of Honua revisions that require an external key ring at
 startup, create a private Docker network and use the matching server checkout's
 test KMS helper. Keep the emulator running for the entire campaign.
