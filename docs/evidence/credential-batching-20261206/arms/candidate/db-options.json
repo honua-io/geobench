@@ -1,7 +1,0 @@
-{
-  "track": "top",
-  "planning": "on",
-  "duration_log": "-1",
-  "auto_explain": "-1",
-  "preload": "pg_stat_statements,auto_explain"
-}

@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import re
 import struct
 import time
@@ -15,7 +16,9 @@ from statistics import median
 from experiment import WCS_PARAMETER_TYPES, sql
 
 ROOT = Path(__file__).resolve().parents[4]
-PREVIOUS = ROOT / "docs/evidence/raster-cumulative-stages-20261206/public-sql.json.gz"
+# The capture is kept with the evidence on the campaign branch; point this at a downloaded copy.
+PREVIOUS = Path(os.environ.get(
+    "GEOBENCH_RASTER_PUBLIC_SQL", ROOT / "docs/evidence/raster-cumulative-stages-20261206/public-sql.json.gz"))
 HALO = "ST_Expand(window_level.geom, 2 * window_level.cell * window_level.factor)"
 LEVEL = """window_level AS (
      SELECT 1 AS factor, window_request.geom, window_request.cell

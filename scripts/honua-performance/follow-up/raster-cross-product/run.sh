@@ -12,7 +12,7 @@ cd "$root"
 : "${HONUA_DB:?Set the retained PostGIS container}"
 : "${RASTER_RESULTS:?Set a new output directory}"
 export COMPOSE_PROJECT_NAME="${RASTER_FINAL_PROJECT:-gb-raster-final-dec06}"
-export COMPOSE_FILE="$root/docker-compose.yml:$root/docker-compose.raster-allocator.yml:$here/compose.yml"
+export COMPOSE_FILE="$root/docker-compose.yml:$root/config/docker-compose.raster-allocator.yml:$here/compose.yml"
 export COMPOSE_DISABLE_ENV_FILE=1 COMPOSE_PATH_SEPARATOR=:
 export GEOSERVER_PORT="${GEOSERVER_PORT:-38689}"
 export GEOSERVER_EXTRA_JAVA_OPTS="-Xms256m -Xmx768m -XX:+UseG1GC -XX:MaxDirectMemorySize=128m"

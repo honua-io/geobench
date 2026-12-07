@@ -217,12 +217,14 @@ def main():
     parser.add_argument("--server", required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--oracles", type=Path, default=ROOT / "docs/evidence/raster-cumulative-20261206/oracles.json",
+                        help="oracles.json from the cumulative raster evidence")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     servers = {"honua": inventory(args.server), "db": inventory(args.db)}
     if servers["honua"]["revision"] != REVISION:
         raise ValueError("Unexpected cumulative revision")
-    original = json.loads((ROOT / "docs/evidence/raster-cumulative-20261206/oracles.json").read_text())
+    original = json.loads(args.oracles.read_text())
     started = datetime.now(UTC).isoformat()
     start = time.monotonic()
     captures, settings = capture(args, original)
