@@ -159,16 +159,17 @@ def report(directory, manifest, attempts):
                 failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
         if attempt.get("status") == "passed":
             required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
-            if attempt["server"] == "honua" and manifest.get("managed_kms"):
+            if attempt["server"] == "honua" and (manifest.get("test_kms") or manifest.get("managed_kms")):
                 required.add("managed-source.json")
                 path = Path(directory) / attempt["id"]
                 try:
                     if any(f"{attempt['id']}/{name}" not in hashes for name in ("managed-source.json", "runtime.json")):
                         raise ValueError("missing managed KMS evidence digest")
                     require_managed_source(json.loads((path / "managed-source.json").read_text()))
-                    runtime = json.loads((path / "runtime.json").read_text())
-                    if runtime["honua"]["managed_kms"] != manifest["managed_kms"]:
-                        raise ValueError("provider binding drift")
+                    if manifest.get("managed_kms"):
+                        runtime = json.loads((path / "runtime.json").read_text())
+                        if runtime["honua"]["managed_kms"] != manifest["managed_kms"]:
+                            raise ValueError("provider binding drift")
                 except (OSError, ValueError, KeyError, TypeError):
                     failures.append(f"attempt {attempt['id']}: missing or invalid managed KMS evidence")
             if attempt["server"] == "geoserver":

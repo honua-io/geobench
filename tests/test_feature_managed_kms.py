@@ -121,6 +121,10 @@ class ManagedKmsTests(unittest.TestCase):
                     del attempt["artifact_sha256"]["trial/managed-source.json"]
                 failures = report(directory, manifest, [attempt])["failures"]
                 self.assertEqual(valid, not any("managed KMS evidence" in f for f in failures))
+                diagnostic = {k: v for k, v in manifest.items() if k != "managed_kms"}
+                diagnostic["test_kms"] = {"network": "test"}
+                failures = report(directory, diagnostic, [attempt])["failures"]
+                self.assertEqual(source and not omit_hash, not any("managed KMS evidence" in f for f in failures))
 
     def test_managed_source_proof_and_queries_reject_unexpected_input(self):
         require_managed_source({"managed_source_binding": True})

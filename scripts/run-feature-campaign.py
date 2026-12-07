@@ -510,7 +510,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 service = geoserver_sorting(base, env["GS_PASS"], configure=not fixture)
                 write(path / "effective-service.json", service)
         db = ids["postgis-" + server]
-        if server == "honua" and manifest.get("managed_kms"):
+        if server == "honua" and (manifest.get("test_kms") or manifest.get("managed_kms")):
             receipt = sql(db, managed_source_sql(active_tables))
             require_managed_source(receipt)
             write(path / "managed-source.json", receipt)
