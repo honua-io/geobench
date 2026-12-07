@@ -172,7 +172,27 @@ sed "/^USER root/a COPY $bundle /opt/additional_libs/" adapters/geoserver/Docker
 docker build --build-arg BASE_IMAGE="$base" -t geobench-geoserver:features-3.0.1 "$BUILD_DIR"
 ```
 
-The recorded harness revision is `2bda99626fae86f67a3d672ffb5908c9a997740f`. From a checkout of that revision, generate the dataset, build the candidate image, and start a disposable key service following the linked instructions. Set `HONUA_IMAGE` and `GEOSERVER_IMAGE` to the resulting immutable image IDs. A rebuild can have a different image ID, and a new key service generates fresh key identifiers. The evidence records the original harness, images and configuration fingerprint. [Candidate image build](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [GeoServer build, key service and validation](feature-campaigns.md)
+For the 3.0.2 comparison, stage its matching extension archive in a separate `BUILD_DIR`. The following commands build that release and run a four-workload correctness check from the repository root. Each timed response receives the full PostGIS oracle check. The short windows and shared load host make this a correctness run only. [GeoServer 3.0.2 release and extensions](https://geoserver.org/release/3.0.2/)
+
+```bash
+set -euo pipefail
+bundle=geoserver-3.0.2-ogcapi-features-plugin.zip
+base=docker.osgeo.org/geoserver@sha256:5a372d4988116e8f62c71ae5ff6eb8d433967697670fb1dec15379bf476721fe
+printf '%s  %s\n' 19f67961262bbd7235b201e8ceb72a53254b53df37f69229395cae2a23b8883e "$BUILD_DIR/$bundle" | sha256sum -c -
+sed "/^USER root/a COPY $bundle /opt/additional_libs/" adapters/geoserver/Dockerfile.features > "$BUILD_DIR/Dockerfile"
+docker build --platform linux/amd64 --build-arg BASE_IMAGE="$base" -t geobench-geoserver:features-3.0.2 "$BUILD_DIR"
+python3 data/small/generate.py
+python3 scripts/run-feature-campaign.py --smoke --servers geoserver \
+  --scenarios bbox-small,bbox-medium,equality,mixed:vus:10 \
+  --geoserver-image "$(docker image inspect --format '{{.Id}}' geobench-geoserver:features-3.0.2)" \
+  --postgis-image postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f \
+  --k6-image grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755 \
+  --generator-cpus 8 --validation-sample-rate 1 --output results/geoserver-3.0.2-feature-smoke
+```
+
+GeoServer 3.0.2 passed the descending-order preflight and all 1,689 in-window responses matched the PostGIS oracle across small viewport (726), medium viewport (175), equality (480) and mixed (308). All four rows recorded zero invalid or cancelled requests. The service advertised the sorting conformance class ending in `/conf/sorting`. [Correctness receipt and image identities](evidence/geoserver-3.0.2-feature-smoke-20261206.json)
+
+The GeoServer 3.0.1 head-to-head above used harness revision `2bda99626fae86f67a3d672ffb5908c9a997740f`. From a checkout of that revision, generate the dataset, build the candidate image, and start a disposable key service following the linked instructions. Set `HONUA_IMAGE` and `GEOSERVER_IMAGE` to the resulting immutable image IDs. A rebuild can have a different image ID, and a new key service generates fresh key identifiers. The evidence records the original harness, images and configuration fingerprint. [Candidate image build](../scripts/honua-performance/follow-up/mixed-http/SETUP.md) · [GeoServer build, key service and validation](feature-campaigns.md)
 
 ```bash
 docker pull postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f

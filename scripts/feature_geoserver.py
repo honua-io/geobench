@@ -5,7 +5,8 @@ import json
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-SORTING_CONFORMANCE = 'http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting'
+SORTING_CONFORMANCE = 'http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/sorting'
+LEGACY_SORTING_REQUIREMENT = 'http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting'
 
 
 def _settings(xml):
@@ -48,9 +49,12 @@ def sorting_receipt(xml, advertisement):
     if node is None or node.findtext('sortBy', '').strip() != 'true':
         raise ValueError('GeoServer must explicitly enable OGC query sorting')
     classes = advertisement.get('conformsTo') if isinstance(advertisement, dict) else None
-    if not isinstance(classes, list) or not all(isinstance(item, str) for item in classes) or SORTING_CONFORMANCE not in classes:
+    if not isinstance(classes, list) or not all(isinstance(item, str) for item in classes):
         raise ValueError('GeoServer does not advertise required sorting conformance')
-    return {'sort_by': True, 'sorting_conformance': SORTING_CONFORMANCE,
+    advertised = next((uri for uri in (SORTING_CONFORMANCE, LEGACY_SORTING_REQUIREMENT) if uri in classes), None)
+    if advertised is None:
+        raise ValueError('GeoServer does not advertise required sorting conformance')
+    return {'sort_by': True, 'sorting_conformance': advertised,
             'conforms_to': sorted(set(classes)), 'wfs_settings_sha256': hashlib.sha256(xml).hexdigest()}
 
 

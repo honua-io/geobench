@@ -50,6 +50,18 @@ class GeoServerSortingTests(unittest.TestCase):
             with self.subTest(xml=xml), self.assertRaises(ValueError):
                 sorting_receipt(xml, {'conformsTo': [SORTING_CONFORMANCE]})
 
+    def test_records_the_sorting_identifier_advertised_by_each_release(self):
+        xml = enable_sorting_settings(b'<wfs/>')
+        legacy = 'http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting'
+        current = 'http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/sorting'
+        for classes, expected in [([legacy], legacy), ([current], current), ([legacy, current], current)]:
+            with self.subTest(classes=classes):
+                receipt = sorting_receipt(xml, {'conformsTo': classes})
+                self.assertEqual(expected, receipt['sorting_conformance'])
+                self.assertEqual(sorted(classes), receipt['conforms_to'])
+        with self.assertRaises(ValueError):
+            sorting_receipt(xml, {'conformsTo': [current + '-optional']})
+
     def test_advertisement_is_required_in_addition_to_saved_configuration(self):
         xml = enable_sorting_settings(b'<wfs/>')
         for payload in [{}, {'conformsTo': []}, {'conformsTo': SORTING_CONFORMANCE}, None]:
