@@ -133,14 +133,16 @@ def audit(args, *, arm_servers=None, products=PRODUCTS):
     return proofs
 
 
-def get(conn, route, index, worker, phase):
-    status, headers_at, error, body = 0, None, "", b""
+def get(conn, route, index, worker, phase, *, first_body_byte=False):
+    status, headers_at, first_body_at, error, body = 0, None, None, "", b""
     start = perf_counter_ns()
     try:
         conn.request("GET", route, headers={"Accept-Encoding": "identity", "Accept": "image/tiff"})
         response = conn.getresponse()
         headers_at = perf_counter_ns()
         status = response.status
+        if first_body_byte and response.length != 0 and status not in (204, 304) and response.peek(1):
+            first_body_at = perf_counter_ns()
         body = response.read()
     except (OSError, http.client.HTTPException) as exc:
         error = type(exc).__name__
@@ -148,23 +150,27 @@ def get(conn, route, index, worker, phase):
             body = exc.partial
         conn.close()
     end = perf_counter_ns()
-    return {"worker": worker, "request": index, "phase": phase, "status": status, "error": error,
-            "start_ns": start, "end_ns": end, "headers_ns": headers_at - start if headers_at else None,
-            "total_ns": end - start, "bytes": len(body), "body": body}
+    row = {"worker": worker, "request": index, "phase": phase, "status": status, "error": error,
+           "start_ns": start, "end_ns": end, "headers_ns": headers_at - start if headers_at else None,
+           "total_ns": end - start, "bytes": len(body), "body": body}
+    if first_body_byte:
+        row["first_body_byte_ns"] = first_body_at - start if first_body_at is not None else None
+    return row
 
 
-def block(base, route, clients, attempts, warm, before_measure=None):
+def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False):
     parsed = urlsplit(base)
     if parsed.scheme != "http":
         raise ValueError("This loopback replay requires HTTP.")
     barrier = threading.Barrier(clients, action=before_measure)
+    options = {"first_body_byte": True} if first_body_byte else {}
 
     def worker(number):
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=20)
         try:
-            rows = [get(conn, route, n + 1, number, "warm") for n in range(warm)]
+            rows = [get(conn, route, n + 1, number, "warm", **options) for n in range(warm)]
             barrier.wait()
-            rows.extend(get(conn, route, n + 1, number, "measure") for n in range(number, attempts, clients))
+            rows.extend(get(conn, route, n + 1, number, "measure", **options) for n in range(number, attempts, clients))
             return rows
         finally:
             conn.close()

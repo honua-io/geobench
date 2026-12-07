@@ -1,0 +1,86 @@
+[
+  {
+    "name": "interior-block-seam",
+    "arm": "baseline",
+    "bbox": "-167.3000000000,64.5000000000,-154.5000000000,77.3000000000",
+    "expected_valid": 65536,
+    "status": 200,
+    "sha256": "63937c4af2123a5623bc0dd8ea7886989c1b385819fe3762393004a6a2ba08d6",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 65536
+  },
+  {
+    "name": "interior-block-seam",
+    "arm": "candidate",
+    "bbox": "-167.3000000000,64.5000000000,-154.5000000000,77.3000000000",
+    "expected_valid": 65536,
+    "status": 200,
+    "sha256": "63937c4af2123a5623bc0dd8ea7886989c1b385819fe3762393004a6a2ba08d6",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 65536
+  },
+  {
+    "name": "southeast-source-edge",
+    "arm": "baseline",
+    "bbox": "167.2000000000,-90.0000000000,180.0000000000,-77.2000000000",
+    "expected_valid": 65536,
+    "status": 200,
+    "sha256": "da1d60114b750a446d8b2de8cc07990504e3477882175a31b8c19ed03cac7c97",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 65536
+  },
+  {
+    "name": "southeast-source-edge",
+    "arm": "candidate",
+    "bbox": "167.2000000000,-90.0000000000,180.0000000000,-77.2000000000",
+    "expected_valid": 65536,
+    "status": 200,
+    "sha256": "da1d60114b750a446d8b2de8cc07990504e3477882175a31b8c19ed03cac7c97",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 65536
+  },
+  {
+    "name": "southeast-partial-coverage",
+    "arm": "baseline",
+    "bbox": "173.6000000000,-96.4000000000,186.4000000000,-83.6000000000",
+    "expected_valid": 16384,
+    "status": 200,
+    "sha256": "a93788b1cca08229dd8ab38e29c1a23c363ae0e538a542fc31e8b4891a700cd1",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 16384
+  },
+  {
+    "name": "southeast-partial-coverage",
+    "arm": "candidate",
+    "bbox": "173.6000000000,-96.4000000000,186.4000000000,-83.6000000000",
+    "expected_valid": 16384,
+    "status": 200,
+    "sha256": "a93788b1cca08229dd8ab38e29c1a23c363ae0e538a542fc31e8b4891a700cd1",
+    "matches": true,
+    "size": [
+      256,
+      256
+    ],
+    "valid": 16384
+  }
+]

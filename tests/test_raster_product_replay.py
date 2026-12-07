@@ -78,3 +78,19 @@ class RasterProductReplayTests(unittest.TestCase):
         self.assertEqual((cell["arms"]["geoserver"]["attempted"], cell["arms"]["geoserver"]["passed"]), (64, 64))
         self.assertNotIn("paired_honua_over_geoserver_p95_ms", cell)
         self.assertTrue(all(c["paired_honua_over_geoserver_p95_ms"] == [0.25, 0.25] for c in cells if c["qualified"]))
+
+    def test_first_body_byte_observation_preserves_payload_and_handles_empty_response(self):
+        conn = Mock()
+        response = conn.getresponse.return_value
+        response.status, response.length = 200, 4
+        response.peek.return_value = response.read.return_value = b"tiff"
+        with patch.object(replay, "perf_counter_ns", side_effect=(10, 30, 40, 80)):
+            row = replay.get(conn, "/tile", 1, 0, "measure", first_body_byte=True)
+        self.assertEqual((row["headers_ns"], row["first_body_byte_ns"], row["total_ns"]), (20, 30, 70))
+        self.assertEqual(row["body"], b"tiff")
+        response.peek.reset_mock()
+        response.length, response.read.return_value = 0, b""
+        with patch.object(replay, "perf_counter_ns", side_effect=(10, 30, 35)):
+            row = replay.get(conn, "/tile", 2, 0, "measure", first_body_byte=True)
+        self.assertIsNone(row["first_body_byte_ns"])
+        response.peek.assert_not_called()
