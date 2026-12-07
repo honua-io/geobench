@@ -7,7 +7,14 @@ out=$(realpath -m "$2")
 mkdir -p "$(dirname "$out")"
 mkdir "$out"
 image=postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
-python3 "$here/probe.py" generate "$out/benchmark.sql"
+case ${3:-prefix} in
+  prefix) probe="$here/probe.py" ;;
+  point-filter)
+    probe="$here/point-filter.py"
+    image=postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f ;;
+  *) echo "expected prefix or point-filter" >&2; exit 2 ;;
+esac
+python3 "$probe" generate "$out/benchmark.sql"
 id=$(docker run --rm -d --network none --cpus 1 --memory 1g --shm-size 192m --tmpfs /var/lib/postgresql/data:rw,nosuid,size=550m -e POSTGRES_DB=original -e POSTGRES_USER=geobench -e POSTGRES_HOST_AUTH_METHOD=trust "$image")
 trap 'docker stop -t 2 "$id" >/dev/null' EXIT
 for _ in {1..80}; do
@@ -35,8 +42,10 @@ for layout in original geographic; do
   run_psql -d "$layout" -At < "$out/benchmark.sql" > "$out/$layout.ndjson"
   uptime >> "$out/host-load.txt"
 done
-python3 "$here/probe.py" generate-jit "$out/jit.sql"
-run_psql -d original -At < "$out/jit.sql" > "$out/jit.ndjson"
-python3 "$here/probe.py" summarize-jit "$out"
+if [[ ${3:-prefix} == prefix ]]; then
+  python3 "$probe" generate-jit "$out/jit.sql"
+  run_psql -d original -At < "$out/jit.sql" > "$out/jit.ndjson"
+  python3 "$probe" summarize-jit "$out"
+fi
 docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' >> "$out/host-load.txt"
-python3 "$here/probe.py" summarize "$fixture" "$out"
+python3 "$probe" summarize "$fixture" "$out"
