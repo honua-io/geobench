@@ -1,0 +1,957 @@
+{
+  "campaigns": {
+    "3.0.1": {
+      "arms": {
+        "geoserver": {
+          "database_fingerprint": "c2d3617c0dadc360225ca5737843a93c0939aab3190605c09ee3d4d625a9ea59",
+          "expected_counts": {
+            "bbox-boundary": {
+              "matched": 1,
+              "page": 1
+            },
+            "bbox-large": {
+              "matched": 14245,
+              "page": 100
+            },
+            "bbox-medium": {
+              "matched": 7603,
+              "page": 100
+            },
+            "bbox-small": {
+              "matched": 35,
+              "page": 35
+            },
+            "empty": {
+              "matched": 0,
+              "page": 0
+            },
+            "equality": {
+              "matched": 9977,
+              "page": 100
+            },
+            "ordering-desc": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-deep": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-medium": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-shallow": {
+              "matched": 100000,
+              "page": 100
+            },
+            "prefix": {
+              "matched": 11112,
+              "page": 100
+            },
+            "range": {
+              "matched": 32108,
+              "page": 100
+            }
+          },
+          "jar_sha256": {
+            "gs-main-3.0.1.jar": "96ed4e3e70c49b7fcfadb3db7df030e6120a0925bd32e023ac0c897a14490c57",
+            "gs-ogcapi-features-3.0.1.jar": "1d83a80015691f10b779fa373fd3bf2ec1db2fb09bd6e59efc98a5d45bebacbc"
+          },
+          "measurement": {
+            "bbox-medium": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 135
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "8fe49ac5e613a423e4b2699c07b03764ae13f6008fb3539591d546212b5428ba",
+                "verified": 135
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 87
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "58d3a8c8a620d9954ae730b7e537622492252468e8ebee1bff3154b1cb41ed11",
+                "verified": 87
+              }
+            },
+            "bbox-small": {
+              "measurement": {
+                "by_request": {
+                  "bbox-small": 535
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "96f5dfa04068f46ed120b40bec0a4075061a02e70addb62f498ca3a911861d00",
+                "verified": 535
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-small": 384
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "d39382cf7f802b0b3ba1aa21e21e719bd59ea34a2d424858dcddda72eca7f0ad",
+                "verified": 384
+              }
+            },
+            "equality": {
+              "measurement": {
+                "by_request": {
+                  "equality": 483
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "c0843448d6c328c6d25387cd6177b3ed2bad033744ee989c3373e0314972919a",
+                "verified": 483
+              },
+              "warmup": {
+                "by_request": {
+                  "equality": 229
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "7adf3382fb4a2863df6da279c59958b6712e13c2cc332accd669ede75b9c3e99",
+                "verified": 229
+              }
+            },
+            "mixed:vus:10": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 100,
+                  "equality": 78,
+                  "prefix": 25,
+                  "range": 50
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "35616e27ab351fcb7c6e13177126e52931c3a55bad90a7d44a2b75ff68c2988b",
+                "verified": 253
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 64,
+                  "equality": 51,
+                  "prefix": 16,
+                  "range": 32
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "62d516457174020b6c364bae0f27a40d01dc12c1b86f44c4151acf88319f53f5",
+                "verified": 163
+              }
+            }
+          },
+          "oracle_sha256": "e154c581d1aa39180056e209fd9131c49a44a1286da1900a0b7e2f35f622c033",
+          "preflight": [
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "equality"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "range"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "prefix"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-small"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-large"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-shallow"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-deep"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "empty"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-boundary"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "ordering-desc"
+            }
+          ],
+          "sorting_conformance": "http://www.opengis.net/spec/ogcapi-records-1/1.0/req/sorting",
+          "source_queries": {
+            "feature_queries": 27,
+            "feature_relations": [
+              "public.bench_points"
+            ],
+            "source_count_queries": 51
+          }
+        },
+        "honua": {
+          "database_fingerprint": "c2d3617c0dadc360225ca5737843a93c0939aab3190605c09ee3d4d625a9ea59",
+          "expected_counts": {
+            "bbox-boundary": {
+              "matched": 1,
+              "page": 1
+            },
+            "bbox-large": {
+              "matched": 14245,
+              "page": 100
+            },
+            "bbox-medium": {
+              "matched": 7603,
+              "page": 100
+            },
+            "bbox-small": {
+              "matched": 35,
+              "page": 35
+            },
+            "empty": {
+              "matched": 0,
+              "page": 0
+            },
+            "equality": {
+              "matched": 9977,
+              "page": 100
+            },
+            "ordering-desc": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-deep": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-medium": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-shallow": {
+              "matched": 100000,
+              "page": 100
+            },
+            "prefix": {
+              "matched": 11112,
+              "page": 100
+            },
+            "range": {
+              "matched": 32108,
+              "page": 100
+            }
+          },
+          "measurement": {
+            "bbox-medium": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 224
+                },
+                "cancelled": 0,
+                "drain": 11,
+                "invalid": 0,
+                "raw_sha256": "63cb0387de90352e8ca39b343518c662b91fd8ad9926145c322500778fdef730",
+                "verified": 224
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 113
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "b24bfa142d8650e26a676ba949db70c1c7cf5e1081abeb672a2ac2b28575edeb",
+                "verified": 113
+              }
+            },
+            "bbox-small": {
+              "measurement": {
+                "by_request": {
+                  "bbox-small": 942
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "f793aa54bb40ce0589c87f0514ab11dd011fc2eba365752cc2fbc20935b9f738",
+                "verified": 942
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-small": 505
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "40d0f8e3264e1a9c4ebfd74d36677f436eef8f75e5064a0102e7f47eee6dffd2",
+                "verified": 505
+              }
+            },
+            "equality": {
+              "measurement": {
+                "by_request": {
+                  "equality": 628
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "d9dee610bd83995f8b5c1afc7a98ad724990d4808d2069264dd06abd29791a5e",
+                "verified": 628
+              },
+              "warmup": {
+                "by_request": {
+                  "equality": 401
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "e5411fa41351d7f746c8f4ae0f61616292e96896495b1d31acf9a558d46e0024",
+                "verified": 401
+              }
+            },
+            "mixed:vus:10": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 163,
+                  "equality": 123,
+                  "prefix": 41,
+                  "range": 82
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "5149d1f8a75dbc0133efec135ba0a2a5e67d07f8a0914eca04f009ae951130d5",
+                "verified": 409
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 108,
+                  "equality": 81,
+                  "prefix": 27,
+                  "range": 54
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "7404229d05fb12e00595ec688be220de011919c05f08ae5260e56e43616d7c49",
+                "verified": 270
+              }
+            }
+          },
+          "oracle_sha256": "e154c581d1aa39180056e209fd9131c49a44a1286da1900a0b7e2f35f622c033",
+          "preflight": [
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "equality"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "range"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "prefix"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-small"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-large"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-shallow"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-deep"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "empty"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-boundary"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "ordering-desc"
+            }
+          ],
+          "saved_source": {
+            "managed_source_binding": true
+          },
+          "source_queries": {
+            "feature_queries": 34,
+            "feature_relations": [
+              "public.bench_points"
+            ],
+            "source_count_queries": 31
+          }
+        }
+      },
+      "dataset_sha256": "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276",
+      "generator_budget": {
+        "cpus": 8,
+        "memory_bytes": 4294967296
+      },
+      "harness": {
+        "commit": "c2df464dc603fd326e380fa39ee7d505d09fb39d",
+        "content": "d9daa16b7718b6bf5871ab82371067502c9a6f5dc72fe7ef8908c52435a39fce"
+      },
+      "harness_snapshot_sha256": "0f3fd8e1bb2c5a524654256ac28b0dd0f9844769f0ffc70b4c55297f56441800",
+      "images": {
+        "geoserver": "sha256:8e483fe8f774bedc815e114b5a6546fdf123e3a004ef18e3a4466bbd65ccdae1",
+        "honua": "sha256:7c8b0d91a3014f2f4fc1fd100e6d6b16ee39c0fdcf59419ef691e7f76be4de5a",
+        "k6": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+        "postgis": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f"
+      },
+      "order": [
+        "honua",
+        "geoserver"
+      ],
+      "server_database_budget_each": {
+        "cpus": 4,
+        "memory_bytes": 4294967296,
+        "source_connections": 6
+      }
+    },
+    "3.0.2": {
+      "arms": {
+        "geoserver": {
+          "database_fingerprint": "c2d3617c0dadc360225ca5737843a93c0939aab3190605c09ee3d4d625a9ea59",
+          "expected_counts": {
+            "bbox-boundary": {
+              "matched": 1,
+              "page": 1
+            },
+            "bbox-large": {
+              "matched": 14245,
+              "page": 100
+            },
+            "bbox-medium": {
+              "matched": 7603,
+              "page": 100
+            },
+            "bbox-small": {
+              "matched": 35,
+              "page": 35
+            },
+            "empty": {
+              "matched": 0,
+              "page": 0
+            },
+            "equality": {
+              "matched": 9977,
+              "page": 100
+            },
+            "ordering-desc": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-deep": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-medium": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-shallow": {
+              "matched": 100000,
+              "page": 100
+            },
+            "prefix": {
+              "matched": 11112,
+              "page": 100
+            },
+            "range": {
+              "matched": 32108,
+              "page": 100
+            }
+          },
+          "jar_sha256": {
+            "gs-main-3.0.2.jar": "601865e3010eafd9a1ecaefce54ea621e6e6a72e83946ef737ec9854d5339289",
+            "gs-ogcapi-features-3.0.2.jar": "79ee78adaf99645860d692e2fb3c3ecc73035bd709f07ff7ad8292050cdb1f78"
+          },
+          "measurement": {
+            "bbox-medium": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 147
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "50f701e3644aced880cbe4346e0e09b4071c75ca6d1ca2ff64d67d3f146fbd7d",
+                "verified": 147
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 81
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "dbf38a2f35926c497b3ff4cd83b45d6322f742d3f80ccf62b906652200fe5fd4",
+                "verified": 81
+              }
+            },
+            "bbox-small": {
+              "measurement": {
+                "by_request": {
+                  "bbox-small": 633
+                },
+                "cancelled": 0,
+                "drain": 11,
+                "invalid": 0,
+                "raw_sha256": "7f014a87d0482b370addc25bbe52efd9801c5fe93b229968d06d59c54176d420",
+                "verified": 633
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-small": 353
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "c8ac91cafc74e80acc936a4ae738e93144f80fcc93b9941b77ceed30ed96cf20",
+                "verified": 353
+              }
+            },
+            "equality": {
+              "measurement": {
+                "by_request": {
+                  "equality": 582
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "3daf99d773fae09b5a1b36866def2ec41440a904ef5a2e9fe38bbf2fc1610f31",
+                "verified": 582
+              },
+              "warmup": {
+                "by_request": {
+                  "equality": 317
+                },
+                "cancelled": 0,
+                "drain": 11,
+                "invalid": 0,
+                "raw_sha256": "6608c1a230b2e0d30ae5bbdc478c7cf35dbb2e649bc93a16fcb8ec5ea8aa0694",
+                "verified": 317
+              }
+            },
+            "mixed:vus:10": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 112,
+                  "equality": 87,
+                  "prefix": 28,
+                  "range": 58
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "7e01ed0fb60192165ff8a6d34b4583e4835fd5f7ccf7e748bdf34338eefe0eba",
+                "verified": 285
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 77,
+                  "equality": 60,
+                  "prefix": 19,
+                  "range": 40
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "702df68f1dfd08b2f5ef3776eac2c179be85ac076193533f5a5092f577bd8514",
+                "verified": 196
+              }
+            }
+          },
+          "oracle_sha256": "e154c581d1aa39180056e209fd9131c49a44a1286da1900a0b7e2f35f622c033",
+          "preflight": [
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "equality"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "range"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "prefix"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-small"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-large"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-shallow"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-deep"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "empty"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-boundary"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "ordering-desc"
+            }
+          ],
+          "sorting_conformance": "http://www.opengis.net/spec/ogcapi-records-1/1.0/conf/sorting",
+          "source_queries": {
+            "feature_queries": 28,
+            "feature_relations": [
+              "public.bench_points"
+            ],
+            "source_count_queries": 53
+          }
+        },
+        "honua": {
+          "database_fingerprint": "c2d3617c0dadc360225ca5737843a93c0939aab3190605c09ee3d4d625a9ea59",
+          "expected_counts": {
+            "bbox-boundary": {
+              "matched": 1,
+              "page": 1
+            },
+            "bbox-large": {
+              "matched": 14245,
+              "page": 100
+            },
+            "bbox-medium": {
+              "matched": 7603,
+              "page": 100
+            },
+            "bbox-small": {
+              "matched": 35,
+              "page": 35
+            },
+            "empty": {
+              "matched": 0,
+              "page": 0
+            },
+            "equality": {
+              "matched": 9977,
+              "page": 100
+            },
+            "ordering-desc": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-deep": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-medium": {
+              "matched": 100000,
+              "page": 100
+            },
+            "page-shallow": {
+              "matched": 100000,
+              "page": 100
+            },
+            "prefix": {
+              "matched": 11112,
+              "page": 100
+            },
+            "range": {
+              "matched": 32108,
+              "page": 100
+            }
+          },
+          "measurement": {
+            "bbox-medium": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 174
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "4e7c4ae992b235f68445797b4871ce4b20dca11ab49fad2f9b7019d1d3f6f18c",
+                "verified": 174
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 95
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "3f154c21d81c8864a4764e90ae2ad271db1d8f2db2feb2a40c3c774a6b98943b",
+                "verified": 95
+              }
+            },
+            "bbox-small": {
+              "measurement": {
+                "by_request": {
+                  "bbox-small": 481
+                },
+                "cancelled": 0,
+                "drain": 11,
+                "invalid": 0,
+                "raw_sha256": "9dd3b946bc6b45d7dbc1e437f97656d468babba5db31de42895fe8c20be922fe",
+                "verified": 481
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-small": 378
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "49abb943d16944980e1e1cfccc4febaf4fed84c00e8a61b7a772b44deaf8a244",
+                "verified": 378
+              }
+            },
+            "equality": {
+              "measurement": {
+                "by_request": {
+                  "equality": 404
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "86fa6784e86645d188f3ecc96b77f32313514afab20a0be793ba7e6625151792",
+                "verified": 404
+              },
+              "warmup": {
+                "by_request": {
+                  "equality": 261
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "61ec303dac58e2def6cea88d0badcfee430412db38130693955e37e5c90239d5",
+                "verified": 261
+              }
+            },
+            "mixed:vus:10": {
+              "measurement": {
+                "by_request": {
+                  "bbox-medium": 128,
+                  "equality": 96,
+                  "prefix": 32,
+                  "range": 64
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "dcd4a0dd2a1832833f0df2ddc65e46d58aa2cd0e91810bc26feb893758c2fa75",
+                "verified": 320
+              },
+              "warmup": {
+                "by_request": {
+                  "bbox-medium": 86,
+                  "equality": 63,
+                  "prefix": 21,
+                  "range": 42
+                },
+                "cancelled": 0,
+                "drain": 10,
+                "invalid": 0,
+                "raw_sha256": "8a0491b18232913b19ba4d1c7a28be265cbd3cf0766e9d4aac841388778ee580",
+                "verified": 212
+              }
+            }
+          },
+          "oracle_sha256": "e154c581d1aa39180056e209fd9131c49a44a1286da1900a0b7e2f35f622c033",
+          "preflight": [
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "equality"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "range"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "prefix"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-small"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-large"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-shallow"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-medium"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "page-deep"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "empty"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "bbox-boundary"
+            },
+            {
+              "countMetadata": "number",
+              "encoding": "identity",
+              "id": "ordering-desc"
+            }
+          ],
+          "saved_source": {
+            "managed_source_binding": true
+          },
+          "source_queries": {
+            "feature_queries": 32,
+            "feature_relations": [
+              "public.bench_points"
+            ],
+            "source_count_queries": 29
+          }
+        }
+      },
+      "dataset_sha256": "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276",
+      "generator_budget": {
+        "cpus": 8,
+        "memory_bytes": 4294967296
+      },
+      "harness": {
+        "commit": "c2df464dc603fd326e380fa39ee7d505d09fb39d",
+        "content": "d9daa16b7718b6bf5871ab82371067502c9a6f5dc72fe7ef8908c52435a39fce"
+      },
+      "harness_snapshot_sha256": "0f3fd8e1bb2c5a524654256ac28b0dd0f9844769f0ffc70b4c55297f56441800",
+      "images": {
+        "geoserver": "sha256:08c9f71d5daaf597d73329b792236a205cbd4847bf434d19250ea96c0b735bb0",
+        "honua": "sha256:7c8b0d91a3014f2f4fc1fd100e6d6b16ee39c0fdcf59419ef691e7f76be4de5a",
+        "k6": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+        "postgis": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f"
+      },
+      "order": [
+        "geoserver",
+        "honua"
+      ],
+      "server_database_budget_each": {
+        "cpus": 4,
+        "memory_bytes": 4294967296,
+        "source_connections": 6
+      }
+    }
+  },
+  "events_sha256": "c45e87b0e51960fa702e49f8073c570d90d77931c330e902a4a7e4616c9e773a",
+  "publishable": false,
+  "purpose": "Shared-host HTTP correctness smoke"
+}
