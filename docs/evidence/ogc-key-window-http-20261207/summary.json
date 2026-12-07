@@ -1,0 +1,642 @@
+{
+  "all_verified": 8400,
+  "timed_verified": 8000,
+  "shapes": {
+    "bbox-small": {
+      "medians": {
+        "control": {
+          "rps": 659.6556768217738,
+          "p95_ms": 21.065985000008368,
+          "source_exec_ms_per_request": 0.7045882200000233
+        },
+        "candidate": {
+          "rps": 515.0518972472332,
+          "p95_ms": 26.055512000006274,
+          "source_exec_ms_per_request": 1.1108788750000258
+        }
+      },
+      "pairs": [
+        {
+          "control": {
+            "verified": 200,
+            "rps": 557.3836531715014,
+            "p95_ms": 23.349122999999963,
+            "source_exec_ms_per_request": 0.7697980599999994,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 591.7826831959488,
+            "p95_ms": 22.15867900000012,
+            "source_exec_ms_per_request": 1.0524631200000056,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.0617151755863627,
+          "p95_ratio": 0.9490154726582303
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 712.2568075253226,
+            "p95_ms": 21.073312000000442,
+            "source_exec_ms_per_request": 0.6677371700000185,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 502.7174454352691,
+            "p95_ms": 28.149584999999206,
+            "source_exec_ms_per_request": 1.1108788750000258,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.7058092532410034,
+          "p95_ratio": 1.3357931112109296
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 702.1669768167426,
+            "p95_ms": 19.9424680000011,
+            "source_exec_ms_per_request": 0.6726460849999967,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 661.688823554026,
+            "p95_ms": 20.801166999997804,
+            "source_exec_ms_per_request": 0.9538078350000069,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.9423525249703093,
+          "p95_ratio": 1.0430588129812548
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 640.6572158985756,
+            "p95_ms": 21.065985000008368,
+            "source_exec_ms_per_request": 0.7045882200000233,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 515.0518972472332,
+            "p95_ms": 26.055512000006274,
+            "source_exec_ms_per_request": 1.154312779999982,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.8039430204884677,
+          "p95_ratio": 1.2368523000465406
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 659.6556768217738,
+            "p95_ms": 18.969249999994645,
+            "source_exec_ms_per_request": 0.7118671799999902,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 501.2488426947433,
+            "p95_ms": 29.13990300000296,
+            "source_exec_ms_per_request": 1.138531514999995,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.7598643660731673,
+          "p95_ratio": 1.5361652674729462
+        }
+      ],
+      "median_paired_rps_ratio": 0.8039430204884677,
+      "median_paired_p95_ratio": 1.2368523000465406,
+      "target_pairs": 0
+    },
+    "bbox-medium": {
+      "medians": {
+        "control": {
+          "rps": 107.10351436903454,
+          "p95_ms": 125.87164900000062,
+          "source_exec_ms_per_request": 44.22942718499999
+        },
+        "candidate": {
+          "rps": 152.71241628033297,
+          "p95_ms": 90.94717699999819,
+          "source_exec_ms_per_request": 27.841754164999994
+        }
+      },
+      "pairs": [
+        {
+          "control": {
+            "verified": 200,
+            "rps": 107.10351436903454,
+            "p95_ms": 125.87164900000062,
+            "source_exec_ms_per_request": 44.22942718499999,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 152.71241628033297,
+            "p95_ms": 90.94717699999819,
+            "source_exec_ms_per_request": 27.841754164999994,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.4258394524212246,
+          "p95_ratio": 0.7225390127366786
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 110.7542163551473,
+            "p95_ms": 119.65739299999404,
+            "source_exec_ms_per_request": 43.42199615999997,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 177.14322947261877,
+            "p95_ms": 77.7654809999949,
+            "source_exec_ms_per_request": 23.847456690000072,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.5994265076517427,
+          "p95_ratio": 0.6499011807820247
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 93.92041617376152,
+            "p95_ms": 141.79576299999462,
+            "source_exec_ms_per_request": 51.45039649499997,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 172.46959341018598,
+            "p95_ms": 80.19124799999554,
+            "source_exec_ms_per_request": 24.650837025000072,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.836337618980533,
+          "p95_ratio": 0.5655405091335386
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 109.66831614522187,
+            "p95_ms": 123.45256399999198,
+            "source_exec_ms_per_request": 42.638136465000024,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 127.11515567243327,
+            "p95_ms": 102.14231100000325,
+            "source_exec_ms_per_request": 33.566900950000075,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.159087329325896,
+          "p95_ratio": 0.8273810416769463
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 90.2244738353198,
+            "p95_ms": 143.19620700000087,
+            "source_exec_ms_per_request": 53.88859966500013,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 133.75776929578646,
+            "p95_ms": 94.22216200000548,
+            "source_exec_ms_per_request": 30.42050783500021,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.482499854085321,
+          "p95_ratio": 0.6579934201749137
+        }
+      ],
+      "median_paired_rps_ratio": 1.482499854085321,
+      "median_paired_p95_ratio": 0.6579934201749137,
+      "target_pairs": 4
+    },
+    "bbox-empty": {
+      "medians": {
+        "control": {
+          "rps": 651.4105448515114,
+          "p95_ms": 20.349067000002833,
+          "source_exec_ms_per_request": 0.039027800000012575
+        },
+        "candidate": {
+          "rps": 619.8911227571027,
+          "p95_ms": 21.791519999998854,
+          "source_exec_ms_per_request": 0.041518260000025294
+        }
+      },
+      "pairs": [
+        {
+          "control": {
+            "verified": 200,
+            "rps": 674.5305529575144,
+            "p95_ms": 21.31037500000093,
+            "source_exec_ms_per_request": 0.03588278500003526,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 594.8687207122729,
+            "p95_ms": 26.735665000000154,
+            "source_exec_ms_per_request": 0.041518260000025294,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.8819003351353618,
+          "p95_ratio": 1.254584445369872
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 626.0238228357584,
+            "p95_ms": 25.58885100000043,
+            "source_exec_ms_per_request": 0.039027800000012575,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 838.6717656679964,
+            "p95_ms": 14.302938000000722,
+            "source_exec_ms_per_request": 0.03614019500002542,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.3396802726595718,
+          "p95_ratio": 0.5589519435632526
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 651.4105448515114,
+            "p95_ms": 19.57991999999649,
+            "source_exec_ms_per_request": 0.04064354499996625,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 683.4915913686182,
+            "p95_ms": 24.25704599999881,
+            "source_exec_ms_per_request": 0.040020300000051065,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.049248583356015,
+          "p95_ratio": 1.238873601118041
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 770.8756756069914,
+            "p95_ms": 16.019925000000512,
+            "source_exec_ms_per_request": 0.0344925200000398,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 619.8911227571027,
+            "p95_ms": 21.0498249999946,
+            "source_exec_ms_per_request": 0.0430703999999605,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 0.8041389064053647,
+          "p95_ratio": 1.3139777495833422
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 579.3775049893374,
+            "p95_ms": 20.349067000002833,
+            "source_exec_ms_per_request": 0.04156278000009479,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 604.0364725195357,
+            "p95_ms": 21.791519999998854,
+            "source_exec_ms_per_request": 0.04391908500005229,
+            "source_calls": {
+              "source_key_window": 200,
+              "source_page": 0,
+              "source_full_count": 0,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.0425611407378548,
+          "p95_ratio": 1.070885461234946
+        }
+      ],
+      "median_paired_rps_ratio": 1.0425611407378548,
+      "median_paired_p95_ratio": 1.238873601118041,
+      "target_pairs": 1
+    },
+    "mixed": {
+      "medians": {
+        "control": {
+          "rps": 195.46630086451538,
+          "p95_ms": 88.3845169999986,
+          "source_exec_ms_per_request": 20.295270905000024
+        },
+        "candidate": {
+          "rps": 301.26169648725494,
+          "p95_ms": 49.444674000002124,
+          "source_exec_ms_per_request": 11.042530700000126
+        }
+      },
+      "pairs": [
+        {
+          "control": {
+            "verified": 200,
+            "rps": 192.62260507788528,
+            "p95_ms": 89.76872200000071,
+            "source_exec_ms_per_request": 20.50625361500004,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 303.64849317631194,
+            "p95_ms": 49.444674000002124,
+            "source_exec_ms_per_request": 10.682131000000027,
+            "source_calls": {
+              "source_key_window": 80,
+              "source_page": 120,
+              "source_full_count": 120,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.5763907515088083,
+          "p95_ratio": 0.5508006897993015
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 224.47875071631069,
+            "p95_ms": 80.20563800000673,
+            "source_exec_ms_per_request": 17.583316575000005,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 318.3660719671208,
+            "p95_ms": 46.13756799999828,
+            "source_exec_ms_per_request": 10.099140220000008,
+            "source_calls": {
+              "source_key_window": 80,
+              "source_page": 120,
+              "source_full_count": 120,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.418245918382992,
+          "p95_ratio": 0.575240957499701
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 216.5295935277352,
+            "p95_ms": 82.86067999999796,
+            "source_exec_ms_per_request": 18.08584525500003,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 301.26169648725494,
+            "p95_ms": 49.25508899999841,
+            "source_exec_ms_per_request": 11.042530700000126,
+            "source_calls": {
+              "source_key_window": 80,
+              "source_page": 120,
+              "source_full_count": 120,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.3913188104177845,
+          "p95_ratio": 0.5944325945671652
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 195.46630086451538,
+            "p95_ms": 88.3845169999986,
+            "source_exec_ms_per_request": 20.295270905000024,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 230.44470754163225,
+            "p95_ms": 65.01621099999466,
+            "source_exec_ms_per_request": 13.877927389999995,
+            "source_calls": {
+              "source_key_window": 80,
+              "source_page": 120,
+              "source_full_count": 120,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.1789485273032392,
+          "p95_ratio": 0.7356063392867292
+        },
+        {
+          "control": {
+            "verified": 200,
+            "rps": 174.9172130823854,
+            "p95_ms": 96.26942599999893,
+            "source_exec_ms_per_request": 22.665504179999953,
+            "source_calls": {
+              "source_key_window": 0,
+              "source_page": 200,
+              "source_full_count": 200,
+              "source_bounded_count": 0
+            }
+          },
+          "candidate": {
+            "verified": 200,
+            "rps": 228.00153989504133,
+            "p95_ms": 63.70845900000131,
+            "source_exec_ms_per_request": 13.98167756500004,
+            "source_calls": {
+              "source_key_window": 80,
+              "source_page": 120,
+              "source_full_count": 120,
+              "source_bounded_count": 0
+            }
+          },
+          "rps_ratio": 1.303482578284925,
+          "p95_ratio": 0.6617725029336107
+        }
+      ],
+      "median_paired_rps_ratio": 1.3913188104177845,
+      "median_paired_p95_ratio": 0.5944325945671652,
+      "target_pairs": 4
+    }
+  }
+}

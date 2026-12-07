@@ -106,6 +106,8 @@ def setup(state, args):
         raise ValueError("Pass --image with the candidate's immutable image")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.project_prefix):
         raise ValueError("Project prefix must be lowercase alphanumerics and hyphens")
+    if args.key_window_trial and role != "honua":
+        raise ValueError("The key-window trial compares two Honua arms")
     owner = f"{args.project_prefix}-{server}"
     path = state / server
     if runner.command("docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={owner}"):
@@ -118,6 +120,8 @@ def setup(state, args):
         servers=[role], mode="diagnostic", **{f"{key}_image": ref for key, ref in refs.items()}))
     kms = runner.read_test_kms(args.project_prefix + "-kms", state / "kms.env") if role == "honua" else None
     config = runner.make_compose(owner, role, images, test_kms=kms)
+    if args.key_window_trial and server == "candidate":
+        config["services"][role]["environment"]["GEOBENCH_DIAGNOSTIC_KEY_WINDOW"] = "1"
     db_role = "postgis-" + role
     pg = config["services"][db_role]
     if pg["command"][-1] != "shared_preload_libraries=auto_explain":
@@ -132,6 +136,12 @@ def setup(state, args):
         runner.wait_ready(compose, role, log)
         ids = {name: runner.command(*compose, "ps", "-q", name) for name in (role, db_role, "k6")}
         runner.write(path / "runtime.json", runner.runtime_receipt(ids, images, "baseline"))
+        if args.key_window_trial:
+            switch = [v for v in runner.inspect(ids[role])["Config"]["Env"]
+                      if v.partition("=")[0] == "GEOBENCH_DIAGNOSTIC_KEY_WINDOW"]
+            if switch != (["GEOBENCH_DIAGNOSTIC_KEY_WINDOW=1"] if server == "candidate" else []):
+                raise ValueError("Unexpected key-window switch on the running application")
+            runner.write(path / "key-window.json", {"enabled": bool(switch)})
         image_identity(path, role, ids[role])
         port = runner.inspect(ids[role])["NetworkSettings"]["Ports"]["8080/tcp"][0]["HostPort"]
         base = "http://localhost:" + port
@@ -166,6 +176,8 @@ def setup(state, args):
             'auto_explain',current_setting('auto_explain.log_min_duration'),'preload',current_setting('shared_preload_libraries'))""")
         runner.write(path / "db-options.json", json.loads(options))
         corpus = read(ROOT / runner.CORPORA["v1"])
+        if args.key_window_trial:
+            corpus["requests"].append({"id": "bbox-empty", "bbox": [0.0, 89.0, 1.0, 89.9]})
         expected = runner.oracle(corpus, lambda query: runner.sql(ids[db_role], query))
         for request in expected["requests"]:
             request["url"] = runner.request_url(role, "ogc", request, f"http://{role}:8080", expected["limit"], corpus=corpus)
@@ -244,6 +256,8 @@ def main():
     create.set_defaults(run=setup)
     create.add_argument("server", choices=ROLES)
     create.add_argument("--project-prefix", required=True, help="Unique Docker prefix, also used for the KMS network")
+    create.add_argument("--key-window-trial", action="store_true",
+                        help="Add the polar control to both oracles and enable the SQL switch on candidate only")
     create.add_argument("--image", help="Immutable local or registry image reference for this arm")
     replay = commands.add_parser("measure")
     replay.set_defaults(run=measure)

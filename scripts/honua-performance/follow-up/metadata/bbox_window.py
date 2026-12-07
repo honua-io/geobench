@@ -25,6 +25,9 @@ def category(query):
     sql = " ".join(query.lower().replace('"', '').split())
     if sql.startswith("select attribute collate") and "from honua.rbac_field_mask_policies " in sql:
         return "combined_masks"
+    if ("from public.bench_points" in sql and "count(*) over () as __geobench_matched" in sql
+            and "as page_keys using (id)" in sql):
+        return "source_key_window"
     legacy = classify(query)
     if legacy:
         return "source_page" if legacy == "features" else legacy

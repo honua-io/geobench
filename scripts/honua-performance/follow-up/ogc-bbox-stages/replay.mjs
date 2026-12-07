@@ -1,4 +1,6 @@
 // Dedicated ten-client, fixed-work replay. The expensive response oracle runs after each window.
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -8,27 +10,46 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { validateFeatureResponse } from '../../../../src/tests/feature-validation.js';
 
-const [origin, input, output, mode = 'marked', roundsText = '3', requestsText = '20', controlOrigin] = process.argv.slice(2);
+const [origin, input, output, mode = 'marked', roundsText = '3', requestsText = '20', controlOrigin, state] = process.argv.slice(2);
 const clients = 10;
 const rounds = Number(roundsText);
 const perClient = Number(requestsText);
-if (!origin || !input || !output || !['marked', 'unmarked', 'paired'].includes(mode) || (mode === 'paired' && !controlOrigin) ||
+if (!origin || !input || !output || !['marked', 'unmarked', 'paired', 'key-window'].includes(mode) ||
+    (['paired', 'key-window'].includes(mode) && !controlOrigin) || (mode === 'key-window' && !state) ||
     ![rounds, perClient].every(value => Number.isSafeInteger(value) && value > 0)) {
-  throw new Error('usage: node replay.mjs http://localhost:PORT oracle.json[.gz] output marked|unmarked|paired [rounds] [requests-per-client] [unmodified-control-origin]');
+  throw new Error('usage: node replay.mjs http://localhost:PORT oracle.json[.gz] output marked|unmarked|paired|key-window [rounds] [requests-per-client] [control-origin] [private-state]');
 }
 const bytes = readFileSync(input);
 const oracle = JSON.parse(input.endsWith('.gz') ? gunzipSync(bytes) : bytes);
-const cases = ['bbox-small', 'bbox-medium'].map(name => {
-  const entry = oracle.requests.find(test => test.id === name);
-  if (!entry) throw new Error('missing oracle for ' + name);
+const entries = new Map(oracle.requests.map(entry => {
   const { pathname, search } = new URL(entry.url);
-  return { ...entry, path: pathname + search };
-});
+  return [entry.id, { ...entry, path: pathname + search }];
+}));
+function workload(id, names) {
+  const requests = names.map(name => {
+    if (!entries.has(name)) throw new Error('missing oracle for ' + name);
+    return entries.get(name);
+  });
+  return { id, requests };
+}
+const cases = ['bbox-small', 'bbox-medium'].map(name => workload(name, [name]));
+if (mode === 'key-window') {
+  cases.push(workload('bbox-empty', ['bbox-empty']), workload('mixed', oracle.mixed));
+}
 const agent = new http.Agent({ keepAlive: true, maxSockets: clients });
 const drainUrl = new URL('/_geobench/ogc-stages', origin);
-const arms = mode === 'paired'
-  ? [{ name: 'marked', origin }, { name: 'unmarked', origin: controlOrigin }]
-  : [{ name: mode, origin }];
+let arms = [{ name: mode, origin }];
+if (mode === 'paired') arms = [{ name: 'marked', origin }, { name: 'unmarked', origin: controlOrigin }];
+if (mode === 'key-window') {
+  arms = [{ name: 'control', origin: controlOrigin, directory: 'honua' }, { name: 'candidate', origin, directory: 'candidate' }];
+  for (const arm of arms) {
+    arm.database = JSON.parse(readFileSync(join(state, arm.directory, 'handoff.json'))).ids['postgis-honua'];
+  }
+}
+const snapshotTool = fileURLToPath(new URL('../metadata/bbox_window.py', import.meta.url));
+function capture(arm, prefix, boundary) {
+  if (arm.database) execFileSync('python3', [snapshotTool, 'snapshot', arm.database, prefix + '-' + boundary + '.json']);
+}
 mkdirSync(output, { recursive: true });
 function request(url, id) {
   const headers = { Accept: 'application/geo+json, application/json', 'Accept-Encoding': 'identity' };
@@ -92,28 +113,32 @@ async function readStages(rows) {
   return frequency;
 }
 
-async function block(arm, entry, round, count) {
+async function block(arm, work, round, count) {
   const marked = arm.name === 'marked';
-  const url = new URL(entry.path, arm.origin);
+  const urls = work.requests.map(entry => new URL(entry.path, arm.origin));
+  const prefix = join(output, [arm.name, round, work.id].join('-'));
+  capture(arm, prefix, 'before');
   const samples = [];
   const start = performance.now();
   await Promise.all(Array.from({ length: clients }, async (_, client) => {
     for (let seq = 0; seq < count; seq++) {
       const id = randomUUID().replaceAll('-', '');
-      const result = await request(url, marked ? id : undefined);
-      samples.push({ client, seq, id, ...result });
+      const index = (client + seq) % work.requests.length;
+      const result = await request(urls[index], marked ? id : undefined);
+      samples.push({ client, seq, id, requestId: work.requests[index].id, ...result });
     }
   }));
   const elapsed = performance.now() - start;
+  capture(arm, prefix, 'after');
   const frequency = marked ? await readStages(samples) : null;
   for (const row of samples) {
-    const error = check(row, entry);
+    const error = check(row, entries.get(row.requestId));
     if (error) row.error = error;
     row.bytes = row.body?.length || 0;
     delete row.body;
   }
-  const record = { schema: 1, shape: entry.id, mode: arm.name, round, clients, perClient: count, elapsed, frequency, samples };
-  const filename = join(output, [arm.name, round, entry.id].join('-') + '.json.gz');
+  const record = { schema: 1, shape: work.id, mode: arm.name, round, clients, perClient: count, elapsed, frequency, samples };
+  const filename = prefix + '.json.gz';
   writeFileSync(filename, gzipSync(JSON.stringify(record), { level: 9 }), { flag: 'wx' });
   const failures = samples.filter(row => row.error || (marked && !row.ticks.exit));
   if (failures.length) throw new Error(filename + ' accumulated ' + failures.length + ' failures, first: ' + JSON.stringify(failures[0]));
