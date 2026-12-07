@@ -21,16 +21,22 @@ WARM_SECONDS = 15
 SECONDS = 20
 
 
-def published_files(container):
-    command = ["docker", "cp", f"{container}:/candidate/.", "-"]
+def installed_files(container, directory):
+    command = ["docker", "cp", f"{container}:{directory}/.", "-"]
     files = {}
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         with tarfile.open(fileobj=process.stdout, mode="r|*") as archive:
             for member in archive:
+                entry = {"mode": member.mode, "uid": member.uid, "gid": member.gid}
                 if member.isfile():
                     with archive.extractfile(member) as source:
-                        files[str(Path(member.name))] = hashlib.file_digest(source, "sha256").hexdigest()
-        check(process.wait() == 0 and files, f"Could not read the publish from {container}")
+                        entry["sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+                elif member.issym() or member.islnk():
+                    entry["link"] = member.linkname
+                else:
+                    check(member.isdir(), f"Unexpected file type at {member.name}")
+                files[str(Path(member.name))] = entry
+        check(process.wait() == 0 and files, f"Could not read {directory} from {container}")
     return files
 
 
@@ -38,25 +44,34 @@ def verify_fixtures(state, output, *, capture=False):
     fixture(state, output, ("honua", "candidate"), CANDIDATE)
     images = exp.read(output / "images.json")
     check(images["honua"]["revision"] == BASE, "Wrong baseline revision")
-    # image.sh copies the pinned base, work directory, runtime and finally the publish.
-    check(images["honua"]["layers"][:-1] == images["candidate"]["layers"][:-1],
-          "Runtime or base image layers differ")
+    # The three layers after the pinned base are WORKDIR, COPY runtime and COPY publish.
+    # BuildKit can change their digests when packaging identical files at different times.
+    layers = [image["layers"] for image in images.values()]
+    check(len(layers[0]) == len(layers[1]) == 11 and layers[0][:-3] == layers[1][:-3],
+          "The base image layers differ")
     manifests = {}
-    for arm in ("honua", "candidate"):
-        manifest = state / arm / "publish-files.json"
-        if capture:
-            container = exp.read(state / arm / "handoff.json")["ids"]["honua"]
-            persist(manifest, published_files(container))
-        manifests[arm] = exp.read(manifest)
-        persist(output / "arms" / arm / manifest.name, manifests[arm])
-        check(all(manifests[arm].get(name) == sha for name, sha in images[arm]["file_sha256"].items()),
-              f"Publish files do not match the installed assembly and runtime receipts for {arm}")
-    before, after = manifests.values()
-    check(before.keys() == after.keys(), "The sets of installed files differ")
-    changed = [name for name in before if before[name] != after[name]]
-    check("Honua.Postgres.dll" in changed and
-          all(re.fullmatch(r"Honua\.[A-Za-z.]+\.(dll|pdb)", name) for name in changed),
-          "Unexpected differences in the published files")
+    for directory, name in (("/usr/share/dotnet", "runtime-files"), ("/candidate", "publish-files")):
+        for arm in ("honua", "candidate"):
+            manifest = state / arm / f"{name}.json"
+            if capture:
+                container = exp.read(state / arm / "handoff.json")["ids"]["honua"]
+                persist(manifest, installed_files(container, directory))
+            manifests[arm] = exp.read(manifest)
+            persist(output / "arms" / arm / manifest.name, manifests[arm])
+        before, after = manifests.values()
+        if name == "runtime-files":
+            check(before == after and "sha256" in before["dotnet"], "The installed .NET runtimes differ")
+            continue
+        check(before.keys() == after.keys(), "The sets of published files differ")
+        changed = [path for path in before if before[path] != after[path]]
+        check("Honua.Postgres.dll" in changed and
+              all(re.fullmatch(r"Honua\.[A-Za-z.]+\.(dll|pdb)", path)
+                  and {k: v for k, v in before[path].items() if k != "sha256"} ==
+                      {k: v for k, v in after[path].items() if k != "sha256"}
+                  for path in changed), "Unexpected differences in the installed publish")
+        for arm, image in images.items():
+            check(all(manifests[arm][path]["sha256"] == sha for path, sha in image["file_sha256"].items()),
+                  f"Installed publish disagrees with preflight assembly checks for {arm}")
 
 
 def verify(state, output):
