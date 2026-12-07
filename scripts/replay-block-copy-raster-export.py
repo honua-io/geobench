@@ -69,9 +69,9 @@ def resources(args):
     return snapshots
 
 
-def stage_errors(block, attempts):
+def stage_errors(block, attempts, served):
     stages = block["stages"]
-    copied = block["arm"] == "candidate" and block["product"] in NATIVE
+    copied = block["arm"] == "candidate" and block["product"] in served
     expected = {"copy": attempts if block["arm"] == "candidate" else 0, "export": 0 if copied else attempts}
     return [f"{block['product']} {block['arm']} run {block['repeat']} {stage} calls {stages[stage]['calls']}"
             for stage, calls in expected.items() if stages[stage]["calls"] != calls]
@@ -133,6 +133,8 @@ def main():
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--attempts", type=int, default=32)
+    parser.add_argument("--copied", nargs="+", choices=replay.PRODUCTS, default=list(NATIVE),
+                        help="products the candidate must serve from stored blocks without the PostGIS export")
     args = parser.parse_args()
     if args.attempts < 4 or args.attempts % 4:
         parser.error("attempts must be a positive multiple of 4")
@@ -155,7 +157,7 @@ def main():
     if not all(e["matches"] for e in edges) or any(e.get("disposition") for e in edges):
         raise ValueError("edge oracle mismatch")
     blocks = measure(args, proofs, products)
-    errors = [e for b in blocks if b["arm"] in HONUA for e in stage_errors(b, args.attempts)]
+    errors = [e for b in blocks if b["arm"] in HONUA for e in stage_errors(b, args.attempts, args.copied)]
     if before != resources(args):
         errors.append("container identity, status or configuration changed")
     cells = summarize(args, blocks, proofs, products, errors)
@@ -167,7 +169,7 @@ def main():
                             "gdal": rasterio.__gdal_version__, "numpy": np.__version__, "machine": platform.machine()},
         "script_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
                           (Path(__file__), Path(guarded.__file__), Path(replay.__file__), Path(bridge.__file__))},
-        "resources": before, "revisions": {arm: getattr(args, f"{arm}_revision") for arm in HONUA},
+        "resources": before, "revisions": {arm: getattr(args, f"{arm}_revision") for arm in HONUA}, "copied_products": args.copied,
         "errors": errors, "cells": cells,
     })
     return int(bool(errors) or not all(c["qualified"] for c in cells))
