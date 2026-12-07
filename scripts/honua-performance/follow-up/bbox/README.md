@@ -46,6 +46,25 @@ python3 "$bbox/export.py" --state "$state" --output "$state/shareable"
 
 The driver uses the committed v1 corpus and a fresh SQL oracle from each database. Every round alternates which arm runs first. Each block warms ten closed-loop clients for 30 seconds and then starts a separate 30-second k6 process. Each process makes one setup GET that verifies every feature, field, geometry and the exact count. All subsequent requests receive lightweight checks and approximately one in 100 receives full validation. The exporter checks both complete input objects, preflight flags and observed request IDs, completion/drain counts and failures. It verifies raw and snapshot hashes against the stored per-block receipts, recomputes each distribution, and counts the native HTTP duration samples used for its percentiles. Keep background traffic and heavy builds off the host during measurement. On the shared Honua host also run this sequence under the shared build reservation. The driver itself takes the GeoBench measurement lock.
 
+### Concurrent source credential diagnostic
+
+The credential experiment compares the same Honua parent with server commit `3a8f725a7c767f39dca13f882325ae469244764f`. The candidate batches concurrent unwrap requests for an authorized, unchanged source. A serial client tests for overhead, and ten clients test whether batching reduces KMS traffic and improves delivery under contention. The two viewport sizes vary the cost of reading and serializing the page. The KMS emulator, k6, application and database run on one host. These measurements characterize this fixture and the local emulator's latency.
+
+Build both revisions with the linked mixed HTTP recipe. Start a dedicated KMS and the two Honua fixture arms using the commands above. Pass the immutable image IDs to `setup_arm honua` and `setup_arm candidate`. Use a fresh state directory and run the matrix under the shared host reservation.
+
+```bash
+for clients in 1 10; do
+  for shape in bbox-small bbox-medium; do
+    run_blocks --second candidate --prefix "$shape-${clients}vu-" --shape "$shape" \
+      --pairs 3 --seconds 20 --warm-seconds 15 --vus "$clients" --kms-container "$prefix-kms"
+  done
+done
+python3 "$bbox/credentials.py" --state "$state" --output "$state/shareable"
+python3 "$bbox/credentials.py" --output "$state/shareable"
+```
+
+Each cell has three pairs in baseline/candidate, candidate/baseline, baseline/candidate order. Retain native p95, requests per second and KMS decrypts per delivered page for every pair. The KMS observation window includes the setup GET and drained requests. The exporter reconciles its denominator against PostgreSQL page calls and verifies the hash of the matching KMS logs. Compare paired changes and retain their range when judging consistency. A decrease in KMS calls alone measures provider demand. Adoption also depends on delivery latency and throughput under both serial and concurrent load.
+
 PostgreSQL statement counters bracket each measured k6 process, including its setup GET and drain. Both databases have planning statistics enabled, `pg_stat_statements.track=top`, statement logging disabled and `auto_explain` preloaded with logging disabled. SQL sums include background work on the same database. Timed HTTP percentiles use native k6 request duration for in-window completions. Throughput divides those completions by 30 seconds. The shared host and in-container generator were uncalibrated. Preserve repeated-block variability when interpreting results. [SQL window classifier](../metadata/bbox_window.py)
 
 Each raw state directory contains k6 JSONL, load logs, full oracles, before/after statement counters and replay configuration. The compact export includes both per-block JSON files, resource limits and effective settings, independent oracle feature hashes and the block order. To regenerate the aggregate table from the compact evidence alone, run:
