@@ -1,0 +1,16 @@
+Dec 5 campaign, pair 1 Honua. Preflight pass. Plan row counts and costs are estimates.
+Original source-query.log sha256 33ce8cf581e099df212566a6bb5ec04f443c79c06b7a56ecf9207cf3187a10da
+Original line numbers are retained.
+
+289 2026-12-06 05:14:07.297 UTC [280] LOG:  duration: 3.931 ms  plan:
+333 	Query Parameters: $1 = 'temperature', $2 = 'created_at', $3 = 'updated_at', $4 = 'id', $5 = 'feature_name', $6 = 'category', $7 = 'status', $8 = 'priority', $9 = 'population', $10 = 'country_code', $11 = 'description', $12 = 'park', $13 = '100', $14 = '0'
+334 	Subquery Scan on page_source  (cost=0.29..319.58 rows=100 width=222)
+335 	  ->  Limit  (cost=0.29..60.33 rows=100 width=206)
+336 	        ->  Index Scan using bench_points_pkey on bench_points  (cost=0.29..5900.63 rows=9827 width=206)
+337 	              Filter: ((category)::text = 'park'::text)
+343 2026-12-06 05:14:07.312 UTC [280] LOG:  duration: 1.766 ms  plan:
+344 	Query Text: SELECT COUNT(*)::bigint FROM "public"."bench_points" WHERE (("category")::text = $1)
+345 	Query Parameters: $1 = 'park'
+346 	Aggregate  (cost=375.49..375.50 rows=1 width=8)
+347 	  ->  Index Only Scan using idx_bench_points_category on bench_points  (cost=0.29..350.92 rows=9827 width=0)
+348 	        Index Cond: (category = 'park'::text)
