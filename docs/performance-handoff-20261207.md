@@ -1,6 +1,6 @@
 # Honua versus GeoServer performance handoff
 
-Updated December 7, 2026 at 02:13 UTC (December 6 in Hawaii). The performance goal is active. The strongest measured wins are a concurrent small-viewport improvement and faster native raster reads. GeoServer still leads both measured raster paths. The four-workload vector lead and the raster milestone both need a calibrated head-to-head run.
+Updated December 7, 2026 at 02:17 UTC (December 6 in Hawaii). The performance goal is active. The strongest measured wins are a concurrent small-viewport improvement and faster native raster reads. GeoServer still leads both measured raster paths. The four-workload vector lead and the raster milestone both need a calibrated head-to-head run.
 
 ## Acceptance criteria
 
@@ -21,7 +21,7 @@ These are medians across run orders. Paired throughput improved 34.9% for native
 
 The next raster experiment tests the cost of redundant metadata reads from ImageServer raster selection. Metadata took 71.08 ms/request on ImageServer versus 0.77 on WCS. Whole-request parent-TOAST hits were about 5,813 versus 30 per request. Attribute the reads to individual SQL statements before changing the projection. Preserve legacy metadata fallback, NoData, affine transforms, selection order and masks. Recheck just-outside, partial, seam, single-block, wide, resampled, skewed and multiband controls against source pixels, then repeat the full HTTP comparison.
 
-Full local HTTP evidence is in `~/honua-io/perf-geobench-raster-halo-evidence/docs/evidence/raster-guarded-native-http-20261207/README.md`. The full HTTP evidence was awaiting checks and push at handoff. Both product commits were already pushed. The follow-up server worktree is `~/honua-io/perf-raster-export-grid-selection`, branch `perf/raster-export-grid-selection`. Local commit `5d26b13bed0` omits the band NoData projection during ImageServer export selection. Its Release publish and two targeted test suites were submitted. Check `/tmp/honua-guarded-http-20261207/grid-release-tests.log` before starting another build. Full HTTP verification for this change is still due. Earlier guarded SQL evidence is on GeoBench branch `perf/raster-guarded-native-window-evidence` at c783800. The prior metadata optimization at server commit 3c69460caee is distinct from this proposed projection change.
+Full local HTTP evidence is in `~/honua-io/perf-geobench-raster-halo-evidence/docs/evidence/raster-guarded-native-http-20261207/README.md`. The full HTTP evidence is committed locally at ea4ad2e8e4a on GeoBench branch `perf/raster-guarded-native-window-evidence`; checks and push were pending at this snapshot. Both product commits were already pushed. The follow-up server worktree is `~/honua-io/perf-raster-export-grid-selection`, branch `perf/raster-export-grid-selection`. Local commit `5d26b13bed0` omits the band NoData projection during ImageServer export selection. Its Release publish and two targeted test suites were submitted. Check `/tmp/honua-guarded-http-20261207/grid-release-tests.log` before starting another build. Full HTTP verification for this change is still due. Earlier guarded SQL evidence is on GeoBench branch `perf/raster-guarded-native-window-evidence` at c783800. The prior metadata optimization at server commit 3c69460caee is distinct from this proposed projection change.
 
 ## Vector evidence
 
@@ -38,20 +38,26 @@ The medium SQL candidate reads matching keys once, calculates the exact count wi
 
 ## Latest vector smoke
 
-The GeoServer 3.0.1 run completed one fresh-stack pair on the shared host. Ten concurrent clients ran each workload for three measured seconds per server. All four workloads passed the response oracle. The table uses verified throughput and end-to-end p95 from the campaign report.
+Both pinned versions completed one fresh-stack pair on the shared host. Ten concurrent clients ran each workload for three measured seconds per server. All 6,635 in-window responses passed the oracle across 16 measurement windows. The table gives correct responses/s and end-to-end p95. Honua ran first against 3.0.1 and second against 3.0.2.
 
-| Workload | Honua correct req/s | GeoServer correct req/s | Honua p95 ms | GeoServer p95 ms |
-| --- | ---: | ---: | ---: | ---: |
-| Small viewport | 314.00 | 178.33 | 46.25 | 98.46 |
-| Medium viewport | 74.67 | 45.00 | 176.47 | 287.30 |
-| Equality | 209.33 | 161.00 | 66.08 | 109.64 |
-| Mixed | 136.33 | 84.33 | 116.67 | 208.35 |
+| GeoServer version | Workload | Honua correct req/s | GeoServer correct req/s | Honua p95 ms | GeoServer p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3.0.1 | Small viewport | 314.00 | 178.33 | 46.25 | 98.46 |
+| 3.0.1 | Medium viewport | 74.67 | 45.00 | 176.47 | 287.30 |
+| 3.0.1 | Equality | 209.33 | 161.00 | 66.08 | 109.64 |
+| 3.0.1 | Mixed | 136.33 | 84.33 | 116.67 | 208.35 |
+| 3.0.2 | Small viewport | 160.33 | 211.00 | 104.73 | 87.55 |
+| 3.0.2 | Medium viewport | 58.00 | 49.00 | 229.49 | 239.07 |
+| 3.0.2 | Equality | 134.67 | 194.00 | 111.70 | 80.81 |
+| 3.0.2 | Mixed | 106.67 | 95.00 | 151.98 | 193.72 |
 
-The dedicated-host acceptance run still needs five pairs per version and generator calibration. The 3.0.2 smoke reverses server order and was in progress. Read the local reports in `~/honua-io/geobench-feature-dual-smoke-20261207/results/dual-feature-<version>-v1/report.md`. The [pinned smoke driver](https://github.com/honua-io/geobench/blob/c2df464dc603fd326e380fa39ee7d505d09fb39d/docs/evidence/dual-feature-smoke-20261207/reproduce.sh) records the invocation.
+Honua cleared the throughput and p95 thresholds in all four individual 3.0.1 windows. Against 3.0.2, Honua trailed on small and equality, and led by 18% on medium and 12% on mixed. None of the 3.0.2 windows cleared the 25% threshold. Version and run order changed together, and Honua's own throughput varied substantially. Attribution requires alternating the order within each version. Both reports label these runs diagnostic and lack generator calibration.
+
+Read the two local reports in `~/honua-io/geobench-feature-dual-smoke-20261207/results/dual-feature-<version>-v1/report.md`. Each has an adjacent `report.json` with exact in-window counts, late completions and preflight records. [Pinned smoke driver](https://github.com/honua-io/geobench/blob/c2df464dc603fd326e380fa39ee7d505d09fb39d/docs/evidence/dual-feature-smoke-20261207/reproduce.sh)
 
 ## Resume order
 
-1. Inspect existing jobs and worktrees before acquiring the shared build lock. The dual-version local smoke acquired the shared slot at 02:04:40 UTC. The 3.0.1 pair passed all four HTTP workloads and the live saved-source binding check. The 3.0.2 run then started with GeoServer first. Smoke checkout is `~/honua-io/geobench-feature-dual-smoke-20261207`, branch `perf/dual-version-feature-smoke-20261207`; inspect `docs/evidence/dual-feature-smoke-20261207/`. Equality worktrees are `~/honua-io/perf-equality-parent-stages` and `~/honua-io/perf-equality-candidate-stages`. The equality dispatcher is already running and checks the successful candidate copyback receipt before entering the global queue. Check `/tmp/geobench-equality-candidate-publish-r2.log` and `/tmp/geobench-equality-stages-campaign-r2.log`. In `~/honua-io/perf-geobench-credential-ab/results/credential-equality-stages-20261207-r2`, expect 16 equality blocks, 24 medium warmups and one real source plan. The smoke logs are `/tmp/honua-dual-feature-3.0.1-v1.log` and `/tmp/honua-dual-feature-3.0.2-v1.log`. A started publish or a smoke pass alone cannot establish a speedup.
+1. Inspect existing jobs and worktrees before acquiring the shared build lock. Both dual-version smoke reports are complete and both saved-source binding checks passed. The smoke evidence owner is finishing checks and publishing the compact artifacts. Smoke checkout is `~/honua-io/geobench-feature-dual-smoke-20261207`, branch `perf/dual-version-feature-smoke-20261207`; inspect `docs/evidence/dual-feature-smoke-20261207/`. Equality worktrees are `~/honua-io/perf-equality-parent-stages` and `~/honua-io/perf-equality-candidate-stages`. The equality dispatcher is already running and checks the successful candidate copyback receipt before entering the global queue. Check `/tmp/geobench-equality-candidate-publish-r2.log` and `/tmp/geobench-equality-stages-campaign-r2.log`. In `~/honua-io/perf-geobench-credential-ab/results/credential-equality-stages-20261207-r2`, expect 16 equality blocks, 24 medium warmups and one real source plan. The smoke logs are `/tmp/honua-dual-feature-3.0.1-v1.log` and `/tmp/honua-dual-feature-3.0.2-v1.log`. A started publish or a smoke pass alone cannot establish a speedup.
 2. Run the medium HTTP A/B on server branch `perf/viewport-http-diagnostic` in `~/honua-io/perf-honua-viewport-http`. The starting commit is 3a8f725a7c76. At handoff, the SQL exercise had finished and the HTTP candidate still needed implementation. Start in `PostgresStorageMappedFeatureReader.cs` (`QueryCoreAsync`) and its paging partial. Gate the diagnostic to the eligible first page with default primary-key order and simple bbox. Reuse existing spatial-plan eligibility and matched-total handling. Run both arms from one image, with stage instrumentation disabled on both. Check exact counts, projection, ordered IDs, geometry and empty-page behavior on every response. Verify via pg_stat_statements that the chosen query actually executed and capture the warmed medium plan. Reuse `scripts/honua-performance/follow-up/ogc-bbox-stages/replay.mjs` in the credential harness. Preserve the control if the cheap cases regress.
 3. Run the raster metadata experiment described above. Compare guarded clipping with and without the metadata change under the same server binary, dataset, concurrency and source-pixel oracle. Record throughput and p95 for each protocol and every pair.
 4. Run the five-pair acceptance suite once the dedicated EC2 system under test has TLS, IMDSv2, a restricted instance profile for the two approved KMS keys, and a separately reserved and calibrated load host with private routing. GeoBench branch `perf/feature-managed-kms-20261206` at 0c852f870018 carries managed-KMS support. Confirm both pinned GeoServer versions and effective admission, resource and cache settings in the artifacts. The dedicated-host measurements are outstanding.
