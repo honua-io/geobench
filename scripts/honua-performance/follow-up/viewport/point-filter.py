@@ -78,7 +78,63 @@ def controls():
     )
 
 
-def generate(path):
+def guarded_count(table, column, srid, predicates):
+    # The database locks the referenced relation for this statement. CASE executes
+    # one aggregate, allowing PostgreSQL to plan each spatial predicate separately.
+    guard = f"""EXISTS (
+        SELECT 1 FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        WHERE a.attrelid = pg_catalog.to_regclass('{table}') AND a.attname = '{column}'
+          AND NOT a.attisdropped AND c.relkind IN ('r','p')
+          AND a.atttypid = 'geometry'::regtype AND a.atttypmod >= 0
+          AND pg_catalog.format_type(a.atttypid,a.atttypmod) = 'geometry(Point,{srid})'
+    )"""
+    return f"""SELECT CASE WHEN {guard}
+        THEN (SELECT COUNT(*)::bigint FROM {table} WHERE {predicates["xy"]})
+        ELSE (SELECT COUNT(*)::bigint FROM {table} WHERE {predicates["intersects"]})
+        END AS count"""
+
+
+def guarded_controls():
+    predicates = filters(*BOXES["small"])
+    # A crossing line intersects the box even with both endpoints outside it.
+    # A polygon whose hole contains the box overlaps its float envelope only.
+    mixed = """(1, 'SRID=4326;POINT(139.7 35.7)'),
+        (2, 'SRID=4326;LINESTRING(138 35.7,141 35.7)'),
+        (3, 'SRID=4326;POLYGON((138 34,141 34,141 37,138 37,138 34),
+                                (139 35,139 36,140 36,140 35,139 35))'),
+        (4, NULL), (5, 'SRID=4326;POINT EMPTY')"""
+    return f"""
+CREATE TEMP TABLE generic_control (id int, geom geometry);
+INSERT INTO generic_control VALUES {mixed};
+CREATE TEMP VIEW view_control AS SELECT * FROM generic_control;
+CREATE TEMP TABLE z_control (geom geometry(PointZ,4326));
+INSERT INTO z_control VALUES ('SRID=4326;POINT Z(139.7 35.7 9)');
+CREATE TEMP TABLE typed_control (geom geometry(Point,4326));
+INSERT INTO typed_control VALUES ('SRID=4326;POINT(139.7 35.7)'), (NULL), ('SRID=4326;POINT EMPTY');
+CREATE TEMP TABLE drift_control (geom geometry(Point,4326));
+INSERT INTO drift_control VALUES ('SRID=4326;POINT(139.7 35.7)');
+PREPARE drift_probe AS {guarded_count("pg_temp.drift_control", "geom", 4326, predicates)};
+DO $$ DECLARE n bigint; BEGIN
+    EXECUTE 'EXECUTE drift_probe' INTO n;
+    IF n <> 1 THEN RAISE EXCEPTION 'typed count was %', n; END IF;
+END $$;
+ALTER TABLE drift_control ALTER COLUMN geom TYPE geometry;
+INSERT INTO drift_control VALUES ('SRID=4326;LINESTRING(138 35.7,141 35.7)');
+DO $$ DECLARE n bigint; BEGIN
+    EXECUTE 'EXECUTE drift_probe' INTO n;
+    IF n <> 2 THEN RAISE EXCEPTION 'altered count was %', n; END IF;
+END $$;
+SELECT jsonb_build_object(
+    'generic', ({guarded_count("pg_temp.generic_control", "geom", 4326, predicates)}),
+    'view', ({guarded_count("pg_temp.view_control", "geom", 4326, predicates)}),
+    'point_z', ({guarded_count("pg_temp.z_control", "geom", 4326, predicates)}),
+    'point', ({guarded_count("pg_temp.typed_control", "geom", 4326, predicates)}));
+"""
+
+
+def generate(path, guarded=False):
+    stages = ("count",) if guarded else STAGES
     captured = (HERE / "ogc-page.sql").read_text().split("\n", 1)[1].strip()
     with path.open("w") as sql:
 
@@ -86,6 +142,8 @@ def generate(path):
             print(statement, file=sql)
 
         emit(controls())
+        if guarded:
+            emit(guarded_controls())
         emit("""SET max_parallel_workers_per_gather=0;
 CREATE FUNCTION pg_temp.sample(stmt text, args text, rep int, mode text, city text)
 RETURNS jsonb LANGUAGE plpgsql AS $$
@@ -105,7 +163,7 @@ BEGIN
     END IF;
     RETURN jsonb_build_object('stmt',stmt,'mode',mode,'case',city,'rep',rep) || doc;
 END $$;""")
-        for stage in STAGES:
+        for stage in stages:
             first = 12 if stage == "page" else 1
             predicates = filters(*(f"${p}" for p in range(first, first + 4)))
             types = ["float8"] * 4
@@ -121,11 +179,15 @@ END $$;""")
                 raise ValueError(f"captured {stage} predicate changed")
             for pred in PREDICATES:
                 stmt = query.replace(predicates["intersects"], predicates[pred])
+                if guarded and pred == "xy":
+                    stmt = guarded_count(
+                        '"public"."bench_points"', "geom", 4326, predicates
+                    )
                 emit(f"PREPARE {stage}_{pred}({','.join(types)}) AS {stmt};")
 
         for rep in range(-2, REPEATS):
             rng = random.Random(87326 + rep)
-            blocks = [(m, b, s) for m in MODES for b in BOXES for s in STAGES]
+            blocks = [(m, b, s) for m in MODES for b in BOXES for s in stages]
             rng.shuffle(blocks)
             for mode, case, stage in blocks:
                 args = list(map(str, BOXES[case]))
@@ -138,7 +200,8 @@ END $$;""")
                     )
 
 
-def summarize(fixture, out):
+def summarize(fixture, out, guarded=False):
+    stages = ("count",) if guarded else STAGES
     oracle = runpy.run_path(str(HERE.parents[1] / "http-read" / "verify-pages.py"))
     stats = []
     for layout in ("original", "geographic"):
@@ -163,13 +226,17 @@ def summarize(fixture, out):
             or control["broad_false_positives"] < 1
         ):
             raise ValueError(f"failed boundary controls: {control}")
+        if guarded:
+            fallback, *records = records
+            if fallback != {"generic": 2, "view": 2, "point_z": 1, "point": 1}:
+                raise ValueError(f"incorrect guarded counts: {fallback}")
         index = {(r["stmt"], r["mode"], r["case"], r["rep"]): r for r in records}
-        arms = len(MODES) * len(STAGES) * len(PREDICATES) * len(BOXES)
+        arms = len(MODES) * len(stages) * len(PREDICATES) * len(BOXES)
         if len(index) != len(records) or len(index) != (REPEATS + 2) * arms:
             raise ValueError(f"unexpected samples for {layout}")
         for mode in MODES:
             for case in BOXES:
-                for stage in STAGES:
+                for stage in stages:
                     values = (
                         expected[case][:100]
                         if stage == "page"
@@ -207,6 +274,39 @@ def summarize(fixture, out):
                         "xy_faster": sum(y < x for x, y in pairs),
                         "broad_false_positives": control["broad_false_positives"],
                     }
+                    if guarded:
+                        for doc in plans[b]:
+                            arms_planned = [
+                                node
+                                for node in doc["Plan"]["Plans"]
+                                if node["Node Type"] == "Aggregate"
+                            ]
+                            if (
+                                [node["Actual Loops"] for node in arms_planned]
+                                != [1, 0]
+                                or "st_x(" not in json.dumps(arms_planned[0]).lower()
+                                or "st_intersects("
+                                not in json.dumps(arms_planned[1]).lower()
+                            ):
+                                raise ValueError(
+                                    f"unexpected guarded execution for {layout} {mode} {case}"
+                                )
+                        total_pairs = [
+                            (
+                                x["Planning Time"] + x["Execution Time"],
+                                y["Planning Time"] + y["Execution Time"],
+                            )
+                            for x, y in zip(plans[a], plans[b])
+                        ]
+                        row["paired_plan_and_exec_delta_pct"] = round(
+                            statistics.median(
+                                100 * (y / x - 1) for x, y in total_pairs
+                            ),
+                            1,
+                        )
+                        row["xy_faster_including_planning"] = sum(
+                            y < x for x, y in total_pairs
+                        )
                     for label, docs in zip(("baseline", "xy"), (plans[a], plans[b])):
                         row[f"{label}_ms"] = statistics.median(
                             d["Execution Time"] for d in docs
@@ -231,9 +331,11 @@ def summarize(fixture, out):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "generate":
-        generate(Path(sys.argv[2]))
-    elif sys.argv[1] == "summarize":
-        summarize(Path(sys.argv[2]), Path(sys.argv[3]))
+    if sys.argv[1] in ("generate", "generate-guarded"):
+        generate(Path(sys.argv[2]), sys.argv[1] == "generate-guarded")
+    elif sys.argv[1] in ("summarize", "summarize-guarded"):
+        summarize(
+            Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[1] == "summarize-guarded"
+        )
     else:
-        sys.exit("expected generate or summarize")
+        sys.exit("expected generate or summarize, optionally with -guarded")

@@ -47,3 +47,18 @@ python3 scripts/honua-performance/follow-up/viewport/point-filter.py \
   summarize data/small/init.sql "$replay"
 cmp "$replay/summary.csv" "$archive/summary.csv"
 ```
+
+## Cost of checking the physical column type
+
+A second run tested a count that checks the column's declared PostGIS type within the same SQL statement. PostgreSQL chose the coordinate comparisons for an ordinary table with `geometry(Point,4326)`. A generic geometry column containing a crossing line and a polygon with a hole returned the correct count through the exact intersection fallback. The controls also passed for a view, a 3D point column, and a prepared count executed again after changing a typed column to accept mixed geometry.
+
+The medium viewport improved in 32 of 36 pairs when including planning time. Small and empty counts slowed in every pair. The custom world plan more than doubled execution time on both layouts. Its JIT plan generated 20 functions on the original layout, compared with four for the original count, even though only one aggregate executed. In all 144 timed candidate plans, the typed aggregate ran once and its fallback ran zero times. These regressions rule out enabling this two-aggregate statement for general viewport counts. [All guarded results](guarded-summary.csv)
+
+| Medium viewport | Baseline execution, ms | Guarded execution, ms | Paired change including planning | Faster pairs including planning |
+| --- | ---: | ---: | ---: | ---: |
+| Original IDs, custom plan | 8.397 | 7.306 | −4.7% | 8/9 |
+| Original IDs, generic plan | 14.010 | 9.903 | −31.4% | 9/9 |
+| Geographic IDs, custom plan | 6.362 | 5.270 | −9.8% | 7/9 |
+| Geographic IDs, generic plan | 12.329 | 7.186 | −40.6% | 8/9 |
+
+The second run used the same image, fixture and container budget, with one-minute host load between 52.85 and 62.56. It produced 288 timed count statements. Run the command above with mode `point-filter-guarded` to repeat it. To verify the archived controls, paired timings and branch selection offline, extract the two guarded archives to `original.ndjson` and `geographic.ndjson`, use `summarize-guarded`, then compare the output to `guarded-summary.csv`. [Original-ID guarded plans](guarded-original.ndjson.gz) · [Geographic-ID guarded plans](guarded-geographic.ndjson.gz)
