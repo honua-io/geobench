@@ -3,6 +3,12 @@ import { durationToSeconds } from "./duration-helpers.js";
 // Each iteration issues one HTTP request. k6's default HTTP timeout is 60 s.
 // Reserve that interval for in-flight requests before starting another load.
 export function rasterSchedule(selected, settings) {
+  if (__ENV.GEOBENCH_RASTER_ROUTE_PROBE === "1") {
+    return { route_probe: {
+      executor: "shared-iterations", vus: 1, iterations: 1, maxDuration: "30s", gracefulStop: "0s",
+      exec: settings.exec(selected[0]), tags: { bbox_size: selected[0].id },
+    } };
+  }
   var drainSeconds = 60;
   var scenarios = {
     warmup: {

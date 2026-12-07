@@ -121,6 +121,41 @@ class RasterPairTests(unittest.TestCase):
         self.assertEqual(group["database_io"]["wcs"]["honua"]["database"]["blocks_hit"]["median"], 66)
         self.assertNotIn("database_io", result)
 
+    def test_isolated_pairs_use_verified_generator_provenance_and_refuse_unproved_placements(self):
+        plan = self.pair(1)
+        config = {"mode": "ssh", "cpus": 8, "memory_bytes": 4294967296, "k6_image": "k6@sha256:" + "c" * 64,
+                  "generator_host": "load", "sut_host": "sut.example"}
+        manifest = {"pairs": [plan], "generator": config, "scenarios": {"wcs": ["small", "medium"]}}
+        directory = self.root / plan["results_dir"]
+        self.change(plan, "benchmark-metadata.json", lambda m: m.update(load_generator={"mode": "ssh"}))
+        for server, port in (("honua", 8081), ("geoserver", 8082)):
+            receipt = {**config, "endpoint": f"http://sut.example:{port}", "generator_boot_id": "g-boot",
+                       "sut_boot_id": "s-boot", "generator_docker_id": "g-engine", "sut_docker_id": "s-engine",
+                       "generator_engine_cpus": 12, "image_id": "sha256:" + "3" * 64,
+                       "route_probe": {"passed": True, "verified_requests": 1, "server": server, "suite": "wcs"}}
+            write(directory / f"generators/{server}-wcs-run1.json", receipt)
+
+        def summarize():
+            return pairs.summarize(manifest, self.root)["groups"][0]
+
+        group = summarize()
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+        for server in pairs.SERVERS:
+            driver = group["pairs"][0]["provenance"][server]["services"]["driver"]
+            self.assertEqual((driver["cpus"], driver["image_id"]), (8, "sha256:" + "3" * 64))
+        path = directory / "generators/geoserver-wcs-run1.json"
+        for field, value in (("cpus", 4), ("sut_docker_id", "g-engine"), ("route_probe", {}),
+                             ("endpoint", "http://other:8082"), ("generator_docker_id", "unrelated"),
+                             ("generator_engine_cpus", 4)):
+            with self.subTest(field=field):
+                write(path, {**receipt, field: value})
+                self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
+        path.unlink()
+        self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
+        write(path, receipt)
+        del manifest["generator"]
+        self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
+
     def test_real_report_is_eligible_when_k6_runs_are_valid(self):
         plan = self.pair(1, scenarios=("small",))
         self.change(plan, "benchmark-metadata.json", lambda m: m["tests"]["wcs"].update(scenario_duration_seconds=30))

@@ -27,6 +27,7 @@ class RasterRemoteTests(unittest.TestCase):
         self.commands = []
         self.summary = {"metrics": {"http_reqs": {"count": 1}}}
         self.k6_status = 0
+        self.route_status = 0
         self.copy_status = 0
         self.upload_status = 0
         self.cleanup_status = 0
@@ -41,19 +42,19 @@ class RasterRemoteTests(unittest.TestCase):
                 Path(cmd[-1]).write_text(json.dumps(self.summary))
                 code = self.copy_status
         elif cmd[-1].startswith("docker run"):
-            code = self.k6_status
+            code = self.route_status if "GEOBENCH_RASTER_ROUTE_PROBE=1" in cmd[-1] else self.k6_status
         elif cmd[-1].startswith("docker rm"):
             code = self.cleanup_status
         if kwargs.get("check") and code:
             raise subprocess.CalledProcessError(code, cmd)
         return subprocess.CompletedProcess(cmd, code)
 
-    def run_workload(self, remote_engine="other-engine"):
+    def run_workload(self, remote_engine="other-engine", remote_cpus=16):
         env = {"WCS_COVERAGE": "qualified:layer with spaces", "RASTER_WINDOW_MODE": "aligned",
                "HONUA_URL": "http://localhost:8081", "HONUA_API_KEY": "should-never-be-forwarded"}
         with patch.dict(os.environ, env, clear=True), \
                 patch.object(remote.subprocess, "check_output", side_effect=[
-                    "local-engine\n", f"other-boot\n{remote_engine}\n1001\n1002\n"]), \
+                    "local-engine\n", f"other-boot\n{remote_engine} {remote_cpus}\n1001\n1002\nsha256:{'e' * 64}\n"]), \
                 patch.object(remote.subprocess, "run", side_effect=self.transport):
             return remote.run(self.args, self.config)
 
@@ -71,7 +72,12 @@ class RasterRemoteTests(unittest.TestCase):
                 for source in sources:
                     for dep in re.findall(r'from "\./([^"]+)"', source.read_text()):
                         self.assertIn(remote.TESTS / dep, sources)
-                docker = shlex.split(next(c[-1] for c in self.commands if c[-1].startswith("docker run")))
+                probe, docker = [shlex.split(c[-1]) for c in self.commands if c[-1].startswith("docker run")]
+                self.assertIn("GEOBENCH_RASTER_ROUTE_PROBE=1", probe)
+                self.assertEqual(probe[probe.index("--max-redirects") + 1], "0")
+                self.assertNotIn("--summary-export", probe)
+                self.assertNotIn("GEOBENCH_RASTER_ROUTE_PROBE=1", docker)
+                self.assertEqual(probe[probe.index("SERVER=" + server):], docker[docker.index("SERVER=" + server):])
                 for flag in (remote.K6_IMAGE, "--pull=never", "--memory=4294967296", "--cpus=4", "1001:1002",
                              "--summary-export", "/results/summary.json", "RASTER_WINDOW_MODE=aligned",
                              "WCS_COVERAGE=qualified:layer with spaces", f"{server.upper()}_URL=http://192.0.2.10:18081",
@@ -83,12 +89,37 @@ class RasterRemoteTests(unittest.TestCase):
                 receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
                 self.assertEqual(receipt["k6_image"], remote.K6_IMAGE)
                 self.assertNotEqual(receipt["generator_docker_id"], receipt["sut_docker_id"])
+                self.assertEqual(receipt["generator_engine_cpus"], 16)
+                self.assertEqual(receipt["route_probe"], {"passed": True, "verified_requests": 1,
+                                                         "server": server, "suite": suite})
         self.assertEqual(len(list(self.output.parent.glob("*-run*.json"))), 2)
 
     def test_threshold_exit_retains_diagnostic_summary(self):
         self.k6_status = 99
         self.assertEqual(self.run_workload(), 99)
         self.assertEqual(json.loads(self.output.read_text()), self.summary)
+
+    def test_failed_route_prevents_timed_requests_and_receipt(self):
+        self.route_status = 99
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_workload()
+        self.assertFalse(any("--summary-export" in c[-1] for c in self.commands))
+        self.assertFalse(self.output.exists())
+        self.assertFalse((self.output.parent / "generators" / self.output.name).exists())
+        self.assertIn("docker rm -f", self.commands[-1][-1])
+
+    def test_generator_headroom_quota(self):
+        self.config = remote.generator_config("load", "sut", remote.K6_IMAGE, 8)
+        with self.assertRaisesRegex(ValueError, "fewer CPUs"):
+            self.run_workload(remote_cpus=4)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.run_workload(remote_cpus=8), 0)
+        for cmd in self.commands:
+            if cmd[-1].startswith("docker run"):
+                self.assertIn("--cpus=8", cmd[-1])
+        for invalid in (0, -2, 0.5, "2;false"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "positive integer"):
+                remote.generator_config("load", "sut", remote.K6_IMAGE, invalid)
 
     def test_cleanup_failure_preserves_threshold_exit_but_fails_an_otherwise_successful_run(self):
         self.cleanup_status = 255

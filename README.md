@@ -253,16 +253,48 @@ python3 scripts/run-raster-campaign.py --campaign native256-isolated \
   --wcs native256 --export native256 --window-mode aligned --plan
 ```
 
-Pull the k6 image digest from the plan on the generator, confirm it can reach
-each server's published port, and remove `--plan` to measure. SSH uses the
-alias's configured identity and port. The local harness provisions the SUT and
-audits response shapes. Each timed workload records both hosts' boot and Docker
-engine IDs in `generators/` and copies its k6 summary back for reporting.
-Calibrate the generator's headroom and network path before publishing rates.
+Use an available generator with a direct private route from its Docker network
+to both published SUT ports. An SSH connection from the coordinator to the
+generator only verifies the control connection. A shared build host behind a
+separate NAT can route the SUT's private address to its own Docker bridge.
+Verify the destination is the intended fixture and reserve a window free of
+other builds or load tests on both machines.
+
+Pull the k6 digest from the plan on the generator. When you remove `--plan`,
+the harness verifies distinct host and engine identities and sends a single
+request from the remote k6 container before each timed workload. This probe
+uses the first selected scenario, disables redirects and requires a successful
+response with the expected raster format and dimensions. The local shape
+audit verifies the decoded pixels and source grid. Timed k6 summaries exclude
+the probe. Each `generators/` receipt records the probed endpoint, image ID,
+generator CPU quota, engine capacity and host identities. Keep these raw
+receipts and the private campaign manifest with the measurements.
+
+Calibrate generator headroom for the scorecard's VU count, source, scenarios
+and server pins. Run matching campaigns at 4 and 8 generator CPUs on the same
+generator with at least 8 available CPUs. Keep the server and database budgets,
+generator memory, cache policy, warmup, duration and observer settings fixed.
+These plans allocate three fresh, alternating server pairs per CPU setting.
+
+```bash
+for cpus in 4 8; do
+  python3 scripts/run-raster-campaign.py --campaign "native256-cal-${cpus}cpu" \
+    --generator-host bench-load --sut-host bench-sut.internal --generator-cpus "$cpus" \
+    --vus 4 --repetitions 3 --wcs native256 --export native256 --window-mode aligned --plan
+done
+```
+
+After measuring, summarize each manifest. For every server and scenario, require
+all planned pairs eligible, complete verified delivery, and an absolute change of
+at most 5% in **both** median verified rasters/s and median per-run p95 when
+doubling generator CPUs. Compute each change as `abs(median_8 / median_4 - 1)`
+from `groups[].scenarios[scenario].arms[server]` using the `rps` and `p95`
+distributions. Missing, failed or sensitive rows remain diagnostic. Retain both
+summaries and the five independent scorecard pairs at the chosen baseline quota.
 
 With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
 hits and reads, relation and TOAST activity, and temporary bytes across its
-warmup and timed requests. These are database counters. They include other
+route probe (when enabled), warmup and timed requests. These are database counters. They include other
 database activity during that interval and omit GeoServer's filesystem
 GeoTIFF reads. A PostgreSQL buffer miss may be served by the host page cache.
 

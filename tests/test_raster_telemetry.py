@@ -107,6 +107,18 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     const scheduled = Object.values(ctx.options.scenarios);
     assert.deepEqual(scheduled.map(s => s.startTime), ["0s", "68s", "143s"]);
     assert.ok(scheduled.every(s => s.gracefulStop === "60s"));
+    ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE = "1";
+    const probe = ctx.rasterSchedule(ctx.SCENARIOS, {exec: () => measured.exec});
+    assert.deepEqual(Object.keys(probe), ["route_probe"]);
+    assert.equal(probe.route_probe.executor, "shared-iterations");
+    assert.equal(probe.route_probe.iterations, 1);
+    assert.equal(probe.route_probe.exec, measured.exec);
+    assert.equal(probe.route_probe.tags.bbox_size, "small");
+    const thresholds = ctx.rasterThresholds(ctx.SCENARIOS);
+    assert.equal(thresholds.http_reqs[0], "count==1");
+    assert.equal(thresholds.raster_output_pixels[0], "count>0");
+    assert.equal(thresholds.errors[0], "rate==0");
+    delete ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE;
     for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);

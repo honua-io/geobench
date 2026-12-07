@@ -25,7 +25,7 @@ if [ -n "${TESTS:-}" ]; then
 else
   TESTS=("attribute-filter" "spatial-bbox" "concurrent")
 fi
-if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_RASTER_SUT_HOST:-}" ]]; then
+if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_RASTER_SUT_HOST:-}${GEOBENCH_RASTER_GENERATOR_CPUS:-}" ]]; then
   if [[ -z "${GEOBENCH_RASTER_GENERATOR_HOST:-}" || -z "${GEOBENCH_RASTER_SUT_HOST:-}" ]]; then
     echo "Isolated raster k6 needs both generator and SUT hosts" >&2
     exit 2

@@ -7,6 +7,8 @@ import math
 import re
 from pathlib import Path
 
+from raster_db_io import LOCAL_WINDOW, REMOTE_WINDOW
+
 SERVERS = ("honua", "geoserver")
 TRACKS = ("wcs", "cog-export")
 SCENARIOS = ("small", "medium", "large", "hd512", "native256", "source16", "source384")
@@ -46,6 +48,8 @@ def configuration(pair):
             service = data["services"][role]
             services[role] = {**digest(service, "image_id"), **digest(service, "revision"),
                               **numbers(service, ("cpus", "memory_bytes"))}
+            if role == "driver" and service.get("mode") == "ssh":
+                services[role].update(mode="ssh", **numbers(service, ("generator_engine_cpus",)))
             if server == "geoserver" and role == "server" and "glibc_allocator" in service:
                 services[role]["glibc_allocator"] = numbers(service["glibc_allocator"], ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"))
             # A configured tag identifies custom server builds with no source-revision label.
@@ -97,9 +101,10 @@ def configuration(pair):
 def database_receipt(data):
     if data["status"] != "available":
         return {"status": "unavailable"}
-    if data.get("window") != "whole k6 process including warmup and drain":
+    if data.get("window") not in (LOCAL_WINDOW, REMOTE_WINDOW):
         raise ValueError("unknown database measurement window")
-    receipt = {"status": "available", **numbers(data, ("block_size",)), "database": numbers(data["database"], DB_COUNTS)}
+    receipt = {"status": "available", "window": data["window"], **numbers(data, ("block_size",)),
+               "database": numbers(data["database"], DB_COUNTS)}
     if isinstance(data.get("changed_tables"), dict):
         receipt["changed_tables"] = {}
         for name, counters in data["changed_tables"].items():
@@ -178,7 +183,7 @@ def export(summary):
                        "completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. "
                        "Checked rasters/s counts responses passing the timed HTTP and format checks. "
                        "Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired "
-                       "Honua/GeoServer. Database counters span one suite, including warmup and drain. They "
+                       "Honua/GeoServer. Database counters span one suite, including the isolated route probe when enabled, warmup and drain. They "
                        "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. "
                        "Docker samples report peak observed memory and changes in rounded container device counters "
                        "between the first and last samples. Time offsets are relative to the suite I/O snapshot. "

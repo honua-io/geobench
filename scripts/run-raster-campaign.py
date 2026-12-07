@@ -70,6 +70,8 @@ def main():
                         help="run timed k6 on a separate host using its SSH alias or user@host")
     parser.add_argument("--sut-host", default=os.environ.get("GEOBENCH_RASTER_SUT_HOST"),
                         help="address of the Docker server reachable from the generator")
+    parser.add_argument("--generator-cpus", type=positive, default=os.environ.get("GEOBENCH_RASTER_GENERATOR_CPUS") or None,
+                        help="remote k6 CPU quota for each product (default 4)")
     parser.add_argument("--only", help="run one planned pair, for example r2-vu4")
     parser.add_argument("--plan", action="store_true", help="print the manifest without starting a stack")
     parser.add_argument("--lock-command", help="optional executable that takes a lock and runs its arguments")
@@ -85,9 +87,10 @@ def main():
         if len(set(selected)) != len(selected) or set(selected) - choices:
             parser.error(f"expected distinct scenarios from {sorted(choices)}")
     manifest = make_manifest(args)
-    if args.generator_host or args.sut_host:
+    if args.generator_host or args.sut_host or args.generator_cpus:
         try:
-            manifest["generator"] = generator_config(args.generator_host, args.sut_host, os.environ.get("K6_IMAGE") or K6_IMAGE)
+            manifest["generator"] = generator_config(args.generator_host, args.sut_host,
+                                                     os.environ.get("K6_IMAGE") or K6_IMAGE, args.generator_cpus or 4)
         except ValueError as exc:
             parser.error(str(exc))
     pairs = [row for row in manifest["pairs"]
@@ -128,6 +131,7 @@ def main():
         )
         if "generator" in manifest:
             env.update(GEOBENCH_RASTER_GENERATOR_HOST=args.generator_host, GEOBENCH_RASTER_SUT_HOST=args.sut_host,
+                       GEOBENCH_RASTER_GENERATOR_CPUS=str(manifest["generator"]["cpus"]),
                        K6_IMAGE=manifest["generator"]["k6_image"])
         for suite in ("WCS", "COG_EXPORT"):
             env[f"{suite}_VUS"] = str(row["vus"])

@@ -21,7 +21,8 @@ class RasterCampaignTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch.object(campaign, "ROOT", root), patch.object(sys, "argv", ["run", "--campaign", "raster", *args]), \
                 patch.dict(os.environ, {"GEOBENCH_RASTER_PATH": "", "POSTGIS_LOG_MIN_DURATION_STATEMENT": "",
-                                        "GEOBENCH_RASTER_GENERATOR_HOST": "", "GEOBENCH_RASTER_SUT_HOST": "", "K6_IMAGE": ""}), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                                        "GEOBENCH_RASTER_GENERATOR_HOST": "", "GEOBENCH_RASTER_SUT_HOST": "",
+                                        "GEOBENCH_RASTER_GENERATOR_CPUS": "", "K6_IMAGE": ""}), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
             code = campaign.main()
         return code, stdout.getvalue()
 
@@ -46,6 +47,8 @@ class RasterCampaignTests(unittest.TestCase):
             root = Path(temp)
             with self.assertRaises(SystemExit):
                 self.run_campaign(root, "--plan", "--generator-host", "bench-load")
+            with self.assertRaises(SystemExit):
+                self.run_campaign(root, "--plan", "--generator-cpus", "8")
             args = ["--generator-host", "bench-load", "--sut-host", "bench-sut.internal", "--only", "r1-vu4"]
             _, output = self.run_campaign(root, *args, "--plan")
             self.assertEqual(json.loads(output)["generator"], {
@@ -55,12 +58,14 @@ class RasterCampaignTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [])
             (root / "scripts").mkdir()
             harness = root / "scripts/run-benchmark.sh"
-            harness.write_text("#!/bin/sh\nprintenv GEOBENCH_RASTER_GENERATOR_HOST GEOBENCH_RASTER_SUT_HOST K6_IMAGE\n")
+            harness.write_text("#!/bin/sh\nprintenv GEOBENCH_RASTER_GENERATOR_HOST GEOBENCH_RASTER_SUT_HOST GEOBENCH_RASTER_GENERATOR_CPUS K6_IMAGE\n")
             harness.chmod(0o755)
-            code, _ = self.run_campaign(root, *args)
+            code, _ = self.run_campaign(root, *args, "--generator-cpus", "8")
             self.assertEqual(code, 0)
             log = root / "results/raster-r1-vu4/orchestrator.log"
-            self.assertEqual(log.read_text().splitlines(), ["bench-load", "bench-sut.internal", campaign.K6_IMAGE])
+            self.assertEqual(log.read_text().splitlines(), ["bench-load", "bench-sut.internal", "8", campaign.K6_IMAGE])
+            with self.assertRaises(SystemExit):
+                self.run_campaign(root, *args, "--generator-cpus", "4")
 
     def test_single_pair_sets_runtime_contract_and_preserves_existing_evidence(self):
         with tempfile.TemporaryDirectory() as temp:

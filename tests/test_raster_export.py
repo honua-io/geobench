@@ -30,6 +30,7 @@ class RasterExportTests(unittest.TestCase):
         pair["scenarios"]["wcs/native256"]["arms"]["honua"]["metrics"].update(waiting_p95_ms=12, receiving_p95_ms=.5)
         pair["results_dir"] = pair["server_tuning"]["geoserver"]["extra_java_opts"] = "/private/secret-host"
         pair["fairness"]["findings"] = ["/private/fairness-out"]
+        pair["database_io"]["wcs"]["honua"]["window"] = exporter.REMOTE_WINDOW
         pair["provenance"]["honua"]["services"]["server"]["configured_image"] = "private-registry/secret-image"
         summary["manifest"]["env"] = "SECRET_VAR"
         public = exporter.export(summary)
@@ -52,6 +53,8 @@ class RasterExportTests(unittest.TestCase):
                                                 "delivered_body_bytes": 1210, "delivered_pixels": 655360, "issue_count": 0})
         self.assertEqual(first["database_io"]["wcs"]["honua"]["changed_tables"],
                          {"honua.raster_data": {"heap_read": 1, "toast_hit": 912}})
+        self.assertEqual(first["database_io"]["wcs"]["honua"]["window"], exporter.REMOTE_WINDOW)
+        self.assertEqual(first["database_io"]["wcs"]["geoserver"]["window"], exporter.LOCAL_WINDOW)
         self.assertTrue(first["database_io"]["wcs"]["honua"]["absent_relation_counters_are_zero"])
         self.assertFalse(first["database_io"]["wcs"]["geoserver"]["relation_counters_available"])
         self.assertEqual(group["scenarios"]["wcs/native256"]["honua_over_geoserver"]["rps"]["median"], 1.5)

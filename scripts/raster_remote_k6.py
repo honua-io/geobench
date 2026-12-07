@@ -27,7 +27,7 @@ RASTER_ENV = (
 )
 
 
-def generator_config(host, sut, image):
+def generator_config(host, sut, image, cpus=4):
     if not re.fullmatch(r"(?:[A-Za-z0-9_][\w.-]*@)?[A-Za-z0-9][\w.-]*", host or "", re.ASCII):
         raise ValueError("use an SSH alias, hostname or user@host for the generator")
     try:
@@ -43,8 +43,10 @@ def generator_config(host, sut, image):
             sut = f"[{address.compressed}]"
     if not re.fullmatch(r"[A-Za-z0-9][\w./:-]*@sha256:[0-9a-f]{64}", image):
         raise ValueError("isolated raster measurements require a digest-pinned K6_IMAGE")
+    if not re.fullmatch(r"[1-9][0-9]*", str(cpus)):
+        raise ValueError("generator CPU quota must be a positive integer")
     return {"mode": "ssh", "generator_host": host, "sut_host": sut, "k6_image": image,
-            "cpus": 4, "memory_bytes": 4 * 1024**3}
+            "cpus": int(cpus), "memory_bytes": 4 * 1024**3}
 
 
 def copy_summary(scp, source, output):
@@ -64,12 +66,19 @@ def run(args, config):
     engine = ["docker", "info", "--format", "{{.ID}}"]
     local_engine = subprocess.check_output(engine, text=True, timeout=30).strip()
     local_boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    probe = " && ".join(("cat /proc/sys/kernel/random/boot_id", shlex.join(engine), "id -u", "id -g"))
-    boot, remote_engine, uid, gid = subprocess.check_output([*ssh, probe], text=True, timeout=30).splitlines()
+    inspect_image = shlex.join(["docker", "image", "inspect", "--format", "{{.Id}}", config["k6_image"]])
+    probe = ("cat /proc/sys/kernel/random/boot_id && docker info --format '{{.ID}} {{.NCPU}}' && "
+             f"id -u && id -g && {inspect_image}")
+    boot, engine_info, uid, gid, image_id = subprocess.check_output([*ssh, probe], text=True, timeout=30).splitlines()
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+        raise ValueError("generator image ID is missing")
+    remote_engine, cpu_count = engine_info.split()
     if not all((boot, remote_engine, local_engine, local_boot)) or boot == local_boot or remote_engine == local_engine:
         raise ValueError("isolated generator requires a separate host and Docker engine")
     if not uid.isdigit() or not gid.isdigit():
         raise ValueError("SSH user identity unavailable")
+    if not cpu_count.isdigit() or int(cpu_count) < config["cpus"]:
+        raise ValueError("generator engine has fewer CPUs than the requested quota")
     if args.output.exists():
         raise ValueError(f"summary path already exists: {args.output}")
     name = f"geobench-raster-{uuid.uuid4().hex}"
@@ -77,19 +86,19 @@ def run(args, config):
     endpoint = f"http://{config['sut_host']}:{args.sut_port}"
     env = {key: os.environ[key] for key in RASTER_ENV if os.environ.get(key)}
     env.update({"SERVER": args.server, args.server.upper() + "_URL": endpoint})
-    command = ["docker", "run", "--rm", "--pull=never", "--name", name, "--user", f"{uid}:{gid}",
-               f"--cpus={config['cpus']}", f"--memory={config['memory_bytes']}",
-               "-v", f"{stage}/tests:/tests:ro", "-v", f"{stage}/results:/results", config["k6_image"], "run",
-               "--summary-trend-stats", "avg,min,med,max,p(90),p(95),p(99)", "--summary-export", "/results/summary.json"]
+    container = ["docker", "run", "--rm", "--pull=never", "--name", name, "--user", f"{uid}:{gid}",
+                 f"--cpus={config['cpus']}", f"--memory={config['memory_bytes']}",
+                 "-v", f"{stage}/tests:/tests:ro", "-v", f"{stage}/results:/results", config["k6_image"], "run"]
+    workload = []
     for key, value in env.items():
-        command.extend(["--env", f"{key}={value}"])
-    command.extend(["--tag", f"server={args.server}", "--tag", f"test={args.suite}", "--tag", f"run={args.run}",
-                    "--quiet", f"/tests/{args.suite}.js"])
+        workload.extend(["--env", f"{key}={value}"])
+    workload.extend(["--tag", f"server={args.server}", "--tag", f"test={args.suite}", "--tag", f"run={args.run}",
+                     "--quiet", f"/tests/{args.suite}.js"])
     receipt = {**config, "endpoint": endpoint, "sut_boot_id": local_boot, "generator_boot_id": boot,
-               "sut_docker_id": local_engine, "generator_docker_id": remote_engine}
+               "sut_docker_id": local_engine, "generator_docker_id": remote_engine, "generator_engine_cpus": int(cpu_count),
+               "image_id": image_id}
     receipts = args.output.parent / "generators"
     receipts.mkdir(exist_ok=True)
-    (receipts / args.output.name).write_text(json.dumps(receipt, indent=2) + "\n")
     # Restrict each transfer and its cleanup to this invocation's private directory.
     subprocess.run([*ssh, f"mkdir -m 700 {stage}"], check=True, timeout=30)
     status = None
@@ -97,6 +106,12 @@ def run(args, config):
         subprocess.run([*ssh, f"mkdir {stage}/tests {stage}/results"], check=True, timeout=30)
         sources = [str(TESTS / (script + ".js")) for script in (args.suite, *SUPPORT_SCRIPTS)]
         subprocess.run([*scp, *sources, f"{host}:{stage}/tests/"], check=True, timeout=60)
+        route_check = [*container, "--max-redirects", "0", "--env", "GEOBENCH_RASTER_ROUTE_PROBE=1", *workload]
+        subprocess.run([*ssh, shlex.join(route_check)], check=True, timeout=60)
+        receipt["route_probe"] = {"passed": True, "verified_requests": 1, "server": args.server, "suite": args.suite}
+        (receipts / args.output.name).write_text(json.dumps(receipt, indent=2) + "\n")
+        command = [*container, "--summary-trend-stats", "avg,min,med,max,p(90),p(95),p(99)",
+                   "--summary-export", "/results/summary.json", *workload]
         k6_status = subprocess.run([*ssh, shlex.join(command)], check=False).returncode
         try:
             copy_summary(scp, f"{host}:{stage}/results/summary.json", args.output)
@@ -129,7 +144,8 @@ def main():
     args = parser.parse_args()
     try:
         config = generator_config(os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"),
-                                  os.environ.get("GEOBENCH_RASTER_SUT_HOST"), os.environ.get("K6_IMAGE") or K6_IMAGE)
+                                  os.environ.get("GEOBENCH_RASTER_SUT_HOST"), os.environ.get("K6_IMAGE") or K6_IMAGE,
+                                  os.environ.get("GEOBENCH_RASTER_GENERATOR_CPUS") or 4)
         if args.command == "image":
             print(config["k6_image"])
             return 0

@@ -22,7 +22,7 @@ export function logFirstRasterFailure(suite, server, shape, format, response, co
     server: server,
     vu: execution.vu.idInTest,
     scenario: scenario,
-    phase: scenario === "warmup" ? "warmup" : "measured",
+    phase: scenario === "warmup" || scenario === "route_probe" ? scenario : "measured",
     bbox_size: shape.id,
     expected: { format: format, width: shape.width, height: shape.height },
     status: response.status,
@@ -42,6 +42,12 @@ export function recordRasterDelivery(ok, bytes, dimensions) {
 }
 
 export function rasterThresholds(scenarios) {
+  if (__ENV.GEOBENCH_RASTER_ROUTE_PROBE === "1") {
+    return {
+      http_reqs: ["count==1"], iterations: ["count==1"], errors: ["rate==0"],
+      http_req_failed: ["rate==0"], raster_output_pixels: ["count>0"],
+    };
+  }
   var thresholds = { errors: ["rate<=0"] };
   scenarios.forEach(function (scenario) {
     var tag = "{bbox_size:" + scenario.id + "}";
