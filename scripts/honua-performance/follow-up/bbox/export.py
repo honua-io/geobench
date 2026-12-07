@@ -31,12 +31,12 @@ def canonical_hash(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def fixture(state, destination):
+def fixture(state, destination, arms=exp.ROLES, candidate_revision="9088a6cbedcf6f94dd2b17dbf0a7a41c18201ff3"):
     fingerprints = {}
     fixtures = {}
     images = {}
     runtimes = {}
-    for arm in exp.ROLES:
+    for arm in arms:
         source = state / arm
         target = destination / "arms" / arm
         target.mkdir(parents=True)
@@ -95,7 +95,7 @@ def fixture(state, destination):
         check(len({entry["comparison"][shape]["expected_features_sha256"] for entry in fixtures.values()}) == 1,
               f"Independent PostGIS oracles disagree for {shape}")
     for arm, revision in (("honua", "99531f8e44a309934fee865534e728f8b60ea769"),
-                          ("candidate", "9088a6cbedcf6f94dd2b17dbf0a7a41c18201ff3")):
+                          ("candidate", candidate_revision)):
         check(images[arm]["compilation"] == "jit" and images[arm]["revision"] == revision,
               f"Unexpected JIT image or source revision for {arm}")
     baseline, candidate = images["honua"], images["candidate"]
@@ -122,11 +122,11 @@ def native_samples(raw, phase, shape):
     return count
 
 
-def verify_block(path, arm, shape, oracle, target):
+def verify_block(path, arm, shape, oracle, target, *, clients=10, seconds=30, warm_seconds=30):
     result = exp.read(path / "summary.json")
     check(result["image"] == exp.read(path.parents[1] / arm / "image.json")["id"], f"Wrong image at {path}")
     check((result["server"], result["scenario"], result["tag"], result["clients"], result["duration_seconds"],
-           result["warmup_seconds"], result["database_preflights"]) == (arm, shape, path.name, 10, 30, 30, 1),
+           result["warmup_seconds"], result["database_preflights"]) == (arm, shape, path.name, clients, seconds, warm_seconds, 1),
           f"Wrong block settings at {path}")
     check(set(result["sha256"]) == {"measurement.jsonl", "warmup.jsonl", "measurement-input.json",
                                     "before.json", "after.json"}, f"Missing hashes for {path.name}")
@@ -135,7 +135,8 @@ def verify_block(path, arm, shape, oracle, target):
     samples = {}
     for phase in ("warmup", "measurement"):
         conf = exp.read(path / (phase + "-input.json"))
-        expected = exp.k6_config(oracle, shape, phase, 30)
+        duration = seconds if phase == "measurement" else warm_seconds
+        expected = exp.k6_config(oracle, shape, phase, duration, clients)
         check(conf == expected, f"Actual k6 input differs from independently derived fixture at {path}/{phase}")
         probe, = exp.read(path / (phase + "-preflight.json"))
         check(probe == {"id": shape, "failure": None, "countMetadata": "number", "encoding": "identity"},
@@ -145,7 +146,7 @@ def verify_block(path, arm, shape, oracle, target):
             check(result["oracle"] == probe and result["feature_count"] == request["expected"]["matched"],
                   f"Incorrect reported oracle for {path.name}")
         summary = result[phase]
-        check(summary == exp.runner.summarize(path / (phase + ".jsonl"), 30, phase),
+        check(summary == exp.runner.summarize(path / (phase + ".jsonl"), duration, phase),
               f"Archived {phase} summary differs from raw k6 at {path}")
         count = summary["counts"]
         samples[phase] = native_samples(path / (phase + ".jsonl"), phase, shape)

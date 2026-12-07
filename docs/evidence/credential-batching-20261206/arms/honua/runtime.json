@@ -1,0 +1,58 @@
+{
+  "docker_engine": {
+    "OperatingSystem": "Docker Desktop (containerized)",
+    "OSType": "linux",
+    "Architecture": "x86_64",
+    "KernelVersion": "6.18.58.1-microsoft-standard-WSL2",
+    "NCPU": 18,
+    "MemTotal": 42058661888,
+    "ServerVersion": "29.8.0",
+    "CgroupDriver": "cgroupfs",
+    "CgroupVersion": "2"
+  },
+  "honua": {
+    "container": "b6b165aa915cc808495a7ee55ff752f594dfee5eabc6e428779804845c1ee619",
+    "image": "sha256:9924b5755ff5c8ead80c6fe78c02a22a8da09712921929ea13b4d31b41a07f42",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": [
+      "HostValidation__AllowedHosts__0=localhost",
+      "Limits__Connections__AdaptiveConcurrencyTargetDurationMs=100",
+      "Limits__Connections__MaxConcurrentQueries=6",
+      "Cache__ResponseCachingEnabled=false",
+      "ASPNETCORE_ENVIRONMENT=Production",
+      "HostValidation__AllowedHosts__1=honua",
+      "Limits__Query__DefaultRecordCount=1000",
+      "OgcFeatures__IncludeFeatureLinks=false",
+      "Limits__Connections__AdaptiveConcurrencyInitialQueries=6",
+      "Limits__Query__MaxRecordCount=10000",
+      "Limits__Connections__MaxConnectionPoolSize=6",
+      "Limits__Connections__AdaptiveConcurrencyMinQueries=3",
+      "Limits__Connections__MinConnectionPoolSize=3",
+      "Limits__Connections__AdaptiveConcurrencyEnabled=false",
+      "Database__PreferSerialSourceSpatialCounts=false",
+      "OgcFeatures__NumberMatchedPolicy=Exact",
+      "HONUA_TEST_SCHEMA_HEADERS=false",
+      "Limits__Connections__AnonymousPressureAdmissionEnabled=false",
+      "Limits__Connections__AdaptiveConcurrencyMaxQueries=6",
+      "Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs=1000",
+      "Database__PreferSerialBoundedSpatialReads=false"
+    ],
+    "coreclr_mapped": true,
+    "command": "/usr/share/dotnet/dotnet /candidate/Honua.Server.dll"
+  },
+  "postgis-honua": {
+    "container": "187f2f0a1e64193c9a525cf4e3c31dac5d76aee0430a14d264abe467f5d6f706",
+    "image": "sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": []
+  },
+  "k6": {
+    "container": "9912cd13f99f3aea09cb2336220b07d9692d2cf94bca457515edb9d01b94f1bc",
+    "image": "sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755",
+    "cpus": 4.0,
+    "memory": 4294967296,
+    "environment": []
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "all_masks": {
+    "calls": 646,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 10.82554400000015,
+    "total_plan_time": 0.0
+  },
+  "config_generation": {
+    "calls": 22,
+    "plans": 0,
+    "rows": 22,
+    "shared_blks_hit": 44,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 2.2870200000000054,
+    "total_plan_time": 0.0
+  },
+  "connection_registry": {
+    "calls": 323,
+    "plans": 0,
+    "rows": 323,
+    "shared_blks_hit": 646,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 35.956690000001345,
+    "total_plan_time": 0.0
+  },
+  "other": {
+    "calls": 154,
+    "plans": 64,
+    "rows": 220,
+    "shared_blks_hit": 2837,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 56.80905599999992,
+    "total_plan_time": 32.364158999999965
+  },
+  "role_masks": {
+    "calls": 323,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 11.551586999999984,
+    "total_plan_time": 0.0
+  },
+  "row_policies": {
+    "calls": 323,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 8.246570000000247,
+    "total_plan_time": 0.0
+  },
+  "session": {
+    "calls": 32,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 0.23450699999999958,
+    "total_plan_time": 0.0
+  },
+  "source_full_count": {
+    "calls": 323,
+    "plans": 0,
+    "rows": 323,
+    "shared_blks_hit": 913444,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 5930.679231000002,
+    "total_plan_time": 0.0
+  },
+  "source_page": {
+    "calls": 323,
+    "plans": 0,
+    "rows": 32300,
+    "shared_blks_hit": 913444,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 8216.945836999981,
+    "total_plan_time": 0.0
+  }
+}

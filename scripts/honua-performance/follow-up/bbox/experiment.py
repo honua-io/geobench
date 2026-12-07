@@ -201,16 +201,30 @@ def block(state, args, server, tag):
     role, ids = handoff["role"], handoff["ids"]
     db = ids[f"postgis-{role}"]
     oracle = read(arm / "oracle.json")
-    warm_config = k6_config(oracle, args.shape, "warmup", args.warm_seconds)
+    warm_config = k6_config(oracle, args.shape, "warmup", args.warm_seconds, args.vus)
     print(tag, "warmup", stamp(), flush=True)
     warm, _ = runner.run_k6(ids, path, warm_config, "warmup")
-    measure_config = k6_config(oracle, args.shape, "measurement", args.seconds)
+    measure_config = k6_config(oracle, args.shape, "measurement", args.seconds, args.vus)
     helper = [sys.executable, str(args.snapshot_helper)]
     subprocess.run([*helper, "snapshot", db, path / "before.json"], check=True)
     start = stamp()
     print(tag, "measurement", start, flush=True)
     raw, checks = runner.run_k6(ids, path, measure_config, "measurement")
     end = stamp()
+    kms = None
+    if args.kms_container:
+        observed = subprocess.check_output(
+            ["docker", "logs", "--since", start, "--until", end, args.kms_container],
+            stderr=subprocess.STDOUT, text=True)
+        calls = re.findall(r"AWS kms\.Decrypt => (\d{3})\b", observed)
+        if not calls or any(status != "200" for status in calls):
+            raise ValueError(f"Missing or failed KMS Decrypt calls for {tag}")
+        # The private container spans the setup GET, timed GETs, and drain.
+        # Retain only matching calls, with no environment or credentials.
+        records = [line for line in observed.splitlines() if "AWS kms.Decrypt => " in line]
+        log = path / "kms-decrypt.log"
+        log.write_text("\n".join(records) + "\n")
+        kms = {"decrypt_calls": len(calls), "log_sha256": sha256(log)}
     subprocess.run([*helper, "snapshot", db, path / "after.json"], check=True)
     with (path / "sql-diff.json").open("x") as output:
         subprocess.run([*helper, "diff", path / "before.json", path / "after.json"], check=True, stdout=output)
@@ -222,11 +236,13 @@ def block(state, args, server, tag):
         "server": server, "role": role, "scenario": args.shape, "tag": tag,
         "image": read(arm / "fixture.json")["image"],
         "measurement_start_utc": start, "measurement_end_utc": end,
-        "duration_seconds": args.seconds, "warmup_seconds": args.warm_seconds, "clients": 10,
+        "duration_seconds": args.seconds, "warmup_seconds": args.warm_seconds, "clients": args.vus,
         "database_preflights": 1, "sql_window_http_requests": 1 + measured["counts"]["completed"],
         "oracle": checks[0], "feature_count": request["expected"]["matched"],
         "warmup": warmup, "measurement": measured, "sha256": {p.name: sha256(p) for p in files},
     }
+    if kms is not None:
+        receipt["kms"] = kms
     runner.write(path / "summary.json", receipt)
     print(tag, "done", measured["http_req_duration_ms"], measured["throughput"], measured["counts"], flush=True)
     if warmup["failures"] or measured["failures"]:
@@ -234,8 +250,8 @@ def block(state, args, server, tag):
 
 
 def measure(state, args):
-    if args.first == args.second or min(args.pairs, args.seconds, args.warm_seconds) < 1:
-        raise ValueError("Specify two different arms and positive pairs and durations")
+    if args.first == args.second or min(args.pairs, args.vus, args.seconds, args.warm_seconds) < 1:
+        raise ValueError("Specify different arms and positive pairs, clients and durations")
     if not re.fullmatch(r"[a-z0-9-]+", args.prefix) or not args.snapshot_helper.is_file():
         raise ValueError("Specify a valid block prefix and SQL snapshot helper")
     with open(runner.HOST_MEASUREMENT_LOCK, "a") as lock:
@@ -265,6 +281,8 @@ def main():
     replay.add_argument("--second", choices=ROLES, default="geoserver")
     replay.add_argument("--prefix", default="pair")
     replay.add_argument("--pairs", type=int, default=3)
+    replay.add_argument("--vus", type=int, default=10)
+    replay.add_argument("--kms-container", help="Private LocalStack container dedicated to the measured arms")
     replay.add_argument("--seconds", type=int, default=30)
     replay.add_argument("--warm-seconds", type=int, default=30)
     replay.add_argument("--shape", choices=SHAPES, default="bbox-small")

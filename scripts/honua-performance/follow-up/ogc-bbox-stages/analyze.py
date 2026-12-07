@@ -40,6 +40,25 @@ NESTED = [
 ]
 
 
+def credential_stages(mode):
+    if mode == "parent":
+        points = [("decrypt_before_provider", "decrypt.begin", "unwrap.begin"),
+                  ("managed_unwrap", "unwrap.begin", "unwrap.end"),
+                  ("decrypt_after_provider", "unwrap.end", "decrypt.end")]
+    elif mode == "candidate":
+        points = [("fingerprint_and_prep", "decrypt.begin", "batch.hash.end"),
+                  ("lock_wait", "batch.hash.end", "batch.lock.acquired"),
+                  ("enrollment", "batch.lock.acquired", "batch.enrolled"),
+                  ("authorization_queue", "batch.enrolled", "batch.dispatch"),
+                  ("dispatch_to_provider", "batch.dispatch", "unwrap.begin"),
+                  ("managed_unwrap", "unwrap.begin", "unwrap.end"),
+                  ("after_provider", "unwrap.end", "batch.ready"),
+                  ("resume", "batch.ready", "decrypt.end")]
+    else:
+        return []
+    return points
+
+
 def distribution(values):
     ordered = sorted(values)
     return {
@@ -67,28 +86,42 @@ def summarize(block):
     if block["mode"] == "unmarked":
         return result
     stages = BOUNDARIES.copy()
-    if block["shape"] == "bbox-medium":
+    has_count = block["shape"] in {"bbox-medium", "equality"}
+    if has_count:
         index = next(i for i, item in enumerate(stages) if item[0] == "source_finish")
         stages[index:index + 1] = [
             ("count_setup", "page.end", "count.begin"),
             ("count", "count.begin", "count.end"),
             ("source_finish", "count.end", "source.end"),
         ]
+    credential = credential_stages(block["mode"])
+    nested = NESTED + credential
+    provider_calls = set()
     values = []
     frequency = block["frequency"]
     for row in samples:
         ticks = row["ticks"]
-        if ("count.begin" in ticks) != (block["shape"] == "bbox-medium"):
+        if ("count.begin" in ticks) != has_count or ("count.end" in ticks) != has_count:
             raise ValueError("count path differs from the strict oracle")
+        if credential:
+            provider_calls.add((ticks["unwrap.begin"], ticks["unwrap.end"]))
         durations = {}
-        for name, begin, end in stages + NESTED:
+        for name, begin, end in stages + nested:
             if ticks[end] < ticks[begin]:
                 raise ValueError(f"negative {name} in {row['id']}")
             durations[name] = (ticks[end] - ticks[begin]) * 1000 / frequency
+        if credential and not math.isclose(sum(durations[name] for name, _, _ in credential),
+                                           durations["binding_decryption"]):
+            raise ValueError("credential intervals failed to partition decryption")
         exclusive_sum = sum(durations[name] for name, _, _ in stages)
         if not math.isclose(exclusive_sum, durations["app"]):
             raise ValueError("exclusive intervals failed to partition request")
         values.append(durations)
+    if credential:
+        if (block["mode"] == "parent" or block["clients"] == 1) and len(provider_calls) != len(samples):
+            raise ValueError("unexpected sharing for parent or serial clients")
+        result.update(clients=block["clients"], provider_calls=len(provider_calls),
+                      start_utc=block["startUtc"], end_utc=block["endUtc"])
     slow = sorted(range(len(samples)), key=lambda i: samples[i]["duration"], reverse=True)[:math.ceil(len(samples) * 0.05)]
     server_span = (max(row["ticks"]["exit"] for row in samples) - min(row["ticks"]["enter"] for row in samples)) * 1000 / frequency
     # This is an elapsed-time difference, not a cross-clock timestamp comparison.
@@ -98,7 +131,7 @@ def summarize(block):
         **distribution(residuals),
         "tail_mean": round(statistics.mean(residuals[i] for i in slow), 5),
     }
-    for heading, specs in (("exclusive_ms", stages), ("inclusive_ms", NESTED)):
+    for heading, specs in (("exclusive_ms", stages), ("inclusive_ms", nested)):
         result[heading] = {}
         for name, _, _ in specs:
             times = [row[name] for row in values]

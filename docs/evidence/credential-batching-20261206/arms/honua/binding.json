@@ -1,0 +1,16 @@
+[
+  {
+    "service_name": "default",
+    "layer_id": 1,
+    "table_schema": "public",
+    "table_name": "bench_points",
+    "primary_key_column": "id",
+    "geometry_column": "geom",
+    "storage_srid": 4326,
+    "geometry_type": "Point",
+    "provider_name": "postgis",
+    "encrypted_connection_string": true,
+    "external_secret_reference": false,
+    "encryption_key_version": 2
+  }
+]

@@ -1,4 +1,4 @@
-// Dedicated ten-client, fixed-work replay. The expensive response oracle runs after each window.
+// Dedicated fixed-work replay. The expensive response oracle runs after each window.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -11,13 +11,17 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { validateFeatureResponse } from '../../../../src/tests/feature-validation.js';
 
 const [origin, input, output, mode = 'marked', roundsText = '3', requestsText = '20', controlOrigin, state] = process.argv.slice(2);
-const clients = 10;
+const clients = Number(process.env.GEOBENCH_STAGE_CLIENTS || 10);
+const warmPerClient = Number(process.env.GEOBENCH_STAGE_WARM_PER_CLIENT || 5);
+const shapes = (process.env.GEOBENCH_STAGE_SHAPES || 'bbox-small,bbox-medium').split(',');
+const modes = ['marked', 'unmarked', 'paired', 'credential-pair', 'key-window'];
+const controlled = ['paired', 'credential-pair', 'key-window'];
 const rounds = Number(roundsText);
 const perClient = Number(requestsText);
-if (!origin || !input || !output || !['marked', 'unmarked', 'paired', 'key-window'].includes(mode) ||
-    (['paired', 'key-window'].includes(mode) && !controlOrigin) || (mode === 'key-window' && !state) ||
-    ![rounds, perClient].every(value => Number.isSafeInteger(value) && value > 0)) {
-  throw new Error('usage: node replay.mjs http://localhost:PORT oracle.json[.gz] output marked|unmarked|paired|key-window [rounds] [requests-per-client] [control-origin] [private-state]');
+if (!origin || !input || !output || !modes.includes(mode) ||
+    (controlled.includes(mode) && !controlOrigin) || (mode === 'key-window' && !state) ||
+    ![clients, rounds, perClient, warmPerClient].every(value => Number.isSafeInteger(value) && value > 0)) {
+  throw new Error('usage: node replay.mjs http://localhost:PORT oracle.json[.gz] output marked|unmarked|paired|credential-pair|key-window [rounds] [requests-per-client] [control-origin] [private-state]');
 }
 const bytes = readFileSync(input);
 const oracle = JSON.parse(input.endsWith('.gz') ? gunzipSync(bytes) : bytes);
@@ -32,14 +36,16 @@ function workload(id, names) {
   });
   return { id, requests };
 }
-const cases = ['bbox-small', 'bbox-medium'].map(name => workload(name, [name]));
+const cases = shapes.map(name => workload(name, [name]));
 if (mode === 'key-window') {
   cases.push(workload('bbox-empty', ['bbox-empty']), workload('mixed', oracle.mixed));
 }
 const agent = new http.Agent({ keepAlive: true, maxSockets: clients });
-const drainUrl = new URL('/_geobench/ogc-stages', origin);
-let arms = [{ name: mode, origin }];
-if (mode === 'paired') arms = [{ name: 'marked', origin }, { name: 'unmarked', origin: controlOrigin }];
+let arms = [{ name: mode, origin, marked: mode === 'marked' }];
+if (mode === 'paired') arms = [{ name: 'marked', origin, marked: true }, { name: 'unmarked', origin: controlOrigin, marked: false }];
+if (mode === 'credential-pair') {
+  arms = [{ name: 'parent', origin, marked: true }, { name: 'candidate', origin: controlOrigin, marked: true }];
+}
 if (mode === 'key-window') {
   arms = [{ name: 'control', origin: controlOrigin, directory: 'honua' }, { name: 'candidate', origin, directory: 'candidate' }];
   for (const arm of arms) {
@@ -85,7 +91,8 @@ function check(response, entry) {
   } catch (error) { return error.message; }
 }
 
-async function readStages(rows) {
+async function readStages(rows, armOrigin) {
+  const drainUrl = new URL('/_geobench/ogc-stages', armOrigin);
   const traces = new Map();
   let frequency = null;
   const ids = new Set(rows.map(row => row.id));
@@ -114,11 +121,12 @@ async function readStages(rows) {
 }
 
 async function block(arm, work, round, count) {
-  const marked = arm.name === 'marked';
+  const marked = arm.marked;
   const urls = work.requests.map(entry => new URL(entry.path, arm.origin));
   const prefix = join(output, [arm.name, round, work.id].join('-'));
   capture(arm, prefix, 'before');
   const samples = [];
+  const startUtc = new Date().toISOString();
   const start = performance.now();
   await Promise.all(Array.from({ length: clients }, async (_, client) => {
     for (let seq = 0; seq < count; seq++) {
@@ -130,14 +138,15 @@ async function block(arm, work, round, count) {
   }));
   const elapsed = performance.now() - start;
   capture(arm, prefix, 'after');
-  const frequency = marked ? await readStages(samples) : null;
+  const endUtc = new Date().toISOString();
+  const frequency = marked ? await readStages(samples, arm.origin) : null;
   for (const row of samples) {
     const error = check(row, entries.get(row.requestId));
     if (error) row.error = error;
     row.bytes = row.body?.length || 0;
     delete row.body;
   }
-  const record = { schema: 1, shape: work.id, mode: arm.name, round, clients, perClient: count, elapsed, frequency, samples };
+  const record = { schema: 1, shape: work.id, mode: arm.name, round, clients, perClient: count, startUtc, endUtc, elapsed, frequency, samples };
   const filename = prefix + '.json.gz';
   writeFileSync(filename, gzipSync(JSON.stringify(record), { level: 9 }), { flag: 'wx' });
   const failures = samples.filter(row => row.error || (marked && !row.ticks.exit));
@@ -146,9 +155,9 @@ async function block(arm, work, round, count) {
 }
 
 try {
-  if (arms.some(arm => arm.name === 'marked')) await readStages([]);
+  for (const arm of arms.filter(item => item.marked)) await readStages([], arm.origin);
   for (const arm of arms) {
-    for (const entry of cases) await block(arm, entry, 0, 5);
+    for (const entry of cases) await block(arm, entry, 0, warmPerClient);
   }
   for (let round = 1; round <= rounds; round++) {
     const order = round % 2 ? cases : [...cases].reverse();
