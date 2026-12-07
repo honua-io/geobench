@@ -1,0 +1,90 @@
+{
+  "all_masks": {
+    "calls": 3334,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 34.79243599999958,
+    "total_plan_time": 0.0
+  },
+  "config_generation": {
+    "calls": 21,
+    "plans": 0,
+    "rows": 21,
+    "shared_blks_hit": 42,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 1.315415999999992,
+    "total_plan_time": 0.0
+  },
+  "connection_registry": {
+    "calls": 1667,
+    "plans": 0,
+    "rows": 1667,
+    "shared_blks_hit": 3334,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 126.21598499999953,
+    "total_plan_time": 0.0
+  },
+  "other": {
+    "calls": 166,
+    "plans": 73,
+    "rows": 238,
+    "shared_blks_hit": 3157,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 43.00561900000017,
+    "total_plan_time": 35.25640199999997
+  },
+  "role_masks": {
+    "calls": 1667,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 34.28714300000041,
+    "total_plan_time": 0.0
+  },
+  "row_policies": {
+    "calls": 1667,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 26.48647600000021,
+    "total_plan_time": 0.0
+  },
+  "session": {
+    "calls": 36,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 0.2136690000000021,
+    "total_plan_time": 0.0
+  },
+  "source_page": {
+    "calls": 1667,
+    "plans": 0,
+    "rows": 58345,
+    "shared_blks_hit": 65013,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 1166.3867699999946,
+    "total_plan_time": 0.0
+  }
+}

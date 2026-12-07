@@ -1,0 +1,90 @@
+{
+  "all_masks": {
+    "calls": 29338,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 242.4244650000121,
+    "total_plan_time": 0.0
+  },
+  "config_generation": {
+    "calls": 22,
+    "plans": 0,
+    "rows": 22,
+    "shared_blks_hit": 44,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 1.5371929999999736,
+    "total_plan_time": 0.0
+  },
+  "connection_registry": {
+    "calls": 14669,
+    "plans": 0,
+    "rows": 14669,
+    "shared_blks_hit": 29338,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 955.9605859999638,
+    "total_plan_time": 0.0
+  },
+  "other": {
+    "calls": 88,
+    "plans": 18,
+    "rows": 146,
+    "shared_blks_hit": 2437,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 31.897625999999583,
+    "total_plan_time": 21.595868999999958
+  },
+  "role_masks": {
+    "calls": 14669,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 202.8917730000121,
+    "total_plan_time": 0.0
+  },
+  "row_policies": {
+    "calls": 14669,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 175.66938700000617,
+    "total_plan_time": 0.0
+  },
+  "session": {
+    "calls": 28,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 0.1559210000000002,
+    "total_plan_time": 0.0
+  },
+  "source_page": {
+    "calls": 14669,
+    "plans": 0,
+    "rows": 513415,
+    "shared_blks_hit": 572091,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 9556.913687999913,
+    "total_plan_time": 0.0
+  }
+}

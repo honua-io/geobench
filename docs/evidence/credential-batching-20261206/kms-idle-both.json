@@ -1,0 +1,13 @@
+{
+  "start_utc": "2026-12-07T01:17:12Z",
+  "end_utc": "2026-12-07T01:18:12Z",
+  "seconds": 60,
+  "running_arms": [
+    "honua",
+    "candidate"
+  ],
+  "successful_decrypts": [
+    "2026-12-07T01:17:29.005",
+    "2026-12-07T01:18:04.643"
+  ]
+}

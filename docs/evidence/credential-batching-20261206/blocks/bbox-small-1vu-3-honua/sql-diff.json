@@ -1,0 +1,90 @@
+{
+  "all_masks": {
+    "calls": 2766,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 62.38792999999902,
+    "total_plan_time": 0.0
+  },
+  "config_generation": {
+    "calls": 22,
+    "plans": 0,
+    "rows": 22,
+    "shared_blks_hit": 44,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 1.8452919999999864,
+    "total_plan_time": 0.0
+  },
+  "connection_registry": {
+    "calls": 1383,
+    "plans": 0,
+    "rows": 1383,
+    "shared_blks_hit": 2766,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 146.57029699999896,
+    "total_plan_time": 0.0
+  },
+  "other": {
+    "calls": 109,
+    "plans": 27,
+    "rows": 165,
+    "shared_blks_hit": 3570,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 68.01955599999965,
+    "total_plan_time": 36.86666900000008
+  },
+  "role_masks": {
+    "calls": 1383,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 48.18858399999965,
+    "total_plan_time": 0.0
+  },
+  "row_policies": {
+    "calls": 1383,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 44.87264699999983,
+    "total_plan_time": 0.0
+  },
+  "session": {
+    "calls": 32,
+    "plans": 0,
+    "rows": 0,
+    "shared_blks_hit": 0,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 0.21448999999998875,
+    "total_plan_time": 0.0
+  },
+  "source_page": {
+    "calls": 1383,
+    "plans": 0,
+    "rows": 48405,
+    "shared_blks_hit": 53937,
+    "shared_blks_read": 0,
+    "temp_blks_read": 0,
+    "temp_blks_written": 0,
+    "total_exec_time": 1196.6750869999905,
+    "total_plan_time": 0.0
+  }
+}

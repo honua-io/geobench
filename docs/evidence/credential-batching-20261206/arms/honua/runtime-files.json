@@ -1,0 +1,2057 @@
+{
+  ".": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "dotnet": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bb015c1dbaec79f69addde16893609baf880ccdc5931db354d40096769010e3e"
+  },
+  "host": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "host/fxr": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "host/fxr/11.0.0": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "host/fxr/11.0.0/libhostfxr.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b0f73eb2f2eed3eecf39068bb432dfac81966e2afa62d66318daee54f307faf8"
+  },
+  "shared": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "shared/Microsoft.AspNetCore.App": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/.version": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "70be0581c05ead351dd4e1ae64d3a8576030249cbf4af4beb9c8cd3339f7288c"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Antiforgery.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9d5b33c57719c7e7db86d56696feec03737f738863361e58ad0ef613b2aaf6f8"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.App.deps.json": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1e4a1f524b5da31309f4b46ec6cddb0f4d7d4e6c6cea31cdf9ff4d9c15f9ffa6"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.App.runtimeconfig.json": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5858dbe93aaddb3be1a4e4761ecf3818ea737dec543a9d8b77cbbde9a243b421"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fc59efcacb814197ee45bd7d58dade7d046ac31c4d5ab6dd8392866b40665859"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.BearerToken.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "54dbb7f29a8c00b7898a288bb596a25e86b17bef0d75a04b89427f19047daac3"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.Cookies.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ae94ca5aa356cf45756523dd41d983ca74acb520ef9299726a76ed2adfec2436"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6ee299f72e0570ef24c3a870d6a9838dfca0eacc808669af5d502bde5c2cddfa"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.OAuth.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fa30190aec996698ce5e6a055e9858b6ac3a069d92f7629c5c049a25051ffc74"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authentication.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9002027154e187e6cf187129f612524e4b7cd7c043c85c7c645606e634fda225"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authorization.Policy.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "be6b606dfb458c64e6069dacbf70df297eee0ecee804fd40598084bc703e6d8c"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Authorization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "377ae7ef747b836cfec6c7b02d62c446328cc803e7fe2fdf7bc17e8b92f2bd45"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.Authorization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "baefe8d586cd3089c6da567ecf8f1b5d2f1af5edb20b80c4427f7f3b60fc3cc4"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.Endpoints.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "44d53891916bc20f87079c2b2beb4bbbeea0b681fa980da1ee5dbd7235b66692"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.Forms.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3dbd2ce93ad8a5de4c344440fe5ff79d30a958c06710f2ed4527e08402824798"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.Server.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e1abfbc6509e5a2773a6e24818a9c68692610f6085e9fabc4918df89fb22d1f5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.Web.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "51d2656545e500fad85a0041f74b1cb31f4fcccaea7529804f45f1a167ea5029"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Components.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "320abc3d51a3875a8960035113689b244d0b5fed7748d5a1ff4aecca6193f9d4"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Connections.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e7eaf8c49cd3c9b23dbd6ee331609b0852741a05ca0416352e02af060e188a50"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.CookiePolicy.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2b3bc983d735b1138de13d5471f2779fbc647849c5b2ce802710d803282c8bd5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Cors.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ce86191b95cbbca7307f0bd901bc363455319039815505718bb8c794f0f4c4f6"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Cryptography.Internal.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b08bc42c576cf9f7746b4cda43fdf77545102b1beada5332f155703ab15e0fa1"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Cryptography.KeyDerivation.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "11b33528ee42aa98352f9bc16eec0dcd6c699323dfdc791867be3f48de2abe03"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.DataProtection.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9b1e3ea8cfff507be7e86d044e0c7025886acf18c59c69ed3ffd52634e49e234"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.DataProtection.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ae70e8c4890986f225f74cca5ba56090096a8e6be0e20e853e189604c8a74e10"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.DataProtection.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b599eed033077a45bb87e23452b3e794a68cdc226ad84363085a487cd0376187"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Diagnostics.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a1dbc7e12382e1c69eaf5a1f015345c184776d7a1c4f1f696c9e371b86d87bac"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Diagnostics.HealthChecks.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "270a63fb5de73b8b6de753043a9c61135024060d53ef1828abc978e55eaa1639"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Diagnostics.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2b305d124e2fbed6d6e08a01bc24c5aaaf3cea837e2fbc20e9f802df58c88624"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.HostFiltering.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4b54987d46620dccae009bc8dd95bc0fd3c5c3cb9512e4f0d4aee558fe8a892f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Hosting.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d5b6677bcfdf87b19084818ab4e86e959e76fb1ce82c089975a06372f199c992"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Hosting.Server.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d8a79b31a73f4164d63f0fb1474efe941ef72ad13ca105ef3a1f97e626c93578"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Hosting.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "87597150cff07fc9fdf74b51cf5f1d49a838c1a52969c23f02905417831a1fe5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Html.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3f64b53682f96de4e8bac5b40c8c8bd3e699a9fee8fc34bcd6006fa7927192a3"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "37476dea79659a5cf22be09bd5980129b987aa92571fa1f9eb06dde2d5a232f5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Connections.Common.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b715a6d2b931770680adc0387515d5cbf8b1938faf6ca7a736ef66f6ea0005da"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Connections.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e7204c81460cef45aa2deb6fd2ccad3350a0db8ba7ec00a4b3ac11ac396da455"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e546a58959d9f154564889440d9f3ee00bc0cb0bea32b655f2b7adf3ddfe8eae"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Features.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c5e9d07af87fe2a7744098c89b60ad1572ba4935460470a771cf58a0118c6381"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.Results.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bdba96cfbfd4028bd062548c3e09b416fd577938e6a4e6b2fb9c89153f438818"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Http.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3a3e90bd2bee22de02e22a7a065f4662bb7c48a69f267bf3aaef33bca59c4d2d"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.HttpLogging.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0da134a0c6b4044ed76afeee659d4522c99557011104fb26768db39fa18c168f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.HttpOverrides.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "91c86148fa853a0ecd1529882eb1a71df7505bd9e1bba379d2d59e52750969e4"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.HttpsPolicy.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2e7db40e776a5ce7a98f965ed09e0a2870a17b8c4c3b591c1e2846984631145b"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Identity.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5f539655f56bde462b69578d2f4ca9dfd45f6a0a2170a59061cdc9a3686bdb83"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Localization.Routing.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3938c89e6fd463a22faaaa18c3be69c5eec9fadf079eb588693e4145cf96390a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Localization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "23be0956faa9c77d55aa45a45c6fa0575c3e28cd1c0f342751a18bb14a7513f4"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Metadata.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d5061bcf97c3e8122522c8bafc4ebe192930114babef2c513f920c5f56608bd8"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "058ee324f12449c5fc5f7d3551cd7f27e35df28304df8295a2d52d1da99f6050"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.ApiExplorer.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a1463b8dd14d2b8ce60a350919e9bee6f8a9dacb1daf3e364eb5e2e0d56087f4"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2be033740f4848e80f7283bb233e934dd54e3bd827126184f754849b61d07e3f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Cors.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0270a2cda79dfdf300659f8a9acd07ea9c52a94d138cffc1beaf09d648ab0469"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.DataAnnotations.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "461c41da46ad94c995c058e7778195af40006af48f05bd6c135c0b86a729d614"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Formatters.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3f09c4e5e6239c7229563916bedf04ce38ccb323ec36f601efcb3707efa7410e"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Formatters.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d964ddb20851903daa8fcc0aed1f925cb4808c6683764be6ac58f4382875175b"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Localization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e32dc6e2493b485fb39db197083b284cb993d747a7bfb299372e71e5321a2d81"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.Razor.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3eccb7fe16ca23be05366170c2a9e5a9d10c6fddb9556682008aa6c0899dd115"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.RazorPages.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fdc50d30bc09e6e4a20b5ee392389a9a6703c0b1e1c4f5544454f1f776dbaa55"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.TagHelpers.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ae7007b9f373f89702579511308ee28e9f0f2b1cd26c99438931b32c44d29133"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.ViewFeatures.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8ef0a812699f366d4d80b428021c78dfe90a518ea3ca467929c627ccd29b6f18"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Mvc.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f9bb1a177aa8351e6afefc98bc2456957ac4bea975feabbfb7c1879fa2022c2f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.OutputCaching.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1975c02ec0cb703006ca2da9c20d6951c832d80cc1568c0c8fee4e5afd3bbf61"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.RateLimiting.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fd3fad0382f508ad5918dae2d9c242fb06fffd80d61e47d19cd33a522a136b94"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Razor.Runtime.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "14716d6ab87eb1e8950705b9853bd8f98742032d84826503f88fa779c7764f98"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Razor.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "31ac1c0b9c4eb94dd84de86ca58651e96b63d1548177d1c56774feb44dc09eda"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.RequestDecompression.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e77aa1304881b939254bfb746b5cafa1cff0b8315ed9d1619e70f8d42f66690c"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.ResponseCaching.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0372d77088f3e5b7363f13e565af75ce1ae35988f8a1872f58c05de417554fc9"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.ResponseCaching.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0b3e30487c305313b3b9e55e314b4a64f7644d5a7df5b79dc33361c7f53cacbb"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.ResponseCompression.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "889aa7e8e97e2b82538e69b4e6f852be30e0958c68257ea8fa4680f8f795dec0"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Rewrite.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6cd1b717c29f969bdb803d965ea18547baf9d9c34e5ab08b645a4f77c575e81b"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Routing.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "16a1a9f39cbe6f3bb2343521c3a114559d722ffd142805a54233bafccca27808"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Routing.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4bb7629dd46011b0e0bff813f2f9dc10b59c512f2c551581ef55153abcc6a72f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.HttpSys.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ed8cf921c84fbd09367f3ad95c0f3b7ec032c5fa299f1cb72e4c96142bd81854"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.IIS.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "52964aaad7320d62db76d9c2e1a3786ffd717d576a365c85ba73e8575fde9a3d"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.IISIntegration.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c6178f4e16e19651120954535a79349fb32342f04c7409a50307b0f4259ded8e"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.Kestrel.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e98e02ec181e4b8a4c96ee36d7bb3c3eb6c73a24e33d591e3cf81ac3d6475b16"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.Kestrel.Transport.NamedPipes.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5390a8b371c91bdc3dbb034c3eed1d156c6d6fa578334877b3bc9c962535738b"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.Kestrel.Transport.Quic.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7efd2817524afa6f71308d0b5d1634e17522817c5888927e38845bfbcd279308"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "222ca668d37741a52ad13b58c97877c142dd51272782d71d2b29c4e30c50f1e7"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Server.Kestrel.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c5111b41492546bd8af1319ecf31040be3f589e1840ee78d50b485f28bd16f18"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.Session.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e0ec4ae122e1d5933d9e706a080313139557e7cbf6b41f915e150c021266bf46"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.SignalR.Common.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f0e23afa37ae686339c212de1e160c67537359e82eb8f85d113db0e1f4c23e3a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.SignalR.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c89555fba7a6f8aad989baf17942096dec842b0780ed7cd389acf7ec8578ee22"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.SignalR.Protocols.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "46c7f0995a96c0428fb2ae4efae585b057fcfff2694213b7a19fd205b142c8e1"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.SignalR.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "247f59e466928868379342d76e08801548d1ccb2acc73fa8b39dd7bafb8ff00b"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.StaticAssets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d4fa0b5a281bc18aba329037d3ea2134cdfe94664a594d8c6d96bb34c1bf34b7"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.StaticFiles.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "46a35e9a55bcef1be0217bf0f3acf83c550f4b300fd36aab9c36030827b93f89"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.WebSockets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1fd0c56dc562efa7c4ebe38d9b22a5a1bb8905c5b908dc69b5b8c3f1685f2c2a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.WebUtilities.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "df95c93a5df9680e171b31866077ce23a651993e7d2cb6d6577983838e22b19f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.AspNetCore.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1032cdfac86fd805059c37218858c3be8fd5b1c96521c20f1436ea5a9975c67d"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Caching.Memory.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4a1692ab95b72d77564564013553b080a26b5616b8c08c4485fbff3a31587a22"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.Binder.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6f9c6ac3ab40b63cc9d91d36d5e233980947195354737a63f2d089a38c74ba38"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.CommandLine.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "134d582833a8060347fcf7f333e646b2bdded725f8bc1b32cb4508a7fc51e43f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.EnvironmentVariables.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c2f00332c345b856cc0328aba8b10bb1cddefa4a43a52ad77fed06fcaa3d8c8a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.FileExtensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2353453f3361afb2e8c3e6f5285a5777f99dcdb6a8d2dc8d8cbe6fd89cbb6962"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.Ini.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f51ebf58f2a561b9a09ae6afbfa41161184d84e7da87eaa72a4f834f9096405f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6dc168b2ca4c37dbece9874f081f5750212a3725db23704d9944aa74fe38bf93"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.KeyPerFile.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "556f936bbbb57d90ad13d21fe4374a6da6979b06f9ef95908c69a12ec6edfb61"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.UserSecrets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4594a900e5753031ee48c0c03e0981b62462685f627f8c87348ca305483e3201"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "23ffaceff168a532b5b475148063af304ae244f27d8d641416be2195478898b2"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Configuration.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3d830c32bd9fb3e0d8dce47e266c0d015490f104813cd58f701b4643771be491"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.DependencyInjection.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6f44f570b95ae73a3086f83924b33e1fcf06ba2cc9cdb8c75fac31dc9403f96a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a824d02eedf19e410cb2c4dfd2af82168b396d9cd2f83381b6ddcff596b6f8d9"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Diagnostics.HealthChecks.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2f4e3da74919939a72e76f89d1f0eb68b828dfb29151de4f38e61f148a99a09f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Diagnostics.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b72cca9d04178a37397fd31d178f8acd4f23043640e439200f971b136933eca0"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Features.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "89e90791a5917ea312e9e2641df472ec7f79d1f17be62acc029a9271cc5ea816"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.FileProviders.Composite.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "10240845445fac2cd4057472ddb7759fde0e86cce06ecd640a07b46a4ce944ec"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.FileProviders.Embedded.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9f2a8dd0daf8abc5c3b42062ac685e11bee804a3e83b9b4fb4899014fb61aefe"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.FileProviders.Physical.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "38dc4751784dc50ada52f0e8acf70688aec0551c2d05d62c8be51ce5fb228c67"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.FileSystemGlobbing.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "142f30548cdc3f2cc6a5b9557fdee06c6e749844d7c45f896caa7e0faef58df1"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Hosting.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "946573529022b07347a0a47569e79884d49986344ee53c5223a6893b6d174529"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Http.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0c76b39823253cfe75d0bcf93fb5ce49a00ca3a8de90f735d57f0c9881a56e90"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Identity.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2297ea71f39bd2914fcb270e2b0e1d2375173ca55d80a98aa145beb1c4a254a5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Identity.Stores.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "88c3fefde02ddaafdb83da51c6e5f0ee3b06edd896fe00639147ff00be52984f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Localization.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "35ac8c5ae4e4cc5587ebde24a55b60c3fd7b327bcc45382d8d536fb2e2b9e518"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Localization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1b211dcf6dbaed379083bf276ecd81bdea91c83f9b8575e92d31e2c960b6dc1a"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.Configuration.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c9c63a745fad4cc16e8299f967c9f8b99c0e212f48f58aa948bec08a19ff2d20"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.Console.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b763539a04a5433426965c9438b7fd68372cc494ad239cf1358a4b11399cb2ce"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.Debug.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b5eaec8fbe138b73743387e9db02a63396a34e5b62e8e27faa8a11cc7a0cef9e"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.EventLog.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "489416148facbea0b04133d8e0472cd2ace5a4242a3edf953ef9281aa829fba7"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.EventSource.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "05bb0e97751e34611800262e562f8a67ee44ecfc7afd24b523b198ba83b57dd6"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.TraceSource.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5c0b7c3d18ad4b54d0da2b149441bbebd7fc5f8b0718342ecc8b2455cc54d510"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Logging.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "de6c0cab037c1e0d74db9c2337a33b495db8cbc4398d09109cd8ba8b8cd9fa4d"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.ObjectPool.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e1ac0fd2d45171840e1569c9ab3a177af38bdd37e1ab6ee85ad8a4b58f178bd9"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Options.ConfigurationExtensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a489681d8bf65d962bbd7f1437a43808302f95a4efc590350fefac2ead44f5d7"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Options.DataAnnotations.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ee07c8debb4795f1da8b041a6ae2c7fa767c60b5bdba303fc8fcdc67a6ab09a5"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.Validation.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e826c7b165f5dd9202a8a0f2db220755fcc68aac57d2ce6d2a801264d3cf488c"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Extensions.WebEncoders.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "17c58caaf661e9b084fff1e6117d3ccd6283553d8b5870e0e56b7f7b1da1bc57"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.JSInterop.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "39922a5d1bcd8a9991359f3080b73c15ace430b40b39881e2a22ef85afd43f09"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/Microsoft.Net.Http.Headers.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "eaf3fdd4c4f4eb823fa86d4e9a7e914b4dc2c9c2c1818428013b33e23dd39c9f"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/System.Diagnostics.EventLog.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "57de1bffacee39a532a5f854467523f4213fe330bec0a383c0011e4ed1086a51"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/System.Formats.Cbor.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "750cc9762c9633afbe6b7f1e3d3261fa96c53b74279361b5dbc280f85eb7990e"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/System.Security.Cryptography.Pkcs.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9e04549c60953a650e01859ca739d411725871920ff82a5ad9a9d81b5ca042df"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/System.Security.Cryptography.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "80693feab8bac7f6f17077a46c39a25011820ceac34b3af719e74c853e01f529"
+  },
+  "shared/Microsoft.AspNetCore.App/11.0.0/System.Threading.RateLimiting.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "eb88a9d2afb8f68085cfca52b82a6047f73d393209eb887bbd7b0b5a9f2f33d4"
+  },
+  "shared/Microsoft.NETCore.App": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "shared/Microsoft.NETCore.App/11.0.0": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/.version": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "70be0581c05ead351dd4e1ae64d3a8576030249cbf4af4beb9c8cd3339f7288c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.CSharp.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "44f76e20775cbf131175f04646298d01d60e6711820befc519bfa86f42685386"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Caching.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a0db89f34ed28d4086c57241de9a303f6aa82ea5d751314be46a6b1a7c8af850"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Configuration.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "467cfb25b208bb61ac8b5f4d0c731fbd06c8927ffed120f87945b7b72d243c71"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.DependencyInjection.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a17388b87f98df6d6595f28a7ed1d5d7559de80b4aea323637129a689d1da038"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Diagnostics.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f0e084b17a3691cccdff89efdd54fa22511cf97a739537ab11168c6c2b05e2c0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.FileProviders.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "190747729934f19a181b3b73335221999af3ec7aa53aefa1bc2bf6f8a4fcba3a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Hosting.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dfb45bf954b5cc3791b2a51e4cdf911cebf4ad3a29b70184a42343e43cce544f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Logging.Abstractions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fa455b346a103e470773adef2704517f45a84107540b826b1525afb5cb0693e9"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Options.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b2f3ce86b766a07435cb4d99ef33cf6d24e57dfb8d4b3ef93f4db551ce25639c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Extensions.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1942279816f61aac6745cdd18450c109195545b9b9daff91586b643b0e659dc7"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.NETCore.App.deps.json": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "315e9dbfcbac3c5eec5ebe1d5c16b34ae109e71ca798a03f53f449dee0eafa36"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.NETCore.App.runtimeconfig.json": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d1e34d8906f2210bbfa31414b02e0617648b15b914f07affe8ecadc928cb71c6"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.VisualBasic.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0eb3a946b7a62ffbb6dfcf53531b41f57365df620a94695f6647e5c5acfea0ae"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.VisualBasic.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a54f5b2f3cf02313623592bd10b944caf0218290c11fdffb05dc0423fa4f7172"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Win32.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a632f66cd36701af5ecbe5e4d165bf0458898435c88a80ec64d4c2d93938360b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/Microsoft.Win32.Registry.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e3b729655a98bdfd439bb688dd6ed6683ddc335b644eeb356270f042fd2b3a2b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.AppContext.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "74f9585c1b9a4f7a8173dd64a44aefbd8bd2f4c19b451b124fc6e2c6b6e4d586"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Buffers.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "36264b281c90d42a1fc90d5dcf54c0ce810f98b0e34b489cdffae7dc387aea0b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Collections.Concurrent.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "90b698c48ada6a53b2d18c1cdea13a8eda763d5fdeb1d3d501054610587182f3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Collections.Immutable.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "02678e4660f4942bea9ef4ef5cc61b06df950a0619e8d9b4e2ff7b447e659866"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Collections.NonGeneric.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0ea8dd5609564c164ca488849a73e8ae75af0d08772df442fd2a7d044da924ce"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Collections.Specialized.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a1794a1914e0ad8265427786ef86dda480ed4dc0d850618a7d404a04d07b1f51"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Collections.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f4c74f68d7d0e9a1683a0c4678c38a05b69cb707596c3e680f619414f98bf4c2"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.Annotations.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "72f27d9aeae83e31fd75ca9b6b63b45c7fa7df7c61dca7c525001d236a293228"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.DataAnnotations.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7174c916e1c7a9f11515165cb3b1495b285926ee50ee8ea242eca642f4d4f38b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.EventBasedAsync.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0c64c1126357cb82f9d31cc9e9fee905ca5a05d29603f00534d613b45645f596"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "409186474613df6b7c1eaeab7cde098dff13b9f772bdeb57ae50d7969cc8b0d0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.TypeConverter.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6677e8b5165c8ac1d2873387731ee5d9327d029407993089bd8063dff2bcfa92"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ComponentModel.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "617d0f40f0e3fa688a39d41ce20ccda19298ab82b9655eac35c9d2c9e5c711ec"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Configuration.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b4ba0faf207b65decc24ce2fabd1101ce298a34310628f898d47c57671e400b0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Console.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7aa1d6a31adccae08205da9c1c1275acf7d9baf8591a68ec3515f8d2dcb5d7ef"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Core.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ed44d4fba966c1747e3a7fc90c84c4f0c6e8ffce481195f0d7296cd62e87982b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Data.Common.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4d20848520117b3cc6ad3ebf6b9c12d1916045710b51f5d69f33d34481549d14"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Data.DataSetExtensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "67ab10c458544b141e1623f479834dd6f0b4b04a486ae09761e508311c468c26"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Data.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "add31dce8192773fc8453a9fd187dac3c6173fa363d58ac7495d158c5dc16870"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.Contracts.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e7c2439da3454f2027a543c794ea0f98fc6896cf96bd85bfc9886cdafde8a84c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.Debug.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bf15f8ce5e2eee443e1a94ad1761ed9fedf972641d21d74cfc91aca66dbc8cbf"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.DiagnosticSource.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6d4fe16def69795ca41242cdaff751d3778b682748a2b27580e695cb2f160649"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.FileVersionInfo.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3518f41bbf0499862a87a225d319f8da55c33e9658c0707dc633b8f8f003cebe"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.Process.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "15e9a76e32633cb9d599f3bd9771114d436791534e913e2a63bcf2e4ddb86f50"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.StackTrace.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dee248ac8b7ee332962e563bbda8ab6d29d7c929d10f6fb6477879381c612027"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.TextWriterTraceListener.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a2aec821220d6aa69ede7d3842d8c3dd54cb13453d3d24999d430426cca8d015"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.Tools.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "49b3d4a5806ce9765211b734bd9c094cc26c75bd424a85f7b3d7a87cb3c878e6"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.TraceSource.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3e905cf6f2cb9d09590b5c403ffc245b3ababa83cf9623333fb0d98d07896806"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Diagnostics.Tracing.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "054b3c45aaeea4e3f95dec9042ffedbfc1a3baaded6aef405ec2cbea2d88c31b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Drawing.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0607110300117597d5953bfc2189f5fd9f73b471a4376ad2a9a128bf203a43ff"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Drawing.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "98bde96e52348c73130ef919e588f14c187eaddc302053058927cc5e712142df"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Dynamic.Runtime.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "76a0c6b5c323712e2060dbe026df24878764dddbbd9a18f5e518743ebba3875b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Formats.Asn1.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ef403e354415fd5cb047217e9aa898605573b333b76a059a913730a34eacac35"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Formats.Tar.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e970b73e9f528d24def44dac9017298aabb5636c4c19f2328a5159ff8ad8d5b2"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Globalization.Calendars.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e78013cec0be3c73d376c97382f15aee631881547ade4782071e6e0946c2188d"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Globalization.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "cac4964bde8ac6e9f65643ac4b2e104523cb1703bef39eb76460d2bb82d78355"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Globalization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7f10748fda5542a322de6c520a5ddcecb2aa95fb76e1b8d4cff79c0dcbf38314"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Compression.Brotli.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7c0ade330de5d4078500adb95ea395ded9677de52e1e488338d2e0746fe833b5"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Compression.FileSystem.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b0a224328706c6e85bd3a9b5f79e056d08b87818efd233e296ef31d36ac6a7f3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Compression.ZipFile.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d7a60114c1666fcadc543202840ca34f809ba659510f270980ef975566ef9e72"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Compression.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "15c9d4089a47e219aba0d302cc6e6e72941cf71859954e251fa1ba4394e1502f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.FileSystem.AccessControl.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0bcc39e98cf509ce8e6f57fa764dd3dce3af4494642f8723903b7227733f5988"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.FileSystem.DriveInfo.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "71469a5b1cb333fa84cdc53f8fee2e78ca54977f3af515d181c9f258e49b2363"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.FileSystem.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b4945ff4f7498a8e0a688a3fa9853e4a831f4b2d32c47ab42de18ca8a25248d3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.FileSystem.Watcher.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f9b2bd0caa47ecf2e902efbfdc69445df3ef0a07d7a9dc39f64d759b833d1e38"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.FileSystem.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "cabe15ae4af8c258b61c8dffc9dcb62a3f2651000c7ca648ee97bfc080aaec35"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.IsolatedStorage.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a59fb4dc8483b89991607f6f6ba2d600d9ec0044204cf14e586f7e968f629c58"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.MemoryMappedFiles.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5f9822b191339db09d7fdd20e1617c6f96916f4d3162aaed45fc916af380a8c6"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Pipelines.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "48d0f3498bcf269fc9d1e6691ead60d1b57d9d2a9efdb431c424fd1ae4af4624"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Pipes.AccessControl.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "29543e0622e08ba3600e480ec200f34e138a0ac6c6ad384fa33b4943a1bb042e"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.Pipes.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fbd060c05108cd55351e280295464e0cd8302fc9f8d253b6cf50572d84143a34"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.UnmanagedMemoryStream.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "126301ec8f8269616cd8cc389aff1561f4f47e553a008dddcb6a4fb3a71944b9"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.IO.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "eae6249e10706c17124823d8d5aaac8090a8de3f7772ef9775232768ee92e7e4"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Linq.AsyncEnumerable.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "db930bec582fffac440c29b5f099c0475b19176640e128890f5badd0b1ff4a1c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Linq.Expressions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e66c8e78344a8e19192c5ba417ebfd932cc179dbb589a5aa954680a5c12f3d2e"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Linq.Parallel.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "22b17bda1454a2c4333aa8e0d92654a9d6fae367e88be626f03b43143730a066"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Linq.Queryable.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "692369b7cfcdac8d137aa60aec32f98f15953cc5c46ef5f4e8ee46d3a8f1109c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Linq.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3a4c80f3fbeb9c7a99aff53623a2db9e4bc7860cc8d5a5d89fdb95a94c29d7b3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Memory.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "03688102f58734d3d6dd8de5a24ffc9fe335e9945a9d32a66ddb88bb1269ee39"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Http.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4a26c399f29b4b021bb2230afe9968a8899a42cb93a5cf993ef5dd360c549aba"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Http.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5e0627cfb54d4deb881629d881f258aa0b03a2bf402f75c9b94cd1523777137a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.HttpListener.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ad98e6dd42134e8e48b9b0cdbcf23f4699a873dab992e1efeea2ec6921589da1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Mail.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a7af746fc1562b90dcd4a9e89df54e7cc798d2c132a99e23f75de3602436c055"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.NameResolution.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0c36ebb22d7fa7cb704b47e395594c200d2fdcf21329d49114994cfd41f0fa1b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.NetworkInformation.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4a88ce506faf098db7ef704ed2a2f9590d1b07beb171b66eb2d541cdc2875597"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Ping.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9d3cfc9f7c6671f480401a4a08488b5e905a08bf723296e60a899d581a7f4185"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ccf3c09389d32ddb645620d6162e3577c17f237323934b528e45feba8712f45a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Quic.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "58e7abb590a55f99727abf2803791647032690fbf8a6d121938aa7e3d1268184"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Requests.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "32049c425baed947667ecbeb4472cf48b0555c6dc9168a4af352458d409558f5"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Security.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0a595bd9ad9f5258da294173c020c043848dbfca5da418b3df9e261da2aaa083"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.ServerSentEvents.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dbe7443d24822e618189aa08353b1d7db0a43ccec4c30fb3139a19febbb20bc1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.ServicePoint.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d531ca43e3ad39a0b3eb0e5fb0255cc4df71b4fab8ba343fff5817f35bafaf35"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.Sockets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5ce828f3501bc1a7cb7f6ab9edb8917225bf623f6e7dfb7b2c8145fac48fb056"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.WebClient.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2159dfc1dbe13db0711ec00a2e007837a7cb198c952f3b8cf9860a68195b00b8"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.WebHeaderCollection.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "47993e4ce07aee9957ede91ac31fe573094fa59c588e4214afe00075936fcb79"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.WebProxy.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "940b8ae1b172bfdc84e1e776ddf8f43a466e690cb8b0c06e055de156e9235a6b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.WebSockets.Client.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2bd90736b73d1f6632843dca4b71bba6ab7e83f2484f6b58c7b8daee31ae6c2f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.WebSockets.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "41ce1e7fda55102129bfe97694337bc1de8e61fba5b0d5a9bdb3dd674d7fee05"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Net.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "836272465bb19a2c40c031cb9a324b31917aba33a919ee7eb4c136f73ad60d39"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Numerics.Vectors.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "baadef8d736530b4955ae191c3dd2d3acce5d0e3554a9cc45d8cff85f5066c47"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Numerics.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "94a246a37740fa57e6568f52c28e62211f6a4493c4ae5d51b51cd8623efff543"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ObjectModel.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0040af6f21f442e8fb18de6dadc97d9334f7b7b44422b654b9e9d3d8fe6393e6"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "44c059630500c14dff53fea4d8f9fa7b52bc4a2311787ec04d9ec631cfdf1974"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Private.DataContractSerialization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e18869b443f0c0876e807987750b629f21e9b1b97420e39220c336b36e6e324b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Private.Uri.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a138f61649689e29337a8784c46e3ecd4f431dc8b100e3a34711e15dd9904543"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Private.Xml.Linq.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1677232ece8134b137a2cb1a9f982c4d5986409ece4c3bb3b7a7e3f1da626cfd"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Private.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6a6be464646678f65867a635a79c102ead959c400f08132d9480bf6d9250ff56"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.DispatchProxy.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "93fb3e68772214c2e9ac0a5cdb71df3526caefa67b675a36fbf4cc8c28104113"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Emit.ILGeneration.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "47a76672c791f156383768ac07114b5e1d8a81d78b77f0a11577f6e86e549eda"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Emit.Lightweight.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "010fccec896d545a4eebf65a6181c261c786aba58d9a9cd7f666370c37b2c9be"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Emit.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7b5e7a48eb48c3e34138e3c35bf7744dfebf69edc5687b92af172b6b6c6a16bb"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "cd49f77359997a87de05c4f748c1c81b09200b01c729804c19dabb3279954983"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Metadata.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "358e08961622fa5673c8b312871499f224d3ae0bc592569e11ade78257514a2b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "21768986cf7485560284bc7379733833df49a04c2fb6bb49cdfe08203f68a183"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.TypeExtensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8e90878d88902dcbaef1dd409d2bc5591db4be4c0d42ea2075f7a5cbe688a9cc"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Reflection.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4aef45d2a52e92332a13357150ddb97896a4201849921b9a165c059f9bd77f4b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Resources.Reader.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "13e769bf12dce4f5773da4f002ff6945530d98eb2c08987319fab0c12f926d73"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Resources.ResourceManager.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7afc2281b3567975f880d79ce2345dc3da7a6b27c4ad3f648a4c98bf4312c5c1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Resources.Writer.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0337ea5aa3916fdb9bba3b56e022ab4c12c0e9c0ae416c6cc642ebdef52cddc3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.CompilerServices.Unsafe.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "321e5644a244de8da10fadab0e2d2e4cb9068d201a76da7412e40a080a033d3a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.CompilerServices.VisualC.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b1283de8371e3a9fe7589cbc8b1cabfd6ec9bf0fea89f2e7fcde7025d3574885"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3a43fa76cefec2b2b0265619da713516fd0d92cedc840c689d0d515526fce946"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Handles.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f772a6239f06c40207d50838933591d0d0896bf28f02afe58c08547b9a09a904"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.InteropServices.JavaScript.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dbe2a1ac361e2dace79ad31e3a62a5b5f934239f09fb53a1f052780db8bfbdb9"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.InteropServices.RuntimeInformation.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d35fce9e379db7676c90acba42ef56ff7bfc6d87dc0751d7c53956eb8b87f57d"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.InteropServices.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b66974986041493692f114ff53a33faf8051112e62a890916de21d6104c91500"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Intrinsics.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "217cdb49437f42bd39fd3f4b6f52a96a3be25a10bdc87f63090428ab824b7141"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Loader.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2e1ab5062dbee62bbdb258e37840feacc52f96e4e95af4960373f360414a3c5b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Numerics.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d66d738ed762ab2e7d1a57c1fc781b1e2e7adf874bd7716749d73bb1116ce1f9"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Serialization.Formatters.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ee98f728cd8c1dd56b05f605ca9d53d73343ec85b5b5a26fd6f6164364851187"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Serialization.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e6ab7b1e4dabe6189622b3b92671199a5266f42d9201a0549b8dc4f340f0dd94"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Serialization.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c85be9665a17444947a2a9a1e3b9004e00e1c087c1cc23564c4a50a8eb93f1ba"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Serialization.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bc2f55db3b0773e2086340897235db27864f2561490d377ec3bf60e4f1f84c3e"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.Serialization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3dbf29e2e2e4921cf079c47fb5482163ef32685a46deb1cce8e70eeb3ecfe13c"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Runtime.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d36da36c6b86bad312797f124690230170e1916a7dbac8e77f7d0b58d22319ab"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.AccessControl.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a1df19e5185623ece6ef9b68bfd2a883a726fa5859deadecfbd1f7f628c930a0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Claims.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "60349fac00c5dd11e75682d4c6011ffaf27753dc815621e841acfe69d67f4210"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.Algorithms.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7863bec3d9787adf2498bcff0d539bb03257a55639202ed556db8984842f56b3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.Cng.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "33f3dbcff0fea80324abf18d22fb5739f3266bc31e34a1ef95dbfb67222135cf"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.Csp.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "16b298ce082299f367b50f2b53e54059b8dabfe13be8beac10242a743da42057"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.Encoding.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "04b9d75d43d55ce3c1555a97c600e181316d55a84e04f9197457e0acd8e27d53"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.OpenSsl.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4c255c5fc47b7d8cffb1046581c48c873c7863602b42b228afbd59d1fb2aabef"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.Primitives.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "60e0f08a0c0291c8f02a9dcb79755302e405ed377f450e25c0c92789142441eb"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.X509Certificates.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "58d27835a47909b1fc398d47d5e23c8b119874d5debaa08b986d5890b3fc1d0a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Cryptography.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "db3faa95ec6eb1de1dc702483005cd340533c21b4234d4c5f7c199d21d91f559"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Principal.Windows.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ee0bdec5627b49f5e9a17a6ac6e230e2c72cf5354df50997304fbbbcc1e13e09"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.Principal.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a17ac161f4b5eb55527580007fe6ee55f95d219dd1b10e7b9cb90585c6e29670"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.SecureString.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e0fc50fed8d7375f176797e535aac3356b00444554d85ea8f6065c2e58bf1279"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Security.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f6886e40a0f28a9014f60bd6c27231956cab4e9a18fe5c12d7e9db6d91b8817a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ServiceModel.Web.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b6efd9a9ed55c05089a587905a1de15bc5eaf2810b10288916c5f74a65bb4760"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ServiceProcess.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8b38e24b4a4780a71eefb3a3d517048dc0e978e3ce376545a33b6ece98b832b1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.Encoding.CodePages.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a0bea44206e225616823dfc05a8165850268401683f3369e93d7d191135e6f27"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.Encoding.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "48f29b59a9fb699ca8320166aec97e3f6addd77c5d0b46a68d960b1f3b2ff54a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.Encoding.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7a67dbcfc21c3c7248127add3f3e9d0602c489f82046055e91c2ccfb4e0f6787"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.Encodings.Web.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3f5d1a1d731b87a10dcaf606571c002c633b1b1d68e2d991e748a24ed35e62ce"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.Json.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "404cb833bd044d4a41f067692ade2807470a27eb461f6efbc7f7e53413c340e6"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Text.RegularExpressions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "48d786496cab61246035cf738eaa63e17d12f05a52a44c48d72cfd17dc53922a"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.AccessControl.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f4d92d154a81a14b9b839dc75085f3a0ea3662562aed6ddc8c2535537b3f6888"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Channels.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c1219f75e022b1d10c9c766a40b6c7c5a351f67c87c7da852e6782d5036f6ff5"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Overlapped.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "86c89207544da6005db22b91f71587603287cb49d48b323fa042ce753dcf907b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Tasks.Dataflow.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "70e560b8c6c97cebed9726d014d6aa497f86fcc013eea4d45fcbe0569f8d8c95"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Tasks.Extensions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "afc30f82d24cd14749c66e7806b6893a53f0838c2dcfdcde61919218035be2a2"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Tasks.Parallel.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5cb0628a2d4031ff1770b53ec3712fd0f9f2aeb80384db93efe7cb8a4f0b7115"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Tasks.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e0180bddad920165aeb3bd9b8df55cc4879fb40877e3128ab1ec17249365d388"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Thread.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ad3c30474bc1d1ab7e2a3d83ffa5383ed2a19f5929581c2169b9feb459032d07"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.ThreadPool.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b3d996fd4f10cb51fdc7e52167fb5ac88d417bd9aa9d4dff994fcd21b75040bd"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.Timer.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "659226cc2fca113f73cc070df00d0fb8cba630d3bdbe1adc99e43fb86ce3532d"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Threading.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2f23c77134b4584ed1c40d8a5936e566b2b3bd703a064d31ad3560dcf66b9a7f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Transactions.Local.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a1e2194cb8a98a7e92bc89de896197257e180a88d253497b6f06c24d66793315"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Transactions.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "08780c280d6a0804d3b5ac06968b136e3722a7b580f38e1a10585da064d3e543"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.ValueTuple.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "305ca84dc2b6a61e611aa3b94f272666700c7ce41f5bad423753bbf461fab6c0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Web.HttpUtility.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "96caa9c6c1a63b6af4fb4a3db9ad62688daa1334470f6fdb93bba8b9f290ae1f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Web.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c4b7401d7ce577e15b1361e83ac1eb87f6e6c60d724a968ade967fc30745b4d2"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Windows.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "748c0f2aec5999de4e5fe9e949aa4e8afe989188ae5d1b313ab21791e3c8f987"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.Linq.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e55d4a0839017109e79d87e592dd8057104a1bbf967f938d74a18079c9869538"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.ReaderWriter.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c4349da74980f343e28f80bc026cacf1a9953b9b023082b74e679647981fce0e"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.Serialization.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e94a78e77263ccd4584bdebb98799e67dfded2567dbc11231f689ece9f2898b5"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.XDocument.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f7cb4b6d63fecd445c812426647a60d7e23e4448cd4c12a365236ad6f7f9ecba"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.XPath.XDocument.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9a5a938b258d82bc60527caf50a8f00a53af800fc55c453554e6b3612babd3a0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.XPath.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e301beb1e40e709c7dd4b62cb990be85c3dc58085a26630cc81683cfe17a912f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.XmlDocument.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "69e02905bc4308aebedf5979e5a1bf9a940591eef4245cb09a3e829929f60a07"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.XmlSerializer.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "33102c54861ffb91b8d2d2437d7aa4b280fbd84c5ed0eee49020b135f9368af0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.Xml.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4cfeb1e0d46b562daee400c957b03a5d4c11a73b6bfa32b9249f5437f4e7405f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/System.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a6dabfe8fc6d273b12b5c98bbfcde5fd3a4944a2e2c38024a8cfa444f98ee500"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/WindowsBase.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fa36b50214ad8d0fe9d2928446cec5575f1d60b0a05a32cd0681e77f59ed4a9f"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/createdump": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ee2c0e34dfea606b3b30d1fa02a9e5f6d6740b505674560b9b04617e652febb1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libSystem.Globalization.Native.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ef42e59a8a0be57f776e7eb7d5315c9695c959504a2ef5ae8a7b6a8a9dd2c902"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libSystem.IO.Compression.Native.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "895ae8d00a64dca1fb6ec849630e9620d0fcceda3fff7d1e1810d73890a08ee3"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libSystem.Native.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b6d727e49dc3ad42eaebbb21133ae48b468c9b8865ed24b9e9c30155259cbdcd"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libSystem.Net.Security.Native.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "04d34591bf4b4a8689aafa3a7311e6fe78c1210e84fab0380f6715663379e5fb"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libSystem.Security.Cryptography.Native.OpenSsl.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "022cf884bbed954fcf7a6f2cb9b94cf86fb27581f33dced1cec6e4bfbed37d16"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libclrgc.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "504464109b94e73885e8f326ddc0432047b6ab892b7b50fd3314c710b422157b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libclrgcexp.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "142a54baa85ce5ef78f579533d1983123c0468f71f4d28ec88668ecb35027666"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libclrjit.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dffe1203c30224ea512518c0e0f67431e808f5c17593eae3c6a3faf456a0921b"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f1c71f4752aed4f8bd3e712e356260f4a4d4cbb977fc46c0e2a3207ee3ae4bf1"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libcoreclrtraceptprovider.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e5ed7aac0ccc51b2279bf44d5d78a8dba2c44cf9e9a631d6749ea960bc4deefb"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libhostpolicy.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "347dd396f4cada507f10887cf59ad8996829d3f0ff17b701939275638a58f7b2"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8672a91fad86507ec07b0b0a4e236a16a10182412197fe09b0b4ea8493cdf958"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/libmscordbi.so": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "78768bf52535f86a8640efc6c18632b1bd9f299beef9738ba271385bf17aebb0"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/mscorlib.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3e1fb7598d9a804fbd108d7500af8495dc300a4be6a229c3e97685d49eceefff"
+  },
+  "shared/Microsoft.NETCore.App/11.0.0/netstandard.dll": {
+    "mode": 420,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4f1b9995aa11c9e8fe9bc22461bbe8ff10539ebda9b4ef6b73504734d2f48d5a"
+  }
+}

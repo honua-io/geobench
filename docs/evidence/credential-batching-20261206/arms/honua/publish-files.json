@@ -1,0 +1,1376 @@
+{
+  ".": {
+    "mode": 493,
+    "uid": 1001,
+    "gid": 1001
+  },
+  "AWSSDK.Batch.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "565a148a4d8cc12a1fa1815dd463b2d28a2774b7c4fe2a61c2536c67b901e7f8"
+  },
+  "AWSSDK.BedrockRuntime.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f6b01e5d97aac78ef9adff74d4fb236310a20395cd342a2b46c6b41bf3e98436"
+  },
+  "AWSSDK.CloudFront.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9df40630f9f067c94273dd3b5eb779bf5bd98168604460f2bdb5acb72bd467eb"
+  },
+  "AWSSDK.CloudWatch.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "410f5a51dd5f64f844a912506d9ad9ab2443fec1499cf2aa6c1a2f39ce637dad"
+  },
+  "AWSSDK.Core.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f4d7cf6b734577ac4ba3dff8817b96805bbc285fd2a2f96d46bbe92756db6d64"
+  },
+  "AWSSDK.ECS.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bd9cb85ea9e86f89829e6d994cd745f5b1c50c2f959619a13f8ec4fd8a006113"
+  },
+  "AWSSDK.ElasticLoadBalancingV2.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4a4d59aa7c8e994a830a42294f737af173433eb76d9e3d2346e47b3f14ab977a"
+  },
+  "AWSSDK.Extensions.CborProtocol.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "56882a530fbd5ee41e3f9e28436275912c1c4c350898239cc3f10b0defec374a"
+  },
+  "AWSSDK.KeyManagementService.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5b89c1db3bb7c769c879884711f93a3f7d03b528f218bda15e7002fc800d9e33"
+  },
+  "AWSSDK.Lambda.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6ddf48c8ce3845ea7758878327caf0053175d0e2fcc42815cd1521681c328e45"
+  },
+  "AWSSDK.LocationService.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dc181bced6f34249d8581e1c9b5ea890a84fa0dc86518b128ef412fc128ed8bd"
+  },
+  "AWSSDK.RDS.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6c38d43a40d5019d45fc677693cb27ca05099b55742bc38c05ae7c1192bfb7c9"
+  },
+  "AWSSDK.S3.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a68070a46cb8f72d60a7eded14dd5ba0011f817edd21e68b310d3229c71069d4"
+  },
+  "AWSSDK.SQS.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6be0bb75decb893503a79d087033de7a358d9f802a275b5181d6b15ae7169fd7"
+  },
+  "AWSSDK.SecretsManager.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "36b5d631a9a11177c5cb73049878a8b98c3791b6f0ee55cb91c514f93120c56f"
+  },
+  "AWSSDK.SecurityToken.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "66ab4429c2d5431f2e30721fb044cc45185dc0564806ca072d97b63e8c002fff"
+  },
+  "AWSSDK.SimpleNotificationService.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3f00a60ea6d0915ff5dce66d6f2e1c57db03aa347dceb351a2321d894ed8b5b1"
+  },
+  "AWSSDK.SimpleSystemsManagement.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "390effc0e2606e105036b0268fcb9b69fe805ac34b04220ea7d58cb9515b0766"
+  },
+  "Apache.Arrow.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "80a2cb488e6e1362f05aeede19066a662d626adf9c280efb8a726ee09e362d06"
+  },
+  "Asp.Versioning.Abstractions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7aca65c597027ec34b9bf3db28dded337dc19015d8f0163ebf497ec39a8632b0"
+  },
+  "Asp.Versioning.Http.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "40cee48d9f31ead094668a819d1bbca5cdab97a577a9bb974174d6eeaa76a844"
+  },
+  "Azure.Core.Amqp.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d53d832629b76fcae7f0e0352788c43c79e13480247dba11e37961b60e52c142"
+  },
+  "Azure.Core.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1d6df436afdc73c30d476be938f6513c90ef8fc884a7bae280091a9bed0a5490"
+  },
+  "Azure.Identity.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "31574a3d35ffeb0e25a00ebb317937222fe5283b91af608613f2e3bf0f26c50a"
+  },
+  "Azure.Messaging.EventGrid.SystemEvents.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "99dd8cf0b59b13d6d306a41acc92dcd07825ca11cf2f7b3164f1224f7386b219"
+  },
+  "Azure.Messaging.EventGrid.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5fe11c0a489a2d5d510ebd4d5571a63e45e763da847b7155dd5bc65444839777"
+  },
+  "Azure.Messaging.EventHubs.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d358ab1c5ba8c95b72f5b3b483409422f1ebdcb0c2e03abfb1da0bfd1d0932bb"
+  },
+  "Azure.Security.KeyVault.Secrets.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "77acd78b688ecf43ac602d0769323ea6369bbbe6e6763c40ff409d6f75b53f00"
+  },
+  "Azure.Storage.Blobs.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b94e678e1485d8d2d3dfe5b5dd9cb6957c3e22c5ead76f2ac82c0888aa5c1260"
+  },
+  "Azure.Storage.Common.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2dacb6b33477e4fb071318cd24f6a7f0268df90a3a0c59689f34183021888592"
+  },
+  "BouncyCastle.Cryptography.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ef92fc661e8d7ba8ec4d39a7cdfcdba41f14cb327f0d24fe79d0b5bb428899b5"
+  },
+  "CommunityToolkit.HighPerformance.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "257b085671bedd3ff1d2a17ee50a4f4826cc72dbaca12e5d74e473628d9b56dd"
+  },
+  "Corvus.Text.Json.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c180b0c3600b83e5394700189907634e8949be212257c584a025a2031296ea96"
+  },
+  "FlatGeobuf.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d3f99bad205fd98cdcb0662b93d81da0a508aa8184b7b8471dbb2f2a2c607eda"
+  },
+  "Geospatial.Grpc.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5985fcc8d7d8384b6adafe3602f278fda1033f62683f13e7f7a7a43a40860c3b"
+  },
+  "Google.Protobuf.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0f93ce18692e0b789c41299d0d2af2b477644fc4b13482bd0680b29289603996"
+  },
+  "Grpc.AspNetCore.HealthChecks.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7f1bd913c7e7aea7e427e97ad6d5a240b755faab18a5e8fb5965fe97e691f1fe"
+  },
+  "Grpc.AspNetCore.Server.ClientFactory.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bc5a8b8cfa0ed3f8a4e655f9881d195d7a496749c9ec8b35455d55050b32f964"
+  },
+  "Grpc.AspNetCore.Server.Reflection.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "93aefb8a70549981a7e9527a51749b2f000d3f3ed88b3d3b86473613413c2ebe"
+  },
+  "Grpc.AspNetCore.Server.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "92877399509a0a2c991c9a8d41c49e051993b622fc6cbf8783e6898e7cadcedd"
+  },
+  "Grpc.AspNetCore.Web.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3c0a6b6439432ff3104d0091dac3a60b59c4bc5fcc4d8a8042534fde6b95b8cc"
+  },
+  "Grpc.Core.Api.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d9b5751a0988cdcf209f669b166e20b76b6ea3af1bc6601e03f3349e97059385"
+  },
+  "Grpc.HealthCheck.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0863647d65d567d3eb2c26699136b79ab9683e838d2cbc149f1a7a05ed08bd61"
+  },
+  "Grpc.Net.Client.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f884d8444feb888656cbb7de87ee8f53a50811329bb32c6e7a7a81cb1de008ef"
+  },
+  "Grpc.Net.ClientFactory.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3702c5ba264d5d3066f92b9473588608a408458b824771d015ad3c3cb7df4bdd"
+  },
+  "Grpc.Net.Common.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fdff383bbd8e5015f3c4aaaa7508b769228f33c92ba14fec4e59d35c5d78e6ae"
+  },
+  "Grpc.Reflection.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "87795d17c1385e7c05469c447ad8eecc883c3c71b4804319c5918a5a490c8d57"
+  },
+  "Honua.Ai.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "870f3cb2bf70a86a733316fe68e43be81f22339a03a89f70a82b0999239c692d"
+  },
+  "Honua.Ai.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ec196494f41e9b17cf54a1d4dfea512760108c6a1a417994ecbe28c135bf5be8"
+  },
+  "Honua.Aws.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "31dd54ba2911461e089b1d52831c20ed60fee67f035cc37aa08d21e9f84f9424"
+  },
+  "Honua.Aws.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d8e8ff4e90a4aa2e9d18fd7e7134d0e818ba76cad41a71a0584c64c74034797a"
+  },
+  "Honua.Azure.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8b3d1fd02c57d930ee0d8bd139f8c55d323a39ff7078acb764f5fc2242371d59"
+  },
+  "Honua.Azure.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "15a8b9b2e3ac96615b4a2dbc5b662cb51268b9d5481e9cc042e928d6245be3b5"
+  },
+  "Honua.Core.Abstractions.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5253f5aa49a6fc80ee5fabd75c002655be835b971adc8ccfba7baef34ead7fa7"
+  },
+  "Honua.Core.Abstractions.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "955248d1662790787eb9b6279a901f6d420fdc69a4253765f2af90fc66782b1c"
+  },
+  "Honua.Core.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "add03059ba0ac58af46cf2e1a82b561f5c7966335f4cd2894271c5fcafcde6af"
+  },
+  "Honua.Core.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "96b9540b4a21b09790a3869d3586f09105f282b0a666401ec75f8fc934849a45"
+  },
+  "Honua.Geocoding.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ea25666615e3c2be288eafba21385b47af33ea18198012dc3581a3e1a26c9eca"
+  },
+  "Honua.Geocoding.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "383bdd9b553d1e4af9ece70e9e5383318ecb46c481510a965c9e80f679cfd1f7"
+  },
+  "Honua.Geometry.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7d4f4a0ab28b368b8d7dddf790a15795ddf52b1a81dd0c3c7b1f77529004ee38"
+  },
+  "Honua.Geometry.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6acc428079a9b3079ba13abd02f3a3841ad955e1f009f51bf73001c41bca7f71"
+  },
+  "Honua.Geoprocessing.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fd099f393f28cb548f81fa0219d2acbb83cf2e67cb31080535a52b89c682f293"
+  },
+  "Honua.Geoprocessing.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c736ddd1461f69203ca150688b58e90fa1b76fab4a111713dff6b6d1cfb71023"
+  },
+  "Honua.Hosting.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3bb2b888ad7ddcd703318695cd2813178835de2f80acc3fbfcc2563461264c2a"
+  },
+  "Honua.Hosting.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "39796d34a408e6146d02c3a4fd16c6babd89d8793696f82c74a7aeec9592cf2c"
+  },
+  "Honua.Import.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "abd2d0949d7a4061249044dbbfb1fedac1154288d84b1205e87b63b3b4b76d98"
+  },
+  "Honua.Import.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "db7370893da903bf1f4523613bad282e9829bb8a4c5b69f6e2e43341b3fcbaed"
+  },
+  "Honua.Io.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d8a6b023eab79f4e869ad667283883cd6ad2505fe715b48995fd002fa2fbf95a"
+  },
+  "Honua.Io.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b33388cd85453d426f27eeef88aae37b973af6192fea01e3482c1c1001cd55e1"
+  },
+  "Honua.Jobs.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1bd3cea33c176714dbc538eeca07cbba7f3107675d377c011a0d958746f92e38"
+  },
+  "Honua.Jobs.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "73e05b86eb76d331e4a6d59fd08cd702ce6c64babb48dfef1870f159aff0d232"
+  },
+  "Honua.Plugins.Abstractions.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9f9429baba65a0274f75eeacc798b5b0fd66a87dae1a29e533fecccccb76de73"
+  },
+  "Honua.Plugins.Abstractions.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ee38770d4a37374249f955a0f98c2f9563b3af98f6e1ea10bf999349d3b373df"
+  },
+  "Honua.Plugins.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "72f8344cc6a20c2a46b2969a929df2117a8e3d4ee3257c60e4d065566fad86bd"
+  },
+  "Honua.Plugins.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7e06eb5e1c2cb890822cd7c1cb68d2b909ead3feed53fc3aadd3cc551f38a69c"
+  },
+  "Honua.Postgres.Shared.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "786ae79c8d085d146682c8156672306eea0447bf6f6661abc2b8c1be47f83428"
+  },
+  "Honua.Postgres.Shared.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bc0829f9a93e95e9464e9c90d0788426ca2740288a24fcb643c2019b3ea93394"
+  },
+  "Honua.Postgres.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6e222ba09aced0068e2c8a3d6aa90456fe350d0574e411ded6a9c5068589c1b5"
+  },
+  "Honua.Postgres.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2a0dd171425416060855cf22e98481d672b51807e5bc311dab5799e58954fba4"
+  },
+  "Honua.Protocols.GeoServices.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "91876d3c426d2be61c71739e94440bbad0823c5ecb9524d4b8392ac760f4d6df"
+  },
+  "Honua.Protocols.GeoServices.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e8d2f9693ee129768259be540823317fad0c85102b5cbe9a2b38cb0d3115f29a"
+  },
+  "Honua.Protocols.OData.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f9d7fc735eb2702279e1e6d65708b274f661da4a94fca0467434ea4e12918c78"
+  },
+  "Honua.Protocols.OData.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "51eb1fe582199389e97c048eaffcc43e050037fbd43fe602c3e5631eba913fff"
+  },
+  "Honua.Protocols.Ogc.Shared.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "077c19bbb96ca59cee99e57a1774d64227519744e605ed07d985c0654b0532ae"
+  },
+  "Honua.Protocols.Ogc.Shared.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0a751eeee30c3d1c4a4f18c4999156823a27058555f566a43a140747a485ddd6"
+  },
+  "Honua.Protocols.OgcApi.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6ba1fd4b0057d1902582acdc807ca2e3b7c899afd8b0f67b4c0bfe1aa5390bae"
+  },
+  "Honua.Protocols.OgcApi.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6c504ab8d567a8a236105f8bde6770f09dc9c3e97d0f710fe8ff9782eeef5e32"
+  },
+  "Honua.Protocols.OgcClassic.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f837aa9c7d132ebdcf7b7be4c4d87ebb99b410fb7dd731ef63cc0299ab89f238"
+  },
+  "Honua.Protocols.OgcClassic.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d2e638621a22782c672f7c9d9eebca7adafbb6472608ff508200d550c8239dd1"
+  },
+  "Honua.Protocols.Scene.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2412fca607693a5bb17c50014b99d5a9a0905a9310928b08d1ef9ce2e8fb2ac4"
+  },
+  "Honua.Protocols.Scene.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7d1f8e94e848765acb885c8cb1f36beb4ea8914c2e18e0698399504a310ea79b"
+  },
+  "Honua.Protocols.SensorThings.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4303c29a47897ea38cd51dfa9692bca2d66c6384b1877dbeabbaed743076f998"
+  },
+  "Honua.Protocols.SensorThings.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "95eae010cad14ce67244bb7d6e287743c954ba0fe20f132ca347a5f8888662fc"
+  },
+  "Honua.Protocols.Stac.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5c9955fdf2f78a7ae2b4fccd45d2d64afec95adabd413a385f1da20681d81011"
+  },
+  "Honua.Protocols.Stac.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7c6814c314c4214fe6688e530e7781dab3bf050e1d281d346426c56e47c0dea4"
+  },
+  "Honua.Routing.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "762654df22c1765badb038a9d876adec1aea527cea2408fd4437dda8f49cfdc6"
+  },
+  "Honua.Routing.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9ab0510398375ee906d6c754a9d3e8110329f0485f230373a0ae3ddc4e99644c"
+  },
+  "Honua.Scene.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a875297fbfcc32eaf31430fac90f00c00a1fac45a02f36e16aa86b5f59082a7c"
+  },
+  "Honua.Scene.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "244696162e2b12bd25cefe724b7d7f75175889ce063e845aa21facb4dc0fecaf"
+  },
+  "Honua.Sdk.Abstractions.dll": {
+    "mode": 484,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d61ddf8965b6632f51f1c7c84ac9aee228a2931051ff3f8ecd184e7c6c77197e"
+  },
+  "Honua.Sdk.Field.dll": {
+    "mode": 484,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "369b89ade1934457e1f2e34cfdad753d004893f142575e076d6865709f7dfa44"
+  },
+  "Honua.Sdk.GeoServices.dll": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e2c863b58b475df7f10e61a5169b6e937c10738db6ff217548e93f204d123671"
+  },
+  "Honua.Sdk.Geometry.dll": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8965bc220be698fee861e510aeec2cb764365f5099cafdf83dd9781ff7a3f6d6"
+  },
+  "Honua.Server": {
+    "mode": 493,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bb57cd62715e5ab4b2c35ee739b643c4f291f32f88264525f6b2d125244ec106"
+  },
+  "Honua.Server.deps.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c784ba41ce43bc65b2ea71442ff26306765cd49d58ef45e39fc339219962511e"
+  },
+  "Honua.Server.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2860a978d577052e1a7e46c76ee2eb706ab7db8f2af3c30a6a79cc322fe097d7"
+  },
+  "Honua.Server.runtimeconfig.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "425577721cb9418b5185af6a286dc464083b1baaea51d713d4d1057677eb483b"
+  },
+  "Honua.Server.staticwebassets.endpoints.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c1686417e8d5c31bba969f12b6f3d2b35e6609adb5ca42f212261a3a02771aac"
+  },
+  "Honua.ServiceDefaults.dll": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d0274e486d1c0121f4306d03cd2140e3c8dae7920d6a1746488cb72603278a80"
+  },
+  "Honua.ServiceDefaults.pdb": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fb209ad245d68293f254400f832a5326fe689f2aa051dff0ea6f17deebfdded7"
+  },
+  "ICSharpCode.SharpZipLib.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "32ea2d0ce3512e74f1c7ad82591fe67e6b8939d76a8a4ff9c93ead030131e71c"
+  },
+  "K4os.Compression.LZ4.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "e282aadc2353b864fe95cd5fb525a1a093d99a30a5bf2530b7ab831d56179816"
+  },
+  "Microsoft.AspNetCore.Authentication.JwtBearer.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "54039387636c21ee47f27255653ab474ef1c50624db5bd66490b44b31cafd3da"
+  },
+  "Microsoft.AspNetCore.Authentication.OpenIdConnect.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "580e1c4bbab862e8160cd4f645422b8ff37982acc2c9ca92c2d5764c051da441"
+  },
+  "Microsoft.AspNetCore.OpenApi.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5a28df1cd347a6f40422748e633eeca3f3bd81b8d627e9d91061c09f1cc0991e"
+  },
+  "Microsoft.Azure.Amqp.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "eb58a9058b6cde95081608e1921967cc704d6e411745436b20c68caa37389980"
+  },
+  "Microsoft.Bcl.AsyncInterfaces.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f1e1d6e1a2990071b450bdf6c9618408ac0e3f24a3c7a3bef1f50508ba732ca5"
+  },
+  "Microsoft.Bcl.Cryptography.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "91c6bab93638c268569a38bc87770a5e3ef9932676f5b7a6d47aef4208062925"
+  },
+  "Microsoft.Data.Sqlite.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "18088975944ebf82225e4584991736be68c2b941ec19a748d7dd65df89872a3b"
+  },
+  "Microsoft.Extensions.AI.Abstractions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dd444efc3b9e2db2e4e7616909731b8dde824b554455014002167918b823eac4"
+  },
+  "Microsoft.Extensions.AI.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c6a0f61bdcad21629966414bfea45ba0f18e3fbdca87df74f3c1e594381d7643"
+  },
+  "Microsoft.Extensions.AmbientMetadata.Application.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3e2176bd74c04a0264f5f1ada03d614225830ce3de5fa11a957c0eacf9411de0"
+  },
+  "Microsoft.Extensions.Compliance.Abstractions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a6eae4c69aaf0f427cccc6af173f25536c9e046083d5e3cec5489754dcbc60ac"
+  },
+  "Microsoft.Extensions.DependencyInjection.AutoActivation.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b6358894aa0e6ab1f1df83da3ae7056faa8a7d6897caf943f2026a49157b5937"
+  },
+  "Microsoft.Extensions.DependencyModel.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0d7fae30684654fa9173ad248ab41b713a48d81df0ef446ee4e40c8d380893e8"
+  },
+  "Microsoft.Extensions.Diagnostics.ExceptionSummarization.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "511587456c5e78c6e9ff3710b34e1e0f30b8d321ef6dba22607978e3ec5174d3"
+  },
+  "Microsoft.Extensions.Http.Diagnostics.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "beb44a708be2f7f7390fd53e67ee623a0788fc9b103148762baa0f76d12a22c7"
+  },
+  "Microsoft.Extensions.Http.Polly.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "17190c079a6485bfc5dc2324f0257780f9b5684c9dd9215f9a8dd4dc1ed5b3b0"
+  },
+  "Microsoft.Extensions.Http.Resilience.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bdefcf49ca7f8e02a9e2de9d6e940e6adb2121556440494743300f347aa5a085"
+  },
+  "Microsoft.Extensions.Resilience.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8620a5a47607f9853ff6dece2650f49ad07209563d9d133549aff92d3b6d9689"
+  },
+  "Microsoft.Extensions.Telemetry.Abstractions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ddf305f4c9c6cdce184fa5af3963de0ecc08c3fc4cc8cefc900c5ad93e141dc0"
+  },
+  "Microsoft.Extensions.Telemetry.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c354a668737484c2cc0e3e342e88f80ce69cca040a52e0d5a5bdcd244373cb65"
+  },
+  "Microsoft.IO.RecyclableMemoryStream.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "631a5fc41df9498d032c0655ebd0e1209430ccffbec55667d89c2566b338ccc0"
+  },
+  "Microsoft.Identity.Client.Extensions.Msal.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "07109a2f30df782300077a567ade47cbd0a0502c75cd7c8a62192f7d64bb004e"
+  },
+  "Microsoft.Identity.Client.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5795027e9ae95eececb310a4fed3c502bb368039d186ab0884f64b7792b84717"
+  },
+  "Microsoft.IdentityModel.Abstractions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "84a6c307fe84453c9fc3a1af45bf2302b5d2aba4d5b9bfb7d581d6a28787461f"
+  },
+  "Microsoft.IdentityModel.JsonWebTokens.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4f61fd3d3f5003951a09cdd27ffdc3c4841a158d27a6d7247be3e5939e7dab32"
+  },
+  "Microsoft.IdentityModel.Logging.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2bc4582ae62236f066901a7dcb2a88d04a181ad1978f2db2f4314df6ae1a50c6"
+  },
+  "Microsoft.IdentityModel.Protocols.OpenIdConnect.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7921aef6fa1da2e563a237dda129b12407ac6c56448bb0eb7eebc59bb6c6babb"
+  },
+  "Microsoft.IdentityModel.Protocols.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "40ada0b98384788970117cadf63863edd99bd5bd6fb8076f6da68d65f6dbda4f"
+  },
+  "Microsoft.IdentityModel.Tokens.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "106db045348a9b767f3002d4ec3bb582c9141f6d8e9966e1e0ad58a71ba42b8b"
+  },
+  "Microsoft.OpenApi.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "aba291b4c5ba7ea2d025bcc9e99865a3a1cb9e9f36109a5efdc7ab8af3e1da51"
+  },
+  "NetTopologySuite.Features.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9b9d025e65ed1c984489f7609a2347f225ee8e43c376137605608d50acf3a106"
+  },
+  "NetTopologySuite.IO.Esri.Shapefile.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a98dcfc1d6b83060d02a4a1cf4ce3fede56e682d1585d9fffc635a5c63a2d068"
+  },
+  "NetTopologySuite.IO.GeoJSON.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "7543cc805a9adde3cfb5de1d7a84916cb24e6ab8fc153cc0d8eb884b0f56885e"
+  },
+  "NetTopologySuite.IO.GeoJSON4STJ.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f5f8ad19538eb4883dba1035c3434d549876b9909614385b18c3711eb85be349"
+  },
+  "NetTopologySuite.IO.GeoPackage.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6e45e946186004ec484a311f12bbc0219d06290c9cbde98756d352cfe9c05607"
+  },
+  "NetTopologySuite.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "98fa6bae8b75b5f9445236679883fa27750d990aec11e985b85b57a30c37a858"
+  },
+  "Newtonsoft.Json.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "72cf291d4bab0edd08a9b07c6173e1e7ad1abb7ab727fd7044bf6305d7515661"
+  },
+  "Nito.AsyncEx.Context.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "02cc09c061f8927841659b06031d800e969eff20a68b9462672a0fa68c3b43df"
+  },
+  "Nito.AsyncEx.Coordination.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d2baa6a62d5328e982707eeafaaac23428a36c3af78bceea44a0b0f5df34514e"
+  },
+  "Nito.AsyncEx.Interop.WaitHandles.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a2e1affc27326261bfcdc5f2f64621802f8498c643d8be1f0258142467f65ceb"
+  },
+  "Nito.AsyncEx.Oop.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c438a7f3cb756a2738e4cfc6f0445770da61b536f2b8f9d02b0bcb7d550ea248"
+  },
+  "Nito.AsyncEx.Tasks.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2b7b0132e793b248352ea719ac116365643279fc8e2f25de4f516a11ba7be41e"
+  },
+  "Nito.Cancellation.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b0ef5dfb70ec0486f0a332b83dd271b89d7e2b7282220b7b17cb1516e9dae780"
+  },
+  "Nito.Collections.Deque.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "509bed02f2ea6c4bff4e68cae5907797244d1e87a58e7aad75748139ad70eeda"
+  },
+  "Nito.Disposables.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2e1e58ae51be2bca21e1574de9d02435a18d6e514304a5c6a92d273cd910f703"
+  },
+  "NodaTime.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8684691312e98ac459817812466c900c24605bfd26e94fb37bfb3c3b87d66c5a"
+  },
+  "Npgsql.OpenTelemetry.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b321c9461d1b85362ddaf7e8dc4614891eef5527fd50f1595d929703f4207a4b"
+  },
+  "Npgsql.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2825fff12be535dfc83bbd2a7a8f10fb77e4dac168043746eb82a2dd787b00e0"
+  },
+  "OpenTelemetry.Api.ProviderBuilderExtensions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5c5727de149a0232825774a8ee75b60581ce19ce8b944d422bd545e2e3d7f915"
+  },
+  "OpenTelemetry.Api.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ca5ddb7a51bcbb1ab8bcc6484603c70a4077142a8745d521c4bd2363f9e7c217"
+  },
+  "OpenTelemetry.Exporter.OpenTelemetryProtocol.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "20bf20b94e2e92a73d20d97b81d9cd3b26ef0967ff29f80d84b421c4317ac77e"
+  },
+  "OpenTelemetry.Exporter.Prometheus.AspNetCore.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bd9335ea35eb5cf8a0a3dbefcd72d0412dfc9bd464c2de62366a439034226d37"
+  },
+  "OpenTelemetry.Extensions.AWS.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "936c82e4bcfd735a578cfb1c3021b2c53d0572c9f5e0635d9baa13c39ca6d20a"
+  },
+  "OpenTelemetry.Extensions.Hosting.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "bc79d7cc354b79372378604293cd06ab5048bbf3813ca03a6127f004fe2ee7de"
+  },
+  "OpenTelemetry.Instrumentation.AspNetCore.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0132191246f318d899beba980c44e0226308613bd982b41dfa12698cb789edeb"
+  },
+  "OpenTelemetry.Instrumentation.Http.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "c1bca55342c2ae478dae1a2a49f1a1a4153ed636e0ceb7f693aa6428323fe722"
+  },
+  "OpenTelemetry.Instrumentation.Process.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a789454f78efbf4d2f04605b98d3f143f6396bec208f4b5765e8e8d2d0f35143"
+  },
+  "OpenTelemetry.Instrumentation.Runtime.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5cf56e5be2cddaa3a1409afa19bc196b65177a78e655822d4e865814c3dce7ed"
+  },
+  "OpenTelemetry.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "edc9799efd614cb083193d90eafcd99abf70496738c3065933093cf99d162cae"
+  },
+  "Parquet.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "847d9f4f962521dadb7556d4c38c589f5732c9fdfe61b58f927836dd697df95d"
+  },
+  "ParquetSharp.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "743e5f5f4399434148ca6cd71ee3ec1ff8e378dd252624cef0bf8b3a21686557"
+  },
+  "ParquetSharpNative.so": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a3cddffbbae35377eb987ddc9f1a5dd83efa327cc552af21be73fd10af4d0061"
+  },
+  "Polly.Core.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "802ffe5c74c26cf6bdd0f0ecacc36965807a267765f61b63eea8605da15fe0e3"
+  },
+  "Polly.Extensions.Http.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d85928ecbae1a7ba8ef218bcbc38e731daa531456b5d18e160f49a5e3844025c"
+  },
+  "Polly.Extensions.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8adac7a20cd056b9a8623efb6e6f9b99a82e18d3c7b7f6c788f7fc4b20ce5f18"
+  },
+  "Polly.RateLimiting.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "afe3042cd4062438857d42880623845f32575375f460fd1ac07f705ea0211804"
+  },
+  "Polly.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "6b1ce3233d82c4e2a6141054b25f0bc63ad6b9b493c4bec2c6fe47fab3924584"
+  },
+  "ProjNET.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "f873190060e54a0c071dacd534e0dd676db82f2535c24dbc57be5c518c2da4cd"
+  },
+  "SQLitePCLRaw.batteries_v2.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1ee3c6ff4d39171690d6ff6f84b4d876ed038ca28e39bb6e74995f52d2aacf8b"
+  },
+  "SQLitePCLRaw.core.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b72c9dfe1479a568d6b84e249eaf949e76c757888f8056fb6ddb9c0480e0dd25"
+  },
+  "SQLitePCLRaw.provider.e_sqlite3.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1d4cb69b3aaf6a9cf40dfe179cc16dd678f12bc024b212d4297654e0a29e220d"
+  },
+  "Scalar.AspNetCore.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ec3142992225a511836ce335a85c32b37f13d6106c53d4389edba73da2d433d4"
+  },
+  "Serilog.AspNetCore.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "a550c57df7a04edbed00da036fc14be12acd0d425b7401855975fb628e3dbada"
+  },
+  "Serilog.Enrichers.Environment.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "fb988c77cc193ea3f0115b47c0bca11d073b1198fea8d9506ee0767b48ec3bdb"
+  },
+  "Serilog.Enrichers.Span.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8eba21d7f3810fabfbdc5114190b6bbe0a8813c49185f3e2faec35d5f883ba30"
+  },
+  "Serilog.Enrichers.Thread.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "74b88ad495b8699fb214d83f7ea371f3470ece05948111c99e72ddd5f3f1d852"
+  },
+  "Serilog.Extensions.Hosting.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3e6d0284179ee0e1c197568fd79b58f869d15298fff8ecb8447322fe87d44f47"
+  },
+  "Serilog.Extensions.Logging.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "80d3edbe3e3ac0b4c5bc764474220e7da11df8d285e0098f3dc1b65a734c8507"
+  },
+  "Serilog.Formatting.Compact.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "319fbcefc2161dd50ccdd8d60b30edee48a09f794aedb28421a23f35ddd670d9"
+  },
+  "Serilog.Settings.Configuration.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ec8cfd1f8970a44e2aa3f7bcc71116ca2691b196564bff83e3e3ead0c1143b67"
+  },
+  "Serilog.Sinks.Console.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dc88002ddd9f5fd0ffec9a6568ef89954671f60f2c9161593ee78932538c1e3e"
+  },
+  "Serilog.Sinks.Debug.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "df543d3df8bd00d72e5eb2b9b2a15e67a6e4d10c13834de4cedbf500b8793e01"
+  },
+  "Serilog.Sinks.File.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "4f4282671c2ac68284b4dc99f7a76eac9cbd4e659978cef642cff9e6c01b676d"
+  },
+  "Serilog.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9fbf7441a9bdc9459652dc66e18f008040651f14cb8d7a7bb806ac4a8b722d10"
+  },
+  "SkiaSharp.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "b0f9102f6c51d6daa13e5b682c2c6f7223ff1490418bbd5202797976db18d540"
+  },
+  "Snappier.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "cfccfe3683587e56a8ae91b69a3a036d1cf45291334bf6760de857ebf2db0b35"
+  },
+  "System.ClientModel.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "dec5e22b71a1685c5e6e97cd28b629f0aa6703fb87b6950df28e79fc1804290c"
+  },
+  "System.IO.Hashing.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "cea6795cf9f7b139b2215ff6de794a6f6e44e78640fb30fa4c0d5fa8472df8e5"
+  },
+  "System.IdentityModel.Tokens.Jwt.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3d55b14eabadaf18aefea2c4eb085428e0485063ae3ea91cac072e3b5f951a83"
+  },
+  "System.Memory.Data.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "2c1035b0106dbb2de7913d151e06071ed617bb58bbb3d6cd46a2dd0f6a03617b"
+  },
+  "System.Numerics.Tensors.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3631f9aa76c0314031a2bc1eab8a38f90002096c9f0e6661afcba6447a4620e8"
+  },
+  "System.Security.Cryptography.ProtectedData.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "80566f0839ece5946e66bf9f00d723e59e371ba1341a18e00c7c7a7c49298e1d"
+  },
+  "ZstdSharp.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "177f541b9bba3cfe89d3fe9565ea9f78285ef8499d689dcfd5de0018b6fa43e5"
+  },
+  "admin-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3689d102107fe10bded4d94099f4cec2e83e53efdb8864d3c4658ef2ec68f9fd"
+  },
+  "appsettings.HttpResilience.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "3a88289dc8df865591345f128b574adbbcdff9b3d934b319d0443760b4a3e6c8"
+  },
+  "appsettings.Production.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "518755e3928c1005e2f6bfb6da862eca4fe5ce1476f29e31f33a273d3a4cc5f3"
+  },
+  "appsettings.Security.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "25cac60bc26e3d074fefade37e8cfc2f59b730e0140980edd519c99b0ae93ecc"
+  },
+  "appsettings.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "d9e8aad6a3986845a848783e222f34ca9215b59c4dbcbae1b31a7f3c67788f74"
+  },
+  "dbup-core.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "96c392a421de4b25581edd7b030af7ea0b802d840c292a575512bfafe0f5c3f3"
+  },
+  "dbup-postgresql.dll": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "5942def18be71e7e7bd1edb49134478d935c25891a4c2dea3f502f0431b52f23"
+  },
+  "fixtures": {
+    "mode": 509,
+    "uid": 0,
+    "gid": 0
+  },
+  "fixtures/scenes": {
+    "mode": 509,
+    "uid": 0,
+    "gid": 0
+  },
+  "fixtures/scenes/downtown-honolulu": {
+    "mode": 509,
+    "uid": 0,
+    "gid": 0
+  },
+  "fixtures/scenes/downtown-honolulu/metadata": {
+    "mode": 509,
+    "uid": 0,
+    "gid": 0
+  },
+  "fixtures/scenes/downtown-honolulu/metadata/scene.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1c95459d4819a2bf011d9da36f517141af668711ac4d1cdca3bc65a32142904f"
+  },
+  "fixtures/scenes/downtown-honolulu/tiles": {
+    "mode": 509,
+    "uid": 0,
+    "gid": 0
+  },
+  "fixtures/scenes/downtown-honolulu/tiles/0.b3dm": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "0bbfbf05927e85c28c08cca0e1f15a15dbf06c20b5d703404d8529610683ee63"
+  },
+  "fixtures/scenes/downtown-honolulu/tileset.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "8f52090716d28649ba4b2b3f71c8e5d1b99260a927221b958e0a89e14360e588"
+  },
+  "honua-protocol-profile.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "ed6fe7def70a044d2f220ea8e96d01cd49567923342e2cc6d2cc5453fb774f21"
+  },
+  "libSkiaSharp.so": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1b8c6c179ba8b747dd76f7c22689057cc76a8e7d2505f9fe2bf8ee32af518dd0"
+  },
+  "libe_sqlite3.so": {
+    "mode": 500,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "eddcd4aa561d5b8f252db77e8272e7d1aed96bcab9fda3f177ca542f916290bf"
+  },
+  "ogc-coverages-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "1bd4f0e4980a1ac8c5e59310e645beadb4038b8b7438c76de16224822d4aefe5"
+  },
+  "ogc-maps-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "23bb861af44ab226c9759057884a0aa401c5d117f4b2fbfd0bcabaf4e6aff916"
+  },
+  "ogc-processes-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "270e92c8770d61dc9ee0422b44ba5ccd2108f60334309b910a8b6219375c52f9"
+  },
+  "ogc-styles-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "394bd99acab423f60c27a5ce659545fc02526357216c9b5e804ed0343cd969df"
+  },
+  "ogc-tiles-openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "10c924b1f6454821350d31e4582095073b07e5f9be3a925c36f5034cca0de433"
+  },
+  "openapi.json": {
+    "mode": 436,
+    "uid": 0,
+    "gid": 0,
+    "sha256": "9b4688505cd2de3fdfb1a5f4c923d9520e3dd962609c212d92aba05178c2320c"
+  }
+}
