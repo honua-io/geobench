@@ -14,7 +14,10 @@ case ${3:-prefix} in
     if [[ $3 == point-filter-guarded ]]; then variant=-guarded; fi
     probe="$here/point-filter.py"
     image=postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f ;;
-  *) echo "expected prefix, point-filter or point-filter-guarded" >&2; exit 2 ;;
+  page-count)
+    probe="$here/page-count.py"
+    image=postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f ;;
+  *) echo "expected prefix, point-filter, point-filter-guarded or page-count" >&2; exit 2 ;;
 esac
 python3 "$probe" "generate$variant" "$out/benchmark.sql"
 id=$(docker run --rm -d --network none --cpus 1 --memory 1g --shm-size 192m --tmpfs /var/lib/postgresql/data:rw,nosuid,size=550m -e POSTGRES_DB=original -e POSTGRES_USER=geobench -e POSTGRES_HOST_AUTH_METHOD=trust "$image")
