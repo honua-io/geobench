@@ -158,7 +158,7 @@ def output_shape_summary(path: Path) -> list[dict[str, Any]]:
     for entry in payload:
         if not isinstance(entry, dict):
             continue
-        entries.append({
+        row = {
             "suite": entry.get("suite"),
             "request": entry.get("request"),
             "status": entry.get("status"),
@@ -166,7 +166,11 @@ def output_shape_summary(path: Path) -> list[dict[str, Any]]:
             "bytes": entry.get("bytes"),
             "sha256": entry.get("sha256"),
             "summary": entry.get("summary"),
-        })
+        }
+        if "raster_header_valid" in entry:
+            row.update(imageFormat=entry.get("image_format"), dimensions=entry.get("dimensions"),
+                       rasterHeaderValid=entry["raster_header_valid"], decodedPixels=entry.get("decoded_pixels"))
+        entries.append(row)
     return entries
 
 
@@ -180,6 +184,9 @@ def server_summary(results_dir: Path, server_dir: Path) -> dict[str, Any]:
     return {
         "server": server,
         "resultMetrics": report_results,
+        "rasterDatabaseIo": {
+            path.name: read_json(path)["summary"] for path in sorted(server_dir.glob("*-run*-io.json"))
+        },
         "outputShapes": output_shape_summary(server_dir / "output-shape.json"),
         "artifacts": {
             "runtimeMonitor": str(server_dir / "runtime-monitor.ndjson") if (server_dir / "runtime-monitor.ndjson").exists() else None,

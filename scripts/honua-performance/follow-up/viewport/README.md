@@ -137,3 +137,17 @@ and query results. `benchmark.sql`, `environment.txt` and `host-load.txt`
 record the SQL, fixture checksum, relation sizes, workload settings and host
 load. The archived `viewport.csv` is a copy of the generated `summary.csv`.
 [Paired SQL results (viewport.csv)](https://github.com/honua-io/geobench/pull/60#issuecomment-7444243427)
+
+## Point-coordinate filter replay
+
+The optional `point-filter` mode replays the captured OGC page and exact count
+against inclusive coordinate checks for a native point rectangle. The evidence
+includes both ID layouts, boundary controls, raw plans and replay instructions.
+[Exact counts for point viewports](https://github.com/honua-io/geobench/blob/db1af7979ecb26f1248b45965002ff758537d263/docs/evidence/ogc-point-filter-20261207/README.md)
+
+The `page-count` mode compares single-scan pages against the existing page
+and conditional exact count under forced plans. The `plan-history` mode
+tracks which plans PostgreSQL selects as it repeatedly executes those
+queries against small, medium and varied windows.
+[Page and count timings](https://github.com/honua-io/geobench/blob/db1af7979ecb26f1248b45965002ff758537d263/docs/evidence/ogc-page-count-20261207/README.md) ·
+[Prepared plan histories](https://github.com/honua-io/geobench/blob/db1af7979ecb26f1248b45965002ff758537d263/docs/evidence/ogc-plan-history-20261207/README.md)

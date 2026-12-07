@@ -146,42 +146,11 @@ curl -sf -X PUT "${GS_URL}/geoserver/rest/layers/geobench:bench_points" \
 if [ "${ENABLE_WCS}" = "1" ]; then
   echo "[optional] Publishing self-contained WCS coverage..."
   TMPDIR="$(mktemp -d)"
-  TIF_PATH="${TMPDIR}/${WCS_STORE_NAME}.tif"
-  WCS_COVERAGE_PARAM="${WCS_COVERAGE_ID//:/%3A}"
+  TIF_PATH="${GEOBENCH_RASTER_PATH:-${TMPDIR}/${WCS_STORE_NAME}.tif}"
 
-  python3 - "${TIF_PATH}" <<'PY2'
-import sys
-import numpy as np
-from osgeo import gdal, osr
-
-output_path = sys.argv[1]
-cols = 7200
-rows = 3600
-pixel_size = 0.05
-
-driver = gdal.GetDriverByName("GTiff")
-dataset = driver.Create(
-    output_path,
-    cols,
-    rows,
-    1,
-    gdal.GDT_UInt16,
-    options=["TILED=YES", "COMPRESS=DEFLATE"],
-)
-dataset.SetGeoTransform((-180.0, pixel_size, 0.0, 90.0, 0.0, -pixel_size))
-spatial_ref = osr.SpatialReference()
-spatial_ref.ImportFromEPSG(4326)
-dataset.SetProjection(spatial_ref.ExportToWkt())
-band = dataset.GetRasterBand(1)
-band.SetNoDataValue(0)
-base_row = np.arange(cols, dtype=np.uint16)
-for row in range(rows):
-    values = ((base_row + row) % 2047) + 1
-    band.WriteArray(values.reshape(1, cols), 0, row)
-band.FlushCache()
-dataset.FlushCache()
-dataset = None
-PY2
+  if [ -z "${GEOBENCH_RASTER_PATH:-}" ]; then
+    python3 "${SCRIPT_DIR}/../../data/small/generate_raster.py" "${TIF_PATH}"
+  fi
 
   WCS_UPLOAD_URL="${GS_URL}/geoserver/rest/workspaces/geobench/coveragestores/${WCS_STORE_NAME}/file.geotiff?configure=first&coverageName=${WCS_COVERAGE_NAME}"
   WCS_UPLOAD_CODE="$({ curl -s -o /dev/null -w "%{http_code}" -X PUT "${WCS_UPLOAD_URL}" ${AUTH} -H "Content-Type: image/tiff" --data-binary @"${TIF_PATH}"; } || true)"
@@ -192,16 +161,17 @@ PY2
   fi
   echo "  Uploaded ${WCS_COVERAGE_ID} (HTTP ${WCS_UPLOAD_CODE})"
 
-  WCS_VERIFY_URL="${GS_URL}/geoserver/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=${WCS_COVERAGE_PARAM}&CRS=EPSG:4326&BBOX=139.2325,35.2325,139.3325,35.3325&WIDTH=64&HEIGHT=64&FORMAT=GeoTIFF"
+  WCS_VERIFY_URL="$(python3 "${SCRIPT_DIR}/../../scripts/wcs_request.py" -- "${GS_URL}/geoserver/wcs" geoserver \
+    "${WCS_COVERAGE_ID}" "139.2325,35.2325,139.3325,35.3325" 64 64 image/tiff)"
   WCS_VERIFY_PATH="${TMPDIR}/verify.tif"
   WCS_VERIFY_CODE="$({ curl -s -o "${WCS_VERIFY_PATH}" -w "%{http_code}" "${WCS_VERIFY_URL}"; } || true)"
   WCS_VERIFY_SIZE="$(wc -c < "${WCS_VERIFY_PATH}" 2>/dev/null | tr -d ' ' || echo 0)"
-  if [ "${WCS_VERIFY_CODE}" != "200" ] || [ "${WCS_VERIFY_SIZE}" -le 0 ]; then
+  if [ "${WCS_VERIFY_CODE}" != "200" ] || ! python3 "${SCRIPT_DIR}/../../scripts/raster_evidence.py" "${WCS_VERIFY_PATH}" 64 64; then
     echo "ERROR: WCS GetCoverage verification failed for ${WCS_COVERAGE_ID} (HTTP ${WCS_VERIFY_CODE}, bytes ${WCS_VERIFY_SIZE})" >&2
     rm -rf "${TMPDIR}"
     exit 1
   fi
-  echo "  OK: WCS GetCoverage returned ${WCS_VERIFY_SIZE} byte(s)"
+  echo "  OK: WCS GetCoverage returned a 64x64 GeoTIFF (${WCS_VERIFY_SIZE} bytes)"
   rm -rf "${TMPDIR}"
 fi
 

@@ -21,6 +21,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from raster_evidence import decoded_raster_pixels, raster_shape
+from raster_source_evidence import aligned_bbox, verify_source_window
+from wcs_request import coverage_url
+
 DEFAULT_IMAGE_SIZE = 256
 
 
@@ -316,27 +320,6 @@ def geoservices_feature_shape(payload: Any) -> dict[str, Any]:
         "metadata_flags": flags,
         "summary": summary,
     }
-
-
-def parse_png_dimensions(body: bytes) -> dict[str, int] | None:
-    if len(body) < 24:
-        return None
-    if body[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    if body[12:16] != b"IHDR":
-        return None
-    return {
-        "width": int.from_bytes(body[16:20], "big"),
-        "height": int.from_bytes(body[20:24], "big"),
-    }
-
-
-def raster_shape(body: bytes) -> dict[str, Any]:
-    dimensions = parse_png_dimensions(body)
-    summary = f"bytes={len(body)}"
-    if dimensions:
-        summary += f"; dimensions={dimensions['width']}x{dimensions['height']}"
-    return {"dimensions": dimensions, "summary": summary}
 
 
 def server_config(server: str) -> ServerConfig:
@@ -657,28 +640,69 @@ def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
     ]
 
 
-def wcs_requests(server: ServerConfig) -> list[dict[str, str]]:
-    if server.name != "geoserver":
+def coverage_requests(server: ServerConfig, suite: str, explicit_nearest: bool = False) -> list[dict[str, Any]]:
+    if server.name not in ("honua", "geoserver"):
         return []
+    honua = server.name == "honua"
+    cog = suite == "cog-export"
+    sizes = {"small": 0.1, "medium": 5.0, "large": 30.0}
+    if cog:
+        sizes["hd512"] = 5.0
+    scenario_env = "COG_EXPORT_SCENARIOS" if cog else "WCS_SCENARIOS"
+    selected = selected_csv(scenario_env, ",".join(sizes)) if env(scenario_env, "") else set(sizes)
+    sizes["native256"] = 12.8
+    if not cog:
+        sizes.update(source16=0.8, source384=19.2)
+    mode = env("RASTER_WINDOW_MODE", "") or "moving"
+    if mode not in ("moving", "aligned"):
+        raise ValueError("RASTER_WINDOW_MODE must be moving or aligned")
 
-    coverage = env("GEOSERVER_WCS_COVERAGE", env("WCS_COVERAGE", "geobench:bench_raster"))
+    coverage = env("HONUA_WCS_COVERAGE" if honua else "GEOSERVER_WCS_COVERAGE", "")
+    coverage = coverage or env("WCS_COVERAGE", "") or ("coverage_0" if honua else "geobench:bench_raster")
+    export_format = (env("COG_EXPORT_FORMAT", "") or "png").lower()
+    if export_format == "geotiff":
+        export_format = "tiff"
+    if cog and honua:
+        service = env("HONUA_IMAGESERVER_ID", "") or env("HONUA_COG_SERVICE_ID", "") or env("HONUA_SERVICE_NAME", "default")
+        path = f"/rest/services/{urllib.parse.quote(service, safe='')}/ImageServer/exportImage"
+        protocol = "imageserver"
+    else:
+        service = urllib.parse.quote(env("HONUA_SERVICE_NAME", "default"), safe="")
+        path = (env("HONUA_WCS_PATH", "") or f"/ogc/services/{service}/wcs") if honua else "/geoserver/wcs"
+        protocol = "wcs"
+        if cog:
+            request_format = "GeoTIFF" if export_format == "tiff" else "image/png"
+        else:
+            request_format = env("HONUA_WCS_FORMAT", "") if honua else ""
+            request_format = request_format or env("WCS_FORMAT", "") or ("image/tiff" if honua else "GeoTIFF")
 
-    sample_bbox_4326 = "139.2325,35.2325,139.3325,35.3325"
-    base = f"{server.base_url}/geoserver/wcs"
-    return [
-        {
-            "family": "raster",
-            "protocol": "wcs",
-            "suite": "wcs",
-            "request": "small",
-            "url": (
-                f"{base}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE={urllib.parse.quote(coverage)}"
-                f"&CRS=EPSG:4326&BBOX={sample_bbox_4326}&WIDTH=256&HEIGHT=256&FORMAT=GeoTIFF"
-            ),
-        },
-    ]
-
-
+    # Use the formats required by the k6 checks independently of the HTTP content type.
+    expected_format = "tiff" if not cog or export_format in ("tiff", "geotiff") else "png"
+    requests = []
+    for name, span in sizes.items():
+        if name not in selected:
+            continue
+        fixed = mode == "aligned" or name == "native256"
+        bbox = aligned_bbox(name) if fixed else bbox_around_point(139.2825, 35.2825, span / 2)
+        size = 512 if name == "hd512" else DEFAULT_IMAGE_SIZE
+        if protocol == "imageserver":
+            params = {
+                "bbox": bbox, "bboxSR": "4326", "imageSR": "4326",
+                "size": f"{size},{size}", "format": export_format, "f": "image",
+                "interpolation": "RSP_NearestNeighbor",
+            }
+            url = f"{server.base_url}{path}?{urllib.parse.urlencode(params)}"
+        else:
+            url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format)
+            if explicit_nearest:
+                method = "nearest neighbor" if honua else "http://www.opengis.net/def/interpolation/OGC/1/nearest-neighbor"
+                url += "&" + urllib.parse.urlencode({"INTERPOLATION": method})
+        requests.append({
+            "family": "raster", "protocol": protocol, "suite": suite, "request": name,
+            "url": url, "window_mode": mode,
+            "expected_format": expected_format, "expected_dimensions": {"width": size, "height": size},
+        })
+    return requests
 
 
 def geoservices_identify_requests(server: ServerConfig) -> list[dict[str, str]]:
@@ -971,6 +995,9 @@ def summarize_entry(entry: dict[str, Any], body: bytes, payload: Any | None) -> 
         "sha256": sha256_bytes(body),
     }
 
+    if "window_mode" in entry:
+        summary["window_mode"] = entry["window_mode"]
+
     if entry["family"] == "feature":
         if entry.get("protocol") == "geoservices-rest":
             summary.update(geoservices_feature_shape(payload))
@@ -978,12 +1005,24 @@ def summarize_entry(entry: dict[str, Any], body: bytes, payload: Any | None) -> 
             summary.update(feature_shape(payload))
     else:
         summary.update(raster_shape(body))
+        if "expected_format" in entry:
+            summary.update(expected_format=entry["expected_format"], expected_dimensions=entry["expected_dimensions"])
+            valid = (
+                entry["status"] == 200 and summary["image_format"] == entry["expected_format"]
+                and summary["dimensions"] == entry["expected_dimensions"]
+            )
+            summary["raster_header_valid"] = valid
+            if valid:
+                summary["decoded_pixels"] = decoded_raster_pixels(body, summary["dimensions"], summary["image_format"])
+            else:
+                summary["decoded_pixels"] = {"status": "unverified", "reason": "response header mismatch"}
+            summary["summary"] += f"; header_valid={valid}; pixels={summary['decoded_pixels']['status']}"
 
     return summary
 
 
 def summarize_error(entry: dict[str, Any], error: str) -> dict[str, Any]:
-    return {
+    summary = {
         "family": entry["family"],
         "protocol": entry["protocol"],
         "suite": entry["suite"],
@@ -995,6 +1034,14 @@ def summarize_error(entry: dict[str, Any], error: str) -> dict[str, Any]:
         "sha256": "",
         "summary": f"error={error}",
     }
+    if "window_mode" in entry:
+        summary["window_mode"] = entry["window_mode"]
+    if "expected_format" in entry:
+        summary.update(
+            expected_format=entry["expected_format"], expected_dimensions=entry["expected_dimensions"],
+            raster_header_valid=False, decoded_pixels={"status": "unverified", "reason": "request failed"},
+        )
+    return summary
 
 
 def main() -> int:
@@ -1002,12 +1049,13 @@ def main() -> int:
     parser.add_argument("--server", required=True, choices=["honua", "geoserver", "qgis"])
     parser.add_argument("--tests", nargs="*", default=[], help="Selected benchmark tests")
     parser.add_argument("--output", required=True, help="Output JSON file")
+    parser.add_argument("--explicit-wcs-nearest", action="store_true", help="Request nearest-neighbor interpolation in WCS KVP")
     args = parser.parse_args()
 
     server = server_config(args.server)
     enabled_tests = [test for test in args.tests if test]
 
-    requests: list[dict[str, str]] = []
+    requests: list[dict[str, Any]] = []
     if any(test in enabled_tests for test in ("attribute-filter", "spatial-bbox", "concurrent")):
         requests.extend(feature_requests(server))
     if "pagination" in enabled_tests:
@@ -1028,8 +1076,9 @@ def main() -> int:
         requests.extend(wms_filtered_requests(server))
     if "wmts" in enabled_tests:
         requests.extend(wmts_requests(server))
-    if "wcs" in enabled_tests:
-        requests.extend(wcs_requests(server))
+    for suite in ("wcs", "cog-export"):
+        if suite in enabled_tests:
+            requests.extend(coverage_requests(server, suite, args.explicit_wcs_nearest))
     if "geoservices-identify" in enabled_tests:
         requests.extend(geoservices_identify_requests(server))
 
@@ -1061,6 +1110,11 @@ def main() -> int:
         "tests": enabled_tests,
         "entries": entries,
     }
+
+    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
+    coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
+    if raster_source and coverage_specs:
+        output["raster_source"] = verify_source_window(Path(raster_source), coverage_specs, server.name, http_get)
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)

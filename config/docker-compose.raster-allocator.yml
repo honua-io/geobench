@@ -1,0 +1,6 @@
+# Optional GeoServer native-memory configuration for capacity trials in the 4 GiB container.
+services:
+  geoserver:
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"

@@ -190,6 +190,14 @@ This audit is not part of the benchmark result. It records:
 The audit exists to make protocol comparisons publishable and to catch accidental response
 shape drift without exposing raw payloads.
 
+For WCS and COG export, the audit samples each selected window size at a fixed location shared
+by both products. It reads the actual PNG or TIFF header and checks the requested format and
+dimensions. If the audit Python environment includes Rasterio, it also records each band's
+data type, color interpretation, nodata value, decoded pixel hash and validity-mask hash.
+Different compression can produce identical samples. A header-only match or a window filled
+entirely with nodata receives a partial verdict. A single sampled location covers only that
+window, while the timed workload exercises the seeded request distribution.
+
 The generated report also includes a payload comparability summary. It distinguishes metadata-only
 differences from core payload drift such as feature count changes, geometry-type changes, or
 property-schema changes. This still does not replace full semantic validation or production
@@ -227,7 +235,7 @@ messier than the primary track. They should be published separately with explici
 | Feature | WFS filtered queries | Yes | Yes | Pending | Secondary | Current harness uses the shared Honua/GeoServer WFS 2.0 + FES 2.0 profile; QGIS needs a separate 1.1-equivalent row |
 | Feature | WMS GetMap with OGC `FILTER` | Yes | Yes | No | Secondary | Deterministic equality/range/like filter patterns on raster rendering |
 | Raster/Tiles | WMTS tile fetch | No | Yes | No | Secondary | Published only as an explicit warm-tile-cache row; cache-fill or uncached behavior belongs in a separate diagnostic track |
-| Raster | WCS coverage access | No | Yes | No | Experimental | Requires explicit coverage configuration and shared sample coverage data |
+| Raster | WCS coverage access | Yes | Yes | No | Experimental | Honua WCS 1.0 and GeoServer WCS 2.0.1 serve the same checksummed GeoTIFF. Paired timings require matching decoded grids, samples and masks for the measured window. |
 
 ### Supplemental Native Track
 

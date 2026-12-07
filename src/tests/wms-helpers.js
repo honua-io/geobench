@@ -17,8 +17,8 @@ var SERVERS = {
       tileFormat: "image/png",
     },
     wcs: {
-      path: __ENV.HONUA_WCS_PATH || "/ogc/services/default/wcs",
-      coverage: __ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster",
+      path: __ENV.HONUA_WCS_PATH || "/ogc/services/" + encodeURIComponent(__ENV.HONUA_SERVICE_NAME || "default") + "/wcs",
+      coverage: __ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "coverage_0",
       format: __ENV.HONUA_WCS_FORMAT || "image/tiff",
       crs: "EPSG:4326",
     },
@@ -280,17 +280,27 @@ export function buildWcsGetCoverageRequest(serverName, params) {
   var height = params.height || TILE_DIMENSION;
   var format = params.format || server.config.wcs.format || "GeoTIFF";
   var crs = params.crs || server.config.wcs.crs || "EPSG:4326";
-  var version = params.version || "1.0.0";
+  var version = params.version || (server.name === "geoserver" ? "2.0.1" : "1.0.0");
   var url = server.config.baseUrl + server.config.wcs.path;
 
   url += "?SERVICE=WCS";
   url += "&VERSION=" + encodeURIComponent(version);
   url += "&REQUEST=GetCoverage";
-  url += "&COVERAGE=" + encodeURIComponent(params.coverage);
-  url += "&CRS=" + encodeURIComponent(crs);
-  url += "&BBOX=" + bbox;
-  url += "&WIDTH=" + width;
-  url += "&HEIGHT=" + height;
+  if (version === "2.0.1") {
+    if (crs !== "EPSG:4326") throw new Error("WCS 2.0.1 subsets require a native EPSG:4326 coverage");
+    var bounds = String(bbox).split(",");
+    url += "&COVERAGEID=" + encodeURIComponent(params.coverage.replace(":", "__"));
+    url += "&SUBSET=" + encodeURIComponent("Long(" + bounds[0] + "," + bounds[2] + ")");
+    url += "&SUBSET=" + encodeURIComponent("Lat(" + bounds[1] + "," + bounds[3] + ")");
+    url += "&SCALESIZE=" + encodeURIComponent("i(" + width + "),j(" + height + ")");
+    if (format.toLowerCase() === "geotiff") format = "image/tiff";
+  } else {
+    url += "&COVERAGE=" + encodeURIComponent(params.coverage);
+    url += "&CRS=" + encodeURIComponent(crs);
+    url += "&BBOX=" + bbox;
+    url += "&WIDTH=" + width;
+    url += "&HEIGHT=" + height;
+  }
   url += "&FORMAT=" + encodeURIComponent(format);
 
   return {

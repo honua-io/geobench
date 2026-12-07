@@ -4,6 +4,8 @@ These experiments investigate three costs that remained after the [verified Honu
 
 The strongest candidate for a server change is reusing geometry when a dense vector tile needs several encoding attempts. For broad point viewports, the existing planner switch is the first option to test against deployment traffic. Combining two field-mask reads is worth testing where a round trip to PostgreSQL is expensive.
 
+The next campaign tracks feature reads, geometry encoding, raster samples and the remaining candidates across protocols. [Optimization campaign](honua-optimization-campaign.md)
+
 ## Vector tiles that exceed their byte budget
 
 Honua retries an oversized vector tile with fewer attributes and then progressively simplifies the geometry until the tile fits. Each retry can repeat the same feature selection, projection and clipping. We tested sharing that work across passes starting with the initial full tile, the attribute-stripped tile after the first overflow, or the first geometry simplification after both earlier passes overflow. [Tile experiment and payload checks](../scripts/honua-performance/follow-up/tiles/README.md)

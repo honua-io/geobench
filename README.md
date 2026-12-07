@@ -131,8 +131,9 @@ TESTS="geoservices-export" SERVERS="honua" ./scripts/run-benchmark.sh
 # WMTS tile suite, published only as an explicit warm-tile-cache row
 WMTS_CACHE_POLICY=warm TESTS="wmts" SERVERS="geoserver" ./scripts/run-benchmark.sh
 
-# WCS GetCoverage, experimental and server-specific
-GEOSERVER_WCS_COVERAGE="geobench:points" TESTS="wcs" SERVERS="geoserver" ./scripts/run-benchmark.sh
+# Shared GeoTIFF fixture, WCS GetCoverage and raster export
+DIAGNOSTICS=1 COG_EXPORT_FORMAT=tiff TESTS="wcs cog-export" SERVERS="honua geoserver" \
+  ./scripts/run-benchmark.sh
 ```
 
 The [Honua performance investigation](docs/honua-performance.md) documents the source-backed read, tile, edit and connection-pool probes with their measurements.
@@ -156,7 +157,8 @@ logs, extracted SQL statement logs, runtime monitor samples, and
 | `wms-getfeatureinfo` | WMS `GetFeatureInfo` on deterministic `CRS:84` hotspots | 10 | 120s each |
 | `wms-filtered` | WMS `GetMap` with OGC `FILTER` queries | 10 | 120s each |
 | `wmts` | WMTS `GetTile` tile-matrix requests | 10 | 120s each |
-| `wcs` | WCS `GetCoverage` coverage reads | 10 | 120s each |
+| `wcs` | WCS `GetCoverage` at three source footprints with 256 × 256 output | 10 | 120s each |
+| `cog-export` | Honua ImageServer export and GeoServer WCS at 256 × 256 and 512 × 512 | 10 | 120s each |
 | `wfs-getfeature` | WFS base reads and bbox reads on the standards track | 10 | 120s each |
 | `wfs-filtered` | WFS equality, range, and prefix filtering on the shared FES 2.0 profile | 10 | 120s each |
 | `geoservices-query` | GeoServices REST `FeatureServer/query` spatial bbox track | 10 | 120s each |
@@ -167,6 +169,97 @@ logs, extracted SQL statement logs, runtime monitor samples, and
 Before each timed run the harness captures a lightweight response-shape audit
 (status, `Content-Type`, byte count, body hash, structural notes). It exists
 for publishing and regression checks, not as a performance metric.
+
+### Raster measurements
+
+For `wcs` and `cog-export`, the runner stages one GeoTIFF per result directory,
+records its SHA-256 in `raster-source.sha256` and supplies that file to both
+adapters. The generator uses NumPy with Rasterio or GDAL's Python bindings.
+The default fixture is a 7,200 × 3,600 single-band UInt16 grid in EPSG:4326
+with 0.05° pixels, 256 × 256 tiles, DEFLATE compression and a NoData value of
+zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
+compatible GeoTIFF. The default grid has valid samples everywhere. For a
+separate NoData run, generate a fixture with
+`python3 data/small/generate_raster.py --nodata-stripes /tmp/bench-masked.tif`
+and set `GEOBENCH_RASTER_PATH=/tmp/bench-masked.tif`. Each 64 × 64 native
+window then contains 512 invalid pixels. Install Rasterio in the Python
+environment running the harness to audit decoded samples, masks and georeferencing.
+
+Honua's raster importer requires the PostGIS GDAL drivers `GTiff`, `JPEG` and
+`PNG`. Use the same raster-capable `POSTGIS_IMAGE` for all servers in a run.
+The Debian image
+`postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6`
+provides all three. To check another image, run
+`SELECT short_name, can_read, can_write FROM ST_GDALDrivers()` in the benchmark
+database after raster initialization. This checks installed drivers as well as
+the database's `postgis.gdal_enabled_drivers` setting.
+
+The Honua adapter imports source pixels with an explicitly empty
+`tileZoomLevels` list (a comma in the multipart form), checks the importer
+reported zero generated display tiles, and verifies the tile table is empty
+for the imported raster. It records the source hash, storage layer and raster
+IDs in `honua-raster-publication.json`. For WCS, the adapter also saves the
+GetCapabilities and DescribeCoverage documents and passes the verified public
+coverage name to the workload. Set `HONUA_WCS_COVERAGE` when a service
+advertises multiple coverages.
+
+The small, medium and large requests span 0.1°, 5° and 30° respectively.
+The export track's `hd512` uses the same 5° span as `medium` at twice the
+output width and height. Use `WCS_VUS` and `COG_EXPORT_VUS` to vary clients.
+Select `COG_EXPORT_FORMAT=tiff` for numeric coverage comparisons. Each
+scenario records HTTP waiting time (time to first byte), receive time, and
+pixels and body bytes delivered by responses passing the format and size
+checks. Representative responses are separately decoded for comparison.
+A fast response containing an exception or a different grid cannot earn a
+performance ranking.
+
+Search the per-run k6 log for `raster_first_failure` to diagnose a failed
+WCS or raster export check. Each VU records its first failure per k6
+scenario, including warmup. The entry gives the HTTP status, media type,
+body size, observed dimensions, expected format and dimensions, and any
+k6 error code. The aggregate error counters still cover every failed request.
+
+Set `WCS_SCENARIOS=native256` or `COG_EXPORT_SCENARIOS=native256` for a repeated
+fixed window. Both tracks request 256 × 256 pixels at EPSG:4326 bounds
+`-61.1,18.3,-48.3,31.1`. On the default source this reads columns 2378–2633
+and rows 1178–1433 (zero-based) at native resolution. The shape audit checks
+source alignment and compares decoded GeoTIFF samples, validity masks and grid
+to that source crop. The raster campaign matrix includes this control by default.
+Warmup and measurement repeat the same URL. The baseline disables exact-response
+caching while allowing database, reader and filesystem caches to warm. Record
+cache-assisted measurements in a separate profile.
+
+Set `RASTER_WINDOW_MODE=aligned` or pass `--window-mode aligned` to
+`scripts/run-raster-campaign.py` to repeat each scenario's exact URL. Every
+window starts at the same northwest corner (61.1° W, 31.1° N). On the
+generated 0.05° grid, small, medium, large and hd512 span 2, 100, 600
+and 100 source cells per side. WCS also accepts `source16` (0.8°) and
+`source384` (19.2°) for 16 × 16 and 384 × 384 source windows at the
+same 256 × 256 output. Select them with
+`--wcs medium native256 source16 source384` in a paired campaign.
+The audit computes the nearest source cell
+at each requested output pixel center and checks values, masks and georeferencing
+against the decoded GeoTIFF. A source grid with different resolution, an
+off-grid extent or missing evidence prevents an exact comparison. The default
+`moving` mode keeps the deterministic sequence of request windows and audits
+a representative sample. Run metadata records the mode for both coverage tracks.
+
+With `DIAGNOSTICS=1`, each raster workload also records PostgreSQL block
+hits and reads, relation and TOAST activity, and temporary bytes across its
+warmup and timed requests. These are database counters. They include other
+database activity during that interval and omit GeoServer's filesystem
+GeoTIFF reads. A PostgreSQL buffer miss may be served by the host page cache.
+
+To publish a paired raster matrix, generate the full summary locally, then
+export the per-pair latency, exact delivery counts, request rates, source and
+image fingerprints, and suite-wide database counters. The export preserves
+the comparison verdict for each scenario and omits local paths and runtime
+environment settings.
+
+```bash
+python3 scripts/summarize-raster-pairs.py --manifest results/campaign-manifest.json --output results/paired.json
+python3 scripts/export-raster-evidence.py --summary results/paired.json --output results/public-evidence.json
+```
 
 ## Methodology Summary
 

@@ -15,7 +15,8 @@ COLLECTION_ID="${HONUA_COLLECTION_ID:-1}"
 POINT_STYLE_COLOR="${HONUA_POINT_STYLE_COLOR:-#2D69A5}"
 POINT_STYLE_RADIUS="${HONUA_POINT_STYLE_RADIUS:-3}"
 case "${HONUA_STORAGE_PROFILE:-imported}" in
-  source|imported) ;;
+  source) storage_option='"storageMode": "source",' ;;
+  imported) storage_option='' ;;
   *) echo "ERROR: unknown HONUA_STORAGE_PROFILE" >&2; exit 1 ;;
 esac
 
@@ -184,6 +185,7 @@ if [ -z "${LAYER_ID}" ]; then
       "schema": "public",
       "table": "bench_points",
       "layerName": "bench_points",
+      '"${storage_option}"'
       "description": "GeoBench 100K point dataset",
       "geometryColumn": "geom",
       "geometryType": "Point",
@@ -335,6 +337,7 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
       "schema": "public",
       "table": "'"${tbl}"'",
       "layerName": "'"${tbl}"'",
+      '"${storage_option}"'
       "description": "GeoBench complex geometry layer ('"${tbl}"')",
       "geometryColumn": "geom",
       "geometryType": "'"${gtype}"'",
@@ -350,16 +353,51 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
   done
 fi
 
-# Optional: register a self-contained COG/GeoTIFF raster for WCS and cog-export tracks
+# Both WCS and ImageServer use the raster imported into the first published layer.
 case " ${GEOBENCH_TESTS:-} " in
   *" wcs "*|*" cog-export "*)
-    if [ -n "${HONUA_COG_URL:-}" ]; then
-      echo "[optional] Registering COG raster from ${HONUA_COG_URL}..."
-      api POST "/api/v1/admin/cloud-rasters" '{
-        "name": "'"${HONUA_WCS_COVERAGE:-bench_raster}"'",
-        "url": "'"${HONUA_COG_URL}"'",
-        "serviceName": "'"${SERVICE_NAME}"'"
-      }' >/dev/null || echo "  (COG raster may already be registered)"
+    raster_path="${GEOBENCH_RASTER_PATH:?Raster tracks require GEOBENCH_RASTER_PATH to point to the shared GeoTIFF}"
+    raster_hash="$(sha256sum -- "${raster_path}" | cut -d ' ' -f 1)"
+    description="GeoBench source SHA-256 ${raster_hash}"
+    existing_rasters="$(psql "${PGURL}" -X -At -v ON_ERROR_STOP=1 \
+      -v layer="${LAYER_ID}" -v description="${description}" <<'SQL'
+SELECT CASE WHEN count(*) = 0 THEN 'empty'
+            WHEN count(*) = 1 AND bool_and(name = 'bench_raster' AND description = :'description')
+              THEN max(id)::text ELSE 'conflict' END
+FROM honua.raster_data WHERE layer_id = :'layer'::integer;
+SQL
+)"
+    case "${existing_rasters}" in
+      empty)
+        echo "  Importing bench_raster into layer ${LAYER_ID} (SHA-256 ${raster_hash})"
+        # An explicit empty CSV list requests zero display-tile zoom levels.
+        # A missing or whitespace-only form value activates Honua's default pyramid.
+        result="$(curl --fail-with-body --show-error --silent -H "${HEADER_KEY}" \
+          -F "file=@${raster_path};filename=bench_raster.tif;type=image/tiff" \
+          --form-string "layerId=${LAYER_ID}" --form-string 'name=bench_raster' \
+          --form-string "description=${description}" --form-string 'srid=4326' \
+          --form-string 'tileZoomLevels=,' "${HONUA_URL}/api/v1/admin/import/raster")" || {
+          echo "ERROR: Honua raster import failed: ${result}" >&2
+          exit 1
+        }
+        jq -e --argjson layer "${LAYER_ID}" \
+          '.success == true and .layerId == $layer and .rasterId > 0 and .srid == 4326
+           and .width > 0 and .height > 0 and .bandCount == 1 and .tilesGenerated == 0' <<<"${result}" >/dev/null || {
+          echo "ERROR: unexpected raster import result: ${result}" >&2
+          exit 1
+        }
+        raster_id="$(jq -er '.rasterId' <<<"${result}")"
+        ;;
+      conflict) echo "ERROR: layer ${LAYER_ID} contains a different raster fixture" >&2; exit 1 ;;
+      *) raster_id="${existing_rasters}"; echo "  Raster ${raster_id} already provisioned (SHA-256 ${raster_hash})" ;;
+    esac
+    display_tiles="$(psql "${PGURL}" -X -At -v ON_ERROR_STOP=1 -v raster="${raster_id}" <<'SQL'
+SELECT count(*) FROM honua.raster_tiles WHERE raster_data_id = :'raster'::integer;
+SQL
+)"
+    if [ "${display_tiles}" != "0" ]; then
+      echo "ERROR: raster ${raster_id} has ${display_tiles} display tiles; source-only provisioning requires zero" >&2
+      exit 1
     fi
     ;;
 esac
@@ -381,6 +419,17 @@ if [ "${VERIFY}" = "FAILED" ] || [ "${VERIFY}" = "0" ]; then
   exit 1
 else
   echo "  OK: OGC items returned ${VERIFY} feature(s)"
+fi
+
+if [ -n "${raster_id:-}" ]; then
+  publication_args=("${HONUA_URL}" "${SERVICE_NAME}" "${LAYER_ID}" "${raster_id}" "${raster_hash}")
+  if [[ " ${GEOBENCH_TESTS:-} " == *" wcs "* ]]; then
+    publication_args+=(--wcs)
+  fi
+  if [ -n "${GEOBENCH_RASTER_RECEIPT_DIR:-}" ]; then
+    publication_args+=(--output-dir "${GEOBENCH_RASTER_RECEIPT_DIR}")
+  fi
+  python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/record-honua-raster-publication.py" "${publication_args[@]}"
 fi
 
 echo "=== Honua adapter complete ==="

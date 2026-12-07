@@ -7,8 +7,9 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
-import { buildBbox, toBytes } from "./raster-helpers.js";
+import { rasterSchedule } from "./raster-schedule.js";
+import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -34,39 +35,36 @@ var SERVER_NAME = (function () {
 }());
 
 var coverageId = SERVER_NAME === "honua"
-  ? (__ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "bench_raster")
+  ? (__ENV.HONUA_WCS_COVERAGE || __ENV.WCS_COVERAGE || "coverage_0")
   : (__ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster");
 
 var defaultFormat = SERVER_NAME === "honua"
   ? (__ENV.HONUA_WCS_FORMAT || __ENV.WCS_FORMAT || "image/tiff")
   : (__ENV.WCS_FORMAT || "GeoTIFF");
 
-function hasTiffSignature(body) {
-  var bytes = toBytes(body);
-  if (bytes.length < 4) {
-    return false;
-  }
-  var littleEndian = bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00;
-  var bigEndian = bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b);
-  return littleEndian || bigEndian;
-}
-
 var COVERAGE_SIZES = {
   small: 0.1,
   medium: 5.0,
   large: 30.0,
+  source16: 0.8,
+  source384: 19.2,
 };
 
 var COVERAGE_SALTS = {
   small: 0xC11,
   medium: 0xC12,
   large: 0xC13,
+  source16: 0xC14,
+  source384: 0xC15,
 };
 
 var SCENARIOS = [
   { id: "small", width: 256, height: 256, salt: COVERAGE_SALTS.small },
   { id: "medium", width: 256, height: 256, salt: COVERAGE_SALTS.medium },
   { id: "large", width: 256, height: 256, salt: COVERAGE_SALTS.large },
+  { id: "native256", width: 256, height: 256, bbox: NATIVE256_BBOX },
+  { id: "source16", width: 256, height: 256, salt: COVERAGE_SALTS.source16 },
+  { id: "source384", width: 256, height: 256, salt: COVERAGE_SALTS.source384 },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -75,48 +73,14 @@ if (SCENARIOS.length === 0) {
   throw new Error("No WCS scenarios selected");
 }
 
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{bbox_size:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-});
-
-function buildScenarios() {
-  var scenarios = {
-    warmup: {
-      executor: "constant-vus",
-      vus: Math.max(1, Math.min(5, scenarioVus)),
-      duration: warmupDuration,
-      exec: "warmupWcs",
-      tags: { phase: "warmup" },
-      startTime: "0s",
-    },
-  };
-
-  var offsetSeconds = durationToSeconds(warmupDuration);
-  SCENARIOS.forEach(function (scenario) {
-    scenarios[scenario.id + "_coverage"] = {
-      executor: "constant-vus",
-      vus: scenarioVus,
-      duration: scenarioDuration,
-      exec: scenario.id + "Coverage",
-      tags: { bbox_size: scenario.id },
-      startTime: String(offsetSeconds) + "s",
-    };
-    offsetSeconds += durationToSeconds(scenarioDuration);
-  });
-
-  return scenarios;
-}
-
 export var options = {
   discardResponseBodies: true,
-  scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  scenarios: rasterSchedule(SCENARIOS, {
+    vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
+    warmupExec: "warmupWcs", suffix: "coverage",
+    exec: function (scenario) { return scenario.id + "Coverage"; },
+  }),
+  thresholds: rasterThresholds(SCENARIOS),
 };
 
 function findScenario(id) {
@@ -128,7 +92,7 @@ function findScenario(id) {
 function runCoverage(scenario) {
   var req = buildWcsGetCoverageRequest(SERVER_NAME, {
     coverage: coverageId,
-    bbox: buildBbox(COVERAGE_SIZES[scenario.id], scenario.salt),
+    bbox: coverageBbox(COVERAGE_SIZES[scenario.id], scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
     format: defaultFormat,
@@ -140,6 +104,7 @@ function runCoverage(scenario) {
   });
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
+  var dimensions = parseTiffDimensions(res.body);
   var ok = check(res, {
     "status is 200": function () {
       return res.status === 200;
@@ -150,13 +115,17 @@ function runCoverage(scenario) {
     "content-type is not xml": function () {
       return contentType.indexOf("xml") === -1;
     },
-    "body is valid tiff": function () {
-      return hasTiffSignature(res.body);
+    "TIFF has requested dimensions": function () {
+      return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
     },
   });
 
-  errorRate.add(!ok, { bbox_size: scenario.id });
-  responseTime.add(res.timings.duration, { bbox_size: scenario.id });
+  if (!ok) {
+    logFirstRasterFailure("wcs", SERVER_NAME, scenario, "tiff", res, contentType, dimensions);
+  }
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions);
+  errorRate.add(!ok);
+  responseTime.add(res.timings.duration);
 }
 
 export function smallCoverage() {
@@ -171,14 +140,18 @@ export function largeCoverage() {
   runCoverage(findScenario("large"));
 }
 
+export function native256Coverage() {
+  runCoverage(findScenario("native256"));
+}
+
+export function source16Coverage() {
+  runCoverage(findScenario("source16"));
+}
+
+export function source384Coverage() {
+  runCoverage(findScenario("source384"));
+}
+
 export function warmupWcs() {
-  if (selectedScenarios.indexOf("small") !== -1) {
-    smallCoverage();
-  }
-  if (selectedScenarios.indexOf("medium") !== -1) {
-    mediumCoverage();
-  }
-  if (selectedScenarios.indexOf("large") !== -1) {
-    largeCoverage();
-  }
+  runCoverage(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }

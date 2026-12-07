@@ -10,6 +10,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from raster_source_evidence import audited_shape_entries, compare_raster_evidence
+
 SPATIAL_CACHE_SENSITIVE_TESTS = {
     "spatial-bbox",
     "concurrent",
@@ -87,6 +89,12 @@ def comparable_value(entry: dict[str, Any], key: str) -> Any:
 
 def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
     if len(entries) < 2:
+        if entries and entries[0].get("suite") in ("wcs", "cog-export"):
+            if entries[0].get("status") != 200:
+                return "Blocked", "Raster sample did not return HTTP 200"
+            verdict, note = compare_raster_evidence(entries)
+            if verdict != "Comparable":
+                return verdict, note
         return "Single-server row", "No cross-server comparability claim"
 
     statuses = {entry.get("status") for entry in entries}
@@ -106,10 +114,7 @@ def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
                 return "Not comparable", f"Core payload drift in {key}"
         return "Comparable", "Core payload shape matches or differs only in metadata"
 
-    dimensions = {comparable_value(entry, "dimensions") for entry in entries}
-    if len(dimensions) > 1:
-        return "Not comparable", "Raster dimensions differ"
-    return "Comparable", "Raster dimensions match"
+    return compare_raster_evidence(entries)
 
 
 def add(findings: list[tuple[str, str]], severity: str, message: str) -> None:
@@ -335,22 +340,39 @@ def audit_payload_shapes(
 ) -> None:
     groups: dict[tuple[Any, Any, Any], list[dict[str, Any]]] = defaultdict(list)
     audit_shapes = metadata.get("audit_shapes", 0)
+    tests = metadata.get("tests") or {}
+    coverage_suites = {"wcs", "cog-export"}
+    coverage_samples = {server: set() for server in servers if server in ("honua", "geoserver")}
+    coverage_severity = "FAIL" if args.strict_payload_comparable else "WARN"
     for server in servers:
         path = results_dir / f"{server}-response-shapes.json"
         if audit_shapes and not path.exists():
             add(findings, "WARN", f"missing response-shape audit for {server}")
             continue
         data = load_json(path)
-        entries = data.get("entries") if isinstance(data.get("entries"), list) else []
-        for entry in entries:
-            if isinstance(entry, dict):
-                groups[(entry.get("family"), entry.get("suite"), entry.get("request"))].append(entry)
+        for entry in audited_shape_entries(data, server):
+            groups[(entry.get("family"), entry.get("suite"), entry.get("request"))].append(entry)
+            if server in coverage_samples and entry.get("suite") in coverage_suites:
+                coverage_samples[server].add((entry["suite"], entry.get("request")))
+
+    if audit_shapes or coverage_suites.intersection(tests):
+        expected = set().union(*coverage_samples.values())
+        if isinstance(tests, dict):
+            for suite in coverage_suites.intersection(tests):
+                selected = tests[suite].get("selected_scenarios", []) if isinstance(tests[suite], dict) else []
+                expected.update((suite, request) for request in selected)
+        for server, actual in coverage_samples.items():
+            for suite in sorted(coverage_suites.intersection(tests)):
+                if not any(sample[0] == suite for sample in expected):
+                    add(findings, coverage_severity, f"missing response-shape samples for {server}/{suite}")
+            for suite, request in sorted(expected - actual):
+                add(findings, coverage_severity, f"missing response-shape sample for {server}/{suite}/{request}")
 
     for (_family, suite, request), entries in sorted(groups.items(), key=lambda item: str(item[0])):
         verdict, note = compare_shape_group(entries)
-        if verdict == "Not comparable":
+        if verdict in ("Not comparable", "Partial") or (suite in ("wcs", "cog-export") and verdict == "Blocked"):
             severity = "FAIL" if args.strict_payload_comparable else "WARN"
-            add(findings, severity, f"payload not comparable for {suite}/{request}: {note}")
+            add(findings, severity, f"payload {verdict.lower()} for {suite}/{request}: {note}")
 
 
 def main() -> int:

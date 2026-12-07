@@ -2,6 +2,8 @@
 
 import { randomBbox } from "./helpers.js";
 
+export var NATIVE256_BBOX = "-61.1,18.3,-48.3,31.1";
+
 var PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 var SERVERS = {
@@ -58,6 +60,10 @@ export function toBytes(body) {
     return bytes;
   }
 
+  if (ArrayBuffer.isView(body)) {
+    return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
@@ -107,8 +113,60 @@ export function parsePngDimensions(body) {
   };
 }
 
+// Read the primary image directory without decoding or copying the pixel payload.
+export function parseTiffDimensions(body) {
+  var bytes = toBytes(body);
+  if (bytes.length < 8 || bytes[0] !== bytes[1] ||
+      (bytes[0] !== 0x49 && bytes[0] !== 0x4d)) return null;
+  var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  var le = bytes[0] === 0x49;
+  var version = view.getUint16(2, le);
+  var big = version === 43;
+  if (!big && version !== 42) return null;
+  if (big && (bytes.length < 16 || view.getUint16(4, le) !== 8 || view.getUint16(6, le) !== 0)) return null;
+
+  function uint64(pos) {
+    var hi = view.getUint32(pos + (le ? 4 : 0), le);
+    var lo = view.getUint32(pos + (le ? 0 : 4), le);
+    return hi * 4294967296 + lo;
+  }
+  var offset = big ? uint64(8) : view.getUint32(4, le);
+  var countSize = big ? 8 : 2;
+  var entrySize = big ? 20 : 12;
+  if (offset < (big ? 16 : 8) || offset > bytes.length - countSize) return null;
+  var count = big ? uint64(offset) : view.getUint16(offset, le);
+  var first = offset + countSize;
+  if (count > Math.floor((bytes.length - first - (big ? 8 : 4)) / entrySize)) return null;
+  var width = 0;
+  var height = 0;
+  for (var i = 0; i < count; i++) {
+    var entry = first + i * entrySize;
+    var tag = view.getUint16(entry, le);
+    if (tag !== 256 && tag !== 257) continue;
+    var type = view.getUint16(entry + 2, le);
+    var length = big ? uint64(entry + 4) : view.getUint32(entry + 4, le);
+    if (length !== 1 || (type !== 3 && type !== 4 && !(big && type === 16))) return null;
+    var pos = entry + (big ? 12 : 8);
+    var value = type === 3 ? view.getUint16(pos, le) : type === 4 ? view.getUint32(pos, le) : uint64(pos);
+    if (!Number.isSafeInteger(value) || value <= 0) return null;
+    if (tag === 256) width = value;
+    else height = value;
+    if (width && height) return { width: width, height: height };
+  }
+  return null;
+}
+
 export function buildBbox(sizeDeg, salt) {
   return randomBbox(sizeDeg, salt);
+}
+
+// Coverage windows use the northwest source cell edge shared by all fixed scenarios.
+export function coverageBbox(sizeDeg, salt, fixedBbox) {
+  var mode = __ENV.RASTER_WINDOW_MODE || "moving";
+  if (mode !== "moving" && mode !== "aligned") throw new Error("Unknown raster window mode: " + mode);
+  if (fixedBbox) return fixedBbox;
+  if (mode === "moving") return buildBbox(sizeDeg, salt);
+  return ["-61.1", (31.1 - sizeDeg).toFixed(1), (-61.1 + sizeDeg).toFixed(1), "31.1"].join(",");
 }
 
 function parseBbox(bbox) {
