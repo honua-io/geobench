@@ -33,8 +33,10 @@ _EXPLICIT_HONUA_PROFILES = {
         "Database__DisableJitForSourceSpatialCounts": "true",
         "Database__PreferSerialSourceSpatialCounts": "true",
     },
-    # Reuse a just-unwrapped source credential's pool for five seconds (server default is 0).
+    # Seconds a just-unwrapped source credential's pool is reused. The server default was 0
+    # and is 5 from honua-server #10837; these pin it either way.
     "credential-reuse-5s": {"Limits__Connections__CredentialUnwrapReuseSeconds": "5"},
+    "credential-reuse-off": {"Limits__Connections__CredentialUnwrapReuseSeconds": "0"},
     "serial-reads": {"Database__PreferSerialBoundedSpatialReads": "true"},
     "count-jit-off-serial-reads": {
         "Database__DisableJitForSourceSpatialCounts": "true",
