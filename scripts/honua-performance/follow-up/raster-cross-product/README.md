@@ -49,3 +49,31 @@ the second largest observation. This compact replay measures fixed-window,
 warm, finite-count bursts on a retained Honua source and fresh GeoServer
 store. The longer k6 matrix covers sustained load and a different warm-up
 history.
+
+## Merged trunk check
+
+Diagnostic rerun on a shared laptop, 9 Dec 2026, after the block-sampling path
+merged (honua-server #10701). Honua image
+`sha256:1a1895b0dd42356bccd94fa76540cf080ac4b133c01633598b3f5729d44da1b0`
+(revision de242ba), GeoServer 3.0.2
+`sha256:08c9f71d5daaf597d73329b792236a205cbd4847bf434d19250ea96c0b735bb0`.
+Three runs of four repeats, 32 requests per block; median and range over 12
+blocks at four clients. All 6,144 measured responses verified against the
+source raster.
+
+| Product, four clients | Honua req/s | Honua p95 ms | GeoServer req/s | GeoServer p95 ms | Paired ratio |
+|---|---:|---:|---:|---:|---:|
+| ImageServer export, native 256×256 | 535 [394–727] | 12.6 | 96 [80–158] | 67.5 | 5.0× [3.8–6.8] |
+| WCS, native 256×256 | 466 [360–559] | 16.0 | 82 [68–144] | 81.6 | 5.4× [3.9–7.6] |
+| ImageServer export, 100×100 to 512×512 | 561 [436–632] | 13.0 | 51 [35–67] | 143.7 | 10.9× [8.4–13.7] |
+| WCS, 100×100 to 256×256 | 796 [397–976] | 8.2 | 99 [71–154] | 66.1 | 7.6× [5.0–11.7] |
+
+Honua had higher throughput in every pair at one and four clients (lowest pair
+3.1×), and the same against 3.0.1. A separate probe showed every request of all
+four products served by block reads with no PostGIS export statement. The
+fixture is the 7 Dec database copied and migrated by trunk (features table
+moved to the `honua` schema by hand, contract migrations 251, 252 and 260
+approved), so the stored layout differs from the 7 Dec runs. The host was
+shared, so absolute figures are not comparable with other runs; the paired
+ratios are.
+

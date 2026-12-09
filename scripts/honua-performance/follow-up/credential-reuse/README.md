@@ -24,10 +24,12 @@ their median. Raw output stays local under `results/quiet/window-*`.
 
 | Image | Revision | Digest |
 |---|---|---|
-| Honua trunk | 04d8d97 | `sha256:1a1895b0dd42356bccd94fa76540cf080ac4b133c01633598b3f5729d44da1b0` |
+| Honua trunk | de242ba | `sha256:1a1895b0dd42356bccd94fa76540cf080ac4b133c01633598b3f5729d44da1b0` |
 | Honua PR #10837 | 19481cc | `sha256:4051221093eb34aa5febec9b4ed17a2ca87d016231aa8ae7e00561c1f30ecb96` |
 
-GeoServer 3.0.2 ran in the same campaign as the 5 s column.
+The trunk image is three commits behind the PR's base (04d8d97); the only source
+difference is in proposal actor names. The PR image predates the change of the
+default to 5 s, so the 5 s column was set by profile. GeoServer 3.0.2 ran in the same campaign as the 5 s column.
 
 Median requests per second:
 
