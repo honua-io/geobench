@@ -688,7 +688,7 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--prepare-only", action="store_true", help="Write immutable inputs and calibration binding without starting stacks")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--scenarios", help="Comma-separated corpus IDs or mixed:vus:N / mixed:rate:N")
+    parser.add_argument("--scenarios", help="Comma-separated corpus IDs, ID:vus:N, mixed:vus:N or mixed:rate:N")
     parser.add_argument("--arrival-rates", action="store_true")
     parser.add_argument("--reuse-fixture", action="store_true", help="Diagnostic only: reuse owned fingerprint-verified fixtures between repetitions")
     parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup, 3s measurement")
@@ -739,7 +739,8 @@ def main():
     scenarios = args.scenarios.split(",") if args.scenarios else [r["id"] for r in corpus["requests"]] + [f"mixed:vus:{v}" for v in CONCURRENCY]
     if args.arrival_rates:
         scenarios += [f"mixed:rate:{rate}" for rate in ARRIVAL_RATES]
-    valid = {r["id"] for r in corpus["requests"]} | {f"mixed:vus:{v}" for v in CONCURRENCY} | {f"mixed:rate:{v}" for v in ARRIVAL_RATES}
+    request_ids = {r["id"] for r in corpus["requests"]}
+    valid = request_ids | {f"{i}:vus:{v}" for i in request_ids | {"mixed"} for v in CONCURRENCY} | {f"mixed:rate:{v}" for v in ARRIVAL_RATES}
     if not scenarios or len(set(scenarios)) != len(scenarios) or not set(scenarios) <= valid:
         parser.error("Unknown or duplicate scenarios")
     images = resolve_images(args)
