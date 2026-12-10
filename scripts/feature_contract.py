@@ -37,6 +37,10 @@ _EXPLICIT_HONUA_PROFILES = {
     # and is 5 from honua-server #10837; these pin it either way.
     "credential-reuse-5s": {"Limits__Connections__CredentialUnwrapReuseSeconds": "5"},
     "credential-reuse-off": {"Limits__Connections__CredentialUnwrapReuseSeconds": "0"},
+    # Server GC pins one thread per heap to CPUs 0..n-1 of the host; the server leaves
+    # them unpinned from honua-server #10888. These pin it either way.
+    "gc-no-affinity": {"DOTNET_GCNoAffinitize": "1"},
+    "gc-affinity": {"DOTNET_GCNoAffinitize": "0"},
     "serial-reads": {"Database__PreferSerialBoundedSpatialReads": "true"},
     "count-jit-off-serial-reads": {
         "Database__DisableJitForSourceSpatialCounts": "true",
