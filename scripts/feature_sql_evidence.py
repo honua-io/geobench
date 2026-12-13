@@ -178,6 +178,48 @@ def source_plan_shapes(trace):
     return len(plans), sum(1 for plan in plans if GATHER.search(plan))
 
 
+# Honua's v1 deep page checks the live primary key before choosing a seek
+# or OFFSET. Only this complete derived table can use the catalog and the
+# local key_seek CTE. Both branches and the probe read the same source.
+HONUA_PAGE_SELECT = '''
+    SELECT "id", "geom", "feature_name", "category", "status", "priority",
+           "temperature", "population", "created_at", "updated_at", "country_code",
+           "description", "id" AS "__honua_page_order_0"
+    FROM "public"."bench_points"'''
+HONUA_SEEK_PAGE = f'''
+    FROM (
+        WITH key_seek AS MATERIALIZED (
+            SELECT (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1) AS start_key
+            WHERE EXISTS (
+                SELECT FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+                WHERE i.indrelid = pg_catalog.to_regclass($3)
+                  AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
+                  AND i.indnkeyatts = 1 AND a.attname = $4
+                  AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
+                  AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+            )
+        )
+        ({HONUA_PAGE_SELECT}
+         WHERE EXISTS (SELECT FROM key_seek) AND "id" OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)
+         ORDER BY "id" LIMIT $2)
+        UNION ALL
+        ({HONUA_PAGE_SELECT}
+         WHERE NOT EXISTS (SELECT FROM key_seek)
+         ORDER BY "id" LIMIT $2 OFFSET $1)
+    ) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+HONUA_SEEK_TOKENS = query_tokens(HONUA_SEEK_PAGE)
+
+
+def projection_relations(tokens, honua_profile):
+    if honua_profile is not None and tokens[-len(HONUA_SEEK_TOKENS):] == HONUA_SEEK_TOKENS:
+        # Scan the outer projection separately so nested reads there never
+        # inherit the exemption, even for a relation with the same name.
+        return relations(tokens[:-len(HONUA_SEEK_TOKENS)]) | relations(query_tokens(HONUA_PAGE_SELECT))
+    return relations(tokens)
+
+
 def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True):
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
@@ -188,7 +230,7 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         tokens = query_tokens(statement)
         if not tokens or tokens[0] != ('word', 'select'):
             continue
-        tables = relations(tokens)
+        tables = projection_relations(tokens, honua_profile)
         if HONUA_CHANGE_FEED in tables and not (tables & sources):
             change_feed_reads += 1
             continue

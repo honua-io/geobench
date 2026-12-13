@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from feature_sql_evidence import validate_source_trace
+from feature_sql_evidence import HONUA_SEEK_PAGE, validate_source_trace
 from feature_evidence import report
 
 
@@ -41,6 +41,36 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(2, result['feature_queries'])
         self.assertEqual(1, result['source_count_queries'])
         self.assertEqual(['public.bench_points'], result['feature_relations'])
+
+    def test_honua_seek_page_checks_the_source_in_both_branches(self):
+        sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split())
+        trace = COUNT + execution(sql.replace('$1', '$12'))
+        result = validate_source_trace(trace, 'baseline')
+        self.assertEqual(['public.bench_points'], result['feature_relations'])
+        self.assertEqual(1, result['feature_queries'])
+        self.assertEqual(1, result['source_count_queries'])
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace)  # GeoServer
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace, 'baseline', allowed_tables={('public', 'roads')})
+
+        sources = sql.split('"public"."bench_points"')
+        self.assertEqual(4, len(sources))  # Probe, seek and OFFSET fallback
+        for index in range(1, len(sources)):
+            changed = ('"public"."bench_points"'.join(sources[:index]) + 'other.cached_points'
+                       + '"public"."bench_points"'.join(sources[index:]))
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate_source_trace(COUNT + execution(changed), 'baseline')
+
+    def test_seek_metadata_and_cte_are_scoped_to_the_guarded_page(self):
+        page = ' '.join(HONUA_SEEK_PAGE.split())
+        for source in ('key_seek', 'pg_catalog.pg_class', 'pg_catalog.pg_index', 'other.cached_points'):
+            for sql in (f'SELECT ST_AsBinary(geom), (SELECT id FROM {source}) {page}',
+                        f'SELECT ST_AsBinary(geom) FROM public.bench_points JOIN {source} ON true',
+                        'SELECT ST_AsBinary(geom) ' + page.replace('WHERE i.indrelid',
+                                                                  f'JOIN {source} ON true WHERE i.indrelid')):
+                with self.subTest(sql=sql), self.assertRaises(ValueError):
+                    validate_source_trace(COUNT + execution(sql), 'baseline')
 
     def test_rejects_materialized_joins_and_unqualified_source(self):
         for sql in ('SELECT ST_AsBinary(p.geom) FROM public.bench_points p JOIN honua.features f ON f.id=p.id',
