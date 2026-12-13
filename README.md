@@ -136,6 +136,15 @@ DIAGNOSTICS=1 COG_EXPORT_FORMAT=tiff TESTS="wcs cog-export" SERVERS="honua geose
   ./scripts/run-benchmark.sh
 ```
 
+The WMS suites render the point fixture using `default:bench_points` on Honua,
+`geobench:bench_points` on GeoServer, and `bench_points` on QGIS. For a custom
+deployment, export `HONUA_WMS_LAYER` and `HONUA_WMS_PATH` (or the corresponding
+`GEOSERVER_` or `QGIS_` variables) before running `scripts/run-benchmark.sh`.
+Timed requests and response audits use the same overrides. The versioned
+campaign uses the default targets.
+For source imagery, the [raster WMS replay](scripts/honua-performance/follow-up/wms-raster/)
+checks GetMap pixels against a known grayscale surface before timing either server.
+
 The [Honua performance investigation](docs/honua-performance.md) documents the source-backed read, tile, edit and connection-pool probes with their measurements.
 
 For targeted investigation, set `DIAGNOSTICS=1`. Diagnostics mode enables

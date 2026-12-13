@@ -10,13 +10,13 @@ var SERVERS = {
   geoserver: {
     baseUrl: __ENV.GEOSERVER_URL || "http://geoserver:8080",
     layer: __ENV.GEOSERVER_WMS_LAYER || "geobench:bench_points",
-    path: "/geoserver/wms",
+    path: __ENV.GEOSERVER_WMS_PATH || "/geoserver/wms",
     kind: "wms",
   },
   qgis: {
     baseUrl: __ENV.QGIS_URL || "http://qgis-server:80",
     layer: __ENV.QGIS_WMS_LAYER || "bench_points",
-    path: "/ows/",
+    path: __ENV.QGIS_WMS_PATH || "/ows/",
     mapPath: __ENV.QGIS_MAP_PATH || "/etc/qgisserver/geobench.qgs",
     kind: "wms",
   },
@@ -27,7 +27,7 @@ var SERVERS = {
   },
   honua_wms: {
     baseUrl: __ENV.HONUA_URL || "http://honua:8080",
-    layer: __ENV.HONUA_WMS_LAYER || "bench_points",
+    layer: __ENV.HONUA_WMS_LAYER || "default:bench_points",
     path: __ENV.HONUA_WMS_PATH || "/ogc/services/default/wms",
     kind: "wms",
   },
@@ -302,7 +302,7 @@ export function buildGetFeatureInfoRequest(serverName, params) {
 
   var width = params.width || 256;
   var height = params.height || 256;
-  var layer = server.config.layer || "bench_points";
+  var layer = server.config.layer;
   var bbox = params.bbox;
 
   if (!bbox) {

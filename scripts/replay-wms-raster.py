@@ -1,0 +1,210 @@
+"""Compare direct WMS GetMap on GeoBench's source raster with a fixed grayscale stretch."""
+
+import argparse
+import hashlib
+import importlib
+import io
+import math
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+import numpy as np
+from PIL import Image
+
+replay = importlib.import_module("replay-raster-products")
+# Concurrent Web Mercator renders can exhaust the smaller heap used for WCS.
+GS_SETTINGS = {**replay.GS_SETTINGS, "EXTRA_JAVA_OPTS": "-Xms2g -Xmx2g -XX:+UseG1GC"}
+SOURCE_SHA256 = "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b"
+RADIUS = 6378137
+# Timed windows avoid modulo discontinuities. The extra control exercises an abrupt edge.
+WINDOWS = {
+    "native256": ((-61.1, 18.3, -48.3, 31.1), "CRS:84", 256),
+    "zoom256": ((-60, 25, -55, 30), "CRS:84", 256),
+    "native512": ((-120, 4.4, -94.4, 30), "CRS:84", 512),
+    "reduce256": ((-120, 4.4, -94.4, 30), "CRS:84", 256),
+    "mercator256": ((-80, 47.2, -67.2, 60), "EPSG:3857", 256),
+}
+PRODUCTS = tuple(WINDOWS)
+WINDOWS["edge_control"] = ((-40, 25, -35, 30), "CRS:84", 256)
+LAYERS = {
+    "honua": ("/ogc/services/default/wms", "default:bench_raster"),
+    "geoserver": ("/geoserver/wms", "geobench:bench_raster"),
+}
+
+
+def extent(product):
+    bbox, crs, _ = WINDOWS[product]
+    if crs == "CRS:84":
+        return bbox
+    return tuple(RADIUS * (math.asinh(math.tan(math.radians(v))) if i % 2 else math.radians(v))
+                 for i, v in enumerate(bbox))
+
+
+def route(arm, product):
+    path, layer = LAYERS[arm]
+    _, crs, size = WINDOWS[product]
+    params = {
+        "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": "",
+        "FORMAT": "image/png", "WIDTH": size, "HEIGHT": size, "CRS": crs, "TRANSPARENT": "true",
+        "BBOX": ",".join(map(str, extent(product))),
+    }
+    if arm == "geoserver":
+        params["INTERPOLATIONS"] = "bilinear"
+    return path + "?" + urlencode(params)
+
+
+def expected_gray(product):
+    # Independent of either rendered image. Sample the fixture at output pixel centers.
+    _, crs, size = WINDOWS[product]
+    west, south, east, north = extent(product)
+    fraction = (np.arange(size) + 0.5) / size
+    x = west + fraction * (east - west)
+    y = north - fraction * (north - south)
+    if crs == "EPSG:3857":
+        x = np.degrees(x / RADIUS)
+        y = np.degrees(np.arctan(np.sinh(y / RADIUS)))
+    col = (x + 180) / 0.05 - 0.5
+    row = (90 - y) / 0.05 - 0.5
+    # Apply the generator's modulo *before* interpolating across a wraparound edge.
+    row = row[:, None]
+    base = np.floor(row) + np.floor(col)
+    dx, dy = col % 1, row % 1
+    values = ((base % 2047) * (1 - dx) * (1 - dy)
+              + ((base + 1) % 2047) * (dx * (1 - dy) + dy * (1 - dx))
+              + ((base + 2) % 2047) * dx * dy)
+    return np.rint(values * (255 / 2046)).astype(np.int16)
+
+
+def audit_png(body, product):
+    size = WINDOWS[product][2]
+    with Image.open(io.BytesIO(body)) as image:
+        if image.format != "PNG" or image.size != (size, size):
+            raise ValueError("incorrect image format or dimensions")
+        rgba = np.asarray(image.convert("RGBA"))
+    gray = rgba[:, :, 0]
+    if not np.all(rgba[:, :, :3] == gray[:, :, None]):
+        raise ValueError("expected grayscale")
+    error = np.abs(gray - expected_gray(product))
+    return {"nonopaque_pixels": int(np.count_nonzero(rgba[:, :, 3] != 255)),
+            "max_error": int(error.max()), "mean_error": float(error.mean()),
+            "min_gray": int(gray.min()), "max_gray": int(gray.max())}
+
+
+def audit(bases, directory):
+    proofs = {}
+    for product in WINDOWS:
+        failures = []
+        arms = {}
+        for arm, base in bases.items():
+            path = route(arm, product)
+            row, = replay.block(base, path, 1, 1, 0, accept="image/png")
+            body = row["body"]
+            proof = arms[arm] = {"route": path, "status": row["status"], "bytes": len(body),
+                                 "sha256": hashlib.sha256(body).hexdigest()}
+            (directory / f"{product}-{arm}.png").write_bytes(body)
+            try:
+                if row["error"] or row["status"] != 200:
+                    raise ValueError(row["error"] or f"HTTP {row['status']}")
+                proof.update(audit_png(body, product))
+                if proof["nonopaque_pixels"]:
+                    raise ValueError("unexpected transparency")
+                if proof["max_error"] > 2 or proof["min_gray"] == proof["max_gray"]:
+                    raise ValueError("unexpected grayscale values")
+            except (OSError, ValueError) as exc:
+                failures.append(f"{arm} {exc}")
+        proofs[product] = {"verdict": "Not comparable" if failures else "Comparable",
+                           "reason": ", ".join(failures), "arms": arms}
+    return proofs
+
+
+def validate(rows, proof):
+    for row in rows:
+        row["sha256"] = hashlib.sha256(row.pop("body")).hexdigest()
+        if row["status"] != 200:
+            row["error"] = row["error"] or f"HTTP {row['status']}"
+        if not row["error"] and row["sha256"] != proof["sha256"]:
+            row["error"] = "body differs from verified PNG"
+
+
+def check_origins(bases, snapshot):
+    for arm, base in bases.items():
+        url = urlsplit(base)
+        if (url.scheme != "http" or url.hostname not in ("localhost", "127.0.0.1")
+                or url.username is not None or url.path not in ("", "/") or url.query or url.fragment):
+            raise ValueError(f"{arm} requires a loopback HTTP origin")
+        ports = subprocess.check_output(["docker", "port", snapshot[arm]["container_id"], "8080/tcp"], text=True)
+        if f"127.0.0.1:{url.port}" not in ports.splitlines():
+            raise ValueError(f"{arm} origin does not match this Compose project's loopback port")
+
+
+def check_memory_logs(snapshot, since):
+    # A managed heap failure may not kill the container or fail an HTTP request.
+    errors = []
+    for arm in LAYERS:
+        logs = subprocess.check_output(["docker", "logs", "--since", since, snapshot[arm]["container_id"]],
+                                       stderr=subprocess.STDOUT)
+        if b"OutOfMemoryError" in logs or b"OutOfMemoryException" in logs or b"Out of memory." in logs:
+            errors.append(f"{arm} logged a memory failure during replay")
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--project", required=True, help="Disposable Docker Compose project name")
+    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument("--attempts", type=int, default=32)
+    parser.add_argument("--warm-per-client", type=int, default=2)
+    for arm in LAYERS:
+        parser.add_argument(f"--{arm}", required=True)
+    args = parser.parse_args()
+    if args.repeats < 2 or args.repeats % 2 or args.attempts < 4 or args.attempts % 4 or args.warm_per_client < 1:
+        parser.error("Even repeats, positive warm-up and attempts divisible by four are required.")
+    if hashlib.sha256(args.source.read_bytes()).hexdigest() != SOURCE_SHA256:
+        parser.error("Use the same pinned, stripe-free GeoBench fixture as publish-raster.sql")
+    bases = {arm: getattr(args, arm) for arm in LAYERS}
+    names = {arm: f"{args.project}-{arm}-1" for arm in LAYERS}
+    names.update({arm + "-db": f"{args.project}-postgis-{arm}-1" for arm in LAYERS})
+    before = replay.resource_snapshot(names)
+    check_origins(bases, before)
+    errors = replay.resource_errors(before, geoserver_settings=GS_SETTINGS)
+    if errors:
+        raise RuntimeError(errors)
+    args.output.mkdir(parents=True, exist_ok=False)
+    start = datetime.now(UTC).isoformat()
+    proofs = audit(bases, args.output)
+    replay.write_json(args.output / "oracles.json", proofs)
+    blocks = []
+    for repeat, clients, product, arm in replay.order(args.repeats, products=PRODUCTS):
+        if proofs[product]["verdict"] != "Comparable":
+            continue
+        labels = {"repeat": repeat, "clients": clients, "product": product, "arm": arm}
+        proof = proofs[product]["arms"][arm]
+        rows = replay.block(bases[arm], proof["route"], clients, args.attempts, args.warm_per_client,
+                            accept="image/png")
+        validate(rows, proof)
+        blocks.append({**labels, **replay.block_metrics(rows)})
+        replay.append_attempts(args.output / "attempts.csv.gz", labels, rows)
+        replay.write_json(args.output / "blocks.json", blocks)
+        print(repeat, clients, product, arm, blocks[-1]["passed"], flush=True)
+    after = replay.resource_snapshot(names)
+    errors = replay.resource_errors(after, geoserver_settings=GS_SETTINGS)
+    errors.extend(check_memory_logs(after, start))
+    if before != after:
+        errors.append("container lifecycle, identity, resources or configuration changed")
+    summary = {"schema": 1, "started_utc": start, "finished_utc": datetime.now(UTC).isoformat(),
+               "source_sha256": SOURCE_SHA256, "bases": bases,
+               "shared_replay_sha256": hashlib.sha256(Path(replay.__file__).read_bytes()).hexdigest(),
+               "replay_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+               "repetitions": args.repeats, "attempts_per_block": args.attempts, "warm_per_client": args.warm_per_client,
+               "resources_before": before, "resources_after": after, "resource_errors": errors,
+               "cells": replay.summarize(blocks, proofs, errors, args.repeats, args.attempts, products=PRODUCTS)}
+    replay.write_json(args.output / "summary.json", summary)
+    return 0 if all(cell["qualified"] for cell in summary["cells"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

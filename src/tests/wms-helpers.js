@@ -6,7 +6,7 @@ var SERVERS = {
   honua: {
     baseUrl: __ENV.HONUA_URL || "http://honua:8080",
     path: __ENV.HONUA_WMS_PATH || "/ogc/services/default/wms",
-    layer: __ENV.HONUA_WMS_LAYER || "bench_points",
+    layer: __ENV.HONUA_WMS_LAYER || "default:bench_points",
     wmsFilterParam: "FILTER",
     wmsFilterDialect: "fes20",
     wmts: {
@@ -25,7 +25,7 @@ var SERVERS = {
   },
   geoserver: {
     baseUrl: __ENV.GEOSERVER_URL || "http://geoserver:8080",
-    path: "/geoserver/wms",
+    path: __ENV.GEOSERVER_WMS_PATH || "/geoserver/wms",
     layer: __ENV.GEOSERVER_WMS_LAYER || "geobench:bench_points",
     wmsFilterParam: "FILTER",
     wmsFilterDialect: "ogc",

@@ -362,6 +362,14 @@ build_k6_env_flags() {
     BBOX_TOLERANCE_DEG
   )
 
+  if [[ "${1:-}" == wms-* ]]; then
+    names+=(
+      HONUA_WMS_LAYER HONUA_WMS_PATH
+      GEOSERVER_WMS_LAYER GEOSERVER_WMS_PATH
+      QGIS_WMS_LAYER QGIS_WMS_PATH QGIS_MAP_PATH
+    )
+  fi
+
   for name in "${names[@]}"; do
     if [ -n "${!name:-}" ]; then
       flags+=(--env "${name}=${!name}")
@@ -817,7 +825,7 @@ for server in "${SERVERS[@]}"; do
       fi
 
       cleanup_k6_runs
-      mapfile -t K6_ENV_FLAGS < <(build_k6_env_flags)
+      mapfile -t K6_ENV_FLAGS < <(build_k6_env_flags "${test}")
       RASTER_IO_PATH=""
       if [[ "${DIAGNOSTICS}" == 1 && ( "${test}" == wcs || "${test}" == cog-export ) ]]; then
         RASTER_IO_PATH="$(diagnostics_dir_for_server "${server}")/${test}-run${run}-io.json"

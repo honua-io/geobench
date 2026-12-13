@@ -19,6 +19,11 @@ GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS = 50
 NUMBER_MATCHED_POLICIES = ("Exact", "OmitWhenExpensive")
 COMPRESSION_POLICIES = ("identity", "gzip", "br", "gzip,br")
 SOURCE_TABLES = ("bench_points", "bench_parcels", "bench_roads", "bench_admin_boundaries")
+WMS_TARGETS = {
+    "honua": ("/ogc/services/default/wms", "default:bench_points"),
+    "geoserver": ("/geoserver/wms", "geobench:bench_points"),
+    "qgis": ("/ows/", "bench_points"),
+}
 CORPORA = {
     "v1": "config/feature-corpus-v1.json",
     "v2": "config/feature-corpus-v2.json",
@@ -200,8 +205,7 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
         operation = request.get("operation", "GetMap")
         width = int(request.get("width", (corpus or {}).get("width", 256)))
         height = int(request.get("height", (corpus or {}).get("height", 256)))
-        layer = "bench_points" if server == "honua" else "geobench:bench_points"
-        path = "/ogc/services/default/wms" if server == "honua" else "/geoserver/wms"
+        path, layer = WMS_TARGETS[server]
         params = {
             "SERVICE": "WMS",
             "VERSION": "1.3.0",

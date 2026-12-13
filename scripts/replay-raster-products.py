@@ -72,7 +72,7 @@ def resource_snapshot(names):
     return result
 
 
-def resource_errors(snapshot):
+def resource_errors(snapshot, *, geoserver_settings=GS_SETTINGS):
     errors = []
     for role, item in snapshot.items():
         if (item["cpu_nanos"], item["memory_bytes"]) != (4_000_000_000, 4 * 1024**3):
@@ -83,7 +83,7 @@ def resource_errors(snapshot):
         errors.append("different database images")
     if snapshot["honua-db"]["postgres_options"] != snapshot["geoserver-db"]["postgres_options"]:
         errors.append("different database process options")
-    if snapshot["honua"]["settings"] != HONUA_SETTINGS or snapshot["geoserver"]["settings"] != GS_SETTINGS:
+    if snapshot["honua"]["settings"] != HONUA_SETTINGS or snapshot["geoserver"]["settings"] != geoserver_settings:
         errors.append("unexpected app settings")
     return errors
 
@@ -133,11 +133,11 @@ def audit(args, *, arm_servers=None, products=PRODUCTS):
     return proofs
 
 
-def get(conn, route, index, worker, phase, *, first_body_byte=False):
+def get(conn, route, index, worker, phase, *, first_body_byte=False, accept="image/tiff"):
     status, headers_at, first_body_at, error, body = 0, None, None, "", b""
     start = perf_counter_ns()
     try:
-        conn.request("GET", route, headers={"Accept-Encoding": "identity", "Accept": "image/tiff"})
+        conn.request("GET", route, headers={"Accept-Encoding": "identity", "Accept": accept})
         response = conn.getresponse()
         headers_at = perf_counter_ns()
         status = response.status
@@ -158,12 +158,14 @@ def get(conn, route, index, worker, phase, *, first_body_byte=False):
     return row
 
 
-def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False):
+def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False, accept="image/tiff"):
     parsed = urlsplit(base)
     if parsed.scheme != "http":
         raise ValueError("This loopback replay requires HTTP.")
     barrier = threading.Barrier(clients, action=before_measure)
     options = {"first_body_byte": True} if first_body_byte else {}
+    if accept != "image/tiff":
+        options["accept"] = accept
 
     def worker(number):
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=20)

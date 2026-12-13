@@ -115,6 +115,31 @@ class RasterEvidenceTests(unittest.TestCase):
         self.assertTrue(valid["raster_header_valid"])
         self.assertEqual("unavailable", valid["decoded_pixels"]["status"])
 
+    def test_wms_audit_uses_k6_layer_and_path_defaults_and_overrides(self):
+        for name, path, layer in (
+            ("honua", "/ogc/services/default/wms", "default:bench_points"),
+            ("geoserver", "/geoserver/wms", "geobench:bench_points"),
+            ("qgis", "/ows/", "bench_points"),
+        ):
+            server = AUDIT["ServerConfig"](name, "http://unit")
+            overrides = {f"{name.upper()}_WMS_LAYER": "custom:a & b", f"{name.upper()}_WMS_PATH": "/custom/wms",
+                         "QGIS_MAP_PATH": "/maps/test project.qgs"}
+            for values in ({}, overrides):
+                with self.subTest(name=name, values=values), patch.dict(os.environ, values, clear=True):
+                    rows = AUDIT["raster_requests"](server, ["wms-getmap", "wms-reprojection"])
+                    rows += AUDIT["wms_getfeatureinfo_requests"](server)
+                    rows += AUDIT["wms_filtered_requests"](server)
+                    self.assertEqual(3 if name == "qgis" else 6, len(rows))
+                    for row in rows:
+                        url = urlsplit(row["url"])
+                        self.assertEqual("/custom/wms" if values else path, url.path)
+                        query = parse_qs(url.query)
+                        self.assertEqual(["custom:a & b" if values else layer], query["LAYERS"])
+                        if row["suite"] == "wms-getfeatureinfo":
+                            self.assertEqual(query["LAYERS"], query["QUERY_LAYERS"])
+                        if name == "qgis":
+                            self.assertEqual([values.get("QGIS_MAP_PATH", "/etc/qgisserver/geobench.qgs")], query["MAP"])
+
     def test_coverage_scenarios_match_k6_dimensions_and_server_overrides(self):
         values = {"WCS_SCENARIOS": "small,large", "COG_EXPORT_SCENARIOS": "hd512",
                   "HONUA_WCS_PATH": "/custom", "WCS_COVERAGE": "both", "GEOSERVER_WCS_COVERAGE": "gs:layer",
