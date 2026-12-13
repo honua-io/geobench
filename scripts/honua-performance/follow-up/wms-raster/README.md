@@ -85,8 +85,8 @@ all five smooth windows qualify for timing.
 
 The replay saves both images and records their checks in `oracles.json`. It skips
 a timed window if either image fails. Each client warms a persistent HTTP connection
-before a synchronized block. After timing, every body must match the verified
-PNG hash for that arm. See `attempts.csv.gz` for individual requests and
+before a synchronized block. In the default fixed-window mode, each response
+must match the verified PNG hash for its server after timing. See `attempts.csv.gz` for individual requests and
 `blocks.json` for rates and nearest-rank p95. `summary.json` includes paired
 throughput ratios only for complete, error-free comparisons on stable
 resources. This workload uses a 2 GiB G1 heap for GeoServer. Concurrent
@@ -95,7 +95,14 @@ The replay checks both applications' logs for memory failures during the run
 and withholds all ratios if it finds one. It exits nonzero if any timed
 comparison fails.
 
-Treat these as short, repeated fixed-window measurements. They do not
-establish performance for panning or cold caches. When finished, remove
+To measure panning, run the same command with `--moving` and a new output
+directory. Warm-up still uses the base window. Measured requests pan west
+and north within each smooth region. Both servers receive the same sequence
+of distinct windows for each product. The driver records their offsets in
+`blocks.json` and checks every returned PNG against its own expected pixel
+values after timing. The same opacity and error thresholds apply in both modes.
+Report fixed and moving results separately. Neither measures cold caches.
+
+When finished, remove
 the disposable stack with `docker compose --profile honua --profile geoserver down -v`
 and clean up its private test KMS.

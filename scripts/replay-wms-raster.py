@@ -34,31 +34,41 @@ LAYERS = {
 }
 
 
-def extent(product):
+def moving_offsets(repeat, clients, attempts):
+    first = (2 * (repeat - 1) + (clients == 4)) * attempts + 1
+    return range(first, first + attempts)
+
+
+def extent(product, offset=0):
     bbox, crs, _ = WINDOWS[product]
+    if offset:
+        # A deterministic low-discrepancy sequence inside the same smooth part of the ramp.
+        dx = -3.5 * ((offset * 0.618033988749895) % 1)
+        dy = 2 * ((offset * 0.414213562373095) % 1)
+        bbox = tuple(v + (dy if i % 2 else dx) for i, v in enumerate(bbox))
     if crs == "CRS:84":
         return bbox
     return tuple(RADIUS * (math.asinh(math.tan(math.radians(v))) if i % 2 else math.radians(v))
                  for i, v in enumerate(bbox))
 
 
-def route(arm, product):
+def route(arm, product, offset=0):
     path, layer = LAYERS[arm]
     _, crs, size = WINDOWS[product]
     params = {
         "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": "",
         "FORMAT": "image/png", "WIDTH": size, "HEIGHT": size, "CRS": crs, "TRANSPARENT": "true",
-        "BBOX": ",".join(map(str, extent(product))),
+        "BBOX": ",".join(map(str, extent(product, offset))),
     }
     if arm == "geoserver":
         params["INTERPOLATIONS"] = "bilinear"
     return path + "?" + urlencode(params)
 
 
-def expected_gray(product):
+def expected_gray(product, offset=0):
     # Independent of either rendered image. Sample the fixture at output pixel centers.
     _, crs, size = WINDOWS[product]
-    west, south, east, north = extent(product)
+    west, south, east, north = extent(product, offset)
     fraction = (np.arange(size) + 0.5) / size
     x = west + fraction * (east - west)
     y = north - fraction * (north - south)
@@ -77,7 +87,7 @@ def expected_gray(product):
     return np.rint(values * (255 / 2046)).astype(np.int16)
 
 
-def audit_png(body, product):
+def audit_png(body, product, offset=0):
     size = WINDOWS[product][2]
     with Image.open(io.BytesIO(body)) as image:
         if image.format != "PNG" or image.size != (size, size):
@@ -86,10 +96,17 @@ def audit_png(body, product):
     gray = rgba[:, :, 0]
     if not np.all(rgba[:, :, :3] == gray[:, :, None]):
         raise ValueError("expected grayscale")
-    error = np.abs(gray - expected_gray(product))
+    error = np.abs(gray - expected_gray(product, offset))
     return {"nonopaque_pixels": int(np.count_nonzero(rgba[:, :, 3] != 255)),
             "max_error": int(error.max()), "mean_error": float(error.mean()),
             "min_gray": int(gray.min()), "max_gray": int(gray.max())}
+
+
+def check_pixels(metrics):
+    if metrics["nonopaque_pixels"]:
+        raise ValueError("unexpected transparency")
+    if metrics["max_error"] > 2 or metrics["min_gray"] == metrics["max_gray"]:
+        raise ValueError("unexpected grayscale values")
 
 
 def audit(bases, directory):
@@ -108,10 +125,7 @@ def audit(bases, directory):
                 if row["error"] or row["status"] != 200:
                     raise ValueError(row["error"] or f"HTTP {row['status']}")
                 proof.update(audit_png(body, product))
-                if proof["nonopaque_pixels"]:
-                    raise ValueError("unexpected transparency")
-                if proof["max_error"] > 2 or proof["min_gray"] == proof["max_gray"]:
-                    raise ValueError("unexpected grayscale values")
+                check_pixels(proof)
             except (OSError, ValueError) as exc:
                 failures.append(f"{arm} {exc}")
         proofs[product] = {"verdict": "Not comparable" if failures else "Comparable",
@@ -119,12 +133,20 @@ def audit(bases, directory):
     return proofs
 
 
-def validate(rows, proof):
+def validate(rows, proof, product=None, offsets=()):
     for row in rows:
-        row["sha256"] = hashlib.sha256(row.pop("body")).hexdigest()
+        body = row.pop("body")
+        row["sha256"] = hashlib.sha256(body).hexdigest()
         if row["status"] != 200:
             row["error"] = row["error"] or f"HTTP {row['status']}"
-        if not row["error"] and row["sha256"] != proof["sha256"]:
+        if row["error"]:
+            continue
+        if offsets and row["phase"] == "measure":
+            try:
+                check_pixels(audit_png(body, product, offsets[row["request"] - 1]))
+            except (ValueError, OSError) as exc:
+                row["error"] = str(exc)
+        elif row["sha256"] != proof["sha256"]:
             row["error"] = "body differs from verified PNG"
 
 
@@ -155,6 +177,7 @@ def main():
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--project", required=True, help="Disposable Docker Compose project name")
+    parser.add_argument("--moving", action="store_true", help="Pan to a unique bbox on each measured request")
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--attempts", type=int, default=32)
     parser.add_argument("--warm-per-client", type=int, default=2)
@@ -183,10 +206,12 @@ def main():
             continue
         labels = {"repeat": repeat, "clients": clients, "product": product, "arm": arm}
         proof = proofs[product]["arms"][arm]
+        offsets = moving_offsets(repeat, clients, args.attempts) if args.moving else ()
+        routes = [route(arm, product, k) for k in offsets] if offsets else None
         rows = replay.block(bases[arm], proof["route"], clients, args.attempts, args.warm_per_client,
-                            accept="image/png")
-        validate(rows, proof)
-        blocks.append({**labels, **replay.block_metrics(rows)})
+                            accept="image/png", measured_routes=routes)
+        validate(rows, proof, product, offsets)
+        blocks.append({**labels, "offsets": list(offsets), **replay.block_metrics(rows)})
         replay.append_attempts(args.output / "attempts.csv.gz", labels, rows)
         replay.write_json(args.output / "blocks.json", blocks)
         print(repeat, clients, product, arm, blocks[-1]["passed"], flush=True)
@@ -196,7 +221,7 @@ def main():
     if before != after:
         errors.append("container lifecycle, identity, resources or configuration changed")
     summary = {"schema": 1, "started_utc": start, "finished_utc": datetime.now(UTC).isoformat(),
-               "source_sha256": SOURCE_SHA256, "bases": bases,
+               "source_sha256": SOURCE_SHA256, "bases": bases, "moving": args.moving,
                "shared_replay_sha256": hashlib.sha256(Path(replay.__file__).read_bytes()).hexdigest(),
                "replay_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                "repetitions": args.repeats, "attempts_per_block": args.attempts, "warm_per_client": args.warm_per_client,

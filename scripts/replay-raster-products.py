@@ -158,7 +158,10 @@ def get(conn, route, index, worker, phase, *, first_body_byte=False, accept="ima
     return row
 
 
-def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False, accept="image/tiff"):
+def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False, accept="image/tiff",
+          measured_routes=None):
+    if measured_routes is not None and len(measured_routes) != attempts:
+        raise ValueError("One route is required per measured request.")
     parsed = urlsplit(base)
     if parsed.scheme != "http":
         raise ValueError("This loopback replay requires HTTP.")
@@ -172,7 +175,9 @@ def block(base, route, clients, attempts, warm, before_measure=None, *, first_bo
         try:
             rows = [get(conn, route, n + 1, number, "warm", **options) for n in range(warm)]
             barrier.wait()
-            rows.extend(get(conn, route, n + 1, number, "measure", **options) for n in range(number, attempts, clients))
+            for n in range(number, attempts, clients):
+                path = route if measured_routes is None else measured_routes[n]
+                rows.append(get(conn, path, n + 1, number, "measure", **options))
             return rows
         finally:
             conn.close()

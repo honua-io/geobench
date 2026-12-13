@@ -42,6 +42,38 @@ class WmsRasterReplayTests(unittest.TestCase):
             else:
                 self.assertAlmostEqual(float(honua["BBOX"][0].split(",")[-1]), 8399737.89, places=2)
 
+    def test_moving_bboxes_are_unique_and_paired_across_arms(self):
+        offsets = [k for repeat in range(1, 5) for clients in (1, 4)
+                   for k in wms.moving_offsets(repeat, clients, 32)]
+        self.assertEqual(sorted(offsets), list(range(1, 257)))
+        for product in wms.PRODUCTS:
+            def bboxes(arm, product=product):
+                return [parse_qs(urlsplit(wms.route(arm, product, k)).query)["BBOX"][0] for k in offsets]
+
+            honua = bboxes("honua")
+            self.assertEqual(len(set(honua)), len(offsets))
+            self.assertEqual(honua, bboxes("geoserver"))
+
+    def test_moving_uses_request_number_and_rejects_repeated_base_map(self):
+        product = "mercator256"
+        fixed = self.png(wms.expected_gray(product))
+        new = self.png(wms.expected_gray(product, 2))
+        rows = [{"body": body, "phase": phase, "request": index, "error": "", "status": 200}
+                for body, phase, index in [(fixed, "warm", 1), (new, "measure", 2), (fixed, "measure", 1)]]
+        wms.validate(rows, {"sha256": hashlib.sha256(fixed).hexdigest()}, product, [1, 2])
+        self.assertEqual([row["error"] for row in rows], ["", "", "unexpected grayscale values"])
+
+    def test_replay_assigns_window_per_request_and_keeps_fixed_warmup(self):
+        def record(conn, route, index, worker, phase, **options):
+            return phase, index, route
+
+        with patch.object(wms.replay, "get", side_effect=record):
+            rows = wms.replay.block("http://localhost", "/warm", 2, 4, 1,
+                                    measured_routes=["/1", "/2", "/3", "/4"])
+        self.assertEqual(rows.count(("warm", 1, "/warm")), 2)
+        self.assertEqual(sorted(row for row in rows if row[0] == "measure"),
+                         [("measure", n, f"/{n}") for n in range(1, 5)])
+
     def test_expected_ramp_and_rejection_of_wrong_maps(self):
         gray = wms.expected_gray("native256")
         self.assertEqual((gray[0, 0], gray[-1, -1]), (188, 252))
