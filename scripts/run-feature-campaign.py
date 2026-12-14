@@ -65,6 +65,7 @@ from feature_sql_evidence import validate_source_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
+TRACK_ACTIVITY_QUERY_BYTES = 16 * 1024
 
 
 def write(path, data):
@@ -177,6 +178,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
             # auto_explain defaults to silent (-1); the traced preflight window enables it
             # with ALTER SYSTEM, which a command-line value would override.
             service["command"] = ["postgres", "-c", "max_connections=200",
+                                  "-c", f"track_activity_query_size={TRACK_ACTIVITY_QUERY_BYTES}",
                                   "-c", "shared_preload_libraries=auto_explain"]
             if corpus_key == "v2":
                 # Keep 01-init.sql (bench_points) so both adapters' base layer and
@@ -420,6 +422,17 @@ def isolated_allowed_hosts(isolated):
     return hosts
 
 
+def validate_database(database, corpus_key):
+    actual = (database.get("settings") or {}).get("track_activity_query_size")
+    if actual != str(TRACK_ACTIVITY_QUERY_BYTES):
+        raise ValueError(f"Expected track_activity_query_size={TRACK_ACTIVITY_QUERY_BYTES} bytes, got {actual!r}")
+    if corpus_key == "v2":
+        if database["rows"] <= 0 or not database["analyzed"]:
+            raise ValueError("Complex corpus tables must contain analyzed rows")
+    elif database["rows"] != 100000 or not database["analyzed"]:
+        raise ValueError("Dataset must contain 100K analyzed points")
+
+
 def execute_attempt(directory, manifest, attempt, save, calibration_workload=None):
     verify_snapshot(directory, manifest)
     generator_cpus = manifest.get("generator_budget", generator_budget())["cpus"]
@@ -498,11 +511,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", f"ANALYZE public.{table}")
         database = sql(db, db_sql)
         write(path / "database.json", database)
-        if corpus_key == "v2":
-            if database["rows"] <= 0 or not database["analyzed"]:
-                raise ValueError("Complex corpus tables must contain analyzed rows")
-        elif database["rows"] != 100000 or not database["analyzed"]:
-            raise ValueError("Dataset must contain 100K analyzed points")
+        validate_database(database, corpus_key)
         attempt["database_fingerprint"] = fingerprint(database)
         traffic_base = f"http://{isolated['sut_host']}:{port}" if isolated else f"http://{server}:8080"
         if manifest["protocol"] == "wms":
