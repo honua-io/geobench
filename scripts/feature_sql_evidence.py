@@ -196,7 +196,7 @@ HONUA_PAGE_COLUMNS = '''
     SELECT "id", "geom", "feature_name", "category", "status", "priority",
            "temperature", "population", "created_at", "updated_at", "country_code",
            "description", "id" AS "__honua_page_order_0"'''
-HONUA_PAGE_SELECT = f'''{HONUA_PAGE_COLUMNS}
+HONUA_PAGE_SELECT = f'''{HONUA_PAGE_COLUMNS.strip()}
     FROM "public"."bench_points"'''
 HONUA_SEEK_PAGE = f'''
     FROM (
@@ -221,6 +221,13 @@ HONUA_SEEK_PAGE = f'''
          WHERE NOT EXISTS (SELECT FROM key_seek)
          ORDER BY "id" LIMIT $2 OFFSET $1)
     ) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+# The native attribute projection binds eleven parameters before the four
+# seek parameters. Match each full layout, including both fallback binds.
+HONUA_SEEK_SUFFIX = ' ' + ' '.join(HONUA_SEEK_PAGE.split())
+HONUA_SEEK_SUFFIXES = (
+    HONUA_SEEK_SUFFIX,
+    re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', HONUA_SEEK_SUFFIX),
+)
 HONUA_SEEK_TOKENS = query_tokens(HONUA_SEEK_PAGE)
 
 
@@ -264,8 +271,10 @@ def validate_first_page(statement):
         raise ValueError('Unexpected Honua first-page total projection')
 
 
-def projection_relations(tokens, honua_profile):
-    if honua_profile is not None and tokens[-len(HONUA_SEEK_TOKENS):] == HONUA_SEEK_TOKENS:
+def projection_relations(statement, tokens, honua_profile):
+    # Relation tokens alone omit comparisons, constants and bind positions.
+    if (honua_profile is not None and tokens[-len(HONUA_SEEK_TOKENS):] == HONUA_SEEK_TOKENS
+            and ' '.join(statement.split()).endswith(HONUA_SEEK_SUFFIXES)):
         # Scan the outer projection separately so nested reads there never
         # inherit the exemption, even for a relation with the same name.
         return relations(tokens[:-len(HONUA_SEEK_TOKENS)]) | relations(query_tokens(HONUA_PAGE_SELECT))
@@ -286,7 +295,7 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             validate_first_page(statement)
             tables = {('public', 'bench_points')}
         else:
-            tables = projection_relations(tokens, honua_profile)
+            tables = projection_relations(statement, tokens, honua_profile)
         if HONUA_CHANGE_FEED in tables and not (tables & sources):
             change_feed_reads += 1
             continue

@@ -44,8 +44,13 @@ class SourceEvidenceTests(unittest.TestCase):
 
     def test_honua_seek_page_checks_the_source_in_both_branches(self):
         sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split())
-        trace = COUNT + execution(sql.replace('$1', '$12'))
+        # Native attribute projections consume the first eleven parameters.
+        native_sql = sql
+        for index in range(1, 5):
+            native_sql = native_sql.replace(f'${index}', f'${index + 11}')
+        trace = COUNT + execution(native_sql)
         result = validate_source_trace(trace, 'baseline')
+        self.assertEqual(result, validate_source_trace(COUNT + execution(sql), 'baseline'))
         self.assertEqual(['public.bench_points'], result['feature_relations'])
         self.assertEqual(1, result['feature_queries'])
         self.assertEqual(1, result['source_count_queries'])
@@ -61,6 +66,27 @@ class SourceEvidenceTests(unittest.TestCase):
                        + '"public"."bench_points"'.join(sources[index:]))
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate_source_trace(COUNT + execution(changed), 'baseline')
+
+    def test_honua_seek_page_rejects_changed_guards_limits_and_bindings(self):
+        sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split())
+        for original, replacement in (
+            ('OPERATOR(pg_catalog.>=)', 'OPERATOR(pg_catalog.<=)'),
+            ('i.indnkeyatts = 1', 'i.indnkeyatts = 2'),
+            ('i.indkey[0]', 'i.indkey[1]'),
+            ("r.relkind = 'r'", "r.relkind = 'v'"),
+            ("'pg_catalog.int4'", "'pg_catalog.text'"),
+            ('LIMIT 1 OFFSET $1', 'LIMIT 0 OFFSET $1'),
+            ('LIMIT $2', 'LIMIT 0'),
+            ('LIMIT $2 OFFSET $1', 'LIMIT $2 OFFSET $12'),
+            ('LIMIT $2 OFFSET $1', 'LIMIT $1 OFFSET $2'),
+            ('to_regclass($3)', 'to_regclass($4)'),
+            ('a.attname = $4', 'a.attname = $15'),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assertIn(original, sql)
+                changed = sql.replace(original, replacement, 1)
+                with self.assertRaises(ValueError):
+                    validate_source_trace(COUNT + execution(changed), 'baseline')
 
     def test_seek_metadata_and_cte_are_scoped_to_the_guarded_page(self):
         page = ' '.join(HONUA_SEEK_PAGE.split())
