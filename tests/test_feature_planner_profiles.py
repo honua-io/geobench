@@ -26,9 +26,65 @@ SERIAL_COUNT_BATCH = execution(READ_SETTING) + execution(SERIAL_COUNT)
 COMBINED_SETTING = COUNT_SETTING + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
 COMBINED_COUNT = COUNT.replace('SELECT ALL', 'SELECT ALL /* honua:serial-jit-off-source-count */')
 COMBINED_COUNT_BATCH = execution(COMBINED_SETTING) + execution(COMBINED_COUNT)
+ENVELOPE = 'ST_MakeEnvelope($12, $13, $14, $15, 4326)'
+INTERSECTS = f'ST_Intersects("geom"::geometry, {ENVELOPE})'
+BOUND = 'ST_Intersects("geom"::geometry, $12::geometry)'
+SMALL = (f'''"geom"::geometry && {ENVELOPE} AND CASE WHEN GeometryType("geom"::geometry) = 'POINT' '''
+         'AND ST_SRID("geom"::geometry) = 4326 THEN ST_X("geom"::geometry) >= $12 AND ST_Y("geom"::geometry) >= $13 '
+         f'AND ST_X("geom"::geometry) <= $14 AND ST_Y("geom"::geometry) <= $15 ELSE {INTERSECTS} END')
+
+
+def first_page(predicate=BOUND):
+    limit, offset = ('$13', '$14') if predicate == BOUND else ('$16', '$17')
+    return f'''SELECT ALL /* honua:first-page-total */ ST_AsBinary("geom"::geometry) AS geometry,
+\tpage_source.__honua_matched_total FROM (WITH matched AS MATERIALIZED (SELECT "id" FROM "public"."bench_points" WHERE ({predicate}) LIMIT 100001)
+\tSELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0", (SELECT COUNT(*) FROM matched) AS __honua_matched_total
+\tFROM "public"."bench_points" JOIN (SELECT "id" FROM matched ORDER BY "id" ASC LIMIT {limit} OFFSET {offset}) AS page_keys USING ("id")) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
 
 
 class PlannerProfileTests(unittest.TestCase):
+    def test_automatic_first_page_binds_geometry_or_builds_envelope_and_counts_matched_keys(self):
+        for predicate in (INTERSECTS, SMALL, BOUND):
+            with self.subTest(predicate=predicate):
+                trace = execution(COMBINED_SETTING) + execution('SELECT 1', 77) + execution(first_page(predicate))
+                result = validate_source_trace(trace, 'automatic-bounded')
+                self.assertEqual(['public.bench_points'], result['feature_relations'])
+                self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
+                planner = result['planner_profile']
+                self.assertEqual((1, 1), (planner['scoped_feature_queries'], planner['scoped_count_queries']))
+                with self.assertRaises(ValueError):
+                    validate_source_trace(trace, 'automatic-bounded', allowed_tables={('public', 'other')})
+
+    def test_first_page_requires_both_settings_scoped_to_same_backend_and_automatic_profile(self):
+        page = execution(first_page())
+        for prior in ('', execution(READ_SETTING), execution(COUNT_SETTING), execution(COMBINED_SETTING, 77),
+                      execution(COMBINED_SETTING) + execution('SELECT 1')):
+            with self.subTest(prior=prior), self.assertRaises(ValueError):
+                validate_source_trace(READ_BATCH + SERIAL_COUNT_BATCH + prior + page, 'automatic-bounded')
+        for profile in (None, 'baseline', 'serial-reads-counts', 'count-jit-off-serial-reads-counts'):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                validate_source_trace(execution(COMBINED_SETTING) + page, profile)
+
+    def test_first_page_does_not_exempt_other_sources_or_spoofed_predicates_and_counts(self):
+        for old, replacement in [
+            ('first-page-total', 'serial-jit-off-source-count'),
+            ('ST_AsBinary', 'other_function'),
+            ('page_source.__honua_matched_total', '(SELECT COUNT(*) FROM matched)'),
+            ('page_source.__honua_matched_total', "'x, page_source.__honua_matched_total, y'"),
+            ('page_source.__honua_matched_total', '1 /* , page_source.__honua_matched_total, */'),
+            ('AS geometry,', 'AS geometry, (SELECT id FROM other.cached_points),'),
+            ('"bench_points" WHERE', '"cached_points" WHERE'),
+            ('"bench_points" JOIN', '"cached_points" JOIN'),
+            (BOUND, 'true /* ' + BOUND + ' */'),
+            (BOUND, 'ST_Intersects("geom"::geometry, "geom"::geometry)'),
+            ('COUNT(*) FROM matched', 'COUNT("id") FROM matched'),
+            ('FROM matched ORDER', 'FROM other.matched ORDER'),
+            ('LIMIT 100001', 'LIMIT 1'),
+        ]:
+            with self.subTest(old=old, replacement=replacement), self.assertRaises(ValueError):
+                validate_source_trace(execution(COMBINED_SETTING) + execution(first_page().replace(old, replacement)),
+                                      'automatic-bounded')
+
     def test_automatic_profile_requires_unset_flags_and_executed_serial_batches(self):
         self.assertEqual({}, HONUA_PROFILES['automatic-bounded'])
         result = validate_source_trace(READ_BATCH + SERIAL_COUNT_BATCH, 'automatic-bounded')['planner_profile']

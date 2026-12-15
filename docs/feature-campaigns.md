@@ -321,6 +321,13 @@ measurement. Database pressure reports active queries, last-query source
 sessions, background connections and parallel workers; sampling does not prove
 an exact peak. Interpret these alongside server, DB, generator and host samples.
 
+Both PostGIS instances use `track_activity_query_size=16384` (16 KiB). GeoBench
+verifies the effective byte count before warmup and includes it in each database
+fingerprint. The observer looks for the feature tables defined in the corpus
+contract in `pg_stat_activity.query`, including the v2 parcel, road and boundary
+tables. Earlier runs only matched `bench_points`. They could also miss active
+queries when a long projection placed the table name beyond the first 1 KiB.
+
 `source-query.json` summarizes executed geometry-encoding SELECTs and source
 counts from the SQL trace. For these pinned profiles, every observed feature
 projection must read only the qualified `public.bench_points` relation, including

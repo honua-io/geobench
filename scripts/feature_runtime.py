@@ -8,6 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
+from feature_contract import SOURCE_TABLES
+
 LABEL = "io.geobench.campaign"
 
 
@@ -90,7 +92,8 @@ SELECT json_build_object(
  'indexes',(SELECT json_agg(indexdef ORDER BY indexname) FROM pg_indexes WHERE schemaname='public' AND tablename='bench_points'),
  'settings',(SELECT json_object_agg(name,setting ORDER BY name) FROM pg_settings
   WHERE name IN ('max_connections','shared_buffers','work_mem','maintenance_work_mem','effective_cache_size',
-                'max_parallel_workers','max_parallel_workers_per_gather','random_page_cost','jit','default_statistics_target')),
+                'max_parallel_workers','max_parallel_workers_per_gather','random_page_cost','jit','default_statistics_target',
+                'track_activity_query_size')),
  'analyzed',(SELECT last_analyze IS NOT NULL FROM pg_stat_user_tables WHERE relname='bench_points'))
 """
 
@@ -100,8 +103,7 @@ def db_fingerprint_sql(tables=None):
     names = sorted(tables) if tables else ["bench_points"]
     if names == ["bench_points"]:
         return DB_FINGERPRINT_SQL
-    allowed = {"bench_points", "bench_parcels", "bench_roads", "bench_admin_boundaries"}
-    if not set(names) <= allowed:
+    if not set(names).issubset(SOURCE_TABLES):
         raise ValueError(f"Unsupported fingerprint tables: {names}")
     row_exprs = ", ".join(f"'{t}', (SELECT count(*) FROM public.{t})" for t in names)
     total_expr = " + ".join(f"(SELECT count(*) FROM public.{t})" for t in names)
@@ -114,19 +116,26 @@ SELECT json_build_object(
  'indexes',(SELECT json_agg(indexdef ORDER BY tablename, indexname) FROM pg_indexes WHERE schemaname='public' AND tablename IN ({in_list})),
  'settings',(SELECT json_object_agg(name,setting ORDER BY name) FROM pg_settings
   WHERE name IN ('max_connections','shared_buffers','work_mem','maintenance_work_mem','effective_cache_size',
-                'max_parallel_workers','max_parallel_workers_per_gather','random_page_cost','jit','default_statistics_target')),
+                'max_parallel_workers','max_parallel_workers_per_gather','random_page_cost','jit','default_statistics_target',
+                'track_activity_query_size')),
  'analyzed',(SELECT bool_and(last_analyze IS NOT NULL) FROM pg_stat_user_tables WHERE relname IN ({in_list})))
 """
-PRESSURE_SQL = """
+
+
+PRESSURE_SQL = rf"""
 SELECT json_build_object(
  'sessions',count(*) FILTER (WHERE backend_type='client backend'),
  'active',count(*) FILTER (WHERE state='active'),
- 'source_sessions',count(*) FILTER (WHERE backend_type='client backend' AND query ILIKE '%bench_points%'),
- 'source_active',count(*) FILTER (WHERE backend_type='client backend' AND state='active' AND query ILIKE '%bench_points%'),
+ 'source_sessions',count(*) FILTER (WHERE is_source),
+ 'source_active',count(*) FILTER (WHERE is_source AND state='active'),
  'parallel_workers',count(*) FILTER (WHERE backend_type='parallel worker'),
  'background',count(*) FILTER (WHERE backend_type NOT IN ('client backend','parallel worker')),
  'applications',COALESCE(json_agg(json_build_object('application',application_name,'state',state,'backend_type',backend_type)), '[]'::json))
-FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND application_name<>'geobench-observer'
+FROM (
+ SELECT backend_type, state, application_name,
+        backend_type='client backend' AND query ~* '\m({"|".join(SOURCE_TABLES)})\M' AS is_source
+ FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND application_name<>'geobench-observer'
+) AS activity
 """
 
 

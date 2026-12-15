@@ -100,6 +100,10 @@ def validate_honua_planner_profile(trace, profile):
     """
     expected_settings = honua_planner_settings(profile)
     expected = {kind for kind, settings in expected_settings.items() if settings}
+    # The automatic first-page plan always turns off both JIT and parallel
+    # workers, independently of the settings for standalone count statements.
+    first_page_settings = {'jit', 'max_parallel_workers_per_gather'}
+    automatic = profile == 'automatic-bounded'
     call = (r"(?:pg_catalog\.)?set_config\(\s*'(jit|max_parallel_workers_per_gather)'"
             r"\s*,\s*'(off|0)'\s*,\s*true\s*\)")
     setting_statement = re.compile(rf"SELECT\s+{call}(?:\s*,\s*{call})*\s*;?", re.IGNORECASE)
@@ -114,7 +118,8 @@ def validate_honua_planner_profile(trace, profile):
             valid = all((name, value) in {('jit', 'off'), ('max_parallel_workers_per_gather', '0')}
                         for name, value in pairs)
             if (not valid or len(settings) != len(pairs) or backend in pending or
-                    settings not in expected_settings.values()):
+                    (settings not in expected_settings.values() and
+                     not (automatic and settings == first_page_settings))):
                 raise ValueError('Unexpected or unpaired Honua planner setting')
             pending[backend] = settings
             continue
@@ -122,6 +127,12 @@ def validate_honua_planner_profile(trace, profile):
                     r"SET\s+(?:(?:LOCAL|SESSION)\s+)?(?:jit|max_parallel_workers_per_gather)\b",
                     statement, re.IGNORECASE):
             raise ValueError('Unrecognized or non-local Honua planner setting')
+        if automatic and statement.startswith(HONUA_TOTAL_TAG):
+            if pending.pop(backend, None) != first_page_settings:
+                raise ValueError('Missing paired serial and JIT-off settings for Honua first-page total')
+            validate_first_page(statement)
+            observed.update(('count', 'feature'))
+            continue
         if backend not in pending:
             continue
         settings = pending.pop(backend)
@@ -178,6 +189,98 @@ def source_plan_shapes(trace):
     return len(plans), sum(1 for plan in plans if GATHER.search(plan))
 
 
+# Honua's v1 deep page checks the live primary key before choosing a seek
+# or OFFSET. Only this complete derived table can use the catalog and the
+# local key_seek CTE. Both branches and the probe read the same source.
+HONUA_PAGE_COLUMNS = '''
+    SELECT "id", "geom", "feature_name", "category", "status", "priority",
+           "temperature", "population", "created_at", "updated_at", "country_code",
+           "description", "id" AS "__honua_page_order_0"'''
+HONUA_PAGE_SELECT = f'''{HONUA_PAGE_COLUMNS.strip()}
+    FROM "public"."bench_points"'''
+HONUA_SEEK_PAGE = f'''
+    FROM (
+        WITH key_seek AS MATERIALIZED (
+            SELECT (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1) AS start_key
+            WHERE EXISTS (
+                SELECT FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+                WHERE i.indrelid = pg_catalog.to_regclass($3)
+                  AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
+                  AND i.indnkeyatts = 1 AND a.attname = $4
+                  AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
+                  AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+            )
+        )
+        ({HONUA_PAGE_SELECT}
+         WHERE EXISTS (SELECT FROM key_seek) AND "id" OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)
+         ORDER BY "id" LIMIT $2)
+        UNION ALL
+        ({HONUA_PAGE_SELECT}
+         WHERE NOT EXISTS (SELECT FROM key_seek)
+         ORDER BY "id" LIMIT $2 OFFSET $1)
+    ) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+# The native attribute projection binds eleven parameters before the four
+# seek parameters. Match each full layout, including both fallback binds.
+HONUA_SEEK_SUFFIX = ' ' + ' '.join(HONUA_SEEK_PAGE.split())
+HONUA_SEEK_SUFFIXES = (
+    HONUA_SEEK_SUFFIX,
+    re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', HONUA_SEEK_SUFFIX),
+)
+HONUA_SEEK_TOKENS = query_tokens(HONUA_SEEK_PAGE)
+
+
+# The v1 first page reads matched IDs and their count in a single statement.
+# Only the pinned derived table can refer to matched. Keep parameters,
+# operators and literals intact when comparing the exact viewport predicates.
+HONUA_TOTAL_TAG = 'SELECT ALL /* honua:first-page-total */'
+ENVELOPE = 'ST_MakeEnvelope($12, $13, $14, $15, 4326)'
+INTERSECTS = f'ST_Intersects("geom"::geometry, {ENVELOPE})'
+SMALL_VIEWPORT = f'''
+    "geom"::geometry && {ENVELOPE}
+    AND CASE WHEN GeometryType("geom"::geometry) = 'POINT' AND ST_SRID("geom"::geometry) = 4326
+    THEN ST_X("geom"::geometry) >= $12 AND ST_Y("geom"::geometry) >= $13
+     AND ST_X("geom"::geometry) <= $14 AND ST_Y("geom"::geometry) <= $15
+    ELSE {INTERSECTS} END'''.strip()
+HONUA_TOTAL_PAGES = tuple(' '.join(f'''
+    FROM (WITH matched AS MATERIALIZED (SELECT "id" FROM "public"."bench_points" WHERE ({predicate}) LIMIT 100001)
+    {HONUA_PAGE_COLUMNS}, (SELECT COUNT(*) FROM matched) AS __honua_matched_total
+    FROM "public"."bench_points" JOIN (SELECT "id" FROM matched ORDER BY "id" ASC LIMIT {limit} OFFSET {offset})
+    AS page_keys USING ("id")) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''.split())
+    for predicate, limit, offset in (
+        (INTERSECTS, '$16', '$17'), (SMALL_VIEWPORT, '$16', '$17'),
+        ('ST_Intersects("geom"::geometry, $12::geometry)', '$13', '$14'),
+    ))
+
+
+def validate_first_page(statement):
+    projection, start, rest = statement.partition(' FROM (WITH matched ')
+    if ' '.join((start + rest).split()) not in HONUA_TOTAL_PAGES:
+        raise ValueError('Unexpected Honua first-page total source or viewport')
+    # Native attributes may follow the count. A trailing comma gives the
+    # last column the same boundary as every intermediate projection.
+    tokens = query_tokens(projection + ',')
+
+    def contains(sql):
+        part = query_tokens(sql)
+        return any(tokens[i:i + len(part)] == part for i in range(len(tokens)))
+
+    if (relations(tokens) or ('punct', ';') in tokens or not contains('ST_AsBinary(') or
+            not contains(', page_source.__honua_matched_total,')):
+        raise ValueError('Unexpected Honua first-page total projection')
+
+
+def projection_relations(statement, tokens, honua_profile):
+    # Relation tokens alone omit comparisons, constants and bind positions.
+    if (honua_profile is not None and tokens[-len(HONUA_SEEK_TOKENS):] == HONUA_SEEK_TOKENS
+            and ' '.join(statement.split()).endswith(HONUA_SEEK_SUFFIXES)):
+        # Scan the outer projection separately so nested reads there never
+        # inherit the exemption, even for a relation with the same name.
+        return relations(tokens[:-len(HONUA_SEEK_TOKENS)]) | relations(query_tokens(HONUA_PAGE_SELECT))
+    return relations(tokens)
+
+
 def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True):
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
@@ -188,7 +291,11 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         tokens = query_tokens(statement)
         if not tokens or tokens[0] != ('word', 'select'):
             continue
-        tables = relations(tokens)
+        if honua_profile == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
+            validate_first_page(statement)
+            tables = {('public', 'bench_points')}
+        else:
+            tables = projection_relations(statement, tokens, honua_profile)
         if HONUA_CHANGE_FEED in tables and not (tables & sources):
             change_feed_reads += 1
             continue

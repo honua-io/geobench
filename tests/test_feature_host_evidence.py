@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import feature_runtime
-from feature_contract import fingerprint
+from feature_contract import SOURCE_TABLES, fingerprint
 
 
 def runner():
@@ -20,6 +20,34 @@ def runner():
 
 
 class HostEvidenceTests(unittest.TestCase):
+    def test_pressure_observer_covers_all_feature_source_tables(self):
+        for table in SOURCE_TABLES:
+            with self.subTest(table=table):
+                self.assertIn(table, feature_runtime.PRESSURE_SQL)
+
+    def test_both_databases_keep_long_source_queries_visible(self):
+        module = runner()
+        original = {'services': {name: {'environment': {}} for name in
+                    ('honua', 'geoserver', 'postgis-honua', 'postgis-geoserver', 'k6')}}
+        with patch.object(module, 'command', return_value=json.dumps(original)):
+            for server in ('honua', 'geoserver'):
+                with self.subTest(server=server):
+                    compose = module.make_compose('owned', server, {})
+                    command = compose['services']['postgis-' + server]['command']
+                    self.assertEqual(['-c', 'track_activity_query_size=16384',
+                                      '-c', 'shared_preload_libraries=auto_explain'], command[-4:])
+
+    def test_activity_query_size_is_fingerprinted_and_required_for_both_corpora(self):
+        module = runner()
+        for corpus, tables in [('v1', None), ('v2', ['bench_roads', 'bench_parcels'])]:
+            with self.subTest(corpus=corpus):
+                self.assertIn("'track_activity_query_size'", feature_runtime.db_fingerprint_sql(tables))
+                data = {'rows': 100000, 'analyzed': True, 'settings': {'track_activity_query_size': '16384'}}
+                module.validate_database(data, corpus)
+                for settings in ({}, {'track_activity_query_size': '1024'}, {'track_activity_query_size': '32768'}):
+                    with self.assertRaisesRegex(ValueError, 'track_activity_query_size'):
+                        module.validate_database({**data, 'settings': settings}, corpus)
+
     def test_engine_identity_is_fingerprinted_without_proxy_credentials(self):
         module = runner()
         engine = {'ID':'engine-one', 'Name':'docker-desktop', 'OperatingSystem':'Docker Desktop',
