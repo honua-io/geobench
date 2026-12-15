@@ -34,6 +34,7 @@ import re
 import runpy
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -53,7 +54,7 @@ from feature_contract import (
     protocol_corpus,
     request_url,
 )
-from raster_product_checks import audit_file
+from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -525,7 +526,23 @@ def invalid_raster(path):
     return {"job": "raster", "failed": mismatches}
 
 
-def raster_pair(directory, pair, hashes):
+def count_tiff_failures(counts, raw, server, track, isolated):
+    """Use only tagged counters reconciled by audit_file, including warmups."""
+    complete = raw["root_group"]["checks"][HTTP_COMPLETE_CHECK]["fails"] == 0
+    for product in isolated:
+        key = f"{track}/{product}", server
+        for label in ("bbox_size", "warmup_product"):
+            tag = "{" + label + ":" + product + "}"
+            failed = raw["metrics"]["errors" + tag]["passes"]
+            if complete:
+                http = raw["metrics"]["http_req_failed" + tag]["passes"]
+                counts[(*key, "HTTP 500 XML response")] += http
+                counts[(*key, "invalid HTTP 200 TIFF response")] += failed - http
+            else:
+                counts[(*key, "failed TIFF request")] += failed
+
+
+def raster_pair(directory, pair, hashes, *, counts=None):
     metadata = load(directory / "benchmark-metadata.json")
     require(metadata["servers"] == pair["servers"], "raster server order differs from manifest")
     failures, reasons, deliveries, modes = {}, [], [], set()
@@ -539,6 +556,8 @@ def raster_pair(directory, pair, hashes):
             rows, checked, failed, messages, isolated, raw = audit_file(file, server, track, settings, shapes)
             if isolated is None:
                 check_schedule(raw, settings["selected_scenarios"], PLAN["raster"])
+            elif counts is not None:
+                count_tiff_failures(counts, raw, server, track, isolated)
             modes.add((checked, isolated is not None))
             if failed:
                 failures[file.name] = messages
@@ -552,7 +571,7 @@ def raster_pair(directory, pair, hashes):
     return reasons, modes.pop()
 
 
-def replay_raster(path, cpus, levels):
+def replay_raster(path, cpus, levels, *, counts=None):
     spec = PLAN["raster"]
     manifest = load(path)
     scenarios = raster_scenarios(manifest)
@@ -565,7 +584,7 @@ def replay_raster(path, cpus, levels):
     require([(p["pair"], p["vus"], p["servers"]) for p in manifest["pairs"]] == expected,
             "raster repetitions or server order mismatch")
     hashes = set()
-    failures = {pair["results_dir"]: raster_pair(path.parent / pair["results_dir"], pair, hashes)
+    failures = {pair["results_dir"]: raster_pair(path.parent / pair["results_dir"], pair, hashes, counts=counts)
                 for pair in manifest["pairs"]}
     modes = {mode for _, mode in failures.values()}
     require(len(modes) == 1, "inconsistent TIFF digest validation across pairs")
@@ -1159,6 +1178,15 @@ def benchmark_calibration(root, groups, excluded=(), *, measurements=()):
     return failures
 
 
+def calibration_failure_details(details, counts, cpus):
+    """Attribute the paired veto only to arms with verified request failures."""
+    for (product, server, kind), count in sorted(counts.items()):
+        if count:
+            name = {"honua": "Honua", "geoserver": "GeoServer"}[server]
+            suffix = "" if count == 1 else "s"
+            details.setdefault(product, []).append(f"{name} had {count} {kind}{suffix} on the {cpus}-CPU generator")
+
+
 def raster_calibration(root, group, wms=False, *, control_vu=None):
     compare = runpy.run_path(str(HERE / "compare-raster-calibration.py"))["compare"]
     paths = [root / group[k] for k in ("four", "eight")]
@@ -1166,6 +1194,7 @@ def raster_calibration(root, group, wms=False, *, control_vu=None):
     result = load(root / group["result"])
     report = compare(four, eight)
     check_fields(result, {**report, "inputs": [sha256(p) for p in paths]})
+    details = {}
     if wms:
         spec = PLAN["wms_replay"]
         require(type(four["moving"]) is bool and four["moving"] is eight["moving"], "WMS calibration mode mismatch")
@@ -1174,20 +1203,33 @@ def raster_calibration(root, group, wms=False, *, control_vu=None):
         for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
             regenerated = replay_wms(path.parent, cpus, calibration=True, control_vu=vu)
             require(submitted == regenerated, f"WMS calibration differs from raw evidence: {path}")
+            counts = Counter()
+            for cell in regenerated["cells"]:
+                if cell["qualified"]:
+                    continue
+                for server, arm in cell["arms"].items():
+                    errors = arm["attempted"] - arm["passed"] + arm["warm_attempted"] - arm["warm_passed"]
+                    counts[cell["product"], server, "failed WMS image request"] += errors
+            calibration_failure_details(details, counts, cpus)
     else:
         spec = PLAN["raster"]
         scenarios = raster_scenarios(four["manifest"])
         vu = max(spec["vus"]) if control_vu is None else control_vu
         for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
             manifest = path.with_name(submitted["manifest"]["campaign"] + "-manifest.json")
-            regenerated, _, withheld = replay_raster(manifest, cpus, [vu])
+            counts = Counter()
+            regenerated, _, withheld = replay_raster(manifest, cpus, [vu], counts=counts)
             require(submitted == regenerated, f"GeoTIFF calibration summary differs from raw evidence: {path}")
             rejected = {(f"raster/{row['scenario']}/vu{row['vus']}", row["server"])
                         for row in report["rows"] if row["eligible"] is False}
             require(all((cell, arm) in rejected for cell in withheld for arm in SERVERS),
                     "invalid or unverified TIFF delivery used for calibration")
+            calibration_failure_details(details, counts, cpus)
     expected = {(scenario, vu, server) for scenario in scenarios for server in SERVERS}
     failures = classify_calibration(report, expected, lambda r: (r["scenario"], r["vus"], r["server"]))
+    for row in failures:
+        if row["scenario"] in details:
+            row["details"] = list(details[row["scenario"]])
     job = ("wms-moving" if four["moving"] else "wms-fixed") if wms else "raster"
     return job, set(scenarios), failures
 

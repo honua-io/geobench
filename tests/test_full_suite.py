@@ -447,8 +447,18 @@ class MatrixTest(unittest.TestCase):
         withheld = {"raster/wcs/small/vu16": ["warmup digest mismatch"]}
 
         def verify(control_vu=None):
-            results = [(four, None, withheld), (eight, None, {})]
-            with patch.object(suite, "replay_raster", side_effect=results):
+            def replay(path, cpus, levels, *, counts):
+                if cpus == 8:
+                    return eight, None, {}
+                raw = {"metrics": {}, "root_group": {"checks": {suite.HTTP_COMPLETE_CHECK: {"fails": 0}}}}
+                for tag, failed, http in (("warmup_product", 1, 0), ("bbox_size", 3, 2)):
+                    key = "{" + tag + ":small}"
+                    raw["metrics"]["errors" + key] = {"passes": failed}
+                    raw["metrics"]["http_req_failed" + key] = {"passes": http}
+                suite.count_tiff_failures(counts, raw, "geoserver", "wcs", {"small"})
+                return four, None, withheld
+
+            with patch.object(suite, "replay_raster", side_effect=replay):
                 return suite.raster_calibration(self.root, group, control_vu=control_vu)
 
         with self.assertRaisesRegex(ValueError, "calibration coverage mismatch"):
@@ -457,9 +467,33 @@ class MatrixTest(unittest.TestCase):
         self.assertEqual(products, {"wcs/small", "wcs/large"})
         self.assertEqual([(r["scenario"], r["server"]) for r in failures],
                          [("wcs/small", arm) for arm in suite.SERVERS])
+        for row in failures:
+            self.assertEqual(row["details"], ["GeoServer had 2 HTTP 500 XML responses on the 4-CPU generator",
+                                              "GeoServer had 2 invalid HTTP 200 TIFF responses on the 4-CPU generator"])
         withheld["raster/wcs/large/vu16"] = ["missing digest"]
         with self.assertRaisesRegex(ValueError, "unverified TIFF"):
             verify()
+
+    def test_calibration_reports_only_the_arms_with_verified_wms_failures(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        four, eight = (fixtures["wms"](cpus) for cpus in (4, 8))
+        first, second, *rest = suite.PLAN["wms_replay"]["products"]
+        for summary, server, key in ((four, "honua", "warm_passed"), (eight, "geoserver", "passed")):
+            summary["cells"] = [dict(summary["cells"][0], product=p) for p in (first, second, *rest)]
+            cell = summary["cells"][0]
+            cell.update(qualified=False, withheld_reasons=["private details"])
+            for arm in cell["arms"].values():
+                arm.update(attempted=100, passed=100, warm_attempted=5, warm_passed=5)
+            cell["arms"][server][key] -= 1
+        hashes = [suite.sha256(self.save(group[k], data)) for k, data in (("four", four), ("eight", eight))]
+        self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+        with patch.object(suite, "replay_wms", side_effect=[four, eight]):
+            _, _, failed = suite.raster_calibration(self.root, group, True)
+        self.assertEqual([r["scenario"] for r in failed], [first, first])
+        for row in failed:
+            self.assertEqual(row["details"], ["Honua had 1 failed WMS image request on the 4-CPU generator",
+                                              "GeoServer had 1 failed WMS image request on the 8-CPU generator"])
 
     def test_supplemental_calibration_matches_only_its_selected_load(self):
         fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))

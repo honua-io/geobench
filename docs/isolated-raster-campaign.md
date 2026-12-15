@@ -67,9 +67,27 @@ The original four-CPU k6 calibration checked response headers and dimensions. We
 
 ## WCS and GeoTIFF export
 
-Honua serves WCS 1.0.0 at `/ogc/services/default/wcs` and ImageServer at `/rest/services/default/ImageServer/exportImage`. GeoServer serves both comparisons through WCS 2.0.1 at `/geoserver/wcs`. The overlapping products use the same GeoServer request. Treat each protocol as a separate question and avoid counting those as independent wins. The source TIFF is loaded into PostGIS for Honua and served as a GeoTIFF store on GeoServer.
+The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. Honua imports the cells into PostGIS raster blocks. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
 
-Preserve both response-shape files from a short diagnostic run before timing. For each request check the returned dimensions, coordinate reference system, transform, nodata mask and decoded sample values against the aligned source window. The small window is a two-pixel square. GeoServer receives `SCALEFACTOR=128` for that aligned window because explicit output dimensions can produce a shifted crop. Both clients still request the same footprint and 256 × 256 output.
+Each aligned product repeats one fixed window. The two tracks send identical GeoServer requests for `small`, `medium` and `native256`. Honua serves them through two different endpoints. Keep the track labels and inspect both sets of checks at the same load. Count a shared window only once when describing workload coverage.
+
+### Reproduce the small window
+
+Use `--window-mode aligned --wcs small --export small` with the fixture above. Its upper left source pixel is at zero-based column 2,378 and row 1,178. The window spans just two columns and two rows. Its west, south, east and north bounds are `-61.1,31.0,-61.0,31.1`. Nearest-neighbor enlargement turns the values `[[1510, 1511], [1511, 1512]]` into four 128 × 128 quadrants in a 256 × 256 image. Every cell must be valid.
+
+| Service path | Request parameters for this window |
+| --- | --- |
+| Honua `/ogc/services/default/wcs` | `SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=coverage_0&CRS=EPSG:4326&BBOX=-61.1,31.0,-61.0,31.1&WIDTH=256&HEIGHT=256&FORMAT=image/tiff` |
+| Honua `/rest/services/default/ImageServer/exportImage` | `bbox=-61.1,31.0,-61.0,31.1&bboxSR=4326&imageSR=4326&size=256,256&format=tiff&f=image&interpolation=RSP_NearestNeighbor` |
+| GeoServer `/geoserver/wcs` on both tracks | `SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=geobench__bench_raster&SUBSET=Long(-61.1,-61.0)&SUBSET=Lat(31.0,31.1)&SCALEFACTOR=128&FORMAT=image/tiff` |
+
+The table shows decoded query strings. GeoServer uses `SCALEFACTOR=128` because specifying output dimensions with `SCALESIZE` can shift this crop. Both services return uncompressed TIFFs here. Honua writes little-endian strips of 16 rows. GeoServer writes big-endian 16 × 16 tiles. Compare the decoded data across servers and enforce each server’s own validated byte digest during load.
+
+This is a warm, repeated request for four source pixels. Honua disables WCS response caching, but database buffers, filesystem pages and intermediate image tiles can stay warm. The task says little about cold reads, moving windows or large-area resampling.
+
+### Preflight and timing
+
+Preserve both response-shape files from a short diagnostic run before timing. For each request check the returned dimensions, coordinate reference system, transform, nodata mask and decoded sample values against the aligned source window.
 
 The following example separates the 600 → 256 downsample where GeoServer 3.0.2 returned different samples from the source reference on both tracks. Save it as a failed diagnostic. Never infer performance from this run. If another build passes that check, include `large` on both tracks in all subsequent trials. A product that fails preflight cannot contribute a timing at any concurrency.
 
@@ -99,7 +117,9 @@ measure_exports raster-preflight 4 "${products[@]}" \
   --duration 2 --warmup 1 --repetitions 1 --vus 16
 ```
 
-The timed series uses five paired repeats at each client count. Before each product, k6 warms the exact request for 15 seconds with up to five clients. The measured interval is 30 seconds at the target concurrency. A 10-second drain after each interval lets outstanding requests finish. The final drain ends when the last request finishes.
+The timed series uses five paired repeats at each client count. For each product, k6 warms the exact request for 15 seconds at the smaller of the target client count and five clients. It then reserves 10 seconds to finish outstanding requests. The measured interval starts at the target concurrency and runs for 30 seconds. Another 10 seconds allows in-flight requests to finish before the next warmup. The final drain ends as soon as the last request finishes.
+
+Compute throughput from the measured product’s tagged request count divided by 30 seconds. Include requests started in the measured interval that complete during its drain, at most one per client. Exclude warmup requests. The raw k6 summary rate uses the duration of the whole multi-product trial. For a paired comparison, compute the rate ratio within each repeat and report the median of those five ratios.
 
 The manifest links to the paired run directories. Confirm that each track declares `per_product_warmup` in `benchmark-metadata.json`. The generator receipts record the preflight hashes, k6 exit status and SHA-256 of the exported summary. Reconcile request counts, errors and HTTP failures for every `warmup_product` and measured `bbox_size` tag. A failed content check on an otherwise isolated HTTP 200 response disqualifies the corresponding product for that client count. An HTTP 500 exception also disqualifies its product. Keep other products only if every non-200 response is an explicit 500 with k6 code 1500 and a nonempty application/xml body, and the tagged totals match all failed requests. A transport error, any other status, missing evidence or an inconsistent total invalidates the pair. For the primary table apply the 16-client calibration for each product across all three loads. Check one and four clients separately in the additional table below.
 

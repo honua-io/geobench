@@ -181,7 +181,10 @@ def reason(cell, coverage, *, supplemental=False):
             load = " at 1 client" if row.get("vus") == 1 else (
                 f" at {row['vus']} clients" if "vus" in row else f" for {row['track']}")
             if row.get("rps_delta_pct") is None or row.get("p95_delta_pct") is None:
-                reasons.append(f"Invalid generator trial{load}")
+                if row.get("details"):
+                    reasons.extend(f"Generator trial{load} failed ({detail})" for detail in row["details"])
+                else:
+                    reasons.append(f"Invalid generator trial{load}")
             else:
                 server = {"honua": "Honua", "geoserver": "GeoServer"}[row["server"]]
                 reasons.append(f"{server} exceeded the 5% generator tolerance{load} "
@@ -262,7 +265,7 @@ def markdown(report):
               for status in ("unsupported", "withheld")}
     lines = ["# AWS comparison for review", "",
              (f"Of {report['planned']} planned workload and client combinations, "
-             f"{report['compared']} passed the comparison checks. "
+             f"{report['compared']} passed the primary checks. "
              f"{counts['withheld']} were withheld and {counts['unsupported']} were unsupported."), "",
              ("The bounded baseline uses three to six connections per database pool. "
               "Honua allows six concurrent queries. GeoServer allows six connections to the data store. "
@@ -275,6 +278,10 @@ def markdown(report):
              "These ranges describe observed variation, without estimating statistical significance."), ""]
     cautions = sum(bool(row.get("cautions")) for row in report["cells"].values())
     if report.get("shared_raster_requests"):
+        lines.extend([("The primary raster and imagery tables require a successful generator test at "
+                       "16 clients. A generator failure can exclude all three client counts. "
+                       "TIFF failure counts include warmup requests. Count each failed trial once, "
+                       "even if several rows cite it."), ""])
         lines.extend([("GeoServer received identical requests in some WCS and ImageServer comparisons. "
                       "These rows share a reference workload and cannot count as independent results."), ""])
     if cautions:

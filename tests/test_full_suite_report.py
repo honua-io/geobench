@@ -73,6 +73,17 @@ class ReviewTables(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             report.summarize(pairs, 3)
 
+    def test_calibration_cause_is_distinct_from_paired_exclusion(self):
+        failure = "GeoServer returned two invalid images on the 4-CPU generator"
+        evidence = [{"job": "wms-fixed", "scenario": "zoom256", "vus": 16, "server": arm,
+                     "rps_delta_pct": None, "p95_delta_pct": None, "details": [failure]}
+                    for arm in ("honua", "geoserver")]
+        coverage = {"invalid_calibrations": evidence}
+        self.assertEqual(report.reason("wms-fixed/zoom256/vu1", coverage),
+                         f"Generator trial at 16 clients failed ({failure})")
+        self.assertEqual(report.reason("wms-moving/zoom256/vu1", coverage), "")
+        self.assertEqual(report.reason("wms-fixed/zoom256/vu1", coverage, supplemental=True), "")
+
     def test_report_includes_both_servers_failed_preflight_checks(self):
         coverage = {"fatal_feature": [{"job": "feature-gsr-v2", "scenarios": ["parcel-equality", "buffer-distance"],
                                       "honua_failures": [{"id": "buffer-distance", "failure": "wrong feature count"}],
