@@ -190,3 +190,19 @@ the runtime receipts, summaries, generator samples and probe responses.
    identity, equal database budgets and response checks against the plan.
    An incomplete or failed calibration, any request errors or invalid
    response evidence must be disclosed during review.
+
+### Timing and request counts
+
+After each warm-up and between measurement windows, k6 reserves 30 seconds
+for in-flight requests to finish. The next window starts on schedule even
+if all requests finish early. For a three-scenario track, warm-up starts
+at 0 seconds and measurements start at 90, 240 and 390 seconds. After the
+last window, k6 waits only for in-flight work, up to the same 30-second limit.
+The same scheduling rule applies to smoke tests and both calibration quotas.
+
+Each scenario's throughput is the count of its tagged requests divided by
+the scheduled measurement duration. Warm-up requests and the time reserved
+for draining are excluded from that calculation. Requests started in the
+measurement window can finish during the drain. Earlier pilot attempts
+allowed overlapping windows. Their artifacts are retained separately and
+excluded from the comparison.
