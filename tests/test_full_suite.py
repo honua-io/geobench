@@ -317,6 +317,32 @@ class MatrixTest(unittest.TestCase):
         for mode in ("fixed", "moving"):
             self.assertIn("--retain-failed-bodies", suite.wms_job(mode)["argv"])
 
+    def test_geotiff_calibration_withholds_both_arms_of_failed_product_only(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        four, eight = (fixtures["raster"](cpus) for cpus in (4, 8))
+        for summary in (four, eight):
+            summary["manifest"].update(source_sha256=suite.PLAN["raster_source_sha256"], window_mode="aligned")
+        pair = four["groups"][0]["pairs"][0]
+        pair["failed_products"] = {"wcs/small": ["warmup digest mismatch"]}
+        pair["scenarios"]["wcs/small"]["issues"] = ["invalid pair"]
+        hashes = [suite.sha256(self.save(group[name], summary)) for name, summary in (("four", four), ("eight", eight))]
+        self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+        withheld = {"raster/wcs/small/vu16": ["warmup digest mismatch"]}
+
+        def verify():
+            results = [(four, None, withheld), (eight, None, {})]
+            with patch.object(suite, "replay_raster", side_effect=results):
+                return suite.raster_calibration(self.root, group)
+
+        _, products, failures = verify()
+        self.assertEqual(products, {"wcs/small", "wcs/large"})
+        self.assertEqual([(r["scenario"], r["server"]) for r in failures],
+                         [("wcs/small", arm) for arm in suite.SERVERS])
+        withheld["raster/wcs/large/vu16"] = ["missing digest"]
+        with self.assertRaisesRegex(ValueError, "unverified TIFF"):
+            verify()
+
     def test_wms_calibration_needs_extended_trials_and_raw_receipts(self):
         fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
         group = {"four": "four/summary.json", "eight": "eight/summary.json", "result": "report.json"}

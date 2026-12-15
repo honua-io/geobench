@@ -209,7 +209,7 @@ For a v2 GeoServices REST diagnostic smoke, add `--capture-gsr-page` to
 `run-feature-campaign.py` with identity compression and the original corpus.
 The runner saves the first requested page to disk before k6 parses it.
 It stops before k6 above 32 MiB and aborts an incomplete capture above
-256 MiB. Neither size proves an error in paging. The verifier checks the
+1 GiB. Neither size proves an error in paging. The verifier checks the
 complete response, URL, encoding, status, length and actual feature count.
 A generator memory failure alone cannot establish a server defect. Keep
 both diagnostic attempts under the same corrected request contract.

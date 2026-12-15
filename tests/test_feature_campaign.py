@@ -47,6 +47,19 @@ class FeatureCampaignTests(unittest.TestCase):
             self.assertEqual(receipt['status'], 200)
             self.assertEqual(receipt['bytes'], len(data))
 
+    def test_gsr_truncated_page_cannot_receive_a_completion_receipt(self):
+        runner = load('run-feature-campaign')
+        config = {'requests': [{'url': 'http://example.test/FeatureServer/1/query'}]}
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'urlopen') as opened:
+            directory = Path(temp)
+            response = opened.return_value.__enter__.return_value
+            response.read.side_effect = [b'{"features":', b'[]}', b'']
+            with patch.object(runner, 'GSR_CAPTURE_MAX_BYTES', 12):
+                with self.assertRaisesRegex(ValueError, 'diagnostic capture exceeded'):
+                    runner.capture_gsr_page(directory, config)
+            self.assertFalse((directory / 'gsr-page.json').exists())
+            self.assertEqual((directory / 'gsr-page.body').read_bytes(), b'{"features":')
+
     def test_gsr_page_capture_rejects_other_campaigns(self):
         script = str(ROOT / 'scripts/run-feature-campaign.py')
         options = ['--smoke', '--protocol', 'gsr', '--corpus', 'v2', '--compression', 'identity']

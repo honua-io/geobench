@@ -31,6 +31,7 @@ from feature_contract import (
     DRAIN_SECONDS,
     GEOSERVER_EXTRA_JAVA_OPTS,
     GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS,
+    GSR_CAPTURE_MAX_BYTES,
     HONUA_PROFILES,
     MODES,
     NUMBER_MATCHED_POLICIES,
@@ -389,8 +390,8 @@ def capture_gsr_page(directory, config):
     with urlopen(request, timeout=120) as response, (directory / "gsr-page.body").open("wb") as output:
         while chunk := response.read(1024 * 1024):
             size += len(chunk)
-            if size > 256 * 1024**2:
-                raise ValueError("GSR diagnostic capture exceeded 256 MiB")
+            if size > GSR_CAPTURE_MAX_BYTES:
+                raise ValueError(f"GSR diagnostic capture exceeded {GSR_CAPTURE_MAX_BYTES} bytes")
             output.write(chunk)
         receipt = {"url": response.geturl(), "status": response.status, "bytes": size,
                    "time": datetime.now(UTC).isoformat(), "encoding": response.headers.get("Content-Encoding", "identity")}

@@ -43,6 +43,7 @@ from feature_contract import (
     BUDGET,
     CONCURRENCY,
     CORPORA,
+    GSR_CAPTURE_MAX_BYTES,
     MODES,
     fingerprint,
     generator_budget,
@@ -786,7 +787,7 @@ def gsr_page_failure(directory, manifest, attempt, corpus):
     body = path / "gsr-page.body"
     receipt = load(path / "gsr-page.json")
     check_fields(receipt, {"url": first["url"], "status": 200, "encoding": "identity", "bytes": body.stat().st_size})
-    require(receipt["bytes"] <= 256 * 1024**2, "invalid GSR capture size")
+    require(receipt["bytes"] <= GSR_CAPTURE_MAX_BYTES, "invalid GSR capture size")
     features = load(body).get("features")
     require(isinstance(features, list) and 100 < len(features) <= matched
             and all(isinstance(f, dict) and isinstance(f.get("attributes"), dict)
@@ -986,9 +987,10 @@ def raster_calibration(root, group, wms=False):
             manifest = path.with_name(submitted["manifest"]["campaign"] + "-manifest.json")
             regenerated, _, withheld = replay_raster(manifest, cpus, [vu])
             require(submitted == regenerated, f"GeoTIFF calibration summary differs from raw evidence: {path}")
-            if withheld:
-                require(all(row["eligible"] is False for row in report["rows"]),
-                        "invalid or unverified TIFF delivery used for calibration")
+            rejected = {(f"raster/{row['scenario']}/vu{row['vus']}", row["server"])
+                        for row in report["rows"] if row["eligible"] is False}
+            require(all((cell, arm) in rejected for cell in withheld for arm in SERVERS),
+                    "invalid or unverified TIFF delivery used for calibration")
     expected = {(scenario, vu, server) for scenario in scenarios for server in SERVERS}
     failures = classify_calibration(report, expected, lambda r: (r["scenario"], r["vus"], r["server"]))
     job = ("wms-moving" if four["moving"] else "wms-fixed") if wms else "raster"
