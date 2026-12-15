@@ -20,6 +20,10 @@ Optional "unsupported" receipts describe explicit protocol support gaps.
 a page limit violation from its raw body or show a Java heap failure
 in the parcel request. Both must use the same, valid distance predicate.
 These diagnostics count as neither support gaps nor valid timings.
+Optional "feature_control" is the pair of complex OGC calibration
+directories in order. If the repeat passes, its directory must also
+be in "feature". A second failed gate with no measurements withholds
+the workload. Neither attempt may be substituted for the other.
 A coverage pass never authorizes publication.
 """
 
@@ -247,8 +251,8 @@ def check_v2_ogc_statistics(directory, attempt):
             "incomplete post-load maintenance")
 
 
-def feature(directory, jobs, *, invalid_measurements=None):
-    """Rebuild the saved feature report against the archived raw point streams."""
+def feature_plan(directory, jobs):
+    """Verify the saved plan and harness before reviewing controls or timing."""
     manifest = load(directory / "campaign.json")
     job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
     spec = PLAN["feature"]
@@ -271,6 +275,14 @@ def feature(directory, jobs, *, invalid_measurements=None):
     require(manifest["binding"] == fingerprint({k: v for k, v in manifest.items() if k not in mutable}),
             "feature configuration fingerprint mismatch")
     runpy.run_path(str(HERE / "run-feature-campaign.py"))["verify_snapshot"](directory, manifest)
+    return manifest
+
+
+def feature(directory, jobs, *, invalid_measurements=None):
+    """Rebuild the saved feature report against the archived raw point streams."""
+    manifest = feature_plan(directory, jobs)
+    job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
+    spec = PLAN["feature"]
     attempts = load(directory / "attempts.json")
     expected = [(rep, server) for rep, servers in enumerate(manifest["order"], 1) for server in servers]
     require([(a["repetition"], a["server"]) for a in attempts] == expected, "attempt order or coverage mismatch")
@@ -1344,7 +1356,7 @@ def verify(index_path):
 
     required = {"benchmark", "feature", "raster", "wms_replay", "benchmark_calibration", "raster_calibration",
                 "wms_calibration"}
-    optional = {"unsupported", "fatal_feature", "supplemental_calibration", *invalid}
+    optional = {"unsupported", "fatal_feature", "supplemental_calibration", "feature_control", *invalid}
     require(required <= index.keys() <= required | optional, "invalid or incomplete index keys")
     for field in required | optional:
         require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
@@ -1364,7 +1376,25 @@ def verify(index_path):
     invalid["fatal_feature"] = []
     if "fatal_feature" in index:
         check("fatal_feature", fatal_diagnostics)
-    for field in sorted(optional - {"fatal_feature", "supplemental_calibration"}):
+
+    def repeated_controls():
+        import feature_control_review
+
+        original, repeat = (root / name for name in index["feature_control"])
+        require(original.resolve() != repeat.resolve(), "calibration repeat must be independent")
+        review = feature_control_review.review(original, repeat)
+        require(review["original"]["passed"] is False, "expected a failed original calibration")
+        if review["repeat"]["passed"]:
+            require(repeat.resolve() in {(root / name).resolve() for name in index["feature"]},
+                    "passing repeat needs its own measurements")
+        else:
+            require(review["repeat"]["passed"] is False, "missing calibration decision")
+            claim({f"feature-ogc-v2/{s}" for s in jobs["feature-ogc-v2"]["scenarios"]}, invalid_cells)
+        invalid["feature_control"] = review
+
+    if "feature_control" in index:
+        check("feature_control", repeated_controls)
+    for field in sorted(optional - {"fatal_feature", "supplemental_calibration", "feature_control"}):
         for path in index.get(field, []):
             check(f"{field} {path}", lambda path=path, field=field: diagnostic(root / path, field))
     check("benchmark_calibration", standard_calibrations)

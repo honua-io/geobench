@@ -114,6 +114,16 @@ The runner checks the definition of `idx_bench_parcels_category_id`
 and records it in `post-load.json`. No result from the previous schema
 enters these comparisons. The other tracks retain their original schemas.
 
+With the additional index, the first calibration passed the response
+and observer checks. Honua’s median p95 was 2,678.52 ms with the observer
+off and 2,539.03 ms on the isolated generator. The 5.49% difference
+exceeded the 5% limit. Timing did not start. We repeated the whole
+calibration once on the same hosts with the same harness and settings
+for both servers. The repeat must pass all checks on its own. We keep
+the first attempt and report the combined controls separately to show
+how sensitive the decision is to the repeat. If the repeat fails, all
+15 complex OGC comparisons are withheld.
+
 The full complex OGC comparison opts into `--record-invalid-windows` so a
 failed request does not stop other independent scenarios. The default
 runner still stops on an error. This option requires the complete paired

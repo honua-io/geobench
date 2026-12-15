@@ -703,6 +703,24 @@ class MatrixTest(unittest.TestCase):
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             self.assertTrue(verify()["complete"])
 
+            retry = ["first", "feature-ogc-v2"]
+            other_features = [job for job in groups["feature"] if job != retry[1]]
+            controls = {"original": {"passed": False}, "repeat": {"passed": True}}
+            with patch("feature_control_review.review", return_value=controls):
+                self.assertTrue(verify(feature_control=retry)["complete"])
+                self.assertFalse(verify(feature_control=retry, feature=other_features)["accounted"])
+                self.assertFalse(verify(feature_control=retry[1:] * 2)["accounted"])
+                controls["original"]["passed"] = True
+                self.assertFalse(verify(feature_control=retry)["accounted"])
+                controls["original"]["passed"] = False
+                controls["repeat"]["passed"] = False
+                self.assertFalse(verify(feature_control=retry)["accounted"])
+                withheld = verify(feature_control=retry, feature=other_features)
+                self.assertTrue(withheld["accounted"])
+                self.assertFalse(withheld["complete"])
+                self.assertEqual(len(withheld["invalid_cells"]), 15)
+                self.assertEqual(withheld["feature_control"], controls)
+
             aliases = ["raster/cog-export/small/vu1", "raster/wcs/small/vu1"]
 
             def measured(path, jobs, *, requests):

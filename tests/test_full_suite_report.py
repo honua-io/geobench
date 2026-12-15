@@ -12,6 +12,21 @@ import full_suite_report as report
 
 
 class ReviewTables(unittest.TestCase):
+    def test_repeated_controls_report_initial_failure_and_withheld_reason(self):
+        trial = {"passed": False, "step": "isolated-honua", "servers": {
+            "honua": {"deltas_pct": {"observer_off_vs_isolated": {"throughput": -2, "p95": 5.49},
+                                      "observer_on_vs_off": {"throughput": 1, "p95": 4}}}}}
+        controls = {"original": trial, "repeat": trial, "pooled_sensitivity": {}}
+        coverage = {"feature_control": controls}
+        self.assertIn("Timing did not start", report.reason("feature-ogc-v2/empty", coverage))
+        self.assertEqual(report.reason("feature-ogc/empty", coverage), "")
+        table = "\n".join(report.control_lines(controls))
+        self.assertIn("Initial | Honua | 2.000% | 5.490%", table)
+        self.assertIn("Pooled | GeoServer | — | —", table)
+        self.assertIn("withheld", table)
+        controls["repeat"] = {"passed": True, "servers": {}}
+        self.assertIn("Only the repeat supplied timings", "\n".join(report.control_lines(controls)))
+
     def test_small_positive_ratio_is_visible_for_tile_delivery(self):
         self.assertEqual(report.format_ratio(1 / 3200), "0.000313")
         self.assertEqual(report.format_ratio(0.5), "0.500")

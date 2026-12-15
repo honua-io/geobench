@@ -138,6 +138,10 @@ NOTES = {
 def reason(cell, coverage, *, supplemental=False):
     family, scenario = cell.split("/", 1)
     reasons = []
+    controls = coverage.get("feature_control")
+    if family == "feature-ogc-v2" and controls and not controls["repeat"]["passed"]:
+        reasons.append(f"Calibration failed on the original run ({controls['original']['step']}) "
+                       f"and the repeat ({controls['repeat']['step']}). Timing did not start")
     for entry in coverage.get("unsupported", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             reasons.append(entry["reason"])
@@ -235,7 +239,8 @@ def build(path):
     flag_conflicts(primary, additional, shared)
     return {"accounted": coverage["accounted"], "complete": coverage["complete"],
             "planned": len(cells), "compared": len(eligible), "cells": primary,
-            "supplemental": additional, "shared_raster_requests": shared}
+            "supplemental": additional, "shared_raster_requests": shared,
+            "feature_control": coverage.get("feature_control")}
 
 
 def flag_conflicts(primary, additional, shared):
@@ -258,6 +263,31 @@ def flag_conflicts(primary, additional, shared):
                             (other in additional and additional[other]["status"] != "compared")):
                         rows[name].setdefault("cautions", []).append(
                             f"The same GeoServer request appears in {other}, which failed a check")
+
+
+def control_lines(controls):
+    decision = ("The repeat passed. Only the repeat supplied timings." if controls["repeat"]["passed"] else
+                "The repeat also failed. All complex OGC timings are withheld.")
+    lines = ["## Complex OGC search controls", "",
+             f"The initial calibration failed. Both servers repeated the checks under the same settings. {decision}",
+             "", ("The table shows the largest absolute difference between control medians. "
+             "The limit is 5% for each metric. Pooled values use only controls available in both attempts "
+             "and have no effect on the decision. A dash means the comparison was unavailable."), "",
+             ("The first calibration stopped at Honua’s isolated load test. GeoServer’s initial and "
+              "pooled rows cover only the monitoring overhead check."), "",
+             "| Attempt | Server | Request rate | p95 latency |",
+             "| --- | --- | ---: | ---: |"]
+    for label, servers in (("Initial", controls["original"]["servers"]),
+                           ("Repeat", controls["repeat"]["servers"]),
+                           ("Pooled", controls["pooled_sensitivity"])):
+        for name, title in (("honua", "Honua"), ("geoserver", "GeoServer")):
+            deltas = servers.get(name, {}).get("deltas_pct", {})
+            fields = []
+            for key in ("throughput", "p95"):
+                values = [abs(d[key]) for d in deltas.values() if d.get(key) is not None]
+                fields.append(f"{max(values):.3f}%" if values else "—")
+            lines.append(f"| {label} | {title} | {fields[0]} | {fields[1]} |")
+    return [*lines, ""]
 
 
 def markdown(report):
@@ -288,6 +318,8 @@ def markdown(report):
         lines.extend([(f"**{cautions} primary comparisons have conflicting evidence.** "
                       "An extra control at the same client count or a test using the same GeoServer request "
                       "failed a check. Keep the marked timings for diagnosis only."), ""])
+    if controls := report.get("feature_control"):
+        lines.extend(control_lines(controls))
     lines.extend(table_lines(report["cells"]))
     if report.get("supplemental"):
         checks = report["supplemental"]
