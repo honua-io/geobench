@@ -1,32 +1,5 @@
 # GeoBench
 
-**Honua Server was faster than GeoServer in all four search tests.** In the
-mixed test, Honua handled about **2.5 times as many searches per second**
-as GeoServer (559 vs. 224).
-
-Ten simulated users searched the same 100,000 map points. Both servers had
-the same CPU, memory and database connection limits. The table shows the
-middle result from five runs on each server.
-
-| Search | Honua searches/sec | GeoServer searches/sec |
-| --- | ---: | ---: |
-| Mix of area, category, temperature and name searches | 559 | 224 |
-| Points in a small area | 1,998 | 1,696 |
-| Points in a larger area | 344 | 108 |
-| Points labeled as parks | 1,165 | 912 |
-
-In a typical mixed run, 95 out of 100 searches finished within about
-**24 milliseconds** on Honua and **80 milliseconds** on GeoServer.
-
-This December 2026 comparison covers repeated searches for point data
-through OGC API Features. Map rendering, raster imagery and edits were
-outside its scope.
-
-[Exact test setup, results for each run and limitations](docs/ogc-features-comparison.md)
-· [How GeoBench checks comparisons](docs/feature-campaigns.md)
-
-## About GeoBench
-
 [![CI](https://github.com/honua-io/geobench/actions/workflows/ci.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/ci.yml)
 [![Security](https://github.com/honua-io/geobench/actions/workflows/security.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/security.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/honua-io/geobench/badge)](https://scorecard.dev/viewer/?uri=github.com/honua-io/geobench)
@@ -35,6 +8,10 @@ outside its scope.
 GeoBench is an open benchmark suite for geospatial feature and map servers.
 It uses [k6](https://k6.io/) to send the same requests to each server, with a
 separate PostGIS database loaded from the same data for each one.
+
+The [December 2026 pilot](docs/ogc-features-comparison.md) covers four point
+searches through OGC API Features with ten simultaneous users.
+It leaves maps, imagery and heavier loads untested.
 
 For new feature tests, use the [feature campaign guide](docs/feature-campaigns.md).
 Diagnostic mode helps investigate a single setup. Comparison mode checks
@@ -72,7 +49,7 @@ servers support which rows.
 
 ## Servers In The Harness
 
-These are the harness defaults. The [December test](docs/ogc-features-comparison.md)
+These are the harness defaults. The [December pilot](docs/ogc-features-comparison.md)
 used a native AOT build of Honua Server and GeoServer 3.0.2.
 
 | Server | Runtime | Default Image |
