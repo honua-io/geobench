@@ -17,10 +17,11 @@ Capture the current explanation for benchmark variation between GeoServer and Ho
 
 This note is intentionally protocol-by-protocol so we do not collapse all behavior into one headline claim.
 
-## Current Benchmark Context
+## March benchmark context
 
-Latest fair common OGC feature comparison:
-- [results/20260325-131101/report.md](../results/20260325-131101/report.md)
+The March comparison used local run `20260325-131101`. Its raw report is
+outside this repository. GeoServer and GeoTools source paths below are
+relative to their respective checkouts.
 
 Key shape from that run:
 - Honua wins `equality`, `like`, `large bbox`, and mixed load at `10` and `100` VUs
@@ -37,8 +38,8 @@ Important constraint:
 ### 1. GeoServer OGC API Features is a thin wrapper over WFS/GetFeature
 
 GeoServer's OGC API Features handler builds a WFS `GetFeatureRequest` and then delegates to the existing WFS implementation:
-- [/tmp/geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeatureService.java](/tmp/geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeatureService.java)
-- [/tmp/geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeaturesGetFeature.java](/tmp/geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeaturesGetFeature.java)
+- `geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeatureService.java`
+- `geoserver/src/extension/ogcapi/ogcapi-features/src/main/java/org/geoserver/ogcapi/v1/features/FeaturesGetFeature.java`
 
 Why it matters:
 - GeoServer is not maintaining a separate OGC query engine here.
@@ -52,8 +53,8 @@ GeoTools' JDBC feature source explicitly advertises support for:
 - limit when the dialect supports limit/offset
 
 Relevant code:
-- [/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCQueryCapabilities.java](/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCQueryCapabilities.java)
-- [/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java](/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java)
+- `geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCQueryCapabilities.java`
+- `geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java`
 
 Why it matters:
 - GeoServer can keep `filter + sort + limit + offset` down in SQL on the happy path.
@@ -61,7 +62,7 @@ Why it matters:
 
 Additional evidence:
 - `JDBCFeatureSource` only applies in-memory offset/max-feature skipping when post-filtering is required:
-  - [/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java](/tmp/geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java)
+  - `geotools/modules/library/jdbc/src/main/java/org/geotools/jdbc/JDBCFeatureSource.java`
 
 Why it matters:
 - GeoServer gets native paging when it safely can.
@@ -70,8 +71,8 @@ Why it matters:
 ### 3. GeoServer writes GeoJSON by streaming feature collections to the output writer
 
 GeoServer's GeoJSON response path iterates the feature collection and writes directly to the response writer:
-- [/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/json/GeoJSONGetFeatureResponse.java](/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/json/GeoJSONGetFeatureResponse.java)
-- [/tmp/geoserver/src/main/src/main/java/org/geoserver/json/GeoJSONFeatureWriter.java](/tmp/geoserver/src/main/src/main/java/org/geoserver/json/GeoJSONFeatureWriter.java)
+- `geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/json/GeoJSONGetFeatureResponse.java`
+- `geoserver/src/main/src/main/java/org/geoserver/json/GeoJSONFeatureWriter.java`
 
 Why it matters:
 - GeoServer is not rebuilding a generic attribute bag and then serializing it again per feature in the OGC/WFS output path.
@@ -174,8 +175,8 @@ GeoServer's WFS path is more nuanced:
 - `CountExecutor` can reuse a provided count, call `getCount`, or fall back to `getFeatures(query).size()`
 
 Relevant code:
-- [/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/GetFeature.java](/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/GetFeature.java)
-- [/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/CountExecutor.java](/tmp/geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/CountExecutor.java)
+- `geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/GetFeature.java`
+- `geoserver/src/wfs-core/src/main/java/org/geoserver/wfs/CountExecutor.java`
 
 ### Likely implication for benchmarking
 
@@ -209,9 +210,9 @@ GeoServer's raster map output uses `StreamingRenderer` with several performance-
 - advanced projection handling controls
 
 Relevant code:
-- [/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java](/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java)
-- [/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java](/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java)
-- [/tmp/geotools/modules/library/render/src/main/java/org/geotools/renderer/lite/StreamingRenderer.java](/tmp/geotools/modules/library/render/src/main/java/org/geotools/renderer/lite/StreamingRenderer.java)
+- `geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java`
+- `geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java`
+- `geotools/modules/library/render/src/main/java/org/geotools/renderer/lite/StreamingRenderer.java`
 
 This stack reduces work by:
 
@@ -228,9 +229,9 @@ Additional evidence:
   - thread pool
   - line-width optimization
   - advanced projection handling flags
-  - [/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java](/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java)
+  - `geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/RenderedImageMapOutputFormat.java`
 - GeoServer's style query utility expands the bbox by the computed style buffer, mixes style and request filters, simplifies the filter, and sets `FEATURE_2D` hints:
-  - [/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java](/tmp/geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java)
+  - `geoserver/src/wms-core/src/main/java/org/geoserver/wms/map/StyleQueryUtil.java`
 
 ### What is proven in Honua
 
