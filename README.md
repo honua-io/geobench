@@ -1,25 +1,46 @@
 # GeoBench
 
-Feature comparison work should use the explicit **diagnostic** and **comparison**
-modes in [the feature campaign guide](docs/feature-campaigns.md). These use a
-PostGIS oracle for every response, owned isolated stacks, and fail-closed
-publication gates. Historical broad protocol runs below are retained for
-investigation; their shape checks are not the new comparison contract.
+**Honua Server was faster than GeoServer in all four search tests.** In the
+mixed test, Honua handled about **2.5 times as many searches per second**
+as GeoServer (559 vs. 224).
+
+Ten simulated users searched the same 100,000 map points. Both servers had
+the same CPU, memory and database connection limits. The table shows the
+middle result from five runs on each server.
+
+| Search | Honua searches/sec | GeoServer searches/sec |
+| --- | ---: | ---: |
+| Mix of area, category, temperature and name searches | 559 | 224 |
+| Points in a small area | 1,998 | 1,696 |
+| Points in a larger area | 344 | 108 |
+| Points labeled as parks | 1,165 | 912 |
+
+In a typical mixed run, 95 out of 100 searches finished within about
+**24 milliseconds** on Honua and **80 milliseconds** on GeoServer.
+
+This December 2026 comparison covers repeated searches for point data
+through OGC API Features. Map rendering, raster imagery and edits were
+outside its scope.
+
+[Exact test setup, results for each run and limitations](docs/ogc-features-comparison.md)
+· [How GeoBench checks comparisons](docs/feature-campaigns.md)
+
+## About GeoBench
 
 [![CI](https://github.com/honua-io/geobench/actions/workflows/ci.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/ci.yml)
 [![Security](https://github.com/honua-io/geobench/actions/workflows/security.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/security.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/honua-io/geobench/badge)](https://scorecard.dev/viewer/?uri=github.com/honua-io/geobench)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-GeoBench is an open, vendor-neutral benchmark suite for geospatial feature and
-map servers. It runs reproducible [k6](https://k6.io/) workloads against each
-server under identical resource limits, with each server backed by its own
-dedicated PostGIS instance loaded from the same deterministic dataset, and it
-publishes system cards, response-shape audits, fairness audits, and full run
-artifacts so results can be checked, not just believed.
+GeoBench is an open benchmark suite for geospatial feature and map servers.
+It uses [k6](https://k6.io/) to send the same requests to each server, with a
+separate PostGIS database loaded from the same data for each one.
 
-Think [TechEmpower](https://www.techempower.com/benchmarks/) for GIS:
-transparent workloads, disclosed configuration, and repeatable results.
+For new feature tests, use the [feature campaign guide](docs/feature-campaigns.md).
+Diagnostic mode helps investigate a single setup. Comparison mode checks
+response content against PostGIS, isolates the servers and checks whether
+a run qualifies for publication. Older multi-protocol reports below used
+different response checks.
 
 **Read [METHODOLOGY.md](METHODOLOGY.md) first.** It defines the fairness rules,
 protocol matrix, cache-tier taxonomy, database-admission profiles, and
@@ -50,6 +71,9 @@ See [METHODOLOGY.md](METHODOLOGY.md) for the full protocol matrix and which
 servers support which rows.
 
 ## Servers In The Harness
+
+These are the harness defaults. The [December test](docs/ogc-features-comparison.md)
+used a native AOT build of Honua Server and GeoServer 3.0.2.
 
 | Server | Runtime | Default Image |
 |--------|---------|---------------|
@@ -340,7 +364,7 @@ isolated benchmark profile runs with the server's general request limiting off,
 validates every run, and records actual image identities and resource limits.
 See [the refresh investigation](docs/refresh-2026-09-26.md).
 
-The most recent cross-server snapshot (Honua vs GeoServer, April 28, 2026,
+The historical multi-protocol snapshot (Honua vs GeoServer, April 28, 2026,
 100K-point dataset, 5-run median, 30s warmup + 30s measured windows, baseline
 cache tier, strict bounded database profile: Honua active-query/pool `6/6/3`,
 GeoServer datastore pool `6/3`, GeoServer running the GSR community extension

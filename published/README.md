@@ -4,12 +4,9 @@ New approved, curated result packages live in **published/<run-id>/**. Raw runs
 remain local and ignored under **results/<run-id>/**. A run appearing in results
 is not approved. Neither the runner nor the publisher approves a run.
 
-The historical tracked results/baselines/, results/releases/ and loose result
-fixtures retain their existing paths and consumers. They are not automatically
-moved or relabeled by this workflow.
-New files under those legacy folders are also ignored; tracked historical files
-remain tracked. Use published for new approved records rather than force-adding
-raw files into legacy archives.
+The release workflow uses the tracked baseline in `results/baselines/`.
+Tests use the historical fixtures in `results/releases/`. Git ignores new
+files under both directories. Use `published/` for new approved records.
 
 ## Review and promote
 
@@ -118,11 +115,10 @@ source change and must not be inferred from a candidate being generated.
 
 ## Working checkout placement
 
-Keep Git clones and worktrees alongside the repository, outside results and
-published, for example /home/mike/honua-io/wt-geobench-<purpose>:
+Keep Git clones and worktrees alongside the repository, outside `results/`
+and `published/`. Run this example from the repository root.
 
     git worktree add ../wt-geobench-experiment -b experiment origin/trunk
 
-Results is an output area, not a workspace. A runner's immutable harness input
-snapshot is raw evidence, not a working Git checkout; it stays out of the
-curated package, which records its hashes and the original harness revision.
+The runner stores an immutable snapshot of its harness inputs in `results/`.
+The curated package records the snapshot hashes and original harness revision.
