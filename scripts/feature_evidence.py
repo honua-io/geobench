@@ -9,7 +9,14 @@ import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from feature_contract import BUDGET, MODES, generator_budget, requires_exact_count
+from feature_contract import (
+    BUDGET,
+    CONCURRENCY,
+    DRAIN_SECONDS,
+    MODES,
+    generator_budget,
+    requires_exact_count,
+)
 from feature_managed_kms import require_managed_source
 from feature_sql_evidence import validate_source_trace
 
@@ -51,12 +58,13 @@ def point_records(path):
                 yield json.loads(line)
 
 
-def summarize(path, duration, phase="measurement"):
+def summarize(path, duration, phase="measurement", *, window_requests=None):
     counts = Counter()
     latencies = []
     http_durations = []
     requests = Counter()
     seen = set()
+    starts, ends, outcomes, samples = (Counter() for _ in range(4))
     for entry in point_records(path):
         if entry.get("type") != "Point":
             continue
@@ -69,6 +77,25 @@ def summarize(path, duration, phase="measurement"):
             continue
         if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError("Invalid sample")
+        if window_requests is not None and metric in {"feature_started", "feature_completed", "feature_invalid", "feature_latency"}:
+            request, when, valid = tags["request"], tags["phase"], tags.get("valid")
+            if (request not in window_requests or when not in (phase, "drain")
+                    or (metric != "feature_started" and valid not in ("true", "false"))):
+                raise ValueError("Invalid window metric tags")
+            if metric == "feature_started":
+                if value != 1 or when != phase:
+                    raise ValueError("Unexpected request start")
+                starts[request] += 1
+            elif metric == "feature_completed":
+                if value != 1:
+                    raise ValueError("Invalid completion counter")
+                ends[(request, when, valid)] += 1
+            elif metric == "feature_invalid":
+                if value != int(valid == "false"):
+                    raise ValueError("Invalid semantic counter")
+                outcomes[(request, when, valid)] += 1
+            else:
+                samples[(request, when, valid)] += 1
         if metric == "dropped_iterations":
             counts["dropped"] += value
         if metric == "feature_started":
@@ -85,6 +112,13 @@ def summarize(path, duration, phase="measurement"):
             requests[tags["request"]] += 1
         if metric == "feature_http_req_duration" and tags.get("phase") == phase and tags.get("valid") == "true":
             http_durations.append(value)
+    if window_requests is not None:
+        completed = Counter()
+        for (request, _, _), count in ends.items():
+            completed[request] += count
+        if (starts != completed or ends != outcomes
+                or samples != {k: v for k, v in ends.items() if k[1] == phase}):
+            raise ValueError("Inconsistent or undrained window evidence")
     counts["cancelled"] = counts["started"] - counts["completed"]
     failures = []
     required = {"feature_started", "feature_completed", "feature_latency", "feature_invalid"}
@@ -103,6 +137,116 @@ def summarize(path, duration, phase="measurement"):
     if http_durations:
         summary["http_req_duration_ms"] = distribution(http_durations)
     return summary
+
+
+
+def record_invalid_windows(manifest):
+    """Only a closed-loop, complete, isolated v2 OGC comparison may retain failed windows."""
+    if "record_invalid_windows" not in manifest:
+        return False
+    fixed = {r["id"] for r in manifest["corpus"]["requests"]}
+    scenarios = fixed | {f"mixed:vus:{n}" for n in CONCURRENCY}
+    expected = {"mode": "comparison", "protocol": "ogc", "corpus_key": "v2", "reuse_fixture": False,
+                "servers": ["honua", "geoserver"], "validation_sample_rate": 100,
+                "number_matched_policy": "Exact", "compression": "identity", **MODES["comparison"]}
+    if (manifest["record_invalid_windows"] is not True or manifest.get("smoke")
+            or not manifest.get("isolated_generator") or len(fixed) != 11
+            or not set(manifest["corpus"]["mixed"]) <= fixed
+            or len(manifest["scenarios"]) != len(scenarios) or set(manifest["scenarios"]) != scenarios
+            or any(manifest.get(k) != v for k, v in expected.items())):
+        raise ValueError("Recording invalid windows requires the complete isolated v2 OGC comparison")
+    return True
+
+
+def completed_attempt(attempt, manifest):
+    return (attempt.get("status") == "passed" or
+            (attempt.get("status") == "invalid_measurements" and record_invalid_windows(manifest)))
+
+
+def _load_json(path):
+    return json.loads(path.read_text())
+
+
+def summarize_window(path, manifest, contract, scenario, phase):
+    """Only fully drained semantic/HTTP failures are local to an independent k6 window."""
+    if (not record_invalid_windows(manifest) or scenario not in manifest["scenarios"]
+            or phase not in ("warmup", "measurement")):
+        raise ValueError("Unscheduled window")
+    name = f"{scenario}-{phase}"
+    fixed = {r["id"] for r in manifest["corpus"]["requests"]}
+    ids = fixed | {"ordering-desc"}
+    checks = [{**r, "failure": None} for r in contract]
+    if (len(checks) != len(ids) or {r["id"] for r in checks} != ids
+            or any(r["returned"] != r["expected"] or r["encoding"] != "identity"
+                   or r["countMetadata"] != "number" for r in checks)
+            or _load_json(path / f"{name}-preflight.json") != checks):
+        raise ValueError(f"{name}: failed or missing mandatory semantic preflight")
+    base = _load_json(path / "preflight-input.json")
+    mixed = scenario.startswith("mixed:")
+    selected = set(manifest["corpus"]["mixed"]) if mixed else {scenario}
+    expected = {**base, "scenario": scenario.split(":")[0], "phase": phase, "duration": manifest[phase],
+                "vus": int(scenario.split(":")[2]) if mixed else 10, "validation_sample_rate": 100,
+                "rate": None, "record_invalid_windows": True}
+    if (base["drain"] != DRAIN_SECONDS or base["compression"] != "identity" or base["protocol"] != "ogc"
+            or base["require_exact_count"] is not True or base["mixed"] != manifest["corpus"]["mixed"]
+            or {r["id"] for r in base["requests"]} != fixed
+            or [r["id"] for r in base["preflight_requests"]] != ["ordering-desc"]
+            or _load_json(path / f"{name}-input.json") != expected):
+        raise ValueError(f"{name}: input differs from preflight or schedule")
+    row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected)
+    counts = row["counts"]
+    if phase == "measurement" and not selected <= set(row["requests"]):
+        row["failures"].append("missing measured corpus requests")
+    status = _load_json(path / f"{name}-status.json")
+    # k6 exit 99 is the feature_invalid count threshold, never a setup or process failure.
+    expected_status = 99 if counts.get("invalid") else 0
+    allowed = {"no valid completions within the measurement window", "invalid responses or cancelled requests",
+               "completion/latency evidence mismatch", "missing measured corpus requests"}
+    if (status.get("k6_status") != expected_status or set(row["failures"]) - allowed
+            or not artifact_matches(path / f"{name}.jsonl", status.get("points_sha256"))
+            or bool(row["failures"]) != bool(expected_status)
+            or not counts.get("started") or counts["cancelled"] or counts.get("dropped")
+            or counts.get("unknown") or counts.get("clock_anomalies")):
+        raise ValueError(f"{name}: incomplete, inconsistent or unsafe window")
+    return row
+
+
+def replay_recorded_attempt(directory, manifest, attempt):
+    path = Path(directory) / attempt["id"]
+    contract = attempt["response_contract"]
+    checks = [{**r, "failure": None} for r in contract]
+    required = {"preflight-input.json", "pressure-probe-input.json"}
+    for name in ("preflight", "pressure-probe"):
+        required.add(f"{name}-preflight.json")
+        if _load_json(path / f"{name}-preflight.json") != checks:
+            raise ValueError(f"{name}: invalid shared preflight")
+    for name in ("pressure-probe", "bottlenecks"):
+        proof = _load_json(path / f"{name}.json")
+        pressure = proof["max_database_pressure"]
+        if (proof["failures"] or not proof["samples"]
+                or max(pressure["source_sessions"], pressure["source_active"]) > BUDGET["source_connections"]):
+            raise ValueError(f"{name}: missing or invalid shared pressure evidence")
+    invalid = {}
+    for scenario in manifest["scenarios"]:
+        row = {}
+        for phase in ("warmup", "measurement"):
+            required.update(f"{scenario}-{phase}{suffix}" for suffix in
+                            (".jsonl", "-input.json", "-preflight.json", "-status.json"))
+            raw = summarize_window(path, manifest, contract, scenario, phase)
+            if raw["failures"]:
+                invalid.setdefault(scenario, []).append(
+                    f"{attempt['id']} {phase}: {raw['counts']['invalid']} invalid responses")
+            if phase == "warmup":
+                row["warmup"] = raw
+            else:
+                vus = int(scenario.split(":")[2]) if scenario.startswith("mixed:") else 10
+                row.update(raw, offered_rate=None, offered_iterations=None, vus=vus)
+        if attempt["rows"][scenario] != row:
+            raise ValueError(f"{scenario}: mismatched raw scenario")
+    if (not {f"{attempt['id']}/{name}" for name in required} <= set(attempt["artifact_sha256"])
+            or attempt["status"] != ("invalid_measurements" if invalid else "passed")):
+        raise ValueError("Missing per-window hashes or inconsistent attempt status")
+    return invalid
 
 
 def calibration_sample_failures(row):
@@ -162,12 +306,14 @@ def calibration_failures(evidence, binding):
 def report(directory, manifest, attempts, *, write=True):
     failures = []
     plan_shapes = []
+    recording = record_invalid_windows(manifest)
+    invalid_scenarios = defaultdict(list)
     expected = {(rep, server) for rep in range(1, manifest["repetitions"] + 1)
                 for server in manifest["servers"]}
     keys = [(a["repetition"], a["server"]) for a in attempts]
     if len(keys) != len(set(keys)):
         failures.append("duplicate attempts for a scheduled repetition; retries cannot replace failures")
-    actual = {(a["repetition"], a["server"]) for a in attempts if a.get("status") == "passed"}
+    actual = {(a["repetition"], a["server"]) for a in attempts if completed_attempt(a, manifest)}
     if expected != actual:
         failures.append("missing or failed scheduled repetitions")
     for attempt in attempts:
@@ -178,7 +324,7 @@ def report(directory, manifest, attempts, *, write=True):
             path = (Path(directory) / relative).resolve()
             if not path.is_relative_to(Path(directory).resolve()) or not artifact_matches(path, expected_hash):
                 failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
-        if attempt.get("status") == "passed":
+        if completed_attempt(attempt, manifest):
             required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
             if attempt["server"] == "honua" and manifest.get("managed_kms"):
                 required.add("managed-source.json")
@@ -216,14 +362,21 @@ def report(directory, manifest, attempts, *, write=True):
                     plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
             except (OSError, ValueError, KeyError, TypeError):
                 failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
-            for scenario, row in attempt.get("rows", {}).items():
+            if recording:
                 try:
-                    raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
-                    if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
-                        failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
-                except (OSError, ValueError, KeyError, TypeError):
-                    failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")
-        if attempt.get("status") != "passed":
+                    for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
+                        invalid_scenarios[scenario].extend(reasons)
+                except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
+                    failures.append(f"attempt {attempt['id']}: invalid window evidence: {exc}")
+            else:
+                for scenario, row in attempt.get("rows", {}).items():
+                    try:
+                        raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
+                        if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
+                            failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
+                    except (OSError, ValueError, KeyError, TypeError):
+                        failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")
+        if not completed_attempt(attempt, manifest):
             failures.append(f"attempt {attempt['id']}: {attempt.get('error', attempt.get('status'))}")
         failures.extend(attempt.get("fairness_failures", []))
         if set(attempt.get("rows", {})) != set(manifest["scenarios"]):
@@ -231,9 +384,11 @@ def report(directory, manifest, attempts, *, write=True):
     by_scenario = defaultdict(dict)
     pairs = []
     for scenario in manifest["scenarios"]:
+        if recording and (failures or scenario in invalid_scenarios):
+            continue
         for server in manifest["servers"]:
             rows = [{"repetition": a["repetition"], **a["rows"][scenario]} for a in attempts
-                    if a.get("status") == "passed" and a["server"] == server and scenario in a.get("rows", {})]
+                    if completed_attempt(a, manifest) and a["server"] == server and scenario in a.get("rows", {})]
             summary = {}
             if rows:
                 for metric in ("throughput", "p50", "p95", "p99"):
@@ -247,7 +402,7 @@ def report(directory, manifest, attempts, *, write=True):
                         }
             by_scenario[scenario][server] = {"repetitions": rows, "summary_of_repetitions": summary}
         for rep in range(1, manifest["repetitions"] + 1):
-            rows = {a["server"]: a["rows"][scenario] for a in attempts if a.get("status") == "passed"
+            rows = {a["server"]: a["rows"][scenario] for a in attempts if completed_attempt(a, manifest)
                     and a["repetition"] == rep and scenario in a.get("rows", {})}
             if set(rows) == {"honua", "geoserver"}:
                 h, g = rows["honua"], rows["geoserver"]
@@ -263,7 +418,7 @@ def report(directory, manifest, attempts, *, write=True):
                         )
                 pairs.append(pair)
     # Require matching DB content/index/settings fingerprints and count contracts across products.
-    evidence = [a for a in attempts if a.get("status") == "passed"]
+    evidence = [a for a in attempts if completed_attempt(a, manifest)]
     for key in ("database_fingerprint", "response_contract"):
         values = {json.dumps(a.get(key), sort_keys=True) for a in evidence}
         if len(values) != 1 or not evidence or any(not a.get(key) for a in evidence):
@@ -276,6 +431,15 @@ def report(directory, manifest, attempts, *, write=True):
     if manifest["mode"] != "comparison":
         publication_failures.append("diagnostic mode is not publication evidence")
     publication_failures.extend(calibration_failures(manifest.get("calibration"), manifest["binding"]))
+    if recording:
+        accounted = not publication_failures
+        if not accounted:
+            by_scenario.clear()
+            pairs.clear()
+        for scenario, reasons in invalid_scenarios.items():
+            reason = f"{scenario}: " + "; ".join(reasons)
+            failures.append(reason)
+            publication_failures.append(reason)
     complex_data = manifest.get("corpus_key") == "v2"
     dataset = manifest["corpus"]["dataset"] if complex_data else "100K points only"
     result = {"valid": not failures, "publishable": not publication_failures, "failures": failures,
@@ -283,6 +447,8 @@ def report(directory, manifest, attempts, *, write=True):
               "server_database_budget": manifest.get("budget", BUDGET),
               "generator_budget": manifest.get("generator_budget", generator_budget()),
               "profile": manifest["profile"], "attempts": attempts, "scenarios": by_scenario, "paired_ratios": pairs}
+    if recording:
+        result.update(accounted=accounted, invalid_scenarios=dict(invalid_scenarios))
     if not write:
         return result
     directory = Path(directory)

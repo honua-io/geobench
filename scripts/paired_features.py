@@ -111,15 +111,18 @@ def verify_plan(plan, remote, job, revision):
             and honua["labels"]["honua.runtime.compilation"] == "native-aot", "Wrong AOT image or source")
 
 
-def verify_attempts(directory, report, order, protocol):
+def verify_attempts(directory, report, order, protocol, *, allow_accounted=False):
+    recorded = (allow_accounted and protocol == "ogc" and report.get("accounted") is True
+                and report.get("invalid_scenarios") and report["valid"] is False and report["publishable"] is False)
     attempts = report["attempts"]
-    require(report["valid"] is True and [(a["repetition"], a["server"]) for a in attempts]
+    require((report["valid"] is True or recorded) and [(a["repetition"], a["server"]) for a in attempts]
             == [(i, s) for i, servers in enumerate(order, 1) for s in servers], "Invalid attempt ledger")
     require(len({a["id"] for a in attempts}) == len(attempts), "Duplicate attempt ID")
     for a in attempts:
         require(Path(a["id"]).name == a["id"] and a["id"] not in {"", ".."}
                 and not (directory / a["id"]).is_symlink(), "Invalid attempt ID")
-        require(a["status"] == "passed" and not a.get("fairness_failures"), "Attempt failed")
+        require((a["status"] == "passed" or (recorded and a["status"] == "invalid_measurements"))
+                and not a.get("fairness_failures"), "Attempt failed")
         if a["server"] == "geoserver":
             versions = read(directory / a["id"] / "plugins.json")["versions"]
             if protocol == "gsr":
@@ -202,6 +205,8 @@ def campaign(directory, step, job, revision):
             "--number-matched-policy", "Exact", "--compression", "identity", "--generator-cpus", "8",
             "--validation-sample-rate", "100", "--seed", "42", "--aws-kms-instance-profile",
             "--output", directory, *flags]
+    if job["corpus"] == "v2" and job["protocol"] == "ogc":
+        args.append("--record-invalid-windows")
     step("prepare")
     run(directory, FEATURE, *args, "--prepare-only")
     plan = read(directory / "campaign.json")
@@ -226,7 +231,11 @@ def campaign(directory, step, job, revision):
     require(probe(remote, plan["images"]["k6"]) == generator, "Generator drift before comparison")
     step("comparison")
     # The harness accepts one receipt. The additional GeoServer gate is mandatory above.
-    run(directory, FEATURE, *args, "--resume", "--calibration", directory / "calibration-honua.json")
+    try:
+        run(directory, FEATURE, *args, "--resume", "--calibration", directory / "calibration-honua.json")
+    finally:
+        if plan.get("record_invalid_windows"):
+            write(directory / "generator-probe-after.json", probe(remote, plan["images"]["k6"]))
     step("verify-comparison")
     require(probe(remote, plan["images"]["k6"]) == generator, "Generator drift after comparison")
     final = read(directory / "campaign.json")

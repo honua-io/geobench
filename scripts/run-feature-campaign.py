@@ -48,8 +48,11 @@ from feature_contract import (
 from feature_evidence import (
     HOST_MEASUREMENT_LOCK,
     calibration_failures,
+    completed_attempt,
+    record_invalid_windows,
     report,
     summarize,
+    summarize_window,
 )
 from feature_geoserver import geoserver_sorting
 from feature_managed_kms import (
@@ -406,6 +409,10 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     """Execute pinned k6 on a dedicated same-VPC generator VM over SSH."""
     config_file = directory / (name + "-input.json")
     output = directory / (name + ".jsonl")
+    recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
+                 and name.endswith(("-warmup", "-measurement")))
+    if recording and (output.exists() or output.is_symlink()):
+        raise ValueError(f"{name}: refusing to replace existing point stream")
     log_file = directory / (name + ".log")
     write(config_file, config)
     host = remote["generator_host"]
@@ -439,7 +446,14 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
         with log_file.open("w") as log:
             process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
                                      timeout=config["duration"] + DRAIN_SECONDS + 180)
-        subprocess.run([*scp, f"{host}:{work_dir}/results/{output.name}", str(output)], check=False, timeout=120)
+        remote_points = f"{work_dir}/results/{output.name}"
+        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=recording, timeout=120)
+        if recording:
+            source_digest = subprocess.check_output(
+                [*ssh, host, "sha256sum " + shlex.quote(remote_points)], text=True, timeout=60).split()[0]
+            with output.open("rb") as points:
+                if hashlib.file_digest(points, "sha256").hexdigest() != source_digest:
+                    raise ValueError(f"{name}: generator point stream transfer mismatch")
     finally:
         subprocess.run([*ssh, host, f"rm -rf {shlex.quote(work_dir)}"], check=False, timeout=30)
     checks = preflight_results(log_file.read_text())
@@ -448,7 +462,9 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     observed_ids = [row["id"] for row in checks]
     if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
         raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
-    if process.returncode or any(row["failure"] for row in checks):
+    if recording:
+        write(directory / (name + "-status.json"), {"k6_status": process.returncode, "points_sha256": source_digest})
+    if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
         if config["protocol"] == "gsr" or config.get("expected_file"):
             write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
                   for r in checks if r["failure"]])
@@ -548,6 +564,45 @@ def validate_database(database, corpus_key):
             raise ValueError("Complex corpus tables must contain analyzed rows")
     elif database["rows"] != 100000 or not database["analyzed"]:
         raise ValueError("Dataset must contain 100K analyzed points")
+
+
+def gate_comparison(directory, manifest):
+    """Do not collect diagnostic windows when either shared control failed."""
+    if record_invalid_windows(manifest):
+        from paired_features import verify_calibrations
+        verify_calibrations(directory, manifest)
+
+
+def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed_sample_rate, save):
+    recording = record_invalid_windows(manifest)
+    if recording:
+        config["record_invalid_windows"] = True
+    for scenario in manifest["scenarios"]:
+        parts = scenario.split(":")
+        config.update({"scenario": parts[0], "vus": int(parts[2]) if len(parts) == 3 and parts[1] == "vus" else 10,
+                       "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None,
+                       "validation_sample_rate": timed_sample_rate})
+        print(f"{attempt['id']} {scenario}: warmup, measurement, drain", flush=True)
+        observer.activity = scenario + ":warmup-and-drain"
+        config.update({"phase": "warmup", "duration": manifest["warmup"]})
+        warm_path, _ = execute_k6(config, scenario + "-warmup")
+        warm = (summarize_window(path, manifest, attempt["response_contract"], scenario, "warmup")
+                if recording else summarize(warm_path, manifest["warmup"], "warmup"))
+        if warm["failures"] and not recording:
+            raise ValueError(f"Warmup failed: {warm['failures']}")
+        observer.activity = scenario + ":measurement-and-drain"
+        config.update({"phase": "measurement", "duration": manifest["measurement"]})
+        measured_path, _ = execute_k6(config, scenario + "-measurement")
+        row = (summarize_window(path, manifest, attempt["response_contract"], scenario, "measurement")
+               if recording else summarize(measured_path, manifest["measurement"]))
+        row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
+        required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
+        if not recording and not required <= set(row["requests"]):
+            row["failures"].append("missing measured corpus requests")
+        attempt["rows"][scenario] = row
+        save()
+        if row["failures"] and not recording:
+            raise ValueError(f"Measured scenario failed: {row['failures']}")
 
 
 def execute_attempt(directory, manifest, attempt, save, calibration_workload=None):
@@ -719,30 +774,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 if reasons:
                     raise ValueError("Comparison calibration prerequisite: " + "; ".join(reasons))
             with Observer(path, list(ids.values()), db) as observer:
-                for scenario in manifest["scenarios"]:
-                    parts = scenario.split(":")
-                    config.update({"scenario": parts[0], "vus": int(parts[2]) if len(parts) == 3 and parts[1] == "vus" else 10,
-                                   "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None,
-                                   "validation_sample_rate": timed_sample_rate})
-                    print(f"{attempt['id']} {scenario}: warmup, measurement, drain", flush=True)
-                    observer.activity = scenario + ":warmup-and-drain"
-                    config.update({"phase": "warmup", "duration": manifest["warmup"]})
-                    warm_path, _ = execute_k6(config, scenario + "-warmup")
-                    warm = summarize(warm_path, manifest["warmup"], "warmup")
-                    if warm["failures"]:
-                        raise ValueError(f"Warmup failed: {warm['failures']}")
-                    observer.activity = scenario + ":measurement-and-drain"
-                    config.update({"phase": "measurement", "duration": manifest["measurement"]})
-                    measured_path, _ = execute_k6(config, scenario + "-measurement")
-                    row = summarize(measured_path, manifest["measurement"])
-                    row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
-                    required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
-                    if not required <= set(row["requests"]):
-                        row["failures"].append("missing measured corpus requests")
-                    attempt["rows"][scenario] = row
-                    save()
-                    if row["failures"]:
-                        raise ValueError(f"Measured scenario failed: {row['failures']}")
+                execute_windows(path, manifest, attempt, config, execute_k6, observer, timed_sample_rate, save)
             summary = observer.summary()
         write(path / "bottlenecks.json", summary)
         if summary["failures"] or not summary["samples"]:
@@ -764,6 +796,9 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 if current_service != service:
                     attempt["fairness_failures"].append("GeoServer feature service configuration drift")
         attempt["status"] = "passed" if not attempt["fairness_failures"] else "failed"
+        if (calibration_workload is None and attempt["status"] == "passed" and record_invalid_windows(manifest)
+                and any(r["failures"] or r["warmup"]["failures"] for r in attempt["rows"].values())):
+            attempt["status"] = "invalid_measurements"
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
         attempt.update({"status": "failed", "error": str(exc)})
         if (path / "coverage-gaps.json").exists():
@@ -859,6 +894,8 @@ def main():
     parser.add_argument("--arrival-rates", action="store_true")
     parser.add_argument("--reuse-fixture", action="store_true", help="Diagnostic only: reuse owned fingerprint-verified fixtures between repetitions")
     parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup and 3s measurement (60s each for v2 OGC)")
+    parser.add_argument("--record-invalid-windows", action="store_true",
+                        help="Retain fully drained failed windows for a complete isolated v2 OGC comparison")
     parser.add_argument("--calibration", type=Path)
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
@@ -981,6 +1018,9 @@ def main():
         manifest["profile"] += "-honua-jit-or-unverified-diagnostic"
     if args.smoke:
         manifest.update(smoke_schedule(corpus_key, args.protocol))
+    if args.record_invalid_windows:
+        manifest["record_invalid_windows"] = True
+        record_invalid_windows(manifest)
     manifest["binding"] = fingerprint(manifest)
     directory = (args.output or ROOT / "results" / ("features-" + time.strftime("%Y%m%dT%H%M%S"))).resolve()
     if not directory.is_relative_to(ROOT / "results"):
@@ -1048,6 +1088,7 @@ def main():
         if args.prepare_only:
             print(f"Prepared {directory}; calibration binding: {manifest['binding']}")
             return 0
+        gate_comparison(directory, manifest)
         try:
             for rep, order in enumerate(manifest["order"], 1):
                 for server in order:
@@ -1057,7 +1098,7 @@ def main():
                     attempts.append(attempt)
                     save()
                     execute_attempt(directory, manifest, attempt, save)
-                if args.mode == "comparison" and any(a["repetition"] == rep and a["status"] != "passed" for a in attempts):
+                if args.mode == "comparison" and any(a["repetition"] == rep and not completed_attempt(a, manifest) for a in attempts):
                     # Avoid hours of load after a reproducibility/correctness prerequisite fails.
                     for pending_rep in range(rep + 1, manifest["repetitions"] + 1):
                         for pending_server in manifest["order"][pending_rep - 1]:

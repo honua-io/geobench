@@ -127,6 +127,8 @@ def feature_job(protocol, corpus):
             "--output", "<output>", "--calibration", "<calibration>", "--resume"]
     if corpus == "v2":
         argv.extend(["--corpus", corpus])
+        if protocol == "ogc":
+            argv.append("--record-invalid-windows")
     return {"id": feature_id(protocol, corpus), "runner": "feature", "protocol": protocol, "corpus": corpus,
             "scenarios": rows, "env": {}, "argv": argv}
 
@@ -243,7 +245,7 @@ def check_v2_ogc_statistics(directory, attempt):
             "incomplete post-load maintenance")
 
 
-def feature(directory, jobs):
+def feature(directory, jobs, *, invalid_measurements=None):
     """Rebuild the saved feature report against the archived raw point streams."""
     manifest = load(directory / "campaign.json")
     job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
@@ -282,7 +284,6 @@ def feature(directory, jobs):
                 "invalid attempt evidence path")
         require({k: r["vus"] for k, r in attempt["rows"].items()} == job["scenarios"], "scenario/VU mismatch")
     paired_features.verify_calibrations(directory, manifest)
-    paired_features.verify_attempts(directory, load(directory / "report.json"), manifest["order"], manifest["protocol"])
     if job["id"] == "feature-ogc-v2":
         for attempt in attempts:
             check_v2_ogc_statistics(directory, attempt)
@@ -295,8 +296,18 @@ def feature(directory, jobs):
         for i, row in enumerate(manifest["calibration"][treatment]):
             row["raw_points"] = str(directory / "calibration" / f"{treatment}-{i}-{row['sha256']}.jsonl")
     report = feature_evidence.report(directory, manifest, attempts, write=False)
-    require(report["publishable"] is True, f"feature evidence failed: {report['publication_failures']}")
     require(report == load(directory / "report.json"), "feature report differs from raw evidence")
+    recording = feature_evidence.record_invalid_windows(manifest)
+    if recording:
+        require(load(directory / "generator-probe-after.json") == load(directory / "generator-probe.json"),
+                "generator identity changed during feature measurements")
+        require(report.get("accounted") is True, f"feature evidence incomplete: {report['publication_failures']}")
+    require(report["publishable"] is True or (recording and invalid_measurements is not None and report["invalid_scenarios"]),
+            f"feature evidence failed: {report['publication_failures']}")
+    paired_features.verify_attempts(directory, report, manifest["order"], manifest["protocol"], allow_accounted=recording)
+    if recording and invalid_measurements is not None:
+        invalid_measurements.update({f"{job['id']}/{scenario}": reasons
+                                     for scenario, reasons in report["invalid_scenarios"].items()})
     return job["id"]
 
 
@@ -1191,7 +1202,8 @@ def verify(index_path):
                 f"malformed {field} index")
     check("benchmark", series)
     for path in index["feature"]:
-        check(f"feature {path}", lambda path=path: add(feature(root / path, jobs)))
+        check(f"feature {path}", lambda path=path: add(
+            feature(root / path, jobs, invalid_measurements=failed_measurements)))
     for name, runner in (("wms_replay", wms_replay), ("raster", raster)):
         for path in index[name]:
             check(f"{name} {path}", lambda path=path, runner=runner: raster_results(root / path, runner))

@@ -57,7 +57,12 @@ def measurements(index, root, eligible):
         job = suite.feature_id(manifest["protocol"], manifest["corpus_key"])
         for attempt in suite.load(root / directory / "report.json")["attempts"]:
             for scenario, row in attempt["rows"].items():
-                record(f"{job}/{scenario}", attempt["repetition"], attempt["server"],
+                cell = f"{job}/{scenario}"
+                # A failed window can have no usable latency or throughput. Exclude
+                # every pair for that scenario, including otherwise clean attempts.
+                if cell not in eligible:
+                    continue
+                record(cell, attempt["repetition"], attempt["server"],
                        row["throughput"], row["latency_ms"]["p95"])
     for directory in index["wms_replay"]:
         mode = "moving" if suite.load(root / directory / "summary.json")["moving"] else "fixed"

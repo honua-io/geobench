@@ -89,6 +89,28 @@ autovacuum workers in the database. Keep `post-load.json` for every
 attempt. Both servers retain normal autovacuum during measurements and
 the same HTTP timeout and calibration thresholds.
 
+The full complex OGC comparison opts into `--record-invalid-windows` so a
+failed request does not stop other independent scenarios. The default
+runner still stops on an error. This option requires the complete paired
+15-scenario schedule, separate generator, five repetitions, fresh databases,
+exact counts and identity encoding. Both servers must pass the observer
+and generator calibration before the first measured pair. The same 5%
+limit applies to throughput and p95. Each phase repeats the 12 semantic
+checks. Shared failures such as a failed preflight, pressure probe,
+calibration, generator identity check or source trace invalidate the run.
+
+The runner may continue after a fully drained k6 window whose only error
+was an invalid response, including an HTTP timeout. It checks the k6 exit
+code (99 for a failed response threshold, 0 for a clean window), requires
+successful file transfer and checks each point stream against the
+generator's SHA-256. The verifier replays warmups and measurements for
+all ten server attempts. Missing or stale artifacts, dropped or cancelled
+requests, unexplained exit codes and truncated streams cannot qualify.
+Any invalid response excludes the entire scenario across both servers
+and all repetitions. Its reasons remain in `invalid_scenarios` and the
+coverage index. The campaign can be accounted for with failed scenarios,
+but is still invalid and ineligible for publication.
+
 The complex OGC road search asks for features within 0.25 degrees of
 `POINT(139.69 35.69)` in EPSG:4326. Both products receive the bounding box
 `139.44,35.44,139.94,35.94` and an inclusive planar distance filter.

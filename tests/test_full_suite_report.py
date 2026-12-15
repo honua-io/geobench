@@ -53,6 +53,31 @@ class ReviewTables(unittest.TestCase):
         note = report.reason("feature-gsr-v2/parcel-equality", coverage)
         self.assertEqual(note.count("Honua passed the response checks. The SQL trace"), 1)
 
+    def test_failed_window_excludes_its_scenario_from_all_pairs(self):
+        job = "feature-ogc-v2"
+        bad, good = "mixed:vus:50", "mixed:vus:100"
+        eligible = {f"{job}/{good}"}
+        failure = "pair1-geoserver measurement: 2 invalid responses"
+        coverage = {"invalid_measurements": {f"{job}/{bad}": [failure]}}
+        self.assertEqual(report.reason(f"{job}/{bad}", coverage), failure)
+        self.assertEqual(report.reason(f"{job}/{good}", coverage), "")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = {"benchmark": [], "feature": ["."], "wms_replay": [], "raster": []}
+            (root / "campaign.json").write_text(json.dumps({"protocol": "ogc", "corpus_key": "v2"}))
+            attempts = []
+            for rep in range(1, 6):
+                for server in report.suite.order(rep):
+                    row = {"throughput": rep, "latency_ms": {"p95": 6}}
+                    failed = rep == 1 and server == "geoserver"
+                    attempts.append({"server": server, "repetition": rep,
+                                     "rows": {bad: {} if failed else row, good: row}})
+            (root / "report.json").write_text(json.dumps({"attempts": attempts}))
+            rows = report.measurements(index, root, eligible)
+            self.assertEqual(set(rows), eligible)
+            self.assertEqual(rows[f"{job}/{good}"]["pairs"], 5)
+            self.assertEqual(rows[f"{job}/{good}"]["geoserver"]["rps"]["median"], 3)
+
     def test_combines_distinct_formats_and_preserves_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

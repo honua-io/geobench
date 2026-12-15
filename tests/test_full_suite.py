@@ -561,7 +561,14 @@ class MatrixTest(unittest.TestCase):
                 "raster", set(group.get("products", products)), group.get("failed", []))
 
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.object(suite, "feature", side_effect=lambda p, jobs: p.name))
+            feature_errors = {}
+
+            def feature(path, jobs, *, invalid_measurements):
+                if path.name == "feature-ogc-v2":
+                    invalid_measurements.update(feature_errors)
+                return path.name
+
+            stack.enter_context(patch.object(suite, "feature", side_effect=feature))
             raster = stack.enter_context(patch.object(suite, "raster", return_value=("raster", {})))
             stack.enter_context(patch.object(suite, "wms_replay", side_effect=lambda p, jobs: (p.name, {})))
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
@@ -569,6 +576,13 @@ class MatrixTest(unittest.TestCase):
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             self.assertTrue(verify()["complete"])
+            feature_errors["feature-ogc-v2/mixed:vus:100"] = ["pair1-geoserver measurement: 1 invalid response"]
+            failed_windows = verify()
+            self.assertFalse(failed_windows["complete"])
+            self.assertTrue(failed_windows["accounted"])
+            self.assertEqual(failed_windows["invalid_cells"], list(feature_errors))
+            self.assertEqual(failed_windows["invalid_measurements"], feature_errors)
+            feature_errors.clear()
             failures = {"raster/wcs/small/vu16": ["pair 1 geoserver wcs/small 1/3 response checks failed"]}
             raster.return_value = "raster", failures
             with_errors = verify()
