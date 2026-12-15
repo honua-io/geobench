@@ -47,7 +47,11 @@ class ReviewTables(unittest.TestCase):
         coverage["fatal_feature"][0]["failures"] = [{"expected": 100, "returned": 101}] * 2
         coverage["fatal_feature"][0]["honua_failures"] = []
         reason = report.reason("feature-gsr-v2/parcel-equality", coverage)
-        self.assertEqual(reason, "GeoServer received a request for 100 parcels and returned 101")
+        self.assertEqual(reason, "GeoServer received a request for 100 parcels and returned 101 in both preflights")
+        failure = {"server": "honua", "detail": "The SQL trace did not verify the planner profile"}
+        coverage["fatal_feature"][0]["additional_failures"] = [failure] * 2
+        note = report.reason("feature-gsr-v2/parcel-equality", coverage)
+        self.assertEqual(note.count("Honua passed the response checks. The SQL trace"), 1)
 
     def test_combines_distinct_formats_and_preserves_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,3 +116,30 @@ class ReviewTables(unittest.TestCase):
             self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld (geoserver failed the feature checks (count)) |", text)
             self.assertIn("Delivery diagnostic only", text)
             self.assertEqual(output["compared"], 4)
+
+            # The same timings can pass different controls at different loads.
+            name = "wms-moving/zoom256/vu4"
+            coverage["invalid_cells"].append(name)
+            coverage["covered"] = 3
+            coverage["invalid_calibrations"] = [{"job": "wms-moving", "scenario": "zoom256", "vus": 16}]
+            coverage["supplemental_qualified_cells"] = [name]
+            coverage["supplemental_withheld_cells"] = ["wms-moving/zoom256/vu1"]
+            coverage["unsupported_cells"].remove("wms-moving/zoom256/vu1")
+            coverage["invalid_cells"].append("wms-moving/zoom256/vu1")
+            gap = next(j for j in coverage["unsupported"] if j["job"] == "wms-moving")
+            gap["scenarios"].remove("zoom256/vu1")
+            gap["scenarios"].remove("zoom256/vu4")
+            coverage["invalid_supplemental_calibrations"] = [
+                {"job": "wms-moving", "scenario": "zoom256", "vus": 1, "server": "honua",
+                 "rps_delta_pct": 6.3, "p95_delta_pct": -2}]
+            with patch.object(report.suite, "verify", return_value=coverage), patch.object(
+                    report.runpy, "run_path", return_value={"summarize": lambda *_: {"groups": groups}}):
+                output = report.build(root / "index.json")
+            self.assertEqual(output["compared"], 3)
+            self.assertNotIn("honua", output["cells"][name])
+            self.assertIn("16 clients", output["cells"][name]["reason"])
+            self.assertEqual(output["supplemental"][name]["honua"]["rps"]["median"], 3.5)
+            text = report.markdown(output).split("## Additional checks at one and four clients")[1]
+            self.assertIn("1 of 2", text)
+            self.assertIn("at 1 client (+6.30%", text)
+            self.assertNotIn("16 clients", text)

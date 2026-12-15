@@ -160,6 +160,22 @@ rate and p95 latency must each change by at most 5%. A calibration failure
 withholds all client counts for that product. Keep the full diagnostic
 record even when a product cannot be compared.
 
+### Additional checks at one and four clients
+
+After the first 16-client TIFF calibration produced errors, we added
+separate generator checks for **every** eligible TIFF and map image at
+both lower loads. We chose this scope before collecting those controls.
+Run both servers on four and eight generator CPUs at each client count.
+Use the same images, data, settings and correctness checks as at 16 clients.
+Use five 30-second measurements per TIFF and six runs of 4,096 requests
+per map image in each configuration. Require the same 5% limit for both
+metrics on each server. Keep failures in the record at every load.
+
+Report these checks in a separate table. A lower-load comparison requires
+both a clean measurement and a passing control at that exact client count.
+It cannot qualify a different load or change the primary comparison,
+including when the 16-client control fails.
+
 ## Reproducing the feature campaigns
 
 Run `python3 -B scripts/full_suite.py` to expand the plan. For the standard and
@@ -213,7 +229,9 @@ It stops before k6 above 32 MiB and aborts an incomplete capture above
 complete response, URL, encoding, status, length and actual feature count.
 A generator memory failure alone cannot establish a server defect. Keep
 both diagnostic attempts under the same corrected request contract.
-Neither contributes to timing.
+Neither contributes to timing. Report missing Honua SQL evidence separately
+from response mismatches. A correct page alone cannot establish that the
+required execution plan was used.
 
 ## Reviewing the evidence
 

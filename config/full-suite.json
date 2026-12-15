@@ -80,6 +80,11 @@
     "calibration_attempts": 4096,
     "warm_per_client": 2
   },
+  "supplemental_calibration": {
+    "raster": [1, 4],
+    "wms-fixed": [1, 4],
+    "wms-moving": [1, 4]
+  },
   "separate_tracks": {
     "geoservices-query-diagnostics": "Diagnostic concurrency and payload variants for investigating individual queries.",
     "mixed-read-write": "Honua only. Operational read and edit workload.",

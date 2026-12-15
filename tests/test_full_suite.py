@@ -330,11 +330,13 @@ class MatrixTest(unittest.TestCase):
         self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
         withheld = {"raster/wcs/small/vu16": ["warmup digest mismatch"]}
 
-        def verify():
+        def verify(control_vu=None):
             results = [(four, None, withheld), (eight, None, {})]
             with patch.object(suite, "replay_raster", side_effect=results):
-                return suite.raster_calibration(self.root, group)
+                return suite.raster_calibration(self.root, group, control_vu=control_vu)
 
+        with self.assertRaisesRegex(ValueError, "calibration coverage mismatch"):
+            verify(control_vu=4)
         _, products, failures = verify()
         self.assertEqual(products, {"wcs/small", "wcs/large"})
         self.assertEqual([(r["scenario"], r["server"]) for r in failures],
@@ -342,6 +344,35 @@ class MatrixTest(unittest.TestCase):
         withheld["raster/wcs/large/vu16"] = ["missing digest"]
         with self.assertRaisesRegex(ValueError, "unverified TIFF"):
             verify()
+
+    def test_supplemental_calibration_matches_only_its_selected_load(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        for name, wms, vu in (("wms", True, 1), ("raster", False, 4)):
+            four, eight = (fixtures[name](cpus) for cpus in (4, 8))
+            if wms:
+                for summary in (four, eight):
+                    summary["clients"] = [vu]
+                    summary["cells"] = [dict(summary["cells"][0], product=p, clients=vu)
+                                        for p in suite.PLAN["wms_replay"]["products"]]
+                replay = [four, eight]
+            else:
+                for summary in (four, eight):
+                    summary["groups"][0]["vus"] = vu
+                    summary["manifest"].update(source_sha256=suite.PLAN["raster_source_sha256"], window_mode="aligned")
+                replay = [(four, None, {}), (eight, None, {})]
+            hashes = [suite.sha256(self.save(group[k], data)) for k, data in (("four", four), ("eight", eight))]
+            self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+            with patch.object(suite, f"replay_{name}", side_effect=replay) as check_raw:
+                job, _, rejected = suite.raster_calibration(self.root, group, wms, control_vu=vu)
+                self.assertFalse(rejected)
+                self.assertEqual(job, "wms-fixed" if wms else "raster")
+                calls = check_raw.call_args_list
+                self.assertEqual([c.args[1] for c in calls], [4, 8])
+                self.assertEqual([c.kwargs["control_vu"] if wms else c.args[2][0] for c in calls], [vu] * 2)
+            with patch.object(suite, f"replay_{name}", side_effect=replay), self.assertRaisesRegex(
+                    ValueError, "calibration coverage mismatch"):
+                suite.raster_calibration(self.root, group, wms)
 
     def test_wms_calibration_needs_extended_trials_and_raw_receipts(self):
         fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
@@ -368,6 +399,8 @@ class MatrixTest(unittest.TestCase):
         for summary in inputs.values():
             summary["attempts_per_block"] = spec["calibration_attempts"]
         write_summary_and_report()
+        with self.assertRaisesRegex(ValueError, "clients"):
+            suite.raster_calibration(self.root, group, True, control_vu=1)
         (self.root / "four/generator.json").unlink()
         with self.assertRaisesRegex(FileNotFoundError, "generator.json"):
             suite.raster_calibration(self.root, group, True)
@@ -469,7 +502,12 @@ class MatrixTest(unittest.TestCase):
         products = {s.rsplit("/", 1)[0] for s in self.jobs["raster"]["scenarios"]}
         levels = suite.PLAN["raster"]["vus"]
 
-        def calibration(root, group, wms=False):
+        def calibration(root, group, wms=False, *, control_vu=None):
+            if control_vu is not None:
+                rejected = []
+                if not wms and control_vu == 4:
+                    rejected.append({"scenario": "wcs/large", "server": "geoserver", "vus": 4, "eligible": False})
+                return group["job"], suite.PLAN["wms_replay"]["products"] if wms else products, rejected
             return (group, suite.PLAN["wms_replay"]["products"], []) if wms else (
                 "raster", set(group.get("products", products)), group.get("failed", []))
 
@@ -522,6 +560,25 @@ class MatrixTest(unittest.TestCase):
             self.assertTrue(bad["accounted"])
             self.assertFalse(bad["complete"])
             self.assertFalse(verify(raster=[], raster_calibration={"failed": [failed]})["accounted"])
+            controls = [{"job": job, "vus": vu, "four": "4", "eight": "8", "result": "result"}
+                        for job in ("raster", "wms-fixed", "wms-moving") for vu in (1, 4)]
+            raster.return_value = "raster", {"raster/wcs/small/vu1": ["wrong TIFF"]}
+            supplemental = verify(supplemental_calibration=controls, raster_calibration={"failed": [failed]})
+            self.assertTrue(supplemental["accounted"])
+            self.assertEqual(len(supplemental["invalid_cells"]), 4)
+            self.assertIn("raster/wcs/large/vu1", supplemental["invalid_cells"])
+            self.assertEqual(len(supplemental["supplemental_qualified_cells"]), 40)
+            self.assertIn("raster/wcs/large/vu1", supplemental["supplemental_qualified_cells"])
+            self.assertEqual(supplemental["supplemental_withheld_cells"],
+                             ["raster/wcs/large/vu4", "raster/wcs/small/vu1"])
+            self.assertEqual(len(supplemental["invalid_supplemental_calibrations"]), 1)
+            for invalid_controls in (controls[:-1], controls * 2, [],
+                                     [dict(controls[0], vus=True)] + controls[1:],
+                                     [dict(controls[0], vus=16)] + controls[1:]):
+                rejected = verify(supplemental_calibration=invalid_controls)
+                self.assertFalse(rejected["accounted"])
+                self.assertFalse(rejected["supplemental_qualified_cells"])
+            raster.return_value = "raster", {}
             stack.enter_context(patch.object(suite, "invalid_raster",
                                              return_value={"job": "raster", "failed": {"wcs/large": ["geoserver"]}}))
             remaining = products - {"wcs/large"}
@@ -568,6 +625,20 @@ class MatrixTest(unittest.TestCase):
                              "status": "passed" if server == "honua" else "failed"})
         self.save("attempts.json", attempts)
         return corpus, attempts, rows
+
+    def test_invalid_feature_discloses_separate_post_validation_failures(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        for error, text in [
+            ("SQL trace requires executed source feature projections and source counts", "source counts"),
+            ("Missing executed Honua planner-profile evidence", "planner profile"),
+            ("private raw error", "subsequent campaign check"),
+        ]:
+            attempts[0].update(status="failed", error=error)
+            self.save("attempts.json", attempts)
+            result = suite.invalid_feature(self.root, self.jobs)
+            self.assertNotIn("honua", result["failures"])
+            self.assertIn(text, result["additional_failures"][0]["detail"])
+            self.assertNotIn("private", str(result))
 
     def test_invalid_ordering_blocks_whole_track(self):
         _, attempts, rows = self.gsr_diagnostics()

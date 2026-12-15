@@ -123,7 +123,7 @@ NOTES = {
 }
 
 
-def reason(cell, coverage):
+def reason(cell, coverage, *, supplemental=False):
     family, scenario = cell.split("/", 1)
     reasons = []
     for entry in coverage.get("unsupported", []):
@@ -143,22 +143,37 @@ def reason(cell, coverage):
             if heaps:
                 times = "two separate preflights" if heaps == 2 else "one preflight"
                 reasons.append(f"GeoServer ran out of Java heap memory in {times}")
-            for page in pages:
+            repeated = len(pages) == 2 and pages[0]["expected"] == pages[1]["expected"] and (
+                pages[0]["returned"] == pages[1]["returned"])
+            for page in pages[:1] if repeated else pages:
                 reasons.append(f"GeoServer received a request for {page['expected']:,} parcels "
-                               f"and returned {page['returned']:,}")
+                               f"and returned {page['returned']:,}" + (" in both preflights" if repeated else ""))
+    for entry in coverage.get("invalid_feature", []) + coverage.get("fatal_feature", []):
+        if entry["job"] == family and scenario in entry["scenarios"]:
+            for failure in entry.get("additional_failures", []):
+                server = {"honua": "Honua", "geoserver": "GeoServer"}[failure["server"]]
+                reasons.append(f"{server} passed the response checks. {failure['detail']}")
     for entry in coverage.get("invalid_raster", []):
         servers = entry["failed"].get(scenario.rsplit("/", 1)[0]) if family == "raster" else None
         if servers:
             reasons.append(f"{', '.join(servers)} returned pixels that differed from the source")
     if cell in coverage.get("invalid_measurements", {}):
         reasons.extend(coverage["invalid_measurements"][cell])
-    for row in coverage.get("invalid_calibrations", []):
+    key = "invalid_supplemental_calibrations" if supplemental else "invalid_calibrations"
+    for row in coverage.get(key, []):
         if row["job"].startswith("benchmark-"):
             matched = family.removeprefix("benchmark-") in suite.PLAN["benchmark"]["calibration_families"][row["track"]]
         else:
             matched = row["job"] == family and scenario.rsplit("/", 1)[0] == row["scenario"]
-        if matched:
-            reasons.append("Load generator calibration failed")
+        if matched and (not supplemental or cell.endswith(f"/vu{row['vus']}")):
+            load = " at 1 client" if row.get("vus") == 1 else (
+                f" at {row['vus']} clients" if "vus" in row else f" for {row['track']}")
+            if row.get("rps_delta_pct") is None or row.get("p95_delta_pct") is None:
+                reasons.append(f"Invalid generator trial{load}")
+            else:
+                server = {"honua": "Honua", "geoserver": "GeoServer"}[row["server"]]
+                reasons.append(f"{server} exceeded the 5% generator tolerance{load} "
+                               f"({row['rps_delta_pct']:+.2f}% rate, {row['p95_delta_pct']:+.2f}% p95)")
     return ". ".join(dict.fromkeys(reasons))
 
 
@@ -172,15 +187,27 @@ def build(path):
     eligible = cells.keys() - unavailable - invalid
     suite.require(len(eligible) == coverage["covered"] and len(cells) == coverage["planned"],
                   "inconsistent coverage totals")
-    rows = measurements(suite.load(path), path.parent, eligible)
-    for cell in unavailable | invalid:
-        explanation = reason(cell, coverage)
-        suite.require(explanation, f"missing exclusion reason for {cell}")
-        rows[cell] = {"reason": explanation}
+    qualified = set(coverage.get("supplemental_qualified_cells", []))
+    withheld = set(coverage.get("supplemental_withheld_cells", []))
+    suite.require(qualified.isdisjoint(withheld) and (qualified | withheld) <= cells.keys() - unavailable,
+                  "inconsistent supplemental coverage")
+    rows = measurements(suite.load(path), path.parent, eligible | qualified)
+
+    def table(passed, rejected, unsupported, *, supplemental=False):
+        results = {}
+        for name, clients in cells.items():
+            if name in passed:
+                results[name] = {"clients": clients, "status": "compared", **rows[name]}
+            elif name in rejected or name in unsupported:
+                explanation = reason(name, coverage, supplemental=supplemental)
+                suite.require(explanation, f"missing exclusion reason for {name}")
+                results[name] = {"clients": clients, "status": "unsupported" if name in unsupported else "withheld",
+                                 "reason": explanation}
+        return results
+
     return {"complete": coverage["complete"], "planned": len(cells), "compared": len(eligible),
-            "cells": {name: {"clients": clients, "status": "unsupported" if name in unavailable else
-                             "withheld" if name in invalid else "compared", **rows.get(name, {})}
-                      for name, clients in cells.items()}}
+            "cells": table(eligible, invalid, unavailable),
+            "supplemental": table(qualified, withheld, set(), supplemental=True)}
 
 
 def markdown(report):
@@ -196,14 +223,28 @@ def markdown(report):
              "The table shows the median ratio and the full range across pairs. "
              "A range crossing 1 means the faster server changed between runs. "
              "These ranges describe observed variation, without estimating statistical significance."), ""]
+    lines.extend(table_lines(report["cells"]))
+    if report.get("supplemental"):
+        checks = report["supplemental"]
+        count = sum(row["status"] == "compared" for row in checks.values())
+        lines.extend(["", "## Additional checks at one and four clients", "",
+                      (f"{count} of {len(checks)} combinations passed the checks at their own client count. "
+                       "These rows reuse the same measurements with separate generator controls at each load. "
+                       "They do not change the primary results or count as additional workloads.")])
+        lines.extend(table_lines(checks, level="###"))
+    return "\n".join(lines) + "\n"
+
+
+def table_lines(cells, level="##"):
+    lines = []
     previous = None
-    for name, row in report["cells"].items():
+    for name, row in cells.items():
         family, scenario = name.split("/", 1)
         if family == "raster":
             family, scenario = scenario.split("/", 1)
         if previous != family:
             previous = family
-            lines.extend(["", f"## {TITLES[family]}", ""])
+            lines.extend(["", f"{level} {TITLES[family]}", ""])
             if family in NOTES:
                 lines.extend([NOTES[family], ""])
             lines.extend([
@@ -223,7 +264,7 @@ def markdown(report):
         metrics = " | ".join(f"{v:,.2f}" for v in values)
         lines.append(f"{prefix} {row['pairs']} | {metrics} | {ratio['median']:.3f}× "
                      f"({ratio['min']:.3f}–{ratio['max']:.3f}) |")
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def main():

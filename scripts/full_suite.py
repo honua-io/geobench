@@ -10,6 +10,9 @@ GeoTIFF summaries must retain the adjacent campaign manifest and raw pairs.
 need the same PNG oracles, receipt and raw CSV attempts as timings. Each entry in
 "benchmark_calibration" follows that layout, with four and eight each
 listing three result directories for a disjoint group of tracks.
+Optional "supplemental_calibration" lists {job, vus, four, eight, result}
+for all six lower-load raster controls. The primary 16-client gate still
+applies across all client counts. Supplemental findings are separate.
 Optional "unsupported" receipts describe explicit protocol support gaps.
 "invalid_feature" optionally lists failed feature preflight directories.
 "invalid_raster" lists preflight manifests documenting pixel mismatches.
@@ -175,6 +178,9 @@ def inventory():
     jobs.extend(feature_job(p, "v2") for p in PLAN["feature"]["v2_protocols"])
     jobs.append(raster_job())
     jobs.extend(wms_job(mode) for mode in PLAN["wms_replay"]["modes"])
+    controls = {j["id"]: sorted(set(j["scenarios"].values()) - {16}) for j in jobs
+                if j["runner"] in ("raster", "wms_replay")}
+    require(PLAN["supplemental_calibration"] == controls, "incomplete lower-load controls")
     cells = sum(len(j["scenarios"]) for j in jobs)
     return {
         "servers": SERVERS, "repetitions": REPETITIONS, "cells": cells,
@@ -182,6 +188,7 @@ def inventory():
         "jobs": jobs, "benchmark_calibration": PLAN["benchmark"]["calibration"], "calibration_families": families,
         "separate_tracks": {t: {"reason": reason, "scenarios": [s["id"] for s in definitions[t]["scenarios"]]}
                             for t, reason in separate.items()},
+        "supplemental_calibration": controls,
         "separate_profiles": PLAN["separate_profiles"],
         "arrival_rate_scenarios": [f"mixed:rate:{n}" for n in ARRIVAL_RATES],
     }
@@ -589,11 +596,12 @@ def check_wms_attempts(path, blocks, proofs, moving, replay, spec):
         require(next(rows, None) is None, "unexpected WMS attempts")
 
 
-def replay_wms(directory, cpus, *, calibration=False):
+def replay_wms(directory, cpus, *, calibration=False, control_vu=None):
     replay = runpy.run_path(str(HERE / "replay-raster-products.py"))
     spec = PLAN["wms_replay"]
     if calibration:
-        spec = {**spec, "clients": [max(spec["clients"])], "attempts": spec["calibration_attempts"]}
+        vu = max(spec["clients"]) if control_vu is None else control_vu
+        spec = {**spec, "clients": [vu], "attempts": spec["calibration_attempts"]}
     summary = load(directory / "summary.json")
     require(type(summary["moving"]) is bool, "missing WMS window mode")
     check_fields(summary, {"source_sha256": PLAN["raster_source_sha256"], "repetitions": spec["repetitions"],
@@ -714,6 +722,20 @@ def semantic_receipt(directory, attempt, corpus, protocol):
     return failed, passed
 
 
+def additional_failure(attempt, failed):
+    """Explain a failed run with successful semantic checks without exposing raw log text."""
+    if failed or attempt["status"] != "failed":
+        return []
+    messages = {
+        "SQL trace requires executed source feature projections and source counts":
+            "The SQL trace did not verify both feature projections and source counts",
+        "Missing executed Honua planner-profile evidence":
+            "The SQL trace did not verify the planner profile",
+    }
+    detail = messages.get(attempt.get("error"), "A subsequent campaign check failed")
+    return [{"server": attempt["server"], "detail": detail}]
+
+
 def invalid_feature(directory, jobs):
     """Replay both semantic preflight receipts. Report mismatches without inferring unsupported APIs."""
     manifest = load(directory / "campaign.json")
@@ -726,7 +748,7 @@ def invalid_feature(directory, jobs):
     require(protocol in {"ogc", "gsr"}, "expected a feature query preflight")
     attempts = [a for a in load(directory / "attempts.json") if a["repetition"] == 1]
     require(sorted(a["server"] for a in attempts) == sorted(SERVERS), "missing paired preflight")
-    result = {"job": job["id"], "failures": {}, "passed_requests": {}}
+    result = {"job": job["id"], "failures": {}, "passed_requests": {}, "additional_failures": []}
     limits = directory / "diagnostic-limits.json"
     if limits.exists():
         result["limits"] = load(limits)
@@ -740,6 +762,7 @@ def invalid_feature(directory, jobs):
             require(attempt["status"] == "failed", "invalid failure status")
             result["failures"][server] = failed
         result["passed_requests"][server] = passed
+        result["additional_failures"].extend(additional_failure(attempt, failed))
     require(result["failures"], "no failed feature preflight")
     ids = {row["id"] for rows in result["failures"].values() for row in rows}
     mandatory = "ordering-desc" in ids
@@ -819,6 +842,7 @@ def fatal_feature(directories, jobs):
     job = jobs["feature-gsr-v2"]
     corpus = protocol_corpus(load(ROOT / CORPORA["v2"]), "gsr")
     runs = []
+    additional = []
     owners = set()
     inputs = set()
     for i, directory in enumerate(directories):
@@ -847,6 +871,7 @@ def fatal_feature(directories, jobs):
         check_fields(honua, {"repetition": 1, "cleaned": True})
         require(honua["status"] in {"failed", "passed"} and (not failed or honua["status"] == "failed"),
                 "inconsistent Honua preflight result")
+        additional.extend(additional_failure(honua, failed))
         if i == 0:
             first_checks = (failed, passed)
         else:
@@ -854,7 +879,7 @@ def fatal_feature(directories, jobs):
     require(len(owners) == 2 and len({r["container"] for r in runs}) == 2 and len({r["time"] for r in runs}) == 2
             and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
     return {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
-            "honua_failures": failed, "honua_passed_requests": passed}
+            "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
 
 
 def support_gap(path, jobs):
@@ -964,7 +989,7 @@ def benchmark_calibration(root, groups, excluded=()):
     return failures
 
 
-def raster_calibration(root, group, wms=False):
+def raster_calibration(root, group, wms=False, *, control_vu=None):
     compare = runpy.run_path(str(HERE / "compare-raster-calibration.py"))["compare"]
     paths = [root / group[k] for k in ("four", "eight")]
     four, eight = map(load, paths)
@@ -975,14 +1000,14 @@ def raster_calibration(root, group, wms=False):
         spec = PLAN["wms_replay"]
         require(type(four["moving"]) is bool and four["moving"] is eight["moving"], "WMS calibration mode mismatch")
         scenarios = spec["products"]
-        vu = max(spec["clients"])
+        vu = max(spec["clients"]) if control_vu is None else control_vu
         for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
-            regenerated = replay_wms(path.parent, cpus, calibration=True)
+            regenerated = replay_wms(path.parent, cpus, calibration=True, control_vu=vu)
             require(submitted == regenerated, f"WMS calibration differs from raw evidence: {path}")
     else:
         spec = PLAN["raster"]
         scenarios = raster_scenarios(four["manifest"])
-        vu = max(spec["vus"])
+        vu = max(spec["vus"]) if control_vu is None else control_vu
         for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
             manifest = path.with_name(submitted["manifest"]["campaign"] + "-manifest.json")
             regenerated, _, withheld = replay_raster(manifest, cpus, [vu])
@@ -995,6 +1020,33 @@ def raster_calibration(root, group, wms=False):
     failures = classify_calibration(report, expected, lambda r: (r["scenario"], r["vus"], r["server"]))
     job = ("wms-moving" if four["moving"] else "wms-fixed") if wms else "raster"
     return job, set(scenarios), failures
+
+
+def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_measurements):
+    """Independently check both lower loads, without replacing the primary calibration."""
+    expected = {(name, vu): {f"{name}/{scenario}" for scenario, count in jobs[name]["scenarios"].items()
+                             if count == vu and f"{name}/{scenario}" not in preflight_gaps}
+                for name, levels in PLAN["supplemental_calibration"].items() for vu in levels}
+    found, failures, withheld = set(), [], set()
+    for group in groups:
+        require(isinstance(group, dict) and group.keys() == {"job", "vus", "four", "eight", "result"},
+                "invalid supplemental control entry")
+        name, vu = group["job"], group["vus"]
+        key = name, vu
+        require(type(vu) is int and key in expected and key not in found,
+                "unexpected or duplicated supplemental control")
+        found.add(key)
+        job, products, rejected = raster_calibration(root, group, name != "raster", control_vu=vu)
+        cells = {f"{job}/{product}/vu{vu}" for product in products}
+        require(job == name and cells == expected[key] and cells <= measured,
+                "supplemental control mismatches measured products or load")
+        failures.extend({"job": job, **row} for row in rejected)
+        withheld.update(f"{job}/{row['scenario']}/vu{vu}" for row in rejected)
+        withheld.update(cells.intersection(failed_measurements))
+    require(found == expected.keys(), "incomplete supplemental controls")
+    cells = set().union(*expected.values())
+    return {"supplemental_qualified_cells": sorted(cells - withheld),
+            "supplemental_withheld_cells": sorted(withheld), "invalid_supplemental_calibrations": failures}
 
 
 def verify(index_path):
@@ -1075,7 +1127,7 @@ def verify(index_path):
 
     required = {"benchmark", "feature", "raster", "wms_replay", "benchmark_calibration", "raster_calibration",
                 "wms_calibration"}
-    optional = {"unsupported", "fatal_feature", *invalid}
+    optional = {"unsupported", "fatal_feature", "supplemental_calibration", *invalid}
     require(required <= index.keys() <= required | optional, "invalid or incomplete index keys")
     for field in required | optional:
         require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
@@ -1094,12 +1146,18 @@ def verify(index_path):
     invalid["fatal_feature"] = []
     if "fatal_feature" in index:
         check("fatal_feature", fatal_diagnostics)
-    for field in sorted(optional - {"fatal_feature"}):
+    for field in sorted(optional - {"fatal_feature", "supplemental_calibration"}):
         for path in index.get(field, []):
             check(f"{field} {path}", lambda path=path, field=field: diagnostic(root / path, field))
     check("benchmark_calibration", standard_calibrations)
     for field in ("raster_calibration", "wms_calibration"):
         check(field, lambda field=field: raster_calibrations(field))
+    supplemental = {"supplemental_qualified_cells": [], "supplemental_withheld_cells": [],
+                    "invalid_supplemental_calibrations": []}
+    if "supplemental_calibration" in index:
+        check("supplemental_calibration", lambda: supplemental.update(supplemental_controls(
+            root, index["supplemental_calibration"], jobs, covered, invalid_cells | unsupported_cells,
+            failed_measurements)))
     # A failed calibration never explains a missing measurement. Only withhold
     # measured cells for the affected family (standard) or product (raster).
     invalid_cells.update(failed_measurements)
@@ -1116,7 +1174,7 @@ def verify(index_path):
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
             **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
-            "invalid_calibrations": failed_calibrations, "issues": issues}
+            "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}
 
 
 def main(argv=None):

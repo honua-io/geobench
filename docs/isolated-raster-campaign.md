@@ -101,7 +101,7 @@ measure_exports raster-preflight 4 "${products[@]}" \
 
 The timed series uses five paired repeats at each client count. Before each product, k6 warms the exact request for 15 seconds with up to five clients. The measured interval is 30 seconds at the target concurrency. A 10-second drain after each interval lets outstanding requests finish. The final drain ends when the last request finishes.
 
-The manifest links to the paired run directories. Confirm that each track declares `per_product_warmup` in `benchmark-metadata.json`. The generator receipts record the preflight hashes, k6 exit status and SHA-256 of the exported summary. Reconcile request counts, errors and HTTP failures for every `warmup_product` and measured `bbox_size` tag. A failed content check on an otherwise isolated HTTP 200 response disqualifies the corresponding product for that client count. An HTTP 500 exception also disqualifies its product. Keep other products only if every non-200 response is an explicit 500 with k6 code 1500 and a nonempty application/xml body, and the tagged totals match all failed requests. A transport error, any other status, missing evidence or an inconsistent total invalidates the pair. The calibration gates still apply to each comparison at all client counts.
+The manifest links to the paired run directories. Confirm that each track declares `per_product_warmup` in `benchmark-metadata.json`. The generator receipts record the preflight hashes, k6 exit status and SHA-256 of the exported summary. Reconcile request counts, errors and HTTP failures for every `warmup_product` and measured `bbox_size` tag. A failed content check on an otherwise isolated HTTP 200 response disqualifies the corresponding product for that client count. An HTTP 500 exception also disqualifies its product. Keep other products only if every non-200 response is an explicit 500 with k6 code 1500 and a nonempty application/xml body, and the tagged totals match all failed requests. A transport error, any other status, missing evidence or an inconsistent total invalidates the pair. Each comparison also requires a separate calibration at its own client count.
 
 ```bash
 for cpus in 4 8; do
@@ -112,6 +112,24 @@ python3 scripts/compare-raster-calibration.py results/raster-cal-{4,8}-summary.j
   --output results/raster-calibration.json
 measure_exports raster-full 8 "${products[@]}" \
   --duration 30 --warmup 15 --repetitions 5 --vus 1 4 16
+```
+
+### Independent controls for TIFF downloads
+
+The first 16-client trials exposed invalid TIFFs and XML errors under load. Check generator capacity separately at one and four clients so each comparison has an independent control. Run both levels for every product that passed source validation. Finish and verify the preceding archive before starting each level. On the same server host, keep the same source, build, generator, trial order, warmup, drain intervals, and measurement duration. The following commands use distinct manifests and output paths. The campaign ran each level in its own copy of the same checkout.
+
+Run the following once with `vu=1` and again with `vu=4`. Record nonzero exits and inspect the summary for each trial. A failed pair can block one or more products, so retain both sides of every control.
+
+```bash
+vu=1
+name="control$vu-raster"
+for cpus in 4 8; do
+  measure_exports "$name-cal-$cpus-vu$vu" "$cpus" "${products[@]}" \
+    --duration 30 --warmup 15 --repetitions 5 --vus "$vu"
+done
+python3 scripts/compare-raster-calibration.py \
+  "results/$name-cal-4-vu$vu-summary.json" "results/$name-cal-8-vu$vu-summary.json" \
+  --output "results/$name-calibration-vu$vu.json"
 ```
 
 For each server and output size, decode the preflight TIFF and check
@@ -152,19 +170,20 @@ Recheck every fixed image against the hash of a verified PNG for the same arm. M
 
 ```bash
 calibrate_imagery() {
-  local prefix=$1 mode=$2 attempts=$3
-  shift 3
+  local prefix=$1 mode=$2 attempts=$3 clients=$4 suffix=""
+  shift 4
+  if [[ "$clients" != 16 ]]; then suffix="-vu$clients"; fi
   for cpus in 4 8; do
-    measure_imagery "${prefix}$mode-cal-$cpus" "$cpus" "$attempts" --clients 16 "$@"
+    measure_imagery "${prefix}$mode-cal-$cpus$suffix" "$cpus" "$attempts" --clients "$clients" "$@"
   done
   python3 scripts/compare-raster-calibration.py \
-    "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-cal-4/summary.json" \
-    "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-cal-8/summary.json" \
-    --output "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-calibration.json"
+    "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-cal-4$suffix/summary.json" \
+    "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-cal-8$suffix/summary.json" \
+    --output "$GEOBENCH_RASTER_RECEIPT_DIR/${prefix}$mode-calibration$suffix.json"
 }
-calibrate_imagery "" fixed 512
+calibrate_imagery "" fixed 512 16
 measure_imagery fixed 8 512 --clients 1 4 16
-calibrate_imagery "" moving 512 --moving
+calibrate_imagery "" moving 512 16 --moving
 measure_imagery moving 8 512 --clients 1 4 16 --moving
 ```
 
@@ -172,8 +191,8 @@ A follow-up calibration can use longer blocks across the entire matrix if the sh
 
 ```bash
 export GEOBENCH_RASTER_RECEIPT_DIR="$HOME/extended-imagery"
-calibrate_imagery "" fixed 4096 --retain-failed-bodies
-calibrate_imagery "" moving 4096 --moving --retain-failed-bodies
+calibrate_imagery "" fixed 4096 16 --retain-failed-bodies
+calibrate_imagery "" moving 4096 16 --moving --retain-failed-bodies
 ```
 
 The extended trials save failed response bodies under `failed-bodies/<SHA256>.body` after each timed block. Match them to the hashes in `attempts.csv.gz`. Treat them as private until reviewed for sensitive service details.
@@ -195,14 +214,26 @@ curl -fsS -u admin:geoserver "$GS_URL/geoserver/rest/settings.xml" \
   | sed -n '/<jai>/,/<\/jai>/p' > "$GEOBENCH_RASTER_RECEIPT_DIR/jai.xml"
 test -s "$GEOBENCH_RASTER_RECEIPT_DIR/jai.xml"
 measure_imagery preflight 4 512 --clients 1 4 16 --preflight-only
-calibrate_imagery "" fixed 4096 --retain-failed-bodies
+calibrate_imagery "" fixed 4096 16 --retain-failed-bodies
 measure_imagery fixed 8 512 --clients 1 4 16 --retain-failed-bodies
-calibrate_imagery "" moving 4096 --moving --retain-failed-bodies
+calibrate_imagery "" moving 4096 16 --moving --retain-failed-bodies
 measure_imagery moving 8 512 --clients 1 4 16 --moving --retain-failed-bodies
+```
+
+### Independent controls for queued WMS
+
+After the queued measurements, run the same calibration for each lower client count. Use the same running services, settings, raster publication, generator and verification rules. Check that both container IDs and start times match the queued measurements and that the GeoServer cache settings are unchanged. Retain all failed bodies. Run this once with `vu=1` and again with `vu=4`, verifying the previous archive before each run.
+
+```bash
+vu=1
+export GEOBENCH_RASTER_RECEIPT_DIR="$HOME/control$vu-imagery"
+mkdir "$GEOBENCH_RASTER_RECEIPT_DIR"
+calibrate_imagery "" fixed 4096 "$vu" --retain-failed-bodies
+calibrate_imagery "" moving 4096 "$vu" --moving --retain-failed-bodies
 ```
 
 ## Review and cleanup
 
-Both calibration commands compare throughput and p95 at 16 clients between the four-CPU and eight-CPU generator allocations. Each server must stay within 5% on both metrics for a product to qualify. An invalid pair or an unverified calibration prevents a timing claim. Keep every command’s exit status, the raw run directories, manifests, summaries, calibration reports and original source digest. The WMS directories include per-attempt CSV files, block order, generator identity, image samples and oracle reports. The export directories include the full k6 logs, generator receipts, response samples and server metadata.
+For each product and client count, compare the four-CPU and eight-CPU generator trials. On each server, the absolute change in median throughput and median p95 latency relative to the four-CPU run must each stay within 5%. Use only the control for that product, concurrency and configuration. A failure at 16 clients still disqualifies that comparison even if a lower load passes. An invalid pair or an unverified calibration prevents a timing claim. Keep every command’s exit status, the raw run directories, manifests, summaries, calibration reports and original source digest. The WMS directories include per-attempt CSV files, block order, generator identity, image samples and oracle reports. The export directories include the full k6 logs, generator receipts, response samples and server metadata.
 
 Archive and verify these records before removing the disposable Compose volumes. On the imagery host, in the same isolated project, run `docker compose --profile honua --profile geoserver down -v`. Release the temporary instances and campaign-specific resources through the AWS campaign owner.
