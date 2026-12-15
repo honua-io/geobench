@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Build review tables only after the full suite verifier accounts for every cell."""
+
+import argparse
+import json
+import math
+import runpy
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+
+import full_suite as suite
+
+
+def distribution(values):
+    return {"min": min(values), "median": median(values), "max": max(values)}
+
+
+def summarize(pairs, repetitions):
+    suite.require(set(pairs) == set(range(1, repetitions + 1)), "missing or extra pair")
+    result = {}
+    for pair in pairs.values():
+        suite.require(pair.keys() == set(suite.SERVERS), "incomplete pair")
+        suite.require(all(type(x) in (int, float) and math.isfinite(x) and x > 0
+                          for metrics in pair.values() for x in metrics.values()), "invalid metric")
+    for name in ("rps", "p95"):
+        for server in suite.SERVERS:
+            result.setdefault(server, {})[name] = distribution([pair[server][name] for pair in pairs.values()])
+        ratios = [pair["honua"][name] / pair["geoserver"][name] for pair in pairs.values()]
+        result.setdefault("honua_over_geoserver", {})[name] = distribution(ratios)
+    return result
+
+
+def measurements(index, root, eligible):
+    """Keep each repetition paired, even when deployments are interleaved."""
+    pairs = defaultdict(lambda: defaultdict(dict))
+    rows = {}
+    repetitions = defaultdict(int)
+
+    def record(cell, rep, server, rps, p95):
+        if cell in eligible:
+            pair = pairs[cell][rep]
+            suite.require(server not in pair, f"duplicate {cell} pair {rep} {server}")
+            pair[server] = {"rps": rps, "p95": p95}
+
+    for directory in index["benchmark"]:
+        results = suite.load(root / directory / "report.json")["results"]
+        for track, scenarios in results["honua"].items():
+            repetitions[track] += 1
+            for scenario in scenarios:
+                for server in suite.SERVERS:
+                    metrics = results[server][track][scenario]
+                    record(f"benchmark-{track}/{scenario}", repetitions[track], server,
+                           metrics["rps"], metrics["p95"])
+    for directory in index["feature"]:
+        manifest = suite.load(root / directory / "campaign.json")
+        job = suite.feature_id(manifest["protocol"], manifest["corpus_key"])
+        for attempt in suite.load(root / directory / "report.json")["attempts"]:
+            for scenario, row in attempt["rows"].items():
+                record(f"{job}/{scenario}", attempt["repetition"], attempt["server"],
+                       row["throughput"], row["latency_ms"]["p95"])
+    for directory in index["wms_replay"]:
+        mode = "moving" if suite.load(root / directory / "summary.json")["moving"] else "fixed"
+        for block in suite.load(root / directory / "blocks.json"):
+            cell = f"wms-{mode}/{block['product']}/vu{block['clients']}"
+            record(cell, block["repeat"], block["arm"], block["passed_s"], block["p95_ms"])
+    for cell, series in pairs.items():
+        count = suite.PLAN["wms_replay"]["repetitions"] if cell.startswith("wms-") else suite.REPETITIONS
+        rows[cell] = {"pairs": count, **summarize(series, count)}
+
+    # Preserve the raster verifier's own per-pair treatment of product equivalence.
+    for manifest in index["raster"]:
+        path = root / manifest
+        summarize_raster = runpy.run_path(str(suite.HERE / "summarize-raster-pairs.py"))["summarize"]
+        for group in summarize_raster(suite.load(path), path.parent)["groups"]:
+            for name, result in group["scenarios"].items():
+                cell = f"raster/{name}/vu{group['vus']}"
+                if cell in eligible:
+                    rows[cell] = {"pairs": result["eligible_pairs"], **result["arms"],
+                                  "honua_over_geoserver": result["honua_over_geoserver"]}
+    suite.require(rows.keys() == eligible, "verified evidence does not cover the expected result rows")
+    return rows
+
+
+TITLES = {
+    "benchmark-attribute-filter": "Filtering points by attribute",
+    "benchmark-spatial-bbox": "Finding points in a rectangle",
+    "benchmark-pagination": "Paging through feature results",
+    "benchmark-concurrent": "Mixed point searches",
+    "benchmark-wfs-getfeature": "WFS feature downloads",
+    "benchmark-wfs-filtered": "WFS searches by attribute",
+    "benchmark-wms-getmap": "WMS maps of points",
+    "benchmark-wms-reprojection": "WMS maps in a different projection",
+    "benchmark-wms-getfeatureinfo": "WMS feature lookup by map position",
+    "benchmark-wms-filtered": "WMS maps filtered by attribute",
+    "benchmark-wmts": "WMTS repeated tile requests",
+    "benchmark-mvt-tiles": "Vector tiles by zoom level",
+    "benchmark-geoservices-export": "GeoServices REST map export",
+    "benchmark-geoservices-query": "GeoServices REST point searches",
+    "benchmark-geoservices-identify": "GeoServices REST feature identification",
+    "benchmark-geoservices-pbf": "GeoServices REST binary feature downloads",
+    "feature-ogc": "OGC API Features ordered point searches",
+    "feature-ogc-v2": "OGC API Features on parcels, roads and boundaries",
+    "feature-gsr": "GeoServices REST ordered point searches",
+    "feature-gsr-v2": "GeoServices REST on parcels, roads and boundaries",
+    "feature-wms": "WMS maps and feature lookups under sustained load",
+    "wcs": "WCS coverage downloads",
+    "cog-export": "GeoTIFF export through ImageServer and WCS",
+    "wms-fixed": "WMS imagery at one location",
+    "wms-moving": "WMS imagery at changing locations",
+}
+
+NOTES = {
+    "benchmark-wmts": ("Delivery diagnostic only. Honua renders each request. GeoServer can reuse "
+                       "GeoWebCache tiles. This comparison cannot isolate rendering speed."),
+    "benchmark-mvt-tiles": ("Compare features inside each tile. The two encoders can include "
+                            "different features beyond the tile edge."),
+    "benchmark-wms-getfeatureinfo": "Hit testing near a symbol edge can select different features.",
+    "feature-wms": ("Feature lookup uses each server’s native hit test. Selection and returned "
+                    "geometry can differ even at the same map position."),
+    "cog-export": ("Both responses must have the same georeferenced pixels. The test does "
+                   "not require cloud-optimized file layout."),
+}
+
+
+def reason(cell, coverage):
+    family, scenario = cell.split("/", 1)
+    reasons = []
+    for entry in coverage.get("unsupported", []):
+        if entry["job"] == family and scenario in entry["scenarios"]:
+            reasons.append(f"{entry['server']} reported {entry['reason']}")
+    for entry in coverage.get("invalid_feature", []):
+        if entry["job"] == family and scenario in entry["scenarios"]:
+            for server, failures in entry["failures"].items():
+                details = ", ".join(sorted({r["failure"] for r in failures}))
+                reasons.append(f"{server} failed the feature checks ({details})")
+    for entry in coverage.get("fatal_feature", []):
+        if entry["job"] == family and scenario in entry["scenarios"]:
+            reasons.append("GeoServer ran out of Java heap memory in two separate preflights")
+    for entry in coverage.get("invalid_raster", []):
+        servers = entry["failed"].get(scenario.rsplit("/", 1)[0]) if family == "raster" else None
+        if servers:
+            reasons.append(f"{', '.join(servers)} returned pixels that differed from the source")
+    if cell in coverage.get("invalid_measurements", {}):
+        reasons.extend(coverage["invalid_measurements"][cell])
+    for row in coverage.get("invalid_calibrations", []):
+        if row["job"].startswith("benchmark-"):
+            matched = family.removeprefix("benchmark-") in suite.PLAN["benchmark"]["calibration_families"][row["track"]]
+        else:
+            matched = row["job"] == family and scenario.rsplit("/", 1)[0] == row["scenario"]
+        if matched:
+            reasons.append("Load generator calibration failed")
+    return ". ".join(dict.fromkeys(reasons))
+
+
+def build(path):
+    coverage = suite.verify(path)
+    suite.require(coverage["accounted"], f"unresolved evidence: {coverage['issues']}, {coverage['unaccounted']}")
+    cells = {f"{job['id']}/{scenario}": clients for job in suite.inventory()["jobs"]
+             for scenario, clients in job["scenarios"].items()}
+    unavailable = set(coverage["unsupported_cells"])
+    invalid = set(coverage["invalid_cells"])
+    eligible = cells.keys() - unavailable - invalid
+    suite.require(len(eligible) == coverage["covered"] and len(cells) == coverage["planned"],
+                  "inconsistent coverage totals")
+    rows = measurements(suite.load(path), path.parent, eligible)
+    for cell in unavailable | invalid:
+        explanation = reason(cell, coverage)
+        suite.require(explanation, f"missing exclusion reason for {cell}")
+        rows[cell] = {"reason": explanation}
+    return {"complete": coverage["complete"], "planned": len(cells), "compared": len(eligible),
+            "cells": {name: {"clients": clients, "status": "unsupported" if name in unavailable else
+                             "withheld" if name in invalid else "compared", **rows.get(name, {})}
+                      for name, clients in cells.items()}}
+
+
+def markdown(report):
+    counts = {status: sum(cell["status"] == status for cell in report["cells"].values())
+              for status in ("unsupported", "withheld")}
+    lines = ["# AWS comparison for review", "",
+             (f"Of {report['planned']} planned workload and client combinations, "
+             f"{report['compared']} passed the comparison checks. "
+             f"{counts['withheld']} were withheld and {counts['unsupported']} were unsupported."), "",
+             ("Each row shows the median requests per second and the median time in milliseconds "
+             "by which 95% of requests finished in a run. More requests per second and lower times are better."), "",
+             ("The ratio divides Honua throughput by GeoServer throughput within each pair. "
+             "The table shows the median ratio and the full range across pairs. "
+             "A range crossing 1 means the faster server changed between runs. "
+             "These ranges describe observed variation, without estimating statistical significance."), ""]
+    previous = None
+    for name, row in report["cells"].items():
+        family, scenario = name.split("/", 1)
+        if family == "raster":
+            family, scenario = scenario.split("/", 1)
+        if previous != family:
+            previous = family
+            lines.extend(["", f"## {TITLES[family]}", ""])
+            if family in NOTES:
+                lines.extend([NOTES[family], ""])
+            lines.extend([
+                          ("| Workload | Clients | Pairs | Honua req/s | GeoServer req/s | Honua p95 ms | "
+                          "GeoServer p95 ms | Ratio (range) |"),
+                          "|---|---:|---:|---:|---:|---:|---:|---:|"])
+        scenario = scenario.split("/vu")[0].split(":vus:")[0]
+        if family == "benchmark-concurrent":
+            scenario = "mixed"
+        prefix = f"| {scenario} | {row['clients']} |"
+        if row["status"] != "compared":
+            note = " ".join(row["reason"].split()).replace("|", "&#124;")
+            lines.append(f"{prefix} — | — | — | — | — | {row['status']} ({note}) |")
+            continue
+        values = [row[server][key]["median"] for key in ("rps", "p95") for server in suite.SERVERS]
+        ratio = row["honua_over_geoserver"]["rps"]
+        metrics = " | ".join(f"{v:,.2f}" for v in values)
+        lines.append(f"{prefix} {row['pairs']} | {metrics} | {ratio['median']:.3f}× "
+                     f"({ratio['min']:.3f}–{ratio['max']:.3f}) |")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("index", type=Path)
+    parser.add_argument("--json", action="store_true", help="include ranges for all metrics")
+    args = parser.parse_args()
+    report = build(args.index)
+    print(json.dumps(report, indent=2, allow_nan=False) if args.json else markdown(report), end="\n" if args.json else "")
+
+
+if __name__ == "__main__":
+    main()

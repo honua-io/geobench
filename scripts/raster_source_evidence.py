@@ -17,7 +17,7 @@ def aligned_request_url(spec, bbox, size, server):
     pairs = urllib.parse.parse_qsl(url.query, keep_blank_values=True)
     params = dict(pairs)
     if spec["protocol"] == "wcs" and params.get("VERSION") == "2.0.1":
-        pairs = [(k, v) for k, v in pairs if k not in {"SUBSET", "SCALESIZE", "FORMAT"}]
+        pairs = [(k, v) for k, v in pairs if k not in {"SUBSET", "SCALESIZE", "SCALEFACTOR", "FORMAT"}]
         pairs.extend(window_params("2.0.1", bbox, size, size))
         pairs.append(("FORMAT", "image/tiff"))
         return url._replace(query=urllib.parse.urlencode(pairs)).geturl()
@@ -100,8 +100,10 @@ def matches_aligned_request(entry, name):
                 if not match or match[1] in axes:
                     return False
                 axes[match[1]] = float(match[2]), float(match[3])
+            scale = {k: v for k, v in query.items() if k in {"SCALEFACTOR", "SCALESIZE", "SCALEAXES", "SCALEEXTENT"}}
             return (axes == {"Long": (west, east), "Lat": (south, north)}
-                    and query.get("SCALESIZE") == [f"i({size}),j({size})"])
+                    and (scale == {"SCALESIZE": [f"i({size}),j({size})"]}
+                         or (name == "small" and scale == {"SCALEFACTOR": ["128"]})))
         if entry.get("protocol") == "wcs":
             return (len(query.get("BBOX", [])) == 1 and tuple(map(float, query["BBOX"][0].split(","))) == bounds
                     and query.get("WIDTH") == [size] and query.get("HEIGHT") == [size]

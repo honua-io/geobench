@@ -88,22 +88,30 @@ def relations(tokens):
             while index + 2 < len(tokens) and tokens[index + 1] == ('punct', '.'):
                 name += (tokens[index + 2][1],)
                 index += 2
+            # WMS decomposes a geometry with this set-returning function.
+            # Keep scanning its arguments for nested reads and reject a table
+            # named st_dump, including when the same query also calls ST_Dump.
+            if token == ('word', 'st_dump') and tokens[index+1:index+2] == [('punct', '(')]:
+                continue
             result.add(name)
     return result
 
 
-def validate_honua_planner_profile(trace, profile):
+def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False):
     """Require executed, transaction-local tuning followed by the matching source read.
 
     This recognizes the pinned Honua batch shapes, not arbitrary PostgreSQL SQL.
     Backend IDs keep concurrent health checks from breaking batch attribution.
     """
-    expected_settings = honua_planner_settings(profile)
+    # The automatic serial policy is for point viewports. For the pinned
+    # v2 lines and polygons it issues no planner overrides. Enforce their
+    # absence like the explicit baseline, retaining the actual profile name.
+    automatic = profile == 'automatic-bounded' and not nonpoint
+    expected_settings = honua_planner_settings('baseline' if nonpoint and profile == 'automatic-bounded' else profile)
     expected = {kind for kind, settings in expected_settings.items() if settings}
     # The automatic first-page plan always turns off both JIT and parallel
     # workers, independently of the settings for standalone count statements.
     first_page_settings = {'jit', 'max_parallel_workers_per_gather'}
-    automatic = profile == 'automatic-bounded'
     call = (r"(?:pg_catalog\.)?set_config\(\s*'(jit|max_parallel_workers_per_gather)'"
             r"\s*,\s*'(off|0)'\s*,\s*true\s*\)")
     setting_statement = re.compile(rf"SELECT\s+{call}(?:\s*,\s*{call})*\s*;?", re.IGNORECASE)
@@ -119,7 +127,7 @@ def validate_honua_planner_profile(trace, profile):
                         for name, value in pairs)
             if (not valid or len(settings) != len(pairs) or backend in pending or
                     (settings not in expected_settings.values() and
-                     not (automatic and settings == first_page_settings))):
+                     not (automatic and (settings == first_page_settings or (wms and settings == {'jit'}))))):
                 raise ValueError('Unexpected or unpaired Honua planner setting')
             pending[backend] = settings
             continue
@@ -130,7 +138,7 @@ def validate_honua_planner_profile(trace, profile):
         if automatic and statement.startswith(HONUA_TOTAL_TAG):
             if pending.pop(backend, None) != first_page_settings:
                 raise ValueError('Missing paired serial and JIT-off settings for Honua first-page total')
-            validate_first_page(statement)
+            validate_first_page(statement, wms=wms)
             observed.update(('count', 'feature'))
             continue
         if backend not in pending:
@@ -150,7 +158,11 @@ def validate_honua_planner_profile(trace, profile):
             # Fixed server-generated policy identities separate prepared counts.
             # The marker alone never proves a setting, source relation or predicate.
             identity = statement.startswith(f'SELECT ALL /* honua:{tag} */ COUNT(*)')
-        if not (scoped and source and spatial and projection and identity and settings == expected_settings[kind]):
+        # Projected WMS points run with transaction-local JIT off. Keep
+        # the same backend, source, spatial and projection checks.
+        projected = automatic and wms and statement.startswith('SELECT ALL /* honua:projected-point-viewport */')
+        required = {'jit'} if projected and kind == 'feature' else expected_settings[kind]
+        if not (scoped and source and spatial and projection and identity and settings == required):
             raise ValueError(f'Planner {kind} setting did not precede its scoped spatial source query')
         observed[kind] += 1
     if pending or set(observed) != expected:
@@ -165,7 +177,8 @@ HONUA_CHANGE_FEED = ('honua', 'feature_changes')
 
 
 PLAN = re.compile(r'LOG:\s+duration: [0-9.]+ ms\s+plan:')
-SOURCE_SCAN = re.compile(r'(?m)\bon (?:"?public"?\.)?"?bench_points"?(?:\s|$)')
+NONPOINT_SOURCES = {('public', name) for name in ('bench_parcels', 'bench_roads', 'bench_admin_boundaries')}
+SOURCE_SCAN = re.compile(r'(?m)\bon (?:"?public"?\.)?"?(?:bench_points|bench_parcels|bench_roads|bench_admin_boundaries)"?(?:\s|$)')
 GATHER = re.compile(r'(?m)^\s*(?:->\s+)?Gather(?: Merge)?\s')
 
 
@@ -254,9 +267,15 @@ HONUA_TOTAL_PAGES = tuple(' '.join(f'''
     ))
 
 
-def validate_first_page(statement):
+# WMS GetFeatureInfo uses the same point viewport without an offset
+# or an explicit outer ASC. Match just that full pinned query shape.
+WMS_TOTAL_PAGE = HONUA_TOTAL_PAGES[1].replace('LIMIT $16 OFFSET $17)', 'LIMIT $16)').removesuffix(' ASC')
+
+
+def validate_first_page(statement, *, wms=False):
     projection, start, rest = statement.partition(' FROM (WITH matched ')
-    if ' '.join((start + rest).split()) not in HONUA_TOTAL_PAGES:
+    page = ' '.join((start + rest).split())
+    if page not in HONUA_TOTAL_PAGES and not (wms and page == WMS_TOTAL_PAGE):
         raise ValueError('Unexpected Honua first-page total source or viewport')
     # Native attributes may follow the count. A trailing comma gives the
     # last column the same boundary as every intermediate projection.
@@ -281,10 +300,10 @@ def projection_relations(statement, tokens, honua_profile):
     return relations(tokens)
 
 
-def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True):
+def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *, wms=False):
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
-    geometry_functions = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt'}
+    geometry_functions = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt', 'st_astwkb'}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
     observed = set()
     for statement in executed_statements(trace):
@@ -292,7 +311,7 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         if not tokens or tokens[0] != ('word', 'select'):
             continue
         if honua_profile == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
-            validate_first_page(statement)
+            validate_first_page(statement, wms=wms)
             tables = {('public', 'bench_points')}
         else:
             tables = projection_relations(statement, tokens, honua_profile)
@@ -327,5 +346,6 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         result['source_plans'] = plans
         result['parallel_source_plans'] = parallel
     if honua_profile is not None:
-        result['planner_profile'] = validate_honua_planner_profile(trace, honua_profile)
+        result['planner_profile'] = validate_honua_planner_profile(
+            trace, honua_profile, wms=wms, nonpoint=sources <= NONPOINT_SOURCES)
     return result

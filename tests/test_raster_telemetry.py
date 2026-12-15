@@ -107,6 +107,27 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     const scheduled = Object.values(ctx.options.scenarios);
     assert.deepEqual(scheduled.map(s => s.startTime), ["0s", "68s", "143s"]);
     assert.ok(scheduled.every(s => s.gracefulStop === "60s"));
+    for (const bad of ["0", "1.5", "61", "bogus"]) {
+      ctx.__ENV.RASTER_TIMEOUT_SECONDS = bad;
+      assert.throws(() => ctx.rasterTimeoutSeconds());
+    }
+    ctx.__ENV.RASTER_TIMEOUT_SECONDS = "10";
+    const short = Object.values(ctx.rasterSchedule(ctx.SCENARIOS,
+      {exec: () => measured.exec, vus: 1, duration: "15s", warmup: "8s"}));
+    assert.deepEqual(short.map(s => s.startTime), ["0s", "18s", "43s"]);
+    assert.ok(short.every(s => s.gracefulStop === "10s"));
+    ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE = "1";
+    const probe = ctx.rasterSchedule(ctx.SCENARIOS, {exec: () => measured.exec});
+    assert.deepEqual(Object.keys(probe), ["route_probe"]);
+    assert.equal(probe.route_probe.executor, "shared-iterations");
+    assert.equal(probe.route_probe.iterations, 1);
+    assert.equal(probe.route_probe.exec, measured.exec);
+    assert.equal(probe.route_probe.tags.bbox_size, "small");
+    const thresholds = ctx.rasterThresholds(ctx.SCENARIOS);
+    assert.equal(thresholds.http_reqs[0], "count==1");
+    assert.equal(thresholds.raster_output_pixels[0], "count>0");
+    assert.equal(thresholds.errors[0], "rate==0");
+    delete ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE;
     for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
@@ -124,6 +145,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
                   body: Uint8Array.from(body).buffer, timings: {duration: 2}};
       ctx[measured.exec]();
       assert.equal(options.responseType, "binary");
+      assert.equal(options.timeout, "10s");
+      assert.equal(options.redirects, 0);
       if (body === valid && status === 200) assert.equal(warnings.length, 0);
     }
     assert.deepEqual(samples.raster_response_body_bytes, [valid.length, 0, 0, 0]);

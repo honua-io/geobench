@@ -117,7 +117,10 @@ export function validateFeatureResponse(payload, expected, protocol, fields, opt
     if (!feature || (protocol === 'ogc' && feature.type !== 'Feature')) return 'malformed feature';
     const properties = protocol === 'ogc' ? feature.properties : feature.attributes;
     if (!properties || typeof properties !== 'object') return 'missing attributes';
-    if (Object.keys(properties).some(k => k !== 'id' && !fields.includes(k))) return 'unexpected attribute';
+    // GeoServer GSR adds a second identifier alongside the native key.
+    const identifierAlias = protocol === 'gsr' && properties.objectid === properties.id;
+    if (Object.keys(properties).some(k => k !== 'id' && !fields.includes(k) &&
+        !(identifierAlias && k === 'objectid'))) return 'unexpected attribute';
     let id = properties.id;
     if (id === undefined && protocol === 'ogc') {
       const match = String(feature.id).match(/^(?:[a-z0-9_]+\.)?(\d+)$/i);

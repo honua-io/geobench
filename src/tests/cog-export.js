@@ -10,7 +10,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { rasterSchedule } from "./raster-schedule.js";
+import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
@@ -62,6 +62,7 @@ export function buildCogExportRequest(serverName, params) {
     var gsReq = buildWcsGetCoverageRequest("geoserver", {
       coverage: __ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster",
       bbox: params.bbox,
+      scenarioId: params.scenarioId,
       width: width,
       height: height,
       format: format === "tiff" ? "GeoTIFF" : "image/png",
@@ -108,7 +109,12 @@ function runCog(scenario) {
     format: exportFormat,
     scenarioId: scenario.id,
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "binary" });
+  var res = http.get(req.url, {
+    tags: { name: req.name },
+    responseType: "binary",
+    timeout: rasterTimeoutSeconds() + "s",
+    redirects: 0,
+  });
   var isTiff = req.format === "tiff" || req.format === "geotiff";
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var ok;

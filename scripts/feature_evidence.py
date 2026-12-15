@@ -1,13 +1,16 @@
 """Nonoverlapping measured samples and fail-closed paired campaign reports."""
+import gzip
 import hashlib
 import json
 import math
 import os
 import statistics
+import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from feature_contract import BUDGET, MODES, generator_budget
+from feature_contract import BUDGET, MODES, generator_budget, requires_exact_count
+from feature_managed_kms import require_managed_source
 from feature_sql_evidence import validate_source_trace
 
 HOST_MEASUREMENT_LOCK = f"/tmp/geobench-feature-campaign-{os.getuid()}.lock"
@@ -22,8 +25,27 @@ def distribution(values):
             for name, quantile in (("p50", .50), ("p95", .95), ("p99", .99))}
 
 
+def open_artifact(path):
+    """Receipts hash the original bytes, including when replaying compressed archives."""
+    path = Path(path)
+    if path.suffix == ".jsonl" and not path.exists():
+        archive = path.with_suffix(".jsonl.gz")
+        if archive.is_symlink():
+            raise ValueError("Expected a regular compressed artifact")
+        return gzip.open(archive, "rb")
+    return path.open("rb")
+
+
+def artifact_matches(path, digest):
+    try:
+        with open_artifact(path) as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    except (OSError, EOFError, zlib.error, ValueError):
+        return False
+
+
 def point_records(path):
-    with Path(path).open() as stream:
+    with open_artifact(path) as stream:
         for line in stream:
             if line.strip():
                 yield json.loads(line)
@@ -86,7 +108,7 @@ def summarize(path, duration, phase="measurement"):
 def calibration_sample_failures(row):
     try:
         path = Path(row["raw_points"])
-        if hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+        if not artifact_matches(path, row["sha256"]):
             return ["calibration artifact hash mismatch"]
         seconds = row["measurement_seconds"]
         if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
@@ -96,7 +118,7 @@ def calibration_sample_failures(row):
             return ["clock anomalies in calibration raw samples"]
         if actual["failures"] or not math.isclose(actual["throughput"], row["throughput"], rel_tol=1e-6) or not math.isclose(actual["latency_ms"]["p95"], row["p95"], rel_tol=1e-6):
             return ["calibration values do not match valid raw samples"]
-    except (KeyError, OSError, ValueError, TypeError):
+    except (KeyError, OSError, EOFError, zlib.error, ValueError, TypeError):
         return ["missing or malformed calibration raw evidence"]
     return []
 
@@ -137,7 +159,7 @@ def calibration_failures(evidence, binding):
     return reasons
 
 
-def report(directory, manifest, attempts):
+def report(directory, manifest, attempts, *, write=True):
     failures = []
     plan_shapes = []
     expected = {(rep, server) for rep in range(1, manifest["repetitions"] + 1)
@@ -154,10 +176,22 @@ def report(directory, manifest, attempts):
             failures.append(f"attempt {attempt['id']}: missing artifact integrity receipt")
         for relative, expected_hash in hashes.items():
             path = (Path(directory) / relative).resolve()
-            if not path.is_relative_to(Path(directory).resolve()) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:
+            if not path.is_relative_to(Path(directory).resolve()) or not artifact_matches(path, expected_hash):
                 failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
         if attempt.get("status") == "passed":
             required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
+            if attempt["server"] == "honua" and manifest.get("managed_kms"):
+                required.add("managed-source.json")
+                path = Path(directory) / attempt["id"]
+                try:
+                    if any(f"{attempt['id']}/{name}" not in hashes for name in ("managed-source.json", "runtime.json")):
+                        raise ValueError("missing managed KMS evidence digest")
+                    require_managed_source(json.loads((path / "managed-source.json").read_text()))
+                    runtime = json.loads((path / "runtime.json").read_text())
+                    if runtime["honua"]["managed_kms"] != manifest["managed_kms"]:
+                        raise ValueError("provider binding drift")
+                except (OSError, ValueError, KeyError, TypeError):
+                    failures.append(f"attempt {attempt['id']}: missing or invalid managed KMS evidence")
             if attempt["server"] == "geoserver":
                 required.update({"plugins.json", "effective-store.json"})
             for scenario in manifest["scenarios"]:
@@ -171,9 +205,9 @@ def report(directory, manifest, attempts):
                 profile = manifest.get("honua_profile", "baseline") if attempt["server"] == "honua" else None
                 corpus = manifest.get("corpus") or {}
                 corpus_tables = {("public", name) for name in corpus.get("tables", {})} or {("public", corpus.get("table", "bench_points"))}
-                require_counts = manifest.get("protocol", "ogc") != "wms" and manifest.get("number_matched_policy", "Exact") == "Exact"
+                require_counts = requires_exact_count(manifest)
                 if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile,
-                                         allowed_tables=corpus_tables, require_counts=require_counts) != source_receipt:
+                                         allowed_tables=corpus_tables, require_counts=require_counts, wms=manifest.get("protocol") == "wms") != source_receipt:
                     failures.append(f"attempt {attempt['id']}: source-query evidence mismatch")
                 if "source_plans" in source_receipt:
                     plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "
@@ -242,14 +276,19 @@ def report(directory, manifest, attempts):
     if manifest["mode"] != "comparison":
         publication_failures.append("diagnostic mode is not publication evidence")
     publication_failures.extend(calibration_failures(manifest.get("calibration"), manifest["binding"]))
+    complex_data = manifest.get("corpus_key") == "v2"
+    dataset = manifest["corpus"]["dataset"] if complex_data else "100K points only"
     result = {"valid": not failures, "publishable": not publication_failures, "failures": failures,
-              "publication_failures": publication_failures, "dataset": "100K points only",
+              "publication_failures": publication_failures, "dataset": dataset,
               "server_database_budget": manifest.get("budget", BUDGET),
               "generator_budget": manifest.get("generator_budget", generator_budget()),
               "profile": manifest["profile"], "attempts": attempts, "scenarios": by_scenario, "paired_ratios": pairs}
+    if not write:
+        return result
     directory = Path(directory)
     (directory / "report.json").write_text(json.dumps(result, indent=2) + "\n")
-    lines = [f"GeoBench {manifest['mode']}: 100K points, {manifest['profile']}", "",
+    headline = dataset if complex_data else "100K points"
+    lines = [f"GeoBench {manifest['mode']}: {headline}, {manifest['profile']}", "",
              f"Valid: {result['valid']}. Publishable: {result['publishable']}.", "",
              f"Server/database budget (each): {json.dumps(result['server_database_budget'], sort_keys=True)}.",
              f"Generator budget (same for both products): {json.dumps(result['generator_budget'], sort_keys=True)}.", ""]

@@ -1,12 +1,12 @@
 // GeoBench: GeoServices REST raster/export benchmark.
 //
-// Honua-native only. GeoServer GSR does not support MapServer/export.
 // Usage: k6 run --env SERVER=honua geoservices-export.js
+//        k6 run --env SERVER=geoserver --env GEOSERVER_GSR_ENABLED=1 geoservices-export.js
 
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { buildBbox, buildMapRequest, RASTER_SIZES, validateImageResponse } from "./raster-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -26,10 +26,13 @@ var scenarioThresholds = {};
 
 function selectedServer() {
   var name = (__ENV.SERVER || "honua").toLowerCase();
-  if (name !== "honua") {
-    throw new Error("GeoServices export suite currently supports honua only; got " + name);
+  if (name === "geoserver" && __ENV.GEOSERVER_GSR_ENABLED === "1") {
+    return "geoserver_gsr";
   }
-  return "honua";
+  if (name === "honua") {
+    return name;
+  }
+  throw new Error("GeoServices export requires Honua or GeoServer with GSR enabled");
 }
 
 var SERVER_NAME = selectedServer();
@@ -60,11 +63,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupGeoservicesExport",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   BBOX_VARIANTS.forEach(function (variant) {
     scenarios[variant.id + "_export"] = {
       executor: "constant-vus",
@@ -72,12 +73,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: variant.exec,
       tags: { bbox_size: variant.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

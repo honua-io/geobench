@@ -996,6 +996,7 @@ def compare_shape_group(entries):
     family = entries[0].get("family")
     if family == "feature":
         core_keys = [
+            "point_records_sha256",
             "feature_count",
             "first_feature_geometry_type",
             "first_feature_property_keys",
@@ -1015,6 +1016,10 @@ def compare_shape_group(entries):
         top_key_values = {comparable_shape_value(entry, "top_level_keys") for entry in entries}
         if len(meta_values) > 1 or len(top_key_values) > 1:
             metadata_only.append("top-level metadata differs")
+
+        aliases = {tuple(entry.get("verified_identity_aliases", [])) for entry in entries}
+        if len(aliases) > 1:
+            metadata_only.append("verified identity aliases differ")
 
         if metadata_only:
             return "Comparable with metadata drift", "; ".join(metadata_only)

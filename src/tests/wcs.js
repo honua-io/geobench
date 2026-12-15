@@ -7,7 +7,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { rasterSchedule } from "./raster-schedule.js";
+import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
 import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
@@ -92,6 +92,7 @@ function findScenario(id) {
 function runCoverage(scenario) {
   var req = buildWcsGetCoverageRequest(SERVER_NAME, {
     coverage: coverageId,
+    scenarioId: scenario.id,
     bbox: coverageBbox(COVERAGE_SIZES[scenario.id], scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
@@ -101,6 +102,8 @@ function runCoverage(scenario) {
   var res = http.get(req.url, {
     tags: { name: req.name },
     responseType: "binary",
+    timeout: rasterTimeoutSeconds() + "s",
+    redirects: 0,
   });
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
@@ -109,11 +112,8 @@ function runCoverage(scenario) {
     "status is 200": function () {
       return res.status === 200;
     },
-    "content-type is present": function () {
-      return contentType.length > 0;
-    },
-    "content-type is not xml": function () {
-      return contentType.indexOf("xml") === -1;
+    "content-type is tiff": function () {
+      return contentType.indexOf("tiff") !== -1;
     },
     "TIFF has requested dimensions": function () {
       return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;

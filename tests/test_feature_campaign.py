@@ -1,4 +1,6 @@
 import copy
+import gzip
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -11,8 +13,8 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from feature_contract import fingerprint, immutable_image, oracle, request_url, validate_plugin_jars
-from feature_evidence import calibration_failures, calibration_sample_failures, distribution, report, summarize
+from feature_contract import fingerprint, immutable_image, oracle, request_url, requires_exact_count, validate_plugin_jars
+from feature_evidence import artifact_matches, calibration_failures, calibration_sample_failures, distribution, report, summarize
 from feature_runtime import LABEL, cleanup, owned_ids
 
 
@@ -24,6 +26,13 @@ def load(name):
 
 
 class FeatureCampaignTests(unittest.TestCase):
+    def test_exact_count_query_required_only_for_ogc_exact_page(self):
+        self.assertTrue(requires_exact_count({}))
+        for protocol in ("ogc", "gsr", "wms"):
+            for policy in ("Exact", "OmitWhenExpensive"):
+                manifest = {"protocol": protocol, "number_matched_policy": policy}
+                self.assertEqual(requires_exact_count(manifest), protocol == "ogc" and policy == "Exact")
+
     def test_validator_uses_full_oracle_including_empty_wrong_order_and_types(self):
         subprocess.run(['node', '--input-type=module', '-e', '''
 import fs from 'node:fs';
@@ -43,6 +52,16 @@ for (const change of [p => p.features.reverse(), p => p.features[1] = p.features
 assert.equal(validate({type:'FeatureCollection',features:[],numberMatched:0}, {features:[],matched:0}, 'ogc', []), null);
 assert.ok(validate({features:[]}, {features:[],matched:0}, 'ogc', []));
 assert.ok(validate({error:{message:'unsupported'},features:[]}, {features:[],matched:0}, 'gsr', []));
+const gsr = {features: expected.features.map(({id,category,priority}) => ({
+ attributes:{id,objectid:id,category,priority},geometry:{x:1,y:2}}))};
+const checkGsr = p => validate(p, expected, 'gsr', ['category','priority']);
+assert.equal(checkGsr(gsr), null);
+for (const value of [2, '1', null]) {
+ const p=structuredClone(gsr); p.features[0].attributes.objectid=value;
+ assert.equal(checkGsr(p), 'unexpected attribute');
+}
+payload.features[0].properties.objectid=1;
+assert.equal(check(payload),'unexpected attribute');
 '''], cwd=ROOT, check=True)
 
     def test_k6_completion_boundary_uses_executor_progress_not_wall_clock(self):
@@ -92,6 +111,22 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
         with self.assertRaises(ValueError):
             request_url('geoserver', 'wfs', {}, 'http://test')
 
+    def test_gsr_uses_service_layer_ids_independently_of_ogc_collections(self):
+        for server in ('honua', 'geoserver'):
+            url = request_url(server, 'gsr', {}, 'http://test')
+            self.assertIn('/FeatureServer/0/query?', url)
+            self.assertIn('resultRecordCount=100', url)
+        corpus = json.loads((ROOT / 'config/feature-corpus-v2.json').read_text())
+        for table, layer in [('bench_parcels', 1), ('bench_roads', 2), ('bench_admin_boundaries', 3)]:
+            url = request_url('honua', 'gsr', {'table': table}, 'http://test', corpus=corpus)
+            self.assertIn(f'/FeatureServer/{layer}/query?', url)
+        for table, layer in [('bench_admin_boundaries', 0), ('bench_parcels', 1), ('bench_roads', 3)]:
+            url = request_url('geoserver', 'gsr', {'table': table}, 'http://test', corpus=corpus)
+            self.assertIn(f'/FeatureServer/{layer}/query?', url)
+        corpus['tables']['bench_parcels'].update(honua_collection='parcels', honua_gsr_layer='9')
+        url = request_url('honua', 'gsr', {}, 'http://test', corpus=corpus)
+        self.assertIn('/FeatureServer/9/query?', url)
+
     def test_measured_samples_exclude_warmup_late_invalid_and_overlapping_tags(self):
         records = []
         def sample(metric, value, phase='measurement', valid='true'):
@@ -108,6 +143,17 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
             path = Path(temp) / 'points.jsonl'
             path.write_text('\n'.join(map(json.dumps, records)))
             result = summarize(path, 2)
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            zipped = path.with_suffix(".jsonl.gz")
+            zipped.write_bytes(gzip.compress(raw))
+            path.unlink()
+            self.assertTrue(artifact_matches(path, digest))
+            self.assertEqual(result, summarize(path, 2))
+            zipped.write_bytes(gzip.compress(raw + b" "))
+            self.assertFalse(artifact_matches(path, digest))
+            zipped.write_bytes(gzip.compress(raw)[:-1])
+            self.assertFalse(artifact_matches(path, digest))
         self.assertEqual(1, result['throughput'])
         self.assertEqual(10, result['latency_ms']['p95'])
         self.assertEqual(1, result['counts']['drain'])
@@ -179,6 +225,24 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
             for name, service in compose["services"].items():
                 self.assertEqual("test-kms" in service["networks"], name == "honua")
                 self.assertEqual("AWS_ENDPOINT_URL_KMS" in service["environment"], name == "honua")
+
+    def test_wms_admission_and_feature_info_settings_are_scoped_to_wms(self):
+        runner = load('run-feature-campaign')
+        original = {'services': {name: {'environment': {}} for name in
+                    ('honua', 'geoserver', 'postgis-honua', 'postgis-geoserver', 'k6')}}
+        with patch.object(runner, 'command', return_value=json.dumps(original)):
+            def env(server, corpus='v1'):
+                cfg = runner.make_compose('owned', server, {}, corpus_key=corpus)
+                return cfg['services'][server]['environment']
+            self.assertNotIn('EXTRA_JAVA_OPTS', env('geoserver'))
+            java = env('geoserver', 'raster')['EXTRA_JAVA_OPTS']
+            self.assertTrue(java.startswith(runner.GEOSERVER_EXTRA_JAVA_OPTS))
+            self.assertIn('-Dorg.geoserver.wms.featureinfo.render.enabled=false', java)
+            self.assertIn('-Dorg.geoserver.wms.featureinfo.minBuffer=3', java)
+            self.assertNotIn('Limits__HeavyWork__MaxQueuedOperations', env('honua'))
+            honua = env('honua', 'raster')
+            self.assertEqual('100', honua['Limits__HeavyWork__MaxQueuedOperations'])
+            self.assertEqual('30000', honua['Limits__HeavyWork__AcquireTimeoutMs'])
 
     def test_planner_profiles_are_isolated_and_have_distinct_configuration_fingerprints(self):
         runner = load('run-feature-campaign')

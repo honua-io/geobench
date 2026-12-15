@@ -67,8 +67,9 @@ find_connection_id() {
 
 find_layer_id() {
   local connection_id="$1"
+  local layer_name="${2:-bench_points}"
   api GET "/api/v1/admin/connections/${connection_id}/layers?serviceName=${SERVICE_NAME}" \
-    | jq -r '.data | (if type == "array" then . else .items end) | .[]? | select(.layerName == "bench_points") | (.storageLayerId // .layerId)' \
+    | jq -r --arg name "${layer_name}" '.data | (if type == "array" then . else .items end) | .[]? | select(.layerName == $name) | (.storageLayerId // .layerId)' \
     | head -n1
 }
 
@@ -86,7 +87,9 @@ resolve_published_layer_id() {
     echo "ERROR: publish returned neither a layer ID nor a job ID" >&2
     return 1
   fi
-  for _ in $(seq 1 300); do
+  local polls=300
+  if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then polls=600; fi
+  for _ in $(seq 1 "${polls}"); do
     response="$(api GET "/api/v1/admin/connections/${connection_id}/layers/jobs/${job_id}")" || return 1
     status="$(jq -r '.data.status // empty' <<<"${response}")"
     case "${status}" in
@@ -102,7 +105,7 @@ resolve_published_layer_id() {
       *) echo "ERROR: publication job did not complete (status=${status})" >&2; return 1 ;;
     esac
   done
-  echo "ERROR: publication timed out after 600 seconds" >&2
+  echo "ERROR: publication timed out after $((polls * 2)) seconds" >&2
   return 1
 }
 
@@ -323,9 +326,10 @@ api PUT "/api/v1/admin/services/${SERVICE_NAME}/access-policy" '{"allowAnonymous
   | jq -r '.success // "failed"' 2>/dev/null || echo "  failed"
 api POST "/api/v1/admin/cache/invalidate" '{"scope":"all"}' >/dev/null 2>&1 || true
 
-# Optional: publish complex geometry layers for feature-corpus-v2
+# Publish complex geometry layers for feature-corpus-v2
 if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
-  echo "[optional] Publishing complex geometry layers (parcels, roads, admin boundaries)..."
+  expected_id=1
+  echo "Publishing complex geometry layers (parcels, roads, admin boundaries)..."
   for spec in \
     "bench_parcels:Polygon:area_sqm,assessed_value" \
     "bench_roads:LineString:length_m,speed_limit_kph" \
@@ -333,7 +337,10 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
   do
     IFS=':' read -r tbl gtype extra_fields <<< "${spec}"
     IFS=',' read -r f1 f2 <<< "${extra_fields}"
-    api POST "/api/v1/admin/connections/${CONNECTION_ID}/layers" '{
+    expected_id=$((expected_id + 1))
+    layer_id="$(find_layer_id "${CONNECTION_ID}" "${tbl}")"
+    if [ -z "${layer_id}" ]; then
+      response="$(api POST "/api/v1/admin/connections/${CONNECTION_ID}/layers" '{
       "schema": "public",
       "table": "'"${tbl}"'",
       "layerName": "'"${tbl}"'",
@@ -349,7 +356,13 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
       ],
       "serviceName": "'"${SERVICE_NAME}"'",
       "enabled": true
-    }' >/dev/null || echo "  (${tbl} may already be published)"
+    }')"
+      layer_id="$(resolve_published_layer_id "${response}" "${CONNECTION_ID}")"
+    fi
+    if [ "${layer_id}" != "${expected_id}" ]; then
+      echo "ERROR: ${tbl} was assigned layer ${layer_id}, expected ${expected_id}" >&2
+      exit 1
+    fi
   done
 fi
 
@@ -424,6 +437,13 @@ fi
 if [ -n "${raster_id:-}" ]; then
   publication_args=("${HONUA_URL}" "${SERVICE_NAME}" "${LAYER_ID}" "${raster_id}" "${raster_hash}")
   if [[ " ${GEOBENCH_TESTS:-} " == *" wcs "* ]]; then
+    # A fresh service exposes vector protocols by default. Preserve them when adding raster access.
+    protocols="$(api GET "/api/v1/admin/services/${SERVICE_NAME}/settings" \
+      | jq -ce '.data.enabledProtocols | select(type == "array" and length > 0)
+        | {enabledProtocols: (. + ["Wcs", "ImageServer"] | unique)}')"
+    api PUT "/api/v1/admin/services/${SERVICE_NAME}/protocols" "${protocols}" \
+      | jq -e '.success == true' >/dev/null
+    api POST "/api/v1/admin/cache/invalidate" '{"scope":"all"}' >/dev/null
     publication_args+=(--wcs)
   fi
   if [ -n "${GEOBENCH_RASTER_RECEIPT_DIR:-}" ]; then

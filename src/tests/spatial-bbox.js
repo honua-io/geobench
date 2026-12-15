@@ -5,7 +5,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { buildItemsUrl, ogcChecks, randomBbox } from "./helpers.js";
 
 var errorRate = new Rate("errors");
@@ -50,11 +50,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupSpatialBbox",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   BBOX_VARIANTS.forEach(function (variant) {
     scenarios[variant.id + "_bbox"] = {
       executor: "constant-vus",
@@ -62,12 +60,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: variant.exec,
       tags: { bbox_size: variant.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

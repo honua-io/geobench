@@ -1,0 +1,149 @@
+"""Generator calibration must compare the same products under independent load."""
+
+import copy
+import runpy
+import unittest
+from pathlib import Path
+
+compare = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "scripts/compare-raster-calibration.py")
+)["compare"]
+SERVERS = ("honua", "geoserver")
+MEMORY = 4 * 1024**3
+
+
+def generator(cpus):
+    return {
+        "cpus": cpus,
+        "memory_bytes": MEMORY,
+        "mode": "ssh",
+        "generator_host": "worker",
+        "sut_host": "sut",
+    }
+
+
+def wms(cpus):
+    identity = {
+        "boot_id": "other",
+        "address_space_bytes": MEMORY,
+        "affinity": list(range(cpus)),
+        "available": list(range(8)),
+    }
+    config = dict(**generator(cpus), sut_boot_id="sut", identity=identity)
+    cell = {
+        "product": "small",
+        "clients": 16,
+        "qualified": True,
+        "withheld_reasons": [],
+        "arms": {
+            s: {"p95_ms": {"median": 25}, "passed_s": {"median": 100}} for s in SERVERS
+        },
+    }
+    return {
+        "generator": config,
+        "resources_before": {},
+        "resources_after": {},
+        "resource_errors": [],
+        "repetitions": 6,
+        "clients": [16],
+        "source_sha256": "source",
+        "bases": {},
+        "moving": False,
+        "shared_replay_sha256": "shared",
+        "replay_sha256": "driver",
+        "attempts_per_block": 512,
+        "warm_per_client": 2,
+        "cells": [cell],
+    }
+
+
+def raster(cpus):
+    config = dict(**generator(cpus), k6_image="image")
+    pins = {
+        "generator": config,
+        "campaign": f"cal-{cpus}",
+        "scenarios": {"wcs": ["small", "large"]},
+    }
+    driver = {
+        "cpus": cpus,
+        "memory_bytes": MEMORY,
+        "mode": "ssh",
+        "configured_image": "image",
+        "generator_engine_cpus": 8,
+        "topology_sha256": "isolated",
+    }
+    provenance = {arm: {"services": {"driver": dict(driver)}} for arm in SERVERS}
+    scenarios = {
+        f"wcs/{name}": {
+            "eligible_pairs": 5,
+            "honua_over_geoserver": {},
+            "arms": {
+                s: {"p95": {"median": 20}, "rps": {"median": 500}} for s in SERVERS
+            },
+        }
+        for name in ("small", "large")
+    }
+    pair = {
+        "provenance": provenance,
+        "issues": [],
+        "workload": {},
+        "server_tuning": {},
+        "scenarios": {key: {"product_sha256": key} for key in scenarios},
+    }
+    group = {
+        "profile": "base",
+        "planned_pairs": 5,
+        "vus": 16,
+        "pairs": [copy.deepcopy(pair) for _ in range(5)],
+        "issues": [],
+        "scenarios": scenarios,
+    }
+    return {"manifest": pins, "groups": [group]}
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_equality_or_exactly_five_percent_passes_and_input_is_immutable(self):
+        left = wms(4)
+        original = copy.deepcopy(left)
+        right = wms(8)
+        right["cells"][0]["arms"]["honua"]["passed_s"]["median"] = 105
+        self.assertTrue(compare(left, right)["eligible"])
+        self.assertEqual(left, original)
+        self.assertTrue(compare(raster(4), raster(8))["eligible"])
+
+    def test_sensitivity_from_either_server_fails_its_own_row(self):
+        right = wms(8)
+        right["cells"][0]["arms"]["geoserver"]["p95_ms"]["median"] = 20
+        result = compare(wms(4), right)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(
+            [x["server"] for x in result["rows"] if x["eligible"]], ["honua"]
+        )
+
+    def test_invalid_or_mismatched_product_isolated_to_its_own_rows(self):
+        for reason in ("invalid", "mismatch"):
+            right = raster(8)
+            group = right["groups"][0]
+            if reason == "invalid":
+                group["scenarios"]["wcs/small"]["eligible_pairs"] = 4
+            else:
+                group["pairs"][0]["scenarios"]["wcs/small"]["product_sha256"] = (
+                    "different"
+                )
+            result = compare(raster(4), right)
+            self.assertFalse(result["eligible"])
+            self.assertEqual(
+                [x["scenario"] for x in result["rows"] if x["eligible"]],
+                ["wcs/large"] * 2,
+            )
+
+    def test_capacity_and_provenance_checks(self):
+        right = wms(8)
+        right["generator"]["identity"]["boot_id"] = "sut"
+        self.assertFalse(compare(wms(4), right)["eligible"])
+        self.assertFalse(compare(wms(4), wms(4))["eligible"])
+        right = raster(8)
+        right["groups"][0]["pairs"][1]["provenance"]["honua"]["services"]["driver"][
+            "generator_engine_cpus"
+        ] = 6
+        self.assertFalse(compare(raster(4), right)["eligible"])

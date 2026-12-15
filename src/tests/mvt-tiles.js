@@ -10,7 +10,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { deterministicChoice } from "./deterministic.js";
 
 var errorRate = new Rate("errors");
@@ -31,6 +31,17 @@ var HOTSPOTS = [
   { name: "tokyo", lon: 139.69, lat: 35.69 },
   { name: "saopaulo", lon: -46.63, lat: -23.55 },
   { name: "sydney", lon: 151.21, lat: -33.87 },
+];
+
+// The city-center tiles for Paris, Tokyo and Sydney at z14 are empty
+// in the seed-42 small fixture. Use the nearest fixture point to each
+// city for this level so both endpoints must serve non-empty tiles.
+var Z14_HOTSPOTS = [
+  { name: "nyc", lon: -73.963441, lat: 40.752956 }, // feature_76827
+  { name: "paris", lon: 2.330699, lat: 48.82681 }, // feature_27306
+  { name: "tokyo", lon: 139.684563, lat: 35.705878 }, // feature_63777
+  { name: "saopaulo", lon: -46.637044, lat: -23.551846 }, // feature_3985
+  { name: "sydney", lon: 151.220142, lat: -33.881505 }, // feature_58049
 ];
 
 export function lonLatToTile(lon, lat, z) {
@@ -129,10 +140,8 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupMvt",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
-  var offsetSeconds = durationToSeconds(warmupDuration);
   SCENARIOS.forEach(function (scenario) {
     scenarios[scenario.id + "_mvt"] = {
       executor: "constant-vus",
@@ -140,11 +149,9 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: scenario.exec,
       tags: { tile_level: scenario.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {
@@ -153,7 +160,7 @@ export var options = {
 };
 
 function runMvt(scenario) {
-  var spot = deterministicChoice(HOTSPOTS, scenario.salt);
+  var spot = deterministicChoice(scenario.zoom === 14 ? Z14_HOTSPOTS : HOTSPOTS, scenario.salt);
   var tile = lonLatToTile(spot.lon, spot.lat, scenario.zoom);
   var req = buildMvtRequest(SERVER_NAME, tile);
   var res = http.get(req.url, {

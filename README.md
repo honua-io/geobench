@@ -9,6 +9,7 @@ GeoBench is an open benchmark suite for geospatial feature and map servers.
 It uses [k6](https://k6.io/) to send the same requests to each server, with a
 separate PostGIS database loaded from the same data for each one.
 
+The [full AWS comparison](docs/full-suite.md) is in progress.
 The [December 2026 pilot](docs/ogc-features-comparison.md) covers four point
 searches through OGC API Features with ten simultaneous users.
 It leaves maps, imagery and heavier loads untested.
@@ -41,7 +42,7 @@ unrelated protocols or cache tiers into a single "fastest server" claim.
 |-------|----------|
 | Common feature APIs | OGC API Features reads, attribute filters, bbox filters, deep pagination, and mixed concurrent workloads |
 | Common raster APIs | WMS `GetMap`, WMS reprojection, and WMS `GetFeatureInfo` |
-| Secondary standards | WFS `GetFeature`, filtered WFS, filtered WMS `GetMap`, WMTS (warm-tile-cache row only), and experimental WCS |
+| Secondary standards | WFS `GetFeature`, filtered WFS, filtered WMS `GetMap`, WMTS (repeated tile delivery), and experimental WCS |
 | Supplemental native protocols | GeoServices REST `FeatureServer/query`, `MapServer/identify`, and `MapServer/export` |
 
 See [METHODOLOGY.md](METHODOLOGY.md) for the full protocol matrix and which

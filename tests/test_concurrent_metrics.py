@@ -18,6 +18,7 @@ class ConcurrentMetricsTests(unittest.TestCase):
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+const helpers = fs.readFileSync("src/tests/duration-helpers.js", "utf8").replaceAll("export function ", "function ");
 let source = fs.readFileSync("src/tests/concurrent.js", "utf8")
   .replace(/^import[\s\S]*?;\s*/gm, "")
   .replace(/export (var|function) /g, "$1 ");
@@ -31,7 +32,7 @@ function Metric(name) {
 for (const workload of workloads) {
   const context = {
     __ENV: { CONCURRENT_WORKLOADS: workload, CONCURRENT_LEVELS: "1,10" },
-    Rate: Metric, Trend: Metric, durationToSeconds: () => 1,
+    Rate: Metric, Trend: Metric,
     deterministicInt: () => 0, deterministicRange: () => 1,
     deterministicChoice: () => "A", deterministicUnit: () => 0,
     CATEGORIES: ["A"], randomBbox: () => [0, 0, 1, 1],
@@ -43,7 +44,9 @@ for (const workload of workloads) {
       return response;
     } },
   };
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(helpers + "\n" + source, context);
+  assert.deepEqual(Object.values(context.options.scenarios).map(s => s.startTime), ["0s", "90s", "240s"]);
+  assert.ok(Object.values(context.options.scenarios).every(s => s.gracefulStop === "30s"));
   for (const level of ["1", "10"]) {
     scenarioTags = context.options.scenarios["vus_" + level].tags;
     for (const [status, valid] of [[200, true], [503, false], [200, false]]) {

@@ -24,3 +24,17 @@ export function durationToSeconds(value) {
 
   throw new Error("Unsupported duration unit: " + unit);
 }
+
+// k6 lets in-flight iterations finish after the scheduled duration. Reserve
+// that entire interval for each phase, including warmup, before adding load.
+export function isolatedSchedule(scenarios) {
+  var drainSeconds = 30;
+  var offsetSeconds = 0;
+  Object.keys(scenarios).forEach(function (name) {
+    var scenario = scenarios[name];
+    scenario.startTime = offsetSeconds + "s";
+    scenario.gracefulStop = drainSeconds + "s";
+    offsetSeconds += durationToSeconds(scenario.duration) + drainSeconds;
+  });
+  return scenarios;
+}

@@ -25,6 +25,42 @@ if [ -n "${TESTS:-}" ]; then
 else
   TESTS=("attribute-filter" "spatial-bbox" "concurrent")
 fi
+if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_RASTER_SUT_HOST:-}${GEOBENCH_RASTER_GENERATOR_CPUS:-}" ]]; then
+  if [[ -z "${GEOBENCH_RASTER_GENERATOR_HOST:-}" || -z "${GEOBENCH_RASTER_SUT_HOST:-}" ]]; then
+    echo "Isolated raster k6 needs both generator and SUT hosts" >&2
+    exit 2
+  fi
+  if compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null; then
+    echo "Isolated raster measurements need a fresh result directory" >&2
+    exit 2
+  fi
+  K6_IMAGE="$(python3 "${SCRIPT_DIR}/raster_remote_k6.py" image)"
+  export K6_IMAGE
+  for test in "${TESTS[@]}"; do
+    case "${test}" in wcs|cog-export) ;; *) echo "Unsupported isolated raster suite: ${test}" >&2; exit 2 ;; esac
+  done
+  for server in "${SERVERS[@]}"; do
+    case "${server}" in honua|geoserver) ;; *) echo "Unsupported isolated raster server: ${server}" >&2; exit 2 ;; esac
+  done
+fi
+if [[ -n "${GEOBENCH_GENERATOR_HOST:-}${GEOBENCH_SUT_HOST:-}${GEOBENCH_GENERATOR_CPUS:-}" ]]; then
+  if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}" || -z "${GEOBENCH_GENERATOR_HOST:-}" || -z "${GEOBENCH_SUT_HOST:-}" ]]; then
+    echo "Choose one isolated runner and supply both generator and SUT hosts" >&2
+    exit 2
+  fi
+  if compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null || [[ "${RESUME_EXISTING:-0}" != 0 ]]; then
+    echo "Isolated measurements need a fresh result directory" >&2
+    exit 2
+  fi
+  for test in "${TESTS[@]}"; do
+    case "${test}" in wcs|cog-export) echo "Use the isolated raster runner for ${test}" >&2; exit 2 ;; esac
+  done
+  for server in "${SERVERS[@]}"; do
+    case "${server}" in honua|geoserver) ;; *) echo "Unsupported isolated server: ${server}" >&2; exit 2 ;; esac
+  done
+  GEOBENCH_GENERATOR_METADATA="$(python3 "${SCRIPT_DIR}/benchmark_remote_k6.py" metadata)"
+  export GEOBENCH_GENERATOR_METADATA
+fi
 RUNS="${RUNS:-5}"
 export RASTER_WINDOW_MODE="${RASTER_WINDOW_MODE:-moving}"
 case "${RASTER_WINDOW_MODE}" in
@@ -250,6 +286,8 @@ build_k6_env_flags() {
     GEOSERVER_GSR_LAYER_ID
     GEOSERVER_GSR_SERVICE
     GEOSERVER_GSR_URL
+    HONUA_GSR_SERVICE_ID
+    HONUA_GSR_LAYER_ID
     GEOSERVICES_QUERY_VUS
     GEOSERVICES_QUERY_SCENARIOS
     GEOSERVICES_QUERY_SALT_SMALL
@@ -312,6 +350,7 @@ build_k6_env_flags() {
     WCS_VUS
     WCS_SCENARIOS
     RASTER_WINDOW_MODE
+    RASTER_TIMEOUT_SECONDS
     WCS_FORMAT
     HONUA_SERVICE_NAME
     HONUA_WCS_PATH
@@ -361,6 +400,14 @@ build_k6_env_flags() {
     RBAC_REQUIRE_UNAUTH_REJECT
     BBOX_TOLERANCE_DEG
   )
+
+  if [[ "${1:-}" == wms-* ]]; then
+    names+=(
+      HONUA_WMS_LAYER HONUA_WMS_PATH
+      GEOSERVER_WMS_LAYER GEOSERVER_WMS_PATH
+      QGIS_WMS_LAYER QGIS_WMS_PATH QGIS_MAP_PATH
+    )
+  fi
 
   for name in "${names[@]}"; do
     if [ -n "${!name:-}" ]; then
@@ -474,7 +521,9 @@ run_adapter() {
     honua)
       # Honua needs psql for feature import — run from host with mapped port
       local pg_host_port
-      pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null | cut -d: -f2)
+      pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null)
+      pg_host_port="${pg_host_port%%$'\n'*}"
+      pg_host_port="${pg_host_port##*:}"
       HONUA_URL="http://localhost:${HONUA_PORT:-8081}" \
       GEOBENCH_TESTS="${TESTS[*]}" \
       GEOBENCH_RASTER_RECEIPT_DIR="${RESULTS_DIR}" \
@@ -639,6 +688,7 @@ for test in tests:
     if test in ("wcs", "cog-export"):
         entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
         entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
+        entry["timeout_seconds"] = int(os.environ.get("RASTER_TIMEOUT_SECONDS") or "60")
     if test == "geoservices-query-diagnostics":
         entry["id_field_by_server"] = {
             server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")
@@ -708,6 +758,11 @@ metadata = {
     },
     "tests": test_metadata,
 }
+
+if os.environ.get("GEOBENCH_GENERATOR_HOST"):
+    metadata["load_generator"] = json.loads(os.environ["GEOBENCH_GENERATOR_METADATA"])
+elif os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"):
+    metadata["load_generator"] = {"mode": "ssh", "receipt_glob": "generators/*-run*.json"}
 
 with open(output_path, "w") as f:
     json.dump(metadata, f, indent=2)
@@ -817,24 +872,31 @@ for server in "${SERVERS[@]}"; do
       fi
 
       cleanup_k6_runs
-      mapfile -t K6_ENV_FLAGS < <(build_k6_env_flags)
+      mapfile -t K6_ENV_FLAGS < <(build_k6_env_flags "${test}")
       RASTER_IO_PATH=""
       if [[ "${DIAGNOSTICS}" == 1 && ( "${test}" == wcs || "${test}" == cog-export ) ]]; then
         RASTER_IO_PATH="$(diagnostics_dir_for_server "${server}")/${test}-run${run}-io.json"
         python3 "${SCRIPT_DIR}/raster_db_io.py" start "${server}" "${RASTER_IO_PATH}"
       fi
+      if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_GENERATOR_HOST:-}" ]]; then
+        # Compose may publish both IPv4 and IPv6; both have the same configured host port.
+        published="$(docker compose --profile "${server}" port "${server}" 8080)"
+        published="${published%%$'\n'*}"
+        if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}" ]]; then
+          K6_COMMAND=(python3 "${SCRIPT_DIR}/raster_remote_k6.py" run --server "${server}" --suite "${test}"
+            --run "${run}" --sut-port "${published##*:}" --output "${HOST_RESULT_PATH}")
+        else
+          K6_COMMAND=(python3 "${SCRIPT_DIR}/benchmark_remote_k6.py" run --server "${server}" --suite "${test}"
+            --port "${published##*:}" --output "${HOST_RESULT_PATH}" -- "${K6_ENV_FLAGS[@]}")
+        fi
+      else
+        K6_COMMAND=(docker compose --profile "${server}" exec -T k6 k6 run
+          --summary-trend-stats "avg,min,med,max,p(90),p(95),p(99)"
+          --summary-export "${RESULT_PATH}" --env "SERVER=${server}" "${K6_ENV_FLAGS[@]}"
+          --tag "server=${server}" --tag "test=${test}" --tag "run=${run}" --quiet "/tests/${test}.js")
+      fi
       set +e
-      docker compose --profile "${server}" exec -T k6 \
-        k6 run \
-          --summary-trend-stats "avg,min,med,max,p(90),p(95),p(99)" \
-          --summary-export "${RESULT_PATH}" \
-          --env "SERVER=${server}" \
-          "${K6_ENV_FLAGS[@]}" \
-          --tag "server=${server}" \
-          --tag "test=${test}" \
-          --tag "run=${run}" \
-          --quiet \
-          "/tests/${test}.js" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
+      "${K6_COMMAND[@]}" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
       k6_status=${PIPESTATUS[0]}
       set -e
       if [[ -n "${RASTER_IO_PATH}" ]]; then

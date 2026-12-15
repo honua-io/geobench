@@ -1,0 +1,100 @@
+"""Full-suite review tables must preserve pairings and every planned cell."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import full_suite_report as report
+
+
+class ReviewTables(unittest.TestCase):
+    def test_incomplete_index_stops_before_reading_results(self):
+        with patch.object(report.suite, "verify", return_value={
+                "accounted": False, "issues": [], "unaccounted": ["feature-ogc/empty"]}):
+            with self.assertRaisesRegex(ValueError, "feature-ogc/empty"):
+                report.build(Path("index.json"))
+
+    def test_paired_ratio_is_not_division_of_medians(self):
+        pairs = {rep: {"honua": {"rps": h, "p95": 5}, "geoserver": {"rps": g, "p95": 3}}
+                 for rep, (h, g) in enumerate([(10, 1), (1, 10), (11, 11)], 1)}
+        row = report.summarize(pairs, 3)
+        self.assertEqual(row["honua_over_geoserver"]["rps"], {"min": 0.1, "median": 1, "max": 10})
+        # Change one arm without changing the paired median.
+        pairs[1]["honua"]["rps"] = 20
+        row = report.summarize(pairs, 3)
+        self.assertEqual(row["honua_over_geoserver"]["rps"]["median"], 1)
+        self.assertEqual(row["honua"]["rps"]["median"], 11)
+        self.assertEqual(row["geoserver"]["rps"]["median"], 10)
+        with self.assertRaisesRegex(ValueError, "missing or extra"):
+            report.summarize(pairs, 4)
+        pairs[2].pop("honua")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            report.summarize(pairs, 3)
+
+    def test_combines_distinct_formats_and_preserves_exclusions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = {"benchmark": [], "feature": ["."], "wms_replay": ["."], "raster": ["raster.json"]}
+            attempts, blocks = [], []
+
+            def save(name, data):
+                (root / name).write_text(json.dumps(data))
+
+            for rep in range(1, 7):
+                servers = report.suite.order(rep)
+                for arm in servers:
+                    blocks.append({"product": "zoom256", "clients": 4, "arm": arm,
+                                   "repeat": rep, "passed_s": rep, "p95_ms": 12})
+                if rep == 6:
+                    continue
+                for arm in servers:
+                    attempts.append({"server": arm, "repetition": rep, "rows": {
+                        "mixed:vus:50": {"throughput": rep, "latency_ms": {"p95": 6}}}})
+                directory = str(rep)
+                index["benchmark"].append(directory)
+                (root / directory).mkdir()
+                save(f"{directory}/report.json", {"results": {arm: {"concurrent": {
+                    "1": {"rps": rep, "p95": 1}, "workload:1:like": {"rps": 90, "p95": 4}}}
+                    for arm in servers}})
+            save("index.json", index)
+            save("report.json", {"attempts": attempts})
+            save("campaign.json", {"protocol": "ogc", "corpus_key": "v1"})
+            save("summary.json", {"moving": True})
+            save("blocks.json", blocks)
+            save("raster.json", {})
+            metrics = {"rps": report.distribution([2]), "p95": report.distribution([3])}
+            result = {"arms": dict.fromkeys(report.suite.SERVERS, metrics), "eligible_pairs": 5,
+                      "honua_over_geoserver": {"rps": report.distribution([1])}}
+            groups = [{"vus": 16, "scenarios": {"wcs/small": result}}]
+            all_cells = {f"{j['id']}/{s}" for j in report.suite.inventory()["jobs"] for s in j["scenarios"]}
+            compared = {"benchmark-concurrent/1", "feature-ogc/mixed:vus:50",
+                        "wms-moving/zoom256/vu4", "raster/wcs/small/vu16"}
+            invalid = {"feature-gsr/page-deep"}
+            coverage = {"accounted": True, "complete": False, "planned": len(all_cells), "covered": 4,
+                        "unaccounted": [], "issues": [], "invalid_cells": list(invalid),
+                        "unsupported_cells": list(all_cells - compared - invalid)}
+            coverage["invalid_feature"] = [{"job": "feature-gsr", "scenarios": ["page-deep"],
+                                            "failures": {"geoserver": [{"failure": "count"}]}}]
+            coverage["unsupported"] = [{"job": job["id"], "scenarios": list(job["scenarios"]),
+                                        "server": "geoserver", "reason": "missing"} for job in report.suite.inventory()["jobs"]]
+            next(j for j in coverage["unsupported"] if j["job"] == "feature-gsr")["scenarios"].remove("page-deep")
+            with patch.object(report.suite, "verify", return_value=coverage), patch.object(
+                    report.runpy, "run_path", return_value={"summarize": lambda *_: {"groups": groups}}):
+                output = report.build(root / "index.json")
+            rows = output["cells"]
+            self.assertEqual(set(rows), all_cells)
+            self.assertEqual(rows["feature-gsr/page-deep"], {"clients": 10, "status": "withheld",
+                "reason": "geoserver failed the feature checks (count)"})
+            self.assertEqual(rows["wms-moving/zoom256/vu4"]["honua"]["rps"]["median"], 3.5)
+            self.assertEqual(rows["feature-ogc/mixed:vus:50"]["clients"], 50)
+            self.assertEqual(rows["raster/wcs/small/vu16"]["pairs"], 5)
+            text = report.markdown(output)
+            self.assertIn("| mixed | 1 | 5 | 3.00 | 3.00 |", text)
+            self.assertIn("| zoom256 | 4 | 6 |", text)
+            self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld (geoserver failed the feature checks (count)) |", text)
+            self.assertIn("Delivery diagnostic only", text)
+            self.assertEqual(output["compared"], 4)

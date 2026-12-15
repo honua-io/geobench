@@ -7,7 +7,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import {
   buildGeoservicesIdentifyRequest,
   GEOSERVICES_QUERY_SIZES,
@@ -97,11 +97,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupIdentify",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   SCENARIOS.forEach(function (scenario) {
     scenarios[scenario.id + "_identify"] = {
       executor: "constant-vus",
@@ -109,12 +107,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: scenario.id + "Identify",
       tags: { bbox_size: scenario.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

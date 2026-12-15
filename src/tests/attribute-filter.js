@@ -5,7 +5,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { deterministicChoice, deterministicInt, deterministicRange } from "./deterministic.js";
 import { buildItemsUrl, ogcChecks, CATEGORIES } from "./helpers.js";
 
@@ -51,11 +51,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupAttributeFilter",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   FILTER_VARIANTS.forEach(function (variant) {
     scenarios[variant.id + "_filter"] = {
       executor: "constant-vus",
@@ -63,12 +61,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: variant.exec,
       tags: { query_type: variant.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

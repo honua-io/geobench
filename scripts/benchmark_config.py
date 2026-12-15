@@ -10,8 +10,8 @@ COMMON_TRACKS = {*CORE_TRACKS, "pagination", "wfs-getfeature", "wms-getmap",
                  "wms-reprojection", "wms-getfeatureinfo"}
 FILTERED_TRACKS = {"wfs-filtered", "wms-filtered"}
 DUAL_SERVER_TRACKS = {"wmts", "wcs", "mvt-tiles", "cog-export"}
-GSR_TRACKS = {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify", "geoservices-pbf"}
-HONUA_ONLY_TRACKS = {"geoservices-export", "mixed-read-write", "rbac-rls"}
+GSR_TRACKS = {"geoservices-export", "geoservices-query", "geoservices-query-diagnostics", "geoservices-identify", "geoservices-pbf"}
+HONUA_ONLY_TRACKS = {"mixed-read-write", "rbac-rls"}
 KNOWN_TRACKS = COMMON_TRACKS | FILTERED_TRACKS | DUAL_SERVER_TRACKS | GSR_TRACKS | HONUA_ONLY_TRACKS
 
 

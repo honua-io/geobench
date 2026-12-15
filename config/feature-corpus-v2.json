@@ -18,14 +18,14 @@
       "geometry_type": "LineString",
       "honua_collection": "3",
       "geoserver_layer": "geobench:bench_roads",
-      "geoserver_gsr_layer": "2",
+      "geoserver_gsr_layer": "3",
       "fields": ["feature_name", "category", "status", "priority", "length_m", "speed_limit_kph", "created_at", "updated_at", "country_code", "description"]
     },
     "bench_admin_boundaries": {
       "geometry_type": "MultiPolygon",
       "honua_collection": "4",
       "geoserver_layer": "geobench:bench_admin_boundaries",
-      "geoserver_gsr_layer": "3",
+      "geoserver_gsr_layer": "0",
       "fields": ["feature_name", "category", "status", "priority", "area_sqkm", "population", "created_at", "updated_at", "country_code", "description"]
     }
   },

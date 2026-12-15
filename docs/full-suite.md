@@ -1,0 +1,124 @@
+# Honua Server and GeoServer on AWS
+
+The December 2026 comparison is in progress. The [earlier pilot](ogc-features-comparison.md)
+tested four searches at a single load. Its timings are excluded from this campaign.
+
+## What we test
+
+A row represents one task at one client count. The [plan](../config/full-suite.json)
+defines 188 rows across the two servers. These include repeated requests, searches
+that change on every request, rendering and data downloads. They answer different
+questions, so the report keeps them separate.
+
+| Group | Rows | Simultaneous clients | Repetitions per server |
+| --- | ---: | --- | ---: |
+| [Standard tests](standard-campaign.md) including WFS, tiles and GeoServices REST | 52 | 10 for individual tasks and 1, 10, 50, 100 for mixed searches | 5 |
+| OGC API Features on points and complex features | 30 | 10 for each search and 1, 10, 50, 100 for the mix | 5 |
+| GeoServices REST on the same two datasets | 30 | 10 for each search and 1, 10, 50, 100 for the mix | 5 |
+| WMS maps, reprojection and picking features on a map | 13 | 10 per task and 1, 10, 50, 100 for the mix | 5 |
+| [WCS and GeoTIFF downloads](isolated-raster-campaign.md) | 33 | 1, 4, 16 | 5 |
+| [Imagery rendered with WMS](isolated-raster-campaign.md) on fixed and moving windows | 30 | 1, 4, 16 | 6 |
+
+This gives a maximum of 1,940 server measurements before exclusions.
+The two servers take turns going first in each pair. A failed correctness
+check can exclude a whole group, including some individual requests that worked.
+An unsupported operation or an invalid response gets an explanation and no
+speed ratio. An unfinished test leaves the report blocked.
+
+The standard tests use the existing GeoBench workload definitions. The separate
+[feature campaigns](feature-campaigns.md) check ordered responses against
+PostGIS before timing. Similar tasks under different protocols, validation
+rules or cache settings are never pooled. The plan lists additional diagnostic
+profiles and single-server operations outside the comparison, including edits
+and authorization tests.
+
+## Test environment
+
+We allocated nine pairs of EC2 instances in the same availability zone
+(`eu-north-1c`). Each pair runs one group at a time. Each group uses a
+`c7i.4xlarge` server host with a 350 GiB encrypted gp3 root disk and a separate
+`c7i.2xlarge` load generator with a 48 GiB encrypted gp3 root disk. Both run
+Ubuntu 24.04.5 LTS (AMI `ami-0c493332ee719c860`), kernel `7.0.0-1021-aws`,
+Docker 29.10.2 and Compose 5.8.1 with cgroup v2. The hosts reported Intel Xeon
+Platinum 8488C processors with two threads per core. Requests travel over the
+private network.
+
+The application and its own PostgreSQL database each have a 4 GiB limit and
+four logical CPUs. The application uses CPUs `4-5,12-13`, the database uses
+`6-7,14-15` and the controller uses `0-3,8-11`. The remote generator has
+eight logical CPUs. Both products use the same hardware within a pair.
+The [image inventory](standard-campaign.md#image-and-extension-identity) lists
+the exact image IDs, plug-ins and revisions. Honua Server uses Native AOT at
+`801c51bc1600c0b9473d70ba2921773900d3bc8e`. GeoServer 3.0.2 is the stable
+comparison. The standard tiles and maps group and the GeoServices REST tests
+use separate GeoServer 3.0.3-SNAPSHOT builds with matching extensions.
+The strict GeoServices tests use image
+`67e681f4c7e6a3afd72f82eb36f3070768f121923da8488f10fad335647d10a7`.
+Keep snapshot results separate from the stable release.
+
+The small fixture has 100,000 points. The complex fixture has 600,000 parcels,
+350,000 roads and 50,000 administrative boundaries. Both use seed 42. Numeric
+downloads and imagery use the [same checksummed raster](isolated-raster-campaign.md#prepare-each-server-host).
+The individual guides record the database, concurrency and rendering settings
+and explain the response checks for each protocol.
+
+## Reproducing the feature campaigns
+
+Run `python3 -B scripts/full_suite.py` to expand the plan. For the standard and
+raster groups use the guides linked above. For each feature campaign use a
+fresh Git checkout on the server host with the pinned images already loaded.
+Prepare the SSH connection to the separate generator and verify its host key.
+Set the following in a private environment file outside the checkout.
+
+* Set `HONUA_IMAGE`, `GEOSERVER_IMAGE`, `POSTGIS_IMAGE` and `K6_IMAGE` to the
+  immutable images listed above. Load the same k6 image on the generator.
+* Set `PRIVATE_SUT_IP` to the server's private IPv4 address, `GENERATOR_SSH`
+  to `ubuntu@<generator-private-ip>` and `GENERATOR_SSH_KEY` to the absolute
+  path of a mode 0600 key outside the checkout.
+* Set `GEOBENCH_AWS_KMS_KEYRING_ARN` and `GEOBENCH_AWS_KMS_CONNECTION_ARN`
+  to two distinct regional keys accessible to the instance profile.
+* Export `GEOBENCH_APP_CPUSET=4-5,12-13`, `GEOBENCH_DB_CPUSET=6-7,14-15`,
+  `GEOBENCH_GENERATOR_CPUSET=0-3,8-11` and `GEOBENCH_LOCAL_OBSERVER=1`.
+
+On disposable hosts with the CPU layout above, this example runs the point
+searches. Use a new campaign name and one of `feature-ogc-v2`, `feature-gsr`,
+`feature-gsr-v2` or `feature-wms` for the other jobs.
+
+```bash
+sudo systemctl set-property --runtime docker.service AllowedCPUs=0-3,8-11
+sudo systemctl set-property --runtime containerd.service AllowedCPUs=0-3,8-11
+sudo systemd-run --unit=geobench-ogc --uid=ubuntu --working-directory="$PWD" \
+  --property=AllowedCPUs=0-3,8-11 --property=UMask=0022 \
+  /bin/bash -c 'source "$HOME/campaign.env"
+    exec python3 -B scripts/paired_features.py feature-ogc --name aws-points \
+      --revision 801c51bc1600c0b9473d70ba2921773900d3bc8e'
+```
+
+The first scenario mixes requests with ten clients. Compare three samples
+each with monitoring off, monitoring on and a separate generator for each
+server. Both servers must pass calibration before timing. Each comparison
+scenario warms up for 180 seconds and measures for 120 seconds. Use exact
+counts, identity compression, the `automatic-bounded` Honua planner profile
+and one detailed response check per 100 timed requests. Keep the full preflight,
+SQL, calibration and runtime records with each campaign.
+
+## Reviewing the evidence
+
+Archive the raw results privately, including failures and retries. Verify
+the transfer hashes before releasing the hosts. Keep the plan, deployed
+harness snapshots, runtime settings and original output together. The
+[verifier](../scripts/full_suite.py) documents the private index format in
+`--help`. Paths in it are relative to the index file.
+
+```bash
+python3 -B scripts/full_suite.py --verify "$INDEX"
+python3 -B scripts/full_suite_report.py "$INDEX" --json
+python3 -B scripts/full_suite_report.py "$INDEX"
+```
+
+`accounted` requires evidence for every planned row. `complete` additionally
+requires every row to qualify for a comparison. Review the per-pair range,
+response times, slower workloads and exclusions before drawing conclusions.
+Publication still requires [operator approval](../published/README.md) for
+the exact curated files. Keep private connection data, raw logs and host
+identifiers out of the public package.

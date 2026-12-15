@@ -18,6 +18,12 @@ const selected = config.scenario === 'mixed' ? config.mixed : [config.scenario];
 const requests = Object.fromEntries(config.requests.map(r => [r.id, r]));
 const validationSampleRate = Number.isInteger(config.validation_sample_rate) && config.validation_sample_rate > 0
   ? config.validation_sample_rate : 100;
+const compressionPolicy = String(config.compression || 'identity').toLowerCase();
+const allowedEncodings = new Set(
+  compressionPolicy === 'identity'
+    ? ['identity', '']
+    : ['identity', '', ...compressionPolicy.split(',').map(s => s.trim()).filter(Boolean)]
+);
 const scenario = config.rate ? {
   executor: 'constant-arrival-rate', rate: config.rate, timeUnit: '1s',
   preAllocatedVUs: 100, maxVUs: 100,
@@ -49,6 +55,8 @@ function shouldFullValidate(iteration) {
 
 function validateRasterResponse(response, request, fullValidate) {
   if (response.status !== 200) return 'HTTP ' + response.status;
+  const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
+  if (!allowedEncodings.has(encoding)) return 'unexpected compression';
   const contentType = headerValue(response.headers, 'Content-Type').toLowerCase();
   const bytes = toBytes(response.body);
   if (request.operation === 'GetFeatureInfo') {
@@ -74,7 +82,8 @@ function validateRasterResponse(response, request, fullValidate) {
 function query(request, fullValidate) {
   const isJson = request.operation === 'GetFeatureInfo';
   const response = http.get(request.url, {
-    headers: {Accept: isJson ? 'application/json, application/geo+json' : 'image/png'},
+    headers: {Accept: isJson ? 'application/json, application/geo+json' : 'image/png',
+      'Accept-Encoding': compressionPolicy},
     timeout: '30s',
     responseType: isJson && fullValidate ? 'text' : 'binary',
     redirects: 0,
@@ -91,6 +100,7 @@ export function setup() {
       operation: request.operation,
       crs: request.crs,
       failure: result.failure,
+      encoding: headerValue(result.response.headers, 'Content-Encoding') || 'identity',
       contentType: headerValue(result.response.headers, 'Content-Type').split(';')[0].trim().toLowerCase(),
     };
   });

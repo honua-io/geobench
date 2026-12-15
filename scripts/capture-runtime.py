@@ -32,6 +32,7 @@ def main():
             "image_created": image.get("Created"),
             "oci_labels": {key: value for key, value in (image["Config"].get("Labels") or {}).items()
                            if key.startswith("org.opencontainers.image.")},
+            "cpuset": container["HostConfig"].get("CpusetCpus", ""),
             "cpus": container["HostConfig"]["NanoCpus"] / 1e9,
             "memory_bytes": container["HostConfig"]["Memory"],
         }
@@ -56,6 +57,8 @@ def main():
         "dataset_sha256": command("sha256sum", "data/small/init.sql").split()[0],
         "host": {"platform": platform.platform(), "logical_cpus": os.cpu_count(),
                  "load_average": os.getloadavg(), "shared_host": True},
+        "load_generator_local": not (os.environ.get("GEOBENCH_GENERATOR_HOST")
+                                     or os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST")),
         "services": services,
     }
     args.output.write_text(json.dumps(receipt, indent=2) + "\n")

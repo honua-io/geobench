@@ -6,12 +6,12 @@ var SERVERS = {
   honua: {
     baseUrl: __ENV.HONUA_URL || "http://honua:8080",
     path: __ENV.HONUA_WMS_PATH || "/ogc/services/default/wms",
-    layer: __ENV.HONUA_WMS_LAYER || "bench_points",
+    layer: __ENV.HONUA_WMS_LAYER || "default:bench_points",
     wmsFilterParam: "FILTER",
     wmsFilterDialect: "fes20",
     wmts: {
       path: __ENV.HONUA_WMTS_PATH || "/ogc/services/default/wmts",
-      layer: __ENV.HONUA_WMTS_LAYER || "bench_points",
+      layer: __ENV.HONUA_WMTS_LAYER || "default:bench_points",
       tileMatrixSet: __ENV.HONUA_WMTS_TILE_MATRIX_SET || "WebMercatorQuad",
       tileMatrixPrefix: __ENV.HONUA_WMTS_TILE_MATRIX_PREFIX || "",
       tileFormat: "image/png",
@@ -25,7 +25,7 @@ var SERVERS = {
   },
   geoserver: {
     baseUrl: __ENV.GEOSERVER_URL || "http://geoserver:8080",
-    path: "/geoserver/wms",
+    path: __ENV.GEOSERVER_WMS_PATH || "/geoserver/wms",
     layer: __ENV.GEOSERVER_WMS_LAYER || "geobench:bench_points",
     wmsFilterParam: "FILTER",
     wmsFilterDialect: "ogc",
@@ -247,7 +247,7 @@ export function buildWmtsGetTileRequest(serverName, params) {
   url += "&VERSION=1.0.0";
   url += "&REQUEST=GetTile";
   url += "&LAYER=" + encodeURIComponent(layer);
-  url += "&STYLE=";
+  url += "&STYLE=" + (server.name === "honua" ? "default" : "");
   url += "&TILEMATRIXSET=" + encodeURIComponent(tileMatrixSet);
   url += "&TILEMATRIX=" + encodeURIComponent(tileMatrix);
   url += "&TILECOL=" + encodeURIComponent(tileCol);
@@ -292,7 +292,14 @@ export function buildWcsGetCoverageRequest(serverName, params) {
     url += "&COVERAGEID=" + encodeURIComponent(params.coverage.replace(":", "__"));
     url += "&SUBSET=" + encodeURIComponent("Long(" + bounds[0] + "," + bounds[2] + ")");
     url += "&SUBSET=" + encodeURIComponent("Lat(" + bounds[1] + "," + bounds[3] + ")");
-    url += "&SCALESIZE=" + encodeURIComponent("i(" + width + "),j(" + height + ")");
+    // GeoServer 3.0.2 pads the aligned 2x2 crop under SCALESIZE.
+    // Use uniform 128x scaling to preserve the same 256x256 source grid.
+    if (server.name === "geoserver" && params.scenarioId === "small" &&
+        __ENV.RASTER_WINDOW_MODE === "aligned" && width === 256 && height === 256) {
+      url += "&SCALEFACTOR=128";
+    } else {
+      url += "&SCALESIZE=" + encodeURIComponent("i(" + width + "),j(" + height + ")");
+    }
     if (format.toLowerCase() === "geotiff") format = "image/tiff";
   } else {
     url += "&COVERAGE=" + encodeURIComponent(params.coverage);

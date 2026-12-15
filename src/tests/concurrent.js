@@ -6,7 +6,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import {
   deterministicChoice,
   deterministicInt,
@@ -89,11 +89,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupConcurrent",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   concurrencyLevels.forEach(function (level) {
     var vus = parseInt(level, 10);
     scenarios["vus_" + level] = {
@@ -102,12 +100,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: "mixedWorkload",
       tags: { concurrency: level },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 function chooseWorkload() {

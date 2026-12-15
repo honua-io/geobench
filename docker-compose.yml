@@ -19,6 +19,7 @@ services:
   # ─── PostGIS instances (one per server) ────────────────────────────
 
   postgis-honua:
+    cpuset: "${GEOBENCH_DB_CPUSET:-}"
     image: ${POSTGIS_IMAGE:-postgis/postgis:17-3.5}
     profiles: ["honua"]
     ports:
@@ -52,6 +53,7 @@ services:
           memory: 4g
 
   postgis-geoserver:
+    cpuset: "${GEOBENCH_DB_CPUSET:-}"
     image: ${POSTGIS_IMAGE:-postgis/postgis:17-3.5}
     profiles: ["geoserver"]
     command:
@@ -108,6 +110,7 @@ services:
   # ─── Feature servers (one at a time via profiles) ──────────────────
 
   honua:
+    cpuset: "${GEOBENCH_APP_CPUSET:-}"
     image: ${HONUA_IMAGE:-ghcr.io/honua-io/honua-server:nightly-aot}
     profiles: ["honua"]
     # Image default. Hosts whose CI hooks kill processes by UID can choose another.
@@ -136,9 +139,9 @@ services:
       # Each benchmark owns its database; request schema-isolation hooks are unnecessary.
       HONUA_TEST_SCHEMA_HEADERS: "false"
       Cache__ResponseCachingEnabled: "false"
-      OgcFeatures__NumberMatchedPolicy: "OmitWhenExpensive"
+      OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-OmitWhenExpensive}"
       OgcFeatures__IncludeFeatureLinks: "false"
-      Wfs20__NumberMatchedPolicy: "UnknownWhenExpensive"
+      Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-UnknownWhenExpensive}"
       Limits__Query__MaxRecordCount: "10000"
       Limits__Query__DefaultRecordCount: "1000"
       Limits__Connections__MaxConcurrentQueries: "${HONUA_MAX_CONCURRENT_QUERIES:-6}"
@@ -171,6 +174,7 @@ services:
           memory: 4g
 
   geoserver:
+    cpuset: "${GEOBENCH_APP_CPUSET:-}"
     image: ${GEOSERVER_IMAGE:-docker.osgeo.org/geoserver:3.0.1}
     profiles: ["geoserver"]
     ports:
@@ -227,6 +231,7 @@ services:
   # ─── Load generator (shared, stateless) ────────────────────────────
 
   k6:
+    cpuset: "${GEOBENCH_GENERATOR_CPUSET:-}"
     image: ${K6_IMAGE:-grafana/k6:0.54.0}
     profiles: ["honua", "geoserver", "qgis"]
     volumes:
