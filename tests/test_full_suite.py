@@ -30,6 +30,25 @@ class MatrixTest(unittest.TestCase):
         path.write_text(json.dumps(data))
         return path
 
+    def test_v2_ogc_requires_post_load_maintenance_evidence(self):
+        (self.root / "pair").mkdir()
+        data = {"statement": "VACUUM (ANALYZE) public.bench_admin_boundaries, public.bench_parcels, public.bench_roads",
+                "workers": [2, 0, 0, 0], "ready": True, "vacuum_seconds": 30.1, "wait_seconds": 3.1}
+        name = "pair/post-load.json"
+        receipt = self.save(name, data)
+        attempt = {"id": "pair", "artifact_sha256": {name: suite.sha256(receipt)}}
+        suite.check_v2_ogc_statistics(self.root, attempt)
+        for change in ({"ready": False}, {"statement": "ANALYZE public.bench_parcels"},
+                       {"workers": [0, 1, 0]}, {"wait_seconds": 301}):
+            with self.subTest(change=change):
+                self.save(name, data | change)
+                attempt["artifact_sha256"][name] = suite.sha256(receipt)
+                with self.assertRaisesRegex(ValueError, "post-load"):
+                    suite.check_v2_ogc_statistics(self.root, attempt)
+        self.save(name, data)
+        with self.assertRaisesRegex(ValueError, "altered"):
+            suite.check_v2_ogc_statistics(self.root, attempt)
+
     def test_v2_ogc_equal_shared_memory_under_original_database_limits(self):
         manifest = {"effective_compose": {
             server: {"services": {f"postgis-{server}": {

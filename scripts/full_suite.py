@@ -225,6 +225,22 @@ def check_v2_ogc_databases(manifest):
         check_fields(service["deploy"]["resources"]["limits"], limits)
 
 
+def check_v2_ogc_statistics(directory, attempt):
+    prefix = attempt["id"]
+    relative = f"{prefix}/post-load.json"
+    path = directory / relative
+    require(Path(prefix).name == prefix and prefix not in {"", ".."}
+            and sha256(path) == attempt["artifact_sha256"][relative], "missing or altered post-load receipt")
+    data = load(path)
+    tables = sorted(PLAN["feature"]["v2_table_rows"])
+    statement = "VACUUM (ANALYZE) " + ", ".join("public." + name for name in tables)
+    require(data["statement"] == statement and data["ready"] is True
+            and 0 < data["vacuum_seconds"] <= 610 and 2 <= data["wait_seconds"] <= 300
+            and data["workers"][-3:] == [0, 0, 0]
+            and all(type(n) is int and n >= 0 for n in data["workers"]),
+            "incomplete post-load maintenance")
+
+
 def feature(directory, jobs):
     """Rebuild the saved feature report against the archived raw point streams."""
     manifest = load(directory / "campaign.json")
@@ -265,6 +281,13 @@ def feature(directory, jobs):
         require({k: r["vus"] for k, r in attempt["rows"].items()} == job["scenarios"], "scenario/VU mismatch")
     paired_features.verify_calibrations(directory, manifest)
     paired_features.verify_attempts(directory, load(directory / "report.json"), manifest["order"], manifest["protocol"])
+    if job["id"] == "feature-ogc-v2":
+        for attempt in attempts:
+            check_v2_ogc_statistics(directory, attempt)
+        for pattern in ("observer-*-report.json", "isolated-*-report.json"):
+            for report_path in directory.glob(pattern):
+                for attempt in load(report_path)["attempts"]:
+                    check_v2_ogc_statistics(directory, attempt)
     # The archived JSON contains absolute paths on the original load host.
     for treatment in ("observer_off", "observer_on", "isolated_generator"):
         for i, row in enumerate(manifest["calibration"][treatment]):

@@ -77,6 +77,18 @@ the smoke test runs one diagnostic pair with 60 seconds of warmup
 and 60 seconds of measurement. The full comparison still uses
 180 seconds of warmup and 120 seconds of measurement per scenario.
 
+In the first full complex OGC calibration, GeoServer passed all 12
+semantic checks but exceeded the 30-second HTTP timeout on the empty
+result during a subsequent pressure probe. PostgreSQL showed two to
+three concurrent autovacuum workers. The evidence does not establish
+the cause of the timeout. Retain this failed calibration. For the fresh
+paired run, both databases run `VACUUM (ANALYZE)` on the three imported
+tables before preflight. Allow ten minutes for that statement and up to
+five minutes for three consecutive polls one second apart to show zero
+autovacuum workers in the database. Keep `post-load.json` for every
+attempt. Both servers retain normal autovacuum during measurements and
+the same HTTP timeout and calibration thresholds.
+
 The complex OGC road search asks for features within 0.25 degrees of
 `POINT(139.69 35.69)` in EPSG:4326. Both products receive the bounding box
 `139.44,35.44,139.94,35.94` and an inclusive planar distance filter.

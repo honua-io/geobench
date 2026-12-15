@@ -488,6 +488,40 @@ def wait_ready(compose, server, log, corpus_key="v1"):
                    stdout=log, stderr=subprocess.STDOUT, timeout=seconds + 60)
 
 
+def prepare_statistics(db, tables, corpus, protocol, path):
+    """Complete complex OGC bulk-load maintenance before collecting any measurements."""
+    if (corpus, protocol) != ("v2", "ogc"):
+        for table in tables:
+            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", f"ANALYZE public.{table}")
+        return
+    if not tables or not all(re.fullmatch("[a-z_][a-z0-9_]*", name) for name in tables):
+        raise ValueError("Invalid complex fixture tables")
+    targets = ", ".join("public." + table for table in tables)
+    statement = f"VACUUM (ANALYZE) {targets}"
+    receipt = {"statement": statement, "workers": [], "ready": False}
+    psql = ["psql", "-X", "-U", "geobench", "-d", "geobench", "-At", "-v", "ON_ERROR_STOP=1", "-c"]
+    started = time.monotonic()
+    try:
+        command("docker", "exec", "-e", "PGOPTIONS=-c statement_timeout=600000", db, *psql, statement, timeout=610)
+        after_vacuum = time.monotonic()
+        receipt["vacuum_seconds"] = after_vacuum - started
+        # Workers may still be processing other relations from the same import.
+        # Do not change autovacuum settings for any part of the campaign.
+        while time.monotonic() - after_vacuum < 300:
+            workers = int(command("docker", "exec", db, *psql,
+                                  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                  "AND backend_type = 'autovacuum worker'", timeout=10))
+            receipt["workers"].append(workers)
+            receipt["wait_seconds"] = time.monotonic() - after_vacuum
+            if receipt["workers"][-3:] == [0, 0, 0] and receipt["wait_seconds"] <= 300:
+                receipt["ready"] = True
+                return
+            time.sleep(1)
+        raise ValueError("Post-load autovacuum did not finish within five minutes")
+    finally:
+        write(path / "post-load.json", receipt)
+
+
 def provisioning_host(control_host, sut_bind_ip="127.0.0.1"):
     """Return the reachable host address for SUT adapter setup and REST checks."""
     if sut_bind_ip in ("0.0.0.0", "::", "127.0.0.1"):
@@ -602,8 +636,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             receipt = sql(db, managed_source_sql(active_tables))
             require_managed_source(receipt)
             write(path / "managed-source.json", receipt)
-        for table in active_tables:
-            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", f"ANALYZE public.{table}")
+        prepare_statistics(db, active_tables, corpus_key, manifest["protocol"], path)
         database = sql(db, db_sql)
         write(path / "database.json", database)
         validate_database(database, corpus_key)

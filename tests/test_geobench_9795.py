@@ -348,6 +348,32 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults
 assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: []})}, 'deleteResults'), false);
 """], cwd=ROOT, check=True)
 
+    def test_only_complex_ogc_waits_for_post_load_workers_on_both_databases(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_load")
+        tables = ["bench_parcels", "bench_roads"]
+        for server in ("honua", "geoserver"):
+            db = "postgis-" + server
+            with tempfile.TemporaryDirectory() as tmp:
+                receipt = Path(tmp) / "post-load.json"
+                with patch.object(runner, "command", side_effect=["VACUUM", "0", "0", "1", "0", "0", "0"]) as psql, \
+                        patch.object(runner.time, "sleep"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                    self.assertEqual(psql.call_args_list[0].args[-1], "VACUUM (ANALYZE) public.bench_parcels, public.bench_roads")
+                    self.assertTrue(all(db in call.args for call in psql.call_args_list))
+                    data = json.loads(receipt.read_text())
+                    self.assertIs(data["ready"], True)
+                    self.assertEqual(data["workers"], [0, 0, 1, 0, 0, 0])
+                with patch.object(runner, "command", return_value="1"), \
+                        patch.object(runner.time, "monotonic", side_effect=[0, 10, 311]), \
+                        self.assertRaisesRegex(ValueError, "autovacuum"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                self.assertIs(json.loads(receipt.read_text())["ready"], False)
+                for corpus, protocol in (("v1", "ogc"), ("v2", "gsr"), ("raster", "wms")):
+                    with patch.object(runner, "command") as psql:
+                        runner.prepare_statistics(db, tables, corpus, protocol, Path(tmp))
+                        self.assertEqual([call.args[-1] for call in psql.call_args_list],
+                                         ["ANALYZE public.bench_parcels", "ANALYZE public.bench_roads"])
+
     def test_only_complex_ogc_smoke_allows_time_for_the_complete_mix(self):
         runner = load_module("scripts/run-feature-campaign.py", "runner_9795_smoke")
         for corpus, protocol in (("v2", "ogc"), ("v1", "ogc"), ("v2", "gsr"), ("raster", "wms")):
