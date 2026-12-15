@@ -94,6 +94,8 @@ class GeoBench9795Tests(unittest.TestCase):
             "distance(geom,POINT(139.69 35.69)) <= 0.25", parse_qs(urlsplit(gs_buf).query)["filter"][0],
         )
         self.assertIn("/collections/3/items", ogc_buf)
+        for url in (ogc_buf, gs_buf):
+            self.assertEqual(["139.44,35.44,139.94,35.94"], parse_qs(urlsplit(url).query)["bbox"])
 
         gsr_reproj = request_url("honua", "gsr", by_id["reproject-bbox-3857-to-4326"][0], "http://honua:8080", corpus=corpus)
         gsr_qs = parse_qs(urlsplit(gsr_reproj).query)
@@ -326,6 +328,21 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({error: {code:
 assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults: [{objectId: 1, success: false}]})}, 'updateResults'), false);
 assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: []})}, 'deleteResults'), false);
 """], cwd=ROOT, check=True)
+
+    def test_complex_ogc_shared_memory_ceiling_matches_without_changing_database_budget(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_shm")
+        for server in ("honua", "geoserver"):
+            db = "postgis-" + server
+            original = {"services": {server: {"environment": {}}, db: {"healthcheck": {"retries": 30}},
+                                     "k6": {"volumes": []}}}
+            with patch.object(runner, "command", return_value=json.dumps(original)):
+                for corpus, protocol in (("v2", "ogc"), ("v2", "gsr"), ("v1", "ogc")):
+                    with self.subTest(server=server, corpus=corpus, protocol=protocol):
+                        config = runner.make_compose("owned", server, {}, corpus_key=corpus, protocol=protocol)
+                        settings = config["services"][db]
+                        expected = 1024 ** 3 if (corpus, protocol) == ("v2", "ogc") else None
+                        self.assertEqual(settings.get("shm_size"), expected)
+                        self.assertEqual(settings["deploy"]["resources"]["limits"]["memory"], str(4 * 1024 ** 3))
 
     def test_campaign_runner_v2_corpus_omit_count_and_sql_evidence(self):
         runner = load_module("scripts/run-feature-campaign.py", "runner_9795")

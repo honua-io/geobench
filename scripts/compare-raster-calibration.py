@@ -57,8 +57,17 @@ def geotiff_trial(summary, cpus):
         checked(not group["issues"] and count == len(group["pairs"]) and count >= 5, "invalid GeoTIFF trial group")
         expected = {(track + "/" + name) for track, names in pins["scenarios"].items() for name in names}
         checked(set(group["scenarios"]) == expected, "incomplete GeoTIFF trial coverage")
+        failed_pair = False
         for pair in group["pairs"]:
-            checked(not pair["issues"], "ineligible GeoTIFF calibration pair")
+            if pair["issues"]:
+                # Keep an explicit failure for every affected arm. A malformed
+                # or incomplete trial cannot explain missing calibration rows.
+                errors = [product["arms"][arm]["delivery"]["errors"]
+                          for product in pair["scenarios"].values() for arm in ARMS]
+                checked(pair["issues"] == ["pair report is invalid"] and set(pair["scenarios"]) == expected
+                        and all(type(value) is int and value >= 0 for value in errors) and any(errors),
+                        "ineligible GeoTIFF calibration pair")
+                failed_pair = True
             for arm in ARMS:
                 driver = pair["provenance"][arm]["services"]["driver"]
                 checked(driver.pop("cpus") == cpus and driver["mode"] == "ssh"
@@ -71,7 +80,7 @@ def geotiff_trial(summary, cpus):
         for name, scenario in group["scenarios"].items():
             key = name, vus
             checked(key not in rows, "duplicate GeoTIFF cell")
-            valid = scenario["eligible_pairs"] == count and "honua_over_geoserver" in scenario
+            valid = not failed_pair and scenario["eligible_pairs"] == count and "honua_over_geoserver" in scenario
             product = group["pairs"][0]["scenarios"][name]["product_sha256"] if valid else None
             rows[key] = (valid, scenario["arms"], ("rps", "p95"), product)
     return pins, rows

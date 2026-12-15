@@ -12,7 +12,7 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
-import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -121,13 +121,7 @@ function runCog(scenario) {
   var dimensions;
   if (isTiff) {
     dimensions = parseTiffDimensions(res.body);
-    ok = check(res, {
-      "status is 200": function () { return res.status === 200; },
-      "content-type is tiff": function () { return contentType.indexOf("tiff") !== -1; },
-      "TIFF has requested dimensions": function () {
-        return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
-      },
-    });
+    ok = check(res, tiffChecks(res, contentType, dimensions, scenario));
   } else {
     var validation = validateImageResponse(res, req.expectedSize);
     dimensions = validation.details.dimensions;

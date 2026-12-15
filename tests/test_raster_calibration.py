@@ -137,6 +137,21 @@ class CalibrationTests(unittest.TestCase):
                 ["wcs/large"] * 2,
             )
 
+    def test_failed_geotiff_pair_carries_only_ineligible_rows_if_real_errors(self):
+        first = raster(4)
+        pair = first["groups"][0]["pairs"][2]
+        pair["issues"] = ["pair report is invalid"]
+        for product in pair["scenarios"].values():
+            product["arms"] = {server: {"delivery": {"errors": 0}} for server in SERVERS}
+        self.assertFalse(compare(first, raster(8))["rows"])
+        pair["scenarios"]["wcs/small"]["arms"]["geoserver"]["delivery"]["errors"] = 1
+        result = compare(first, raster(8))
+        self.assertEqual(len(result["rows"]), 4)
+        self.assertFalse(any(row["eligible"] for row in result["rows"]))
+        self.assertFalse(result["eligible"])
+        pair["issues"].append("no generator")
+        self.assertFalse(compare(first, raster(8))["rows"])
+
     def test_capacity_and_provenance_checks(self):
         right = wms(8)
         right["generator"]["identity"]["boot_id"] = "sut"

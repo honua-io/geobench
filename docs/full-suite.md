@@ -62,6 +62,19 @@ downloads and imagery use the [same checksummed raster](isolated-raster-campaign
 The individual guides record the database, concurrency and rendering settings
 and explain the response checks for each protocol.
 
+For OGC API Features on the complex fixture, both PostgreSQL containers
+use a 1 GiB shared memory ceiling (`/dev/shm`) within the 4 GiB database
+limit. During a preliminary run, parallel scans exhausted Docker’s default
+64 MiB ceiling at 10 concurrent clients. PostgreSQL reported error 53100
+and Honua returned HTTP 500. Keep this attempt as a failed diagnostic.
+The GeoServices REST preflights retain the default 64 MiB ceiling.
+
+On these disposable test hosts, the separate key for signing the Honua
+audit log was unset. The background audit integrity check reported that
+configuration as unhealthy. The check reads the cached audit status and
+does not control request readiness. The workload and response checks
+still apply. These runs do not measure a deployment with signed audit logs.
+
 ## Reproducing the feature campaigns
 
 Run `python3 -B scripts/full_suite.py` to expand the plan. For the standard and
@@ -96,11 +109,26 @@ sudo systemd-run --unit=geobench-ogc --uid=ubuntu --working-directory="$PWD" \
 
 The first scenario mixes requests with ten clients. Compare three samples
 each with monitoring off, monitoring on and a separate generator for each
-server. Both servers must pass calibration before timing. Each comparison
+server. For both median throughput and median p95, the two local modes
+must each be within 5% of the separate generator. The monitored result
+must also be within 5% of the unmonitored result. Both servers must pass
+calibration before timing. Each comparison
 scenario warms up for 180 seconds and measures for 120 seconds. Use exact
 counts, identity compression, the `automatic-bounded` Honua planner profile
 and one detailed response check per 100 timed requests. Keep the full preflight,
 SQL, calibration and runtime records with each campaign.
+
+### Checking a server that ignores page limits
+
+For a v2 GeoServices REST diagnostic smoke, add `--capture-gsr-page` to
+`run-feature-campaign.py` with identity compression and the original corpus.
+The runner saves the first requested page to disk before k6 parses it.
+It stops before k6 above 32 MiB and aborts an incomplete capture above
+256 MiB. Neither size proves an error in paging. The verifier checks the
+complete response, URL, encoding, status, length and actual feature count.
+A generator memory failure alone cannot establish a server defect. Keep
+the original failure and diagnostic retry together. Neither contributes
+to timing.
 
 ## Reviewing the evidence
 

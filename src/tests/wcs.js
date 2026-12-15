@@ -9,7 +9,7 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
-import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -108,17 +108,7 @@ function runCoverage(scenario) {
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var dimensions = parseTiffDimensions(res.body);
-  var ok = check(res, {
-    "status is 200": function () {
-      return res.status === 200;
-    },
-    "content-type is tiff": function () {
-      return contentType.indexOf("tiff") !== -1;
-    },
-    "TIFF has requested dimensions": function () {
-      return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
-    },
-  });
+  var ok = check(res, tiffChecks(res, contentType, dimensions, scenario));
 
   if (!ok) {
     logFirstRasterFailure("wcs", SERVER_NAME, scenario, "tiff", res, contentType, dimensions);

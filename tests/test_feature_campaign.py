@@ -26,6 +26,38 @@ def load(name):
 
 
 class FeatureCampaignTests(unittest.TestCase):
+    def test_gsr_page_capture_preserves_input_and_response_for_independent_count(self):
+        runner = load('run-feature-campaign')
+        url = 'http://example.test/FeatureServer/1/query?resultRecordCount=100'
+        config = {'requests': [{'url': url}]}
+        response = Mock(status=200, headers={})
+        response.geturl.return_value = url
+        response.read.side_effect = [b'{"features":', b'[]}', b'']
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'urlopen') as opened:
+            directory = Path(temp)
+            opened.return_value.__enter__.return_value = response
+            runner.capture_gsr_page(directory, config)
+            self.assertEqual(opened.call_args.args[0].get_header('Accept-encoding'), 'identity')
+            self.assertEqual(json.loads((directory / 'preflight-input.json').read_text()), config)
+            data = (directory / 'gsr-page.body').read_bytes()
+            self.assertEqual(data, b'{"features":[]}')
+            receipt = json.loads((directory / 'gsr-page.json').read_text())
+            self.assertEqual(receipt['url'], url)
+            self.assertEqual(receipt['encoding'], 'identity')
+            self.assertEqual(receipt['status'], 200)
+            self.assertEqual(receipt['bytes'], len(data))
+
+    def test_gsr_page_capture_rejects_other_campaigns(self):
+        script = str(ROOT / 'scripts/run-feature-campaign.py')
+        options = ['--smoke', '--protocol', 'gsr', '--corpus', 'v2', '--compression', 'identity']
+        for overrides in ([], options + ['--limit', '10'], options + ['--v2-diagnostic-subset'],
+                          options + ['--protocol', 'ogc'], options + ['--corpus', 'v1']):
+            with self.subTest(overrides=overrides):
+                result = subprocess.run([sys.executable, '-B', script, '--mode', 'diagnostic',
+                                         '--capture-gsr-page', *overrides], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--capture-gsr-page requires', result.stderr)
+
     def test_exact_count_query_required_only_for_ogc_exact_page(self):
         self.assertTrue(requires_exact_count({}))
         for protocol in ("ogc", "gsr", "wms"):

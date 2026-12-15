@@ -32,6 +32,35 @@ class RasterRemoteTests(unittest.TestCase):
         self.upload_status = 0
         self.cleanup_status = 0
 
+        for server in ("honua", "geoserver"):
+            path = self.output.parent / f"{server}-response-shapes.json"
+            path.write_text(json.dumps({"server": server, "entries": [
+                {"suite": suite, "request": "small", "sha256": sha * 64, "window_mode": "aligned",
+                 "image_format": "tiff", "status": 200, "raster_header_valid": True,
+                 "decoded_pixels": {"status": "decoded"}}
+                for suite, sha in (("wcs", "a"), ("cog-export", "b"))
+            ]}))
+
+    def test_preflight_must_cover_exactly_the_selected_products(self):
+        path = self.output.parent / "honua-response-shapes.json"
+        entry = json.loads(path.read_bytes())["entries"][0]
+        for entries in ([], [entry, entry], [dict(entry, sha256="invalid")],
+                        [dict(entry, request="hd512")], [dict(entry, decoded_pixels=None)],
+                        [dict(entry, status=500)], [dict(entry, window_mode="moving")]):
+            path.write_text(json.dumps({"server": "honua", "entries": entries}))
+            with self.assertRaises(ValueError):
+                self.run_workload()
+        path.write_text(json.dumps({"server": "geoserver", "entries": [entry]}))
+        with self.assertRaises(ValueError):
+            self.run_workload()
+        self.assertFalse(self.commands)
+
+    def test_moving_exports_do_not_reuse_static_hashes(self):
+        with patch.dict(os.environ, {"RASTER_WINDOW_MODE": "moving"}, clear=True), patch.object(remote, "run_k6") as k6:
+            remote.run(self.args, self.config)
+        self.assertNotIn("GEOBENCH_RASTER_BODY_SHA256", k6.call_args.args[6])
+        self.assertNotIn("raster_body_sha256", k6.call_args.args[0])
+
     def transport(self, cmd, **kwargs):
         self.commands.append(cmd)
         code = 0
@@ -51,6 +80,7 @@ class RasterRemoteTests(unittest.TestCase):
 
     def run_workload(self, remote_engine="other-engine", remote_cpus=16):
         env = {"WCS_COVERAGE": "qualified:layer with spaces", "RASTER_WINDOW_MODE": "aligned",
+               "COG_EXPORT_FORMAT": "geotiff", "COG_EXPORT_SCENARIOS": "small", "WCS_SCENARIOS": "small",
                "HONUA_URL": "http://localhost:8081", "HONUA_API_KEY": "should-never-be-forwarded"}
         with patch.dict(os.environ, env, clear=True), \
                 patch.object(remote.subprocess, "check_output", side_effect=[
@@ -87,6 +117,9 @@ class RasterRemoteTests(unittest.TestCase):
                 self.assertIn("docker rm -f", self.commands[-1][-1])
                 self.assertEqual(json.loads(self.output.read_text()), self.summary)
                 receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
+                digests = {"small": ("a" if suite == "wcs" else "b") * 64}
+                self.assertEqual(receipt["raster_body_sha256"], digests)
+                self.assertIn("GEOBENCH_RASTER_BODY_SHA256=" + json.dumps(digests, separators=(",", ":")), docker)
                 self.assertEqual(receipt["k6_image"], remote.K6_IMAGE)
                 self.assertNotEqual(receipt["generator_docker_id"], receipt["sut_docker_id"])
                 self.assertEqual(receipt["generator_engine_cpus"], 16)

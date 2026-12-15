@@ -60,6 +60,7 @@ class K6RasterTests(unittest.TestCase):
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import {createHash} from "node:crypto";
 
 const fixtures = JSON.parse(fs.readFileSync(0, "utf8"));
 function load(name, ctx) {
@@ -93,6 +94,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       __ENV: {SERVER: server, WCS_SCENARIOS: "small,large", COG_EXPORT_SCENARIOS: "small,large", COG_EXPORT_FORMAT: format,
               WCS_WARMUP: "8s", COG_EXPORT_WARMUP: "8s", WCS_DURATION: "15s", COG_EXPORT_DURATION: "15s"},
       ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
+      crypto: {sha256: (body, encoding) => createHash("sha256").update(Buffer.from(body)).digest(encoding)},
       execution, console: {warn: text => warnings.push(JSON.parse(text))},
       check: (res, checks) => Object.values(checks).every(check => check(res)),
       http: {get: (_url, config) => { options = config; return response; }},
@@ -181,6 +183,24 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     assert.equal(warnings[2].content_type, null);
     assert.equal(warnings[2].observed_dimensions, null);
     assert.equal(warnings[2].k6_error_code, 1211);
+    if (format !== "png") {
+      const digest = ctx.crypto.sha256(valid, "hex");
+      ctx.rasterDigests = {small: digest};
+      execution.scenario.name = "hash_check";
+      response = {status: 200, headers: {"Content-Type": "image/tiff"},
+        body: Uint8Array.from(valid).buffer, timings: {duration: 2}};
+      ctx[measured.exec]();
+      assert.equal(samples.errors.at(-1), false);
+      const altered = new Uint8Array(response.body);
+      altered[altered.length - 1] ^= 1;
+      ctx[measured.exec]();
+      assert.equal(samples.errors.at(-1), true);
+      assert.equal(samples.raster_output_pixels.at(-1), 0);
+      assert.deepEqual(warnings.at(-1).observed_dimensions, {width: 256, height: 256});
+      assert.equal(warnings.at(-1).expected.sha256, digest);
+      assert.equal(warnings.at(-1).observed_sha256, ctx.crypto.sha256(altered, "hex"));
+      assert.notEqual(warnings.at(-1).observed_sha256, digest);
+    }
     if (track === "cog-export" && server === "geoserver") {
       assert.equal(requested.format, format === "png" ? "image/png" : "GeoTIFF");
     }

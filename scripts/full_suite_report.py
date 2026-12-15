@@ -136,7 +136,14 @@ def reason(cell, coverage):
                 reasons.append(f"{server} failed the feature checks ({details})")
     for entry in coverage.get("fatal_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
-            reasons.append("GeoServer ran out of Java heap memory in two separate preflights")
+            if entry.get("honua_failures"):
+                reasons.append("Honua rejected distance in decimal degrees")
+            page = next((failure for failure in entry.get("failures", []) if "returned" in failure), None)
+            if page:
+                reasons.append("GeoServer ran out of Java heap memory during preflight")
+                reasons.append(f"A separate request for {page['expected']:,} parcels returned {page['returned']:,}")
+            else:
+                reasons.append("GeoServer ran out of Java heap memory in two separate preflights")
     for entry in coverage.get("invalid_raster", []):
         servers = entry["failed"].get(scenario.rsplit("/", 1)[0]) if family == "raster" else None
         if servers:

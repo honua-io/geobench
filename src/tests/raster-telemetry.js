@@ -1,5 +1,6 @@
 // Per-scenario tags come from the k6 executor. Warmup has no bbox_size tag.
 import { Counter } from "k6/metrics";
+import crypto from "k6/crypto";
 import execution from "k6/execution";
 import { parsePngDimensions, parseTiffDimensions } from "./raster-helpers.js";
 
@@ -7,6 +8,25 @@ var responseBytes = new Counter("raster_response_body_bytes");
 var outputPixels = new Counter("raster_output_pixels");
 // k6 gives each VU its own module state. Warmup can exercise several shapes.
 var reportedFailures = new Set();
+
+// A valid TIFF header does not establish that the pixels or mask were delivered.
+var rasterDigests = JSON.parse(__ENV.GEOBENCH_RASTER_BODY_SHA256 || "null");
+
+export function tiffChecks(response, contentType, dimensions, shape) {
+  var checks = {
+    "status is 200": function () { return response.status === 200; },
+    "content-type is tiff": function () { return contentType.indexOf("tiff") !== -1; },
+    "TIFF has requested dimensions": function () {
+      return dimensions && dimensions.width === shape.width && dimensions.height === shape.height;
+    },
+  };
+  if (rasterDigests) {
+    checks["TIFF matches preflight SHA-256"] = function () {
+      return response.body !== null && crypto.sha256(response.body, "hex") === rasterDigests[shape.id];
+    };
+  }
+  return checks;
+}
 
 export function logFirstRasterFailure(suite, server, shape, format, response, contentType, dimensions) {
   var scenario = execution.scenario.name;
@@ -30,6 +50,10 @@ export function logFirstRasterFailure(suite, server, shape, format, response, co
     body_bytes: response.body ? response.body.byteLength : 0,
     observed_dimensions: dimensions || alternate(response.body),
   };
+  if (rasterDigests && format === "tiff") {
+    record.expected.sha256 = rasterDigests[shape.id];
+    record.observed_sha256 = response.body ? crypto.sha256(response.body, "hex") : null;
+  }
   if (Number.isInteger(response.error_code) && response.error_code > 0) {
     record.k6_error_code = response.error_code;
   }

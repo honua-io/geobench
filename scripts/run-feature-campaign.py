@@ -154,7 +154,7 @@ def read_test_kms(network, env_file):
     return {"network": network, "environment": env}
 
 
-def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1", test_kms=None, managed_kms=None):
+def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1", test_kms=None, managed_kms=None, protocol="ogc"):
     load_budget = generator_budget(generator_cpus)
     if control_host not in CONTROL_HOSTS:
         raise ValueError(f"Unknown control host: {control_host}")
@@ -193,6 +193,10 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
                 # The 1M-row fixture includes hundreds of millions of vertices.
                 # Keep the TCP readiness probe, but allow time for COPY and indexing.
                 service["healthcheck"]["retries"] = 330
+                if protocol == "ogc":
+                    # Parallel scans of the complex fixture exhaust Docker's
+                    # default 64 MiB /dev/shm. The same 4 GiB cgroup cap applies.
+                    service["shm_size"] = 1024 ** 3
                 # Keep 01-init.sql (bench_points) so both adapters' base layer and
                 # sequential collection/GSR IDs stay intact, and mount complex tables as 02-complex.sql.
                 volumes = list(service.get("volumes", []))
@@ -375,6 +379,27 @@ def share_expected_values(directory, config):
         json.dump(values, stream, allow_nan=False, separators=(",", ":"))
 
 
+def capture_gsr_page(directory, config):
+    """Spool a diagnostic page to disk before k6 allocates its JavaScript objects."""
+    first = config["requests"][0]
+    write(directory / "preflight-input.json", config)
+    request = Request(first["url"], headers={"Accept-Encoding": "identity"})
+    size = 0
+    with urlopen(request, timeout=120) as response, (directory / "gsr-page.body").open("wb") as output:
+        while chunk := response.read(1024 * 1024):
+            size += len(chunk)
+            if size > 256 * 1024**2:
+                raise ValueError("GSR diagnostic capture exceeded 256 MiB")
+            output.write(chunk)
+        receipt = {"url": response.geturl(), "status": response.status, "bytes": size,
+                   "time": datetime.now(UTC).isoformat(), "encoding": response.headers.get("Content-Encoding", "identity")}
+    write(directory / "gsr-page.json", receipt)
+    # A size guard alone cannot prove a page violation. The archive verifier
+    # must decode the complete captured response and count actual features.
+    if size > 32 * 1024**2:
+        raise ValueError("GSR page retained for offline validation before k6")
+
+
 def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name):
     """Execute pinned k6 on a dedicated same-VPC generator VM over SSH."""
     config_file = directory / (name + "-input.json")
@@ -512,7 +537,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                                generator_cpus, manifest.get("control_host", "localhost"),
                                sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
                                number_matched_policy=manifest.get("number_matched_policy", "Exact"),
-                               corpus_key=corpus_key, test_kms=manifest.get("test_kms"), managed_kms=manifest.get("managed_kms"))
+                               corpus_key=corpus_key, protocol=manifest["protocol"], test_kms=manifest.get("test_kms"), managed_kms=manifest.get("managed_kms"))
     for volume in composition["services"]["k6"]["volumes"]:
         if volume.get("target") == "/tests":
             volume["source"] = str(directory / "harness" / "src/tests")
@@ -618,6 +643,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                   "phase": "warmup", "scenario": first_scenario, "vus": 1, "validation_sample_rate": 1,
                   "compression": manifest.get("compression", "identity"),
                   "require_exact_count": requires_exact_count(manifest)}
+        if manifest.get("capture_gsr_page"):
+            capture_gsr_page(path, config)
         # Separate SQL diagnostic pass: inspect actual reads, then disable tracing before warmup.
         for statement in ("ALTER SYSTEM SET log_min_duration_statement=0",
                           "ALTER SYSTEM SET auto_explain.log_min_duration=0", "SELECT pg_reload_conf()"):
@@ -783,6 +810,8 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Write immutable inputs and calibration binding without starting stacks")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--scenarios", help="Comma-separated corpus IDs or mixed:vus:N / mixed:rate:N")
+    parser.add_argument("--capture-gsr-page", action="store_true",
+                        help="Diagnostic v2 GSR smoke only. Save the first page before semantic validation.")
     parser.add_argument("--v2-diagnostic-subset", action="store_true",
                         help="Diagnostic only: preflight selected v2 scenarios and the ordering probe")
     parser.add_argument("--arrival-rates", action="store_true")
@@ -822,6 +851,10 @@ def main():
         parser.error("Fixture reuse is diagnostic only")
     if args.smoke and args.mode != "diagnostic":
         parser.error("Smoke overrides are diagnostic only")
+    if args.capture_gsr_page and (args.mode != "diagnostic" or not args.smoke or args.protocol != "gsr"
+                                  or args.corpus != "v2" or args.compression != "identity"
+                                  or args.limit is not None or args.v2_diagnostic_subset):
+        parser.error("--capture-gsr-page requires an unmodified identity-encoded v2 GSR diagnostic smoke")
     if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be a positive integer")
     if args.number_matched_policy != "Exact" and args.mode == "comparison" and "geoserver" in args.servers:
@@ -877,7 +910,7 @@ def main():
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
-                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, test_kms=test_kms, managed_kms=managed_kms) for s in args.servers}}
+                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, protocol=args.protocol, test_kms=test_kms, managed_kms=managed_kms) for s in args.servers}}
     if managed_kms:
         manifest["managed_kms"] = managed_kms
     if test_kms:
@@ -886,6 +919,8 @@ def main():
         manifest["isolated_generator"] = isolated_generator
     if corpus_key == "v2":
         manifest["profile"] += "-corpus-v2"
+    if args.capture_gsr_page:
+        manifest["capture_gsr_page"] = True
     if args.v2_diagnostic_subset:
         manifest["profile"] += "-diagnostic-subset"
     if args.limit is not None:

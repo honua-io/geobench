@@ -92,6 +92,13 @@ measure_exports raster-full 8 "${products[@]}" \
   --duration 30 --warmup 15 --repetitions 5 --vus 1 4 16
 ```
 
+For each server and output size, decode the preflight TIFF and check
+the pixels against the synthetic source. The isolated generator checks
+each timed TIFF against the SHA-256 of that server’s validated sample.
+The two servers may encode identical pixels differently. A digest
+change within one server invalidates the affected comparison pending
+inspection, even when the HTTP status and dimensions look correct.
+
 ## WMS GetMap on raster imagery
 
 Start from the common setup in a separate project without the export queue override. Both servers use the same grayscale ramp. Each measured request uses WMS 1.3.0 and transparent PNG. The edge window is a diagnostic control. The five timed products cover native resolution at two sizes, zoom, reduction and reprojection.

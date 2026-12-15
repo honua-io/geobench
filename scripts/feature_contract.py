@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from decimal import Decimal
 from urllib.parse import urlencode
 
 MODES = {
@@ -273,6 +274,12 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
                 else:
                     expr = f"distance(geom,{point})"
                 cql_parts.append(f"{expr} <= {dist}")
+                # Both servers get the same candidate envelope. A matching
+                # road must intersect it. Keep the exact predicate above and
+                # the independent PostGIS oracle as the inclusion tests.
+                if "bbox" not in request:
+                    x, y, radius = (Decimal(str(v)) for v in (lon, lat, dist))
+                    params["bbox"] = ",".join(map(str, (x - radius, y - radius, x + radius, y + radius)))
             else:
                 raise ValueError(f"Unsupported spatial predicate: {pred_type}")
         if cql_parts:
