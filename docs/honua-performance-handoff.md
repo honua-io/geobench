@@ -55,7 +55,7 @@ Both pinned versions completed one fresh-stack pair on the shared host. Ten conc
 
 Honua cleared the throughput and p95 thresholds in all four individual 3.0.1 windows. Against 3.0.2, Honua trailed on small and equality, and led by 18% on medium and 12% on mixed. None of the 3.0.2 windows cleared the 25% threshold. Version and run order changed together, and Honua's own throughput varied substantially. Attribution requires alternating the order within each version. Both reports label these runs diagnostic and lack generator calibration.
 
-Read the two local reports in `~/honua-io/geobench-feature-dual-smoke-20261207/results/dual-feature-<version>-v1/report.md`. Each has an adjacent `report.json` with exact in-window counts, late completions and preflight records. [Published results, artifact links and reproduction](https://github.com/honua-io/geobench/blob/ba6309dc860850bf388e8dbc4f85cf87a592fd3f/docs/evidence/dual-feature-smoke-20261207/README.md)
+The [December 7 evidence](https://github.com/honua-io/geobench/blob/ba6309dc860850bf388e8dbc4f85cf87a592fd3f/docs/evidence/dual-feature-smoke-20261207/README.md) includes results, artifacts and reproduction steps. By default, the reproduction script writes `report.md` and `report.json` under `results/dual-feature-reproduction/<version>/`. The JSON includes exact in-window counts, late completions and preflight records.
 
 ## Resume order
 
