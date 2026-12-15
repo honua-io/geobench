@@ -431,9 +431,9 @@ def benchmark(directory, jobs, cpus=None):
     require(metadata["servers"] in (SERVERS, SERVERS[::-1]) and metadata["tests"], "invalid servers or tracks")
     tuning = metadata["server_tuning"]
     check_fields(tuning["honua"], {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
-                                   "max_connection_pool_size": 6, "adaptive_admission_enabled": False,
-                                   "response_caching_enabled": False})
-    check_fields(tuning["geoserver"], {"max_connections": 6})
+                                   "max_connection_pool_size": 6, "min_connection_pool_size": 3,
+                                   "adaptive_admission_enabled": False, "response_caching_enabled": False})
+    check_fields(tuning["geoserver"], {"max_connections": 6, "min_connections": 3})
     generator = metadata["load_generator"]
     check_fields(generator, {"mode": "ssh", "cpus": cpus or PLAN["generator_cpus"]})
     check_isolation(generator)

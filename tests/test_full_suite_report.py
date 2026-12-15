@@ -12,6 +12,11 @@ import full_suite_report as report
 
 
 class ReviewTables(unittest.TestCase):
+    def test_small_positive_ratio_is_visible_for_tile_delivery(self):
+        self.assertEqual(report.format_ratio(1 / 3200), "0.000313")
+        self.assertEqual(report.format_ratio(0.5), "0.500")
+        self.assertEqual(report.format_ratio(1), "1.000")
+
     def test_incomplete_index_stops_before_reading_results(self):
         with patch.object(report.suite, "verify", return_value={
                 "accounted": False, "issues": [], "unaccounted": ["feature-ogc/empty"]}):
@@ -135,7 +140,8 @@ class ReviewTables(unittest.TestCase):
                 output = report.build(root / "index.json")
             rows = output["cells"]
             self.assertEqual(set(rows), all_cells)
-            self.assertEqual(rows["feature-gsr/page-deep"], {"clients": 10, "status": "withheld",
+            self.assertEqual(rows["feature-gsr/page-deep"], {"clients": 10, "cache_tier": "baseline",
+                "status": "withheld",
                 "reason": "geoserver failed the feature checks (count)"})
             self.assertEqual(rows["wms-moving/zoom256/vu4"]["honua"]["rps"]["median"], 3.5)
             self.assertEqual(rows["feature-ogc/mixed:vus:50"]["clients"], 50)
@@ -147,6 +153,13 @@ class ReviewTables(unittest.TestCase):
             self.assertAlmostEqual(ratios["p95"]["median"], 1.012 / 1.035)
             self.assertIn("| zoom256 | 4 | 6 |", text)
             self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld (geoserver failed the feature checks (count)) |", text)
+            self.assertTrue(output["accounted"])
+            self.assertFalse(output["complete"])
+            self.assertEqual(rows["benchmark-wmts/z0"]["cache_tier"], "native_tile_delivery")
+            self.assertEqual(rows["benchmark-mvt-tiles/z4"]["cache_tier"], "native_tile_delivery")
+            self.assertEqual(rows["benchmark-concurrent/1"]["cache_tier"], "baseline")
+            self.assertEqual(text.count("*Native tile delivery*"), 2)
+            self.assertIn("*Baseline with warm service state*", text)
             self.assertIn("Delivery diagnostic only", text)
             self.assertEqual(output["compared"], 4)
 

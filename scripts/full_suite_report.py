@@ -121,8 +121,9 @@ TITLES = {
 NOTES = {
     "benchmark-wmts": ("Delivery diagnostic only. Honua renders each request. GeoServer can reuse "
                        "GeoWebCache tiles. This comparison cannot isolate rendering speed."),
-    "benchmark-mvt-tiles": ("Compare features inside each tile. The two encoders can include "
-                            "different features beyond the tile edge."),
+    "benchmark-mvt-tiles": ("This measures delivery through VectorTileServer and GeoWebCache TMS. "
+                            "The encoders can include different features beyond the tile edge. "
+                            "Compression also differs."),
     "benchmark-wms-getfeatureinfo": "Hit testing near a symbol edge can select different features.",
     "benchmark-wms-filtered": ("Both servers received CQL_FILTER. Timings exclude the earlier XML FILTER "
                                "attempt. In a repeat of that test, GeoServer ran out of Java heap space "
@@ -188,6 +189,14 @@ def reason(cell, coverage, *, supplemental=False):
     return ". ".join(dict.fromkeys(reasons))
 
 
+def cache_tier(job):
+    # The WMTS warm-up label describes the request pattern. Only GeoServer
+    # can reuse rendered WMTS tiles here. MVT also uses a native tile route.
+    if job in ("benchmark-wmts", "benchmark-mvt-tiles"):
+        return "native_tile_delivery"
+    return "baseline"
+
+
 def build(path):
     coverage = suite.verify(path)
     suite.require(coverage["accounted"], f"unresolved evidence: {coverage['issues']}, {coverage['unaccounted']}")
@@ -207,16 +216,18 @@ def build(path):
     def table(passed, rejected, unsupported, *, supplemental=False):
         results = {}
         for name, clients in cells.items():
+            context = {"clients": clients, "cache_tier": cache_tier(name.split("/", 1)[0])}
             if name in passed:
-                results[name] = {"clients": clients, "status": "compared", **rows[name]}
+                results[name] = {**context, "status": "compared", **rows[name]}
             elif name in rejected or name in unsupported:
                 explanation = reason(name, coverage, supplemental=supplemental)
                 suite.require(explanation, f"missing exclusion reason for {name}")
-                results[name] = {"clients": clients, "status": "unsupported" if name in unsupported else "withheld",
+                results[name] = {**context, "status": "unsupported" if name in unsupported else "withheld",
                                  "reason": explanation}
         return results
 
-    return {"complete": coverage["complete"], "planned": len(cells), "compared": len(eligible),
+    return {"accounted": coverage["accounted"], "complete": coverage["complete"],
+            "planned": len(cells), "compared": len(eligible),
             "cells": table(eligible, invalid, unavailable),
             "supplemental": table(qualified, withheld, set(), supplemental=True)}
 
@@ -228,6 +239,9 @@ def markdown(report):
              (f"Of {report['planned']} planned workload and client combinations, "
              f"{report['compared']} passed the comparison checks. "
              f"{counts['withheld']} were withheld and {counts['unsupported']} were unsupported."), "",
+             ("The bounded baseline uses three to six connections per database pool. "
+              "Honua allows six concurrent queries. GeoServer allows six connections to the data store. "
+              "Tile delivery uses each product’s own caching behavior and is reported separately."), "",
              ("Each row shows the median requests per second and the median time in milliseconds "
              "by which 95% of requests finished in a run. More requests per second and lower times are better."), "",
              ("The ratio divides Honua throughput by GeoServer throughput within each pair. "
@@ -246,6 +260,11 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
+def format_ratio(value):
+    # Several thousand cached responses can take as long as a single render.
+    return f"{value:.3g}" if value < 0.01 else f"{value:.3f}"
+
+
 def table_lines(cells, level="##"):
     lines = []
     previous = None
@@ -255,7 +274,8 @@ def table_lines(cells, level="##"):
             family, scenario = scenario.split("/", 1)
         if previous != family:
             previous = family
-            lines.extend(["", f"{level} {TITLES[family]}", ""])
+            tier = {"native_tile_delivery": "Native tile delivery", "baseline": "Baseline with warm service state"}
+            lines.extend(["", f"{level} {TITLES[family]}", "", f"*{tier[row['cache_tier']]}*", ""])
             if family in NOTES:
                 lines.extend([NOTES[family], ""])
             lines.extend([
@@ -273,8 +293,8 @@ def table_lines(cells, level="##"):
         values = [row[server][key]["median"] for key in ("rps", "p95") for server in suite.SERVERS]
         ratio = row["honua_over_geoserver"]["rps"]
         metrics = " | ".join(f"{v:,.2f}" for v in values)
-        lines.append(f"{prefix} {row['pairs']} | {metrics} | {ratio['median']:.3f}× "
-                     f"({ratio['min']:.3f}–{ratio['max']:.3f}) |")
+        lines.append(f"{prefix} {row['pairs']} | {metrics} | {format_ratio(ratio['median'])}× "
+                     f"({format_ratio(ratio['min'])}–{format_ratio(ratio['max'])}) |")
     return lines
 
 

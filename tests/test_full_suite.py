@@ -31,6 +31,18 @@ class MatrixTest(unittest.TestCase):
         path.write_text(json.dumps(data))
         return path
 
+    def test_benchmark_requires_the_declared_pool_minimum_on_both_servers(self):
+        for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
+            tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
+                               "max_connection_pool_size": 6, "min_connection_pool_size": 3,
+                               "adaptive_admission_enabled": False, "response_caching_enabled": False},
+                      "geoserver": {"max_connections": 6, "min_connections": 3}}
+            tuning[server][field] = 1
+            self.save("benchmark-metadata.json", {"runs": 1, "audit_shapes": 1, "servers": suite.SERVERS,
+                                                 "server_tuning": tuning, "tests": ["pagination"]})
+            with self.subTest(server=server), self.assertRaisesRegex(ValueError, field):
+                suite.benchmark(self.root, self.jobs)
+
     def test_filtered_wms_requires_matching_cql_audit_urls(self):
         for key, job in self.jobs.items():
             expected = "cql" if key == "benchmark-wms-filtered" else None

@@ -56,6 +56,15 @@ The strict GeoServices tests use image
 `67e681f4c7e6a3afd72f82eb36f3070768f121923da8488f10fad335647d10a7`.
 Keep snapshot results separate from the stable release.
 
+The bounded baseline keeps each database pool between three and six
+connections. Honua admits six concurrent queries with adaptive admission
+disabled. GeoServer allows six connections to the source data store.
+Warmup primes each service, including the operating system and database
+caches. The report labels these rows `baseline`. Repeated WMTS and vector
+tile requests have their own tables marked `native_tile_delivery`. They
+include each product’s [tile caching and encoding behavior](standard-campaign.md#tile-delivery).
+Keep them out of any summary of rendering performance.
+
 The small fixture has 100,000 points. The complex fixture has 600,000 parcels,
 350,000 roads and 50,000 administrative boundaries. Both use seed 42. Numeric
 downloads and imagery use the [same checksummed raster](isolated-raster-campaign.md#prepare-each-server-host).
