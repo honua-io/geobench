@@ -43,6 +43,29 @@ class MatrixTest(unittest.TestCase):
             with self.subTest(server=server), self.assertRaisesRegex(ValueError, field):
                 suite.benchmark(self.root, self.jobs)
 
+    def test_patched_runs_require_the_recorded_base_and_exact_snapshot(self):
+        prefix = "example-v1"
+        archive = self.root / f"{prefix}-tools.tar.gz"
+        archive.write_bytes(b"captured files")
+        digest = suite.sha256(archive)
+        snapshot = {"base_commit": "a" * 40, "tools_sha256": digest}
+        receipt = {"geobench_commit": "a" * 40, "geobench_dirty": True}
+        with patch.dict(suite.PLAN["benchmark"]["harness_snapshots"], {prefix: snapshot}):
+            for label in ("calibration-4cpu-2", "benchmark-8cpu-5"):
+                directory = self.root / f"{prefix}-{label}"
+                self.assertEqual(suite.benchmark_snapshot(directory, receipt), digest)
+            for key, value in (("geobench_commit", "b" * 40), ("geobench_dirty", False)):
+                with self.assertRaisesRegex(ValueError, "patch state"):
+                    suite.benchmark_snapshot(directory, {**receipt, key: value})
+            with self.assertRaisesRegex(ValueError, "unrecorded"):
+                suite.benchmark_snapshot(self.root / "other-benchmark-8cpu-1", receipt)
+            archive.write_bytes(b"other files")
+            with self.assertRaisesRegex(ValueError, "snapshot"):
+                suite.benchmark_snapshot(directory, receipt)
+            archive.unlink()
+            with self.assertRaisesRegex(ValueError, "snapshot"):
+                suite.benchmark_snapshot(directory, receipt)
+
     def test_standard_results_must_match_the_calibrated_deployment(self):
         images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
         metadata = {"tests": {"pagination": {}}, "server_images": images, "server_tuning": {},

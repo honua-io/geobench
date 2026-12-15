@@ -1051,21 +1051,36 @@ def classify_calibration(report, expected, key):
     return failures
 
 
+def benchmark_snapshot(directory, runtime):
+    """Bind patched runs to the frozen files recorded alongside the calibration and measurements."""
+    match = re.fullmatch(r"([a-z0-9-]+)-(?:benchmark|calibration)-[48]cpu-[1-5]", directory.name)
+    name = match[1] if match else None
+    snapshot = PLAN["benchmark"]["harness_snapshots"].get(name)
+    if snapshot is None:
+        require(runtime["geobench_dirty"] is False, "unrecorded harness changes")
+        return None
+    require(runtime["geobench_dirty"] is True and runtime["geobench_commit"] == snapshot["base_commit"],
+            f"{name} harness base or patch state differs")
+    archive = directory.parent / f"{name}-tools.tar.gz"
+    require(archive.is_file() and sha256(archive) == snapshot["tools_sha256"],
+            f"{name} missing or changed harness snapshot")
+    return snapshot["tools_sha256"]
+
+
 def benchmark_identity(directory, metadata):
     """Identify the deployment without the workload selection, CPU treatment or arm order."""
     runtimes = [load(directory / f"{server}-runtime.json") for server in SERVERS]
     for server, runtime in zip(SERVERS, runtimes, strict=True):
-        require(runtime["geobench_dirty"] is False
-                and re.fullmatch("[a-f0-9]{40}", runtime["geobench_commit"])
+        require(re.fullmatch("[a-f0-9]{40}", runtime["geobench_commit"])
                 and re.fullmatch("[a-f0-9]{64}", runtime["dataset_sha256"]),
-                f"{server} lacks a clean harness revision or dataset digest")
+                f"{server} lacks a harness revision or dataset digest")
         for service, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
             actual = runtime["services"][service]
             image = metadata["server_images"][kind]
             require(actual["configured_image"] == image and re.fullmatch("sha256:[a-f0-9]{64}", actual["image_id"])
                     and (not image.startswith("sha256:") or actual["image_id"] == image),
                     f"{service} runtime image differs from declared image")
-    for field in ("geobench_commit", "dataset_sha256"):
+    for field in ("geobench_commit", "dataset_sha256", "geobench_dirty"):
         require(runtimes[0][field] == runtimes[1][field], f"unmatched {field}")
     return {
         "generator": {k: v for k, v in metadata["load_generator"].items() if k != "cpus"},
@@ -1073,6 +1088,7 @@ def benchmark_identity(directory, metadata):
         "services": [r["services"] for r in runtimes],
         "dataset": runtimes[0]["dataset_sha256"],
         "commit": runtimes[0]["geobench_commit"],
+        "tools_sha256": benchmark_snapshot(directory, runtimes[0]),
     }
 
 

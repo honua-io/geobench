@@ -56,6 +56,18 @@ The verifier compares those records with the corresponding calibration
 for every repetition. A change in image, database, dataset, harness
 revision, resource limits, tuning or generator identity blocks the report.
 
+The CQL rerun (`tiles-v6`) used a patch on top of harness revision
+`c9627733e2a12ddbb83c2642df652c633a1ef08b`. Its runtime receipts
+record uncommitted changes. The saved `tiles-v6-tools.tar.gz` contains
+the patch and all seven changed files. Reapplying the patch to that
+revision reproduced the files byte for byte. Its SHA-256 is
+`06cfef25e494779ba317f056d3fd406aac112e4cbbf18e2d008df9e2ad275fb7`.
+Keep this archive alongside the calibration and timing directories.
+The verifier checks its hash and the base revision against the
+[plan](../config/full-suite.json) for each run. The checks establish
+which snapshot was saved. The receipts alone cannot prove file contents
+at every point during the run.
+
 Honua Server was built as Native AOT from revision
 `801c51bc1600c0b9473d70ba2921773900d3bc8e`. The two supplemental GeoServer
 images were built separately from the 2026-12-14 nightly for the GSR and
