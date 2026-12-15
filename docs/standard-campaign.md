@@ -247,6 +247,38 @@ the runtime receipts, summaries, generator samples and probe responses.
    An incomplete or failed calibration, any request errors or invalid
    response evidence must be disclosed during review.
 
+### Base group calibration repeat
+
+Three of the six rows in the first complete calibration with separate
+windows (`base-v3`) exceeded the 5% tolerance. We repeated all three
+pairs once (`base-v4`) on the same hosts before starting measurement.
+The deployment, dataset, CPU quotas, run order and tolerance stayed
+the same. All six rows passed in the repeat. Each percentage below
+compares the median with eight generator CPUs to the median with four.
+These numbers describe the effect of changing the load generator.
+
+| Calibration case | Product | First RPS | First p95 | Repeat RPS | Repeat p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mixed, 100 users | GeoServer | +5.45% | −4.92% | −1.36% | +1.58% |
+| Mixed, 100 users | Honua | −5.90% | +6.82% | −2.54% | +2.66% |
+| Small bounding box | GeoServer | +1.98% | −1.68% | −0.34% | +0.19% |
+| Small bounding box | Honua | −4.59% | +4.34% | +0.63% | −0.36% |
+| Small WFS GetFeature | GeoServer | −1.16% | +1.04% | −0.01% | +0.08% |
+| Small WFS GetFeature | Honua | −4.48% | +5.50% | −1.12% | +0.39% |
+
+Peak sampled k6 CPU use stayed under 41% of quota across both
+calibrations. Host counters sampled every ten minutes showed no sustained
+contention during the first attempt. Short disruptions are possible and
+the cause remains unresolved. Keep both attempts with the results and
+interpret small differences on these workloads cautiously.
+
+As a sensitivity check, we also pooled both attempts. For each quota
+and each metric, we averaged the two middle observations among the six
+values. All six comparisons stayed within 5%. The largest absolute
+changes were 2.81% for requests per second and 3.11% for p95, both in
+Honua's 100-user mixed workload. The formal check uses the complete
+`base-v4` repeat alone.
+
 ### Timing and request counts
 
 After each warm-up and between measurement windows, k6 reserves 30 seconds
