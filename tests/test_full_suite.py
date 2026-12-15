@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -262,6 +263,38 @@ class MatrixTest(unittest.TestCase):
         self.save("generators/" + filename, dict(receipt, summary_sha256=suite.sha256(file)))
         with self.assertRaisesRegex(ValueError, "warmup totals"):
             isolate()
+
+    def test_wms_png_product_routes_dimensions_and_pixel_bounds_are_mandatory(self):
+        renderer = runpy.run_path(str(suite.HERE / "replay-wms-raster.py"))
+
+        def chunk(label, data):
+            return len(data).to_bytes(4, "big") + label + data + zlib.crc32(label + data).to_bytes(4, "big")
+
+        proofs = {}
+        for product, (_, _, size) in renderer["WINDOWS"].items():
+            arms = {}
+            proofs[product] = {"arms": arms, "verdict": "Comparable", "reason": ""}
+            header = size.to_bytes(4, "big") * 2 + bytes([8, 0, 0, 0, 0])
+            rows = (b"\x00" + bytes(range(256)) * (size // 256)) * size
+            body = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+            for server in suite.SERVERS:
+                path = self.root / f"{product}-{server}.png"
+                path.write_bytes(body)
+                arms[server] = {"route": renderer["route"](server, product), "status": 200, "bytes": len(body),
+                                "sha256": suite.sha256(path), "nonopaque_pixels": 0, "min_gray": 0, "max_gray": 255,
+                                "mean_error": 0.25, "max_error": 1}
+        suite.check_wms_proofs(self.root, proofs)
+        arm = proofs["native256"]["arms"]["honua"]
+        for field, value in (("max_error", 3), ("mean_error", -1), ("nonopaque_pixels", 1),
+                             ("max_gray", 0), ("route", "/wrong"), ("status", 500), ("bytes", 0)):
+            with self.subTest(field=field), patch.dict(arm, {field: value}), self.assertRaises(ValueError):
+                suite.check_wms_proofs(self.root, proofs)
+        wrong_size = self.root / "native512-honua.png"
+        shutil.copyfile(wrong_size, self.root / "native256-honua.png")
+        arm.update(sha256=suite.sha256(wrong_size), bytes=wrong_size.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            suite.check_wms_proofs(self.root, proofs)
 
     def test_wms_failed_responses_must_be_retained_with_matching_size_and_digest(self):
         bodies = self.root / "failed-bodies"

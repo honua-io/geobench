@@ -525,6 +525,27 @@ def raster(path, jobs):
     return cells, withheld
 
 
+def check_wms_proofs(directory, proofs, *, pixels=False):
+    """Check the retained WMS controls. Pixel replay also needs Pillow and NumPy."""
+    renderer = runpy.run_path(str(HERE / "replay-wms-raster.py"))
+    require(proofs.keys() == set(PLAN["wms_replay"]["products"]) | {"edge_control"}, "missing or extra WMS oracle")
+    for product, proof in proofs.items():
+        check_fields(proof, {"verdict": "Comparable", "reason": ""})
+        require(proof["arms"].keys() == set(SERVERS), "missing or extra WMS server")
+        size = renderer["WINDOWS"][product][2]
+        for arm, metrics in proof["arms"].items():
+            body = (directory / f"{product}-{arm}.png").read_bytes()
+            require(body.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + size.to_bytes(4, "big") * 2)
+                    and body.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), "invalid WMS PNG or dimensions")
+            check_fields(metrics, {"route": renderer["route"](arm, product), "status": 200, "bytes": len(body),
+                                   "sha256": hashlib.sha256(body).hexdigest(), "nonopaque_pixels": 0})
+            require(0 <= metrics["min_gray"] < metrics["max_gray"] <= 255
+                    and 0 <= metrics["mean_error"] <= metrics["max_error"], "invalid WMS pixel statistics")
+            renderer["check_pixels"](metrics)
+            if pixels:
+                check_fields(metrics, renderer["audit_png"](body, product))
+
+
 def check_failed_wms_body(directory, row):
     digest = row["sha256"]
     require(re.fullmatch("[0-9a-f]{64}", digest), "invalid failed WMS response digest")
@@ -592,10 +613,8 @@ def replay_wms(directory, cpus, *, calibration=False):
             and identity["boot_id"] and generator["sut_boot_id"]
             and identity["boot_id"] != generator["sut_boot_id"], "WMS generator isolation or budget mismatch")
     proofs = load(directory / "oracles.json")
-    require(proofs.keys() == set(spec["products"]) | {"edge_control"}, "missing or extra WMS oracle")
-    for product, proof in proofs.items():
-        for arm in SERVERS:
-            require(sha256(directory / f"{product}-{arm}.png") == proof["arms"][arm]["sha256"], "invalid WMS PNG")
+    check_wms_proofs(directory, proofs)
+    check_fields(summary, {"edge_control": proofs["edge_control"]["verdict"]})
     blocks = load(directory / "blocks.json")
     check_wms_attempts(directory / "attempts.csv.gz", blocks, proofs, summary["moving"], replay, spec)
     cells = replay["summarize"](blocks, proofs, [], spec["repetitions"], spec["attempts"],

@@ -93,6 +93,36 @@ configuration as unhealthy. The check reads the cached audit status and
 does not control request readiness. The workload and response checks
 still apply. These runs do not measure a deployment with signed audit logs.
 
+## Checking WMS imagery
+
+The verifier checks both servers’ request paths, HTTP status, PNG
+dimensions, size and hash, and grayscale and opacity statistics for
+each of the five products and the untimed edge control. It reconstructs
+each timed block from the compressed request log and checks each failed
+response against its retained body. The harness checks moving images
+against the expected pixels after each timed block. Only failed bodies and the
+original control images are retained.
+
+To decode and compare all 72 control PNGs independently, set `WMS_ROOT`
+to the directory containing the two measured runs and their four
+calibration runs. From the repository root, run
+
+```bash
+uv run --no-project --with numpy --with pillow python - "$WMS_ROOT" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts")
+import full_suite
+
+for mode in ("fixed", "moving"):
+    for suffix in ("-cal-4", "-cal-8", ""):
+        directory = Path(sys.argv[1]) / (mode + suffix)
+        proofs = full_suite.load(directory / "oracles.json")
+        full_suite.check_wms_proofs(directory, proofs, pixels=True)
+        print(directory, "passed")
+PY
+```
+
 ## Qualifying numeric raster downloads
 
 Treat each aligned product and client count as a separate comparison.
