@@ -348,6 +348,16 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults
 assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: []})}, 'deleteResults'), false);
 """], cwd=ROOT, check=True)
 
+    def test_only_complex_ogc_smoke_allows_time_for_the_complete_mix(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_smoke")
+        for corpus, protocol in (("v2", "ogc"), ("v1", "ogc"), ("v2", "gsr"), ("raster", "wms")):
+            with self.subTest(corpus=corpus, protocol=protocol):
+                warmup, measured = (60, 60) if (corpus, protocol) == ("v2", "ogc") else (2, 3)
+                self.assertEqual(runner.smoke_schedule(corpus, protocol),
+                                 {"repetitions": 1, "warmup": warmup, "measurement": measured, "smoke": True})
+        self.assertEqual(runner.MODES["diagnostic"]["repetitions"], 3)
+        self.assertEqual(runner.MODES["comparison"], {"repetitions": 5, "warmup": 180, "measurement": 120})
+
     def test_complex_ogc_shared_memory_ceiling_matches_without_changing_database_budget(self):
         runner = load_module("scripts/run-feature-campaign.py", "runner_9795_shm")
         for server in ("honua", "geoserver"):

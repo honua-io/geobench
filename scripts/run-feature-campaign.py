@@ -762,6 +762,13 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         save()
 
 
+def smoke_schedule(corpus, protocol):
+    # The short window can end before every complex GET in the mix has returned.
+    if (corpus, protocol) == ("v2", "ogc"):
+        return {"repetitions": 1, "warmup": 60, "measurement": 60, "smoke": True}
+    return {"repetitions": 1, "warmup": 2, "measurement": 3, "smoke": True}
+
+
 def diagnostic_subset(corpus, scenarios):
     """Retain only selected requests, including all constituents of any mixed scenario."""
     selected = set(scenarios)
@@ -817,7 +824,7 @@ def main():
                         help="Diagnostic only: preflight selected v2 scenarios and the ordering probe")
     parser.add_argument("--arrival-rates", action="store_true")
     parser.add_argument("--reuse-fixture", action="store_true", help="Diagnostic only: reuse owned fingerprint-verified fixtures between repetitions")
-    parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup, 3s measurement")
+    parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup and 3s measurement (60s each for v2 OGC)")
     parser.add_argument("--calibration", type=Path)
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
@@ -939,7 +946,7 @@ def main():
     if "honua" in args.servers and manifest["honua_compilation"] != "native-aot":
         manifest["profile"] += "-honua-jit-or-unverified-diagnostic"
     if args.smoke:
-        manifest.update({"repetitions": 1, "warmup": 2, "measurement": 3, "smoke": True})
+        manifest.update(smoke_schedule(corpus_key, args.protocol))
     manifest["binding"] = fingerprint(manifest)
     directory = (args.output or ROOT / "results" / ("features-" + time.strftime("%Y%m%dT%H%M%S"))).resolve()
     if not directory.is_relative_to(ROOT / "results"):
