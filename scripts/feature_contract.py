@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from copy import deepcopy
 from decimal import Decimal
 from urllib.parse import urlencode
 
@@ -143,6 +144,23 @@ def _wkt_polygon_to_esri_json(wkt):
     return json.dumps({"rings": [ring], "spatialReference": {"wkid": 4326}}, separators=(",", ":"))
 
 
+def protocol_corpus(corpus, protocol):
+    """Bind distance and units in the manifest before generating URLs or the oracle."""
+    if protocol != "gsr" or corpus.get("version") != 2:
+        return corpus
+    result = deepcopy(corpus)
+    for request in result["requests"]:
+        if request["id"] == "buffer-distance":
+            # FeatureServer accepts linear units. This separate GSR search is
+            # deliberately not a conversion of the OGC planar degree radius.
+            predicate = request["spatial_predicate"]
+            if predicate.get("type") != "dwithin" or predicate.get("distance_deg") != 0.25:
+                raise ValueError("Unexpected v2 distance predicate")
+            del predicate["distance_deg"]
+            predicate["distance_m"] = 25000
+    return result
+
+
 def oracle(corpus, sql):
     """sql executes against the isolated source database and returns JSON."""
     default_table = corpus.get("table", "bench_points")
@@ -174,10 +192,15 @@ def oracle(corpus, sql):
                 where += f" AND ST_Intersects(geom,ST_GeomFromText('{wkt}',4326))"
             elif pred_type == "dwithin":
                 lon, lat = (float(v) for v in predicate["point"])
-                dist = float(predicate["distance_deg"])
-                if dist <= 0:
-                    raise ValueError("dwithin distance_deg must be positive")
-                where += f" AND ST_DWithin(geom,ST_SetSRID(ST_MakePoint({lon},{lat}),4326),{dist})"
+                if ("distance_m" in predicate) == ("distance_deg" in predicate):
+                    raise ValueError("dwithin requires exactly one distance unit")
+                metres = "distance_m" in predicate
+                dist = float(predicate["distance_m" if metres else "distance_deg"])
+                if not 0 < dist < float("inf"):
+                    raise ValueError("dwithin distance must be finite and positive")
+                cast = "::geography" if metres else ""
+                point = f"ST_SetSRID(ST_MakePoint({lon},{lat}),4326)"
+                where += f" AND ST_DWithin(geom{cast},{point}{cast},{dist})"
             else:
                 raise ValueError(f"Unsupported spatial predicate: {pred_type}")
         req_fields = (tables_meta.get(table) or {}).get("fields") or corpus["fields"]
@@ -323,13 +346,17 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
                 })
             elif pred_type == "dwithin":
                 lon, lat = (float(v) for v in predicate["point"])
-                dist = float(predicate["distance_deg"])
+                if "distance_m" not in predicate or "distance_deg" in predicate:
+                    raise ValueError("GeoServices REST requires a linear distance in metres")
+                dist = float(predicate["distance_m"])
+                if not 0 < dist < float("inf"):
+                    raise ValueError("dwithin distance must be finite and positive")
                 params.update({
                     "geometry": json.dumps({"x": lon, "y": lat, "spatialReference": {"wkid": 4326}}, separators=(",", ":")),
                     "inSR": 4326,
                     "geometryType": "esriGeometryPoint",
                     "distance": dist,
-                    "units": "esriSRUnit_DecimalDegree",
+                    "units": "esriSRUnit_Meter",
                     "spatialRel": "esriSpatialRelIntersects",
                 })
             else:

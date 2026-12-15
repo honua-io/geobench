@@ -263,6 +263,27 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "warmup totals"):
             isolate()
 
+    def test_wms_failed_responses_must_be_retained_with_matching_size_and_digest(self):
+        bodies = self.root / "failed-bodies"
+        bodies.mkdir()
+        source = bodies / "error"
+        source.write_bytes(b"<error/>")
+        row = {"sha256": suite.sha256(source), "bytes": source.stat().st_size}
+        path = source.rename(bodies / (row["sha256"] + ".body"))
+        suite.check_failed_wms_body(self.root, row)
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, dict(row, sha256="../outside"))
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, dict(row, bytes=0))
+        path.write_bytes(b"<other/>")
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, row)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, row)
+        for mode in ("fixed", "moving"):
+            self.assertIn("--retain-failed-bodies", suite.wms_job(mode)["argv"])
+
     def test_wms_calibration_needs_extended_trials_and_raw_receipts(self):
         fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
         group = {"four": "four/summary.json", "eight": "eight/summary.json", "result": "report.json"}
@@ -459,7 +480,7 @@ class MatrixTest(unittest.TestCase):
 
     def gsr_diagnostics(self):
         key = "v2"
-        corpus = suite.load(suite.ROOT / suite.CORPORA[key])
+        corpus = suite.protocol_corpus(suite.load(suite.ROOT / suite.CORPORA[key]), "gsr")
         self.save("campaign.json", {"protocol": "gsr", "corpus_key": key, "servers": suite.SERVERS,
                                     "corpus": corpus, "compression": "identity", "number_matched_policy": "Exact"})
         attempts = []
@@ -539,7 +560,7 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "independent"):
             suite.fatal_feature([self.root], self.jobs)
 
-    def test_gsr_fatal_pair_requires_independent_runs_and_honua_distance_failure(self):
+    def test_gsr_fatal_pair_requires_independent_runs_and_consistent_preflight(self):
         corpus, attempts, _ = self.gsr_diagnostics()
         honua, geoserver = attempts
         image = "sha256:" + "a" * 64
@@ -564,12 +585,9 @@ class MatrixTest(unittest.TestCase):
             put(attempt, "oracle-values.json", oracle)
         rows = suite.load(self.root / honua["id"] / "preflight-preflight.json")
         rows[0].update(returned=100, expected=100)
-        next(row for row in rows if row["id"] == "buffer-distance").update(
-            failure="missing feature collection", returned=None)
         put(honua, "preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
         put(honua, "preflight-preflight.json", rows)
-        exception = "Unsupported distance units: esriSRUnit_DecimalDegree"
-        put(honua, "honua-container.log", "System.ArgumentException: " + exception)
+        honua["status"] = "passed"
         geoserver["error"] = "Missing semantic preflight receipt"
         (self.root / geoserver["id"] / "preflight-preflight.json").unlink()
         put(geoserver, "geoserver-container.log", "java.lang.OutOfMemoryError: Java heap space\n"
@@ -595,9 +613,9 @@ class MatrixTest(unittest.TestCase):
             suite.fatal_feature([first, self.root], self.jobs)
         run(2)
         receipt = suite.fatal_feature([first, self.root], self.jobs)
-        self.assertEqual(receipt["honua_failures"][0]["exception"], exception)
+        self.assertEqual(receipt["honua_failures"], [])
         self.assertEqual(len(receipt["scenarios"]), 15)
-        self.assertEqual(len(receipt["honua_passed_requests"]), 11)
+        self.assertEqual(len(receipt["honua_passed_requests"]), 12)
         self.save("campaign.json", {**manifest, "owner": "2", "capture_gsr_page": True})
         geoserver["error"] = "GSR page retained for offline validation before k6"
         for count in (100, 101):
@@ -617,9 +635,13 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "modified"):
             suite.fatal_feature([first, self.root], self.jobs)
         body.write_bytes(original)
-        put(honua, "honua-container.log", "unrelated error")
+        next(row for row in rows if row["id"] == "buffer-distance").update(
+            failure="missing feature collection", returned=None)
+        put(honua, "preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
+        put(honua, "preflight-preflight.json", rows)
+        honua["status"] = "failed"
         self.save("attempts.json", attempts)
-        with self.assertRaisesRegex(ValueError, "distance-unit evidence"):
+        with self.assertRaisesRegex(ValueError, "inconsistent Honua preflight checks"):
             suite.fatal_feature([first, self.root], self.jobs)
 
     def test_invalid_feature_replays_matched_preflight_and_uses_actual_oracle(self):

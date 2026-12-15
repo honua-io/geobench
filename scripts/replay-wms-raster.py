@@ -12,9 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-import numpy as np
 from generator_ssh import generator_host_config
-from PIL import Image
 from wms_raster_generator import Generator
 
 replay = importlib.import_module("replay-raster-products")
@@ -70,6 +68,8 @@ def route(arm, product, offset=0):
 
 
 def expected_gray(product, offset=0):
+    import numpy as np
+
     # Independent of either rendered image. Sample the fixture at output pixel centers.
     _, crs, size = WINDOWS[product]
     west, south, east, north = extent(product, offset)
@@ -92,6 +92,9 @@ def expected_gray(product, offset=0):
 
 
 def audit_png(body, product, offset=0):
+    import numpy as np
+    from PIL import Image
+
     size = WINDOWS[product][2]
     with Image.open(io.BytesIO(body)) as image:
         if image.format != "PNG" or image.size != (size, size):

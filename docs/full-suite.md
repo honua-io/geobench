@@ -79,6 +79,14 @@ found that Honua interpreted the distance in metres and GeoServer rejected
 the original `DWITHIN` filter. The independent PostGIS `ST_DWithin` query
 still checks the complete result count and the requested ordered page.
 
+For GeoServices REST, both servers receive a 25,000 metre road search
+around the same point, with `units=esriSRUnit_Meter`. PostGIS checks
+`ST_DWithin` on the two geography values. This is a separate workload
+because a degree of longitude varies with latitude. The earlier probes
+used decimal degrees, which the [Feature Service query specification](https://developers.arcgis.com/rest/services-reference/enterprise/query-feature-service-layer/)
+does not list as a distance unit. Exclude those probes from timing and
+from judgments about either server’s correctness.
+
 On these disposable test hosts, the separate key for signing the Honua
 audit log was unset. The background audit integrity check reported that
 configuration as unhealthy. The check reads the cached audit status and
@@ -167,8 +175,8 @@ It stops before k6 above 32 MiB and aborts an incomplete capture above
 256 MiB. Neither size proves an error in paging. The verifier checks the
 complete response, URL, encoding, status, length and actual feature count.
 A generator memory failure alone cannot establish a server defect. Keep
-the original failure and diagnostic retry together. Neither contributes
-to timing.
+both diagnostic attempts under the same corrected request contract.
+Neither contributes to timing.
 
 ## Reviewing the evidence
 

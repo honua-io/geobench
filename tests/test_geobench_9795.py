@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from feature_contract import CORPORA, oracle, request_url
+from feature_contract import CORPORA, oracle, protocol_corpus, request_url
 from feature_runtime import db_fingerprint_sql
 from feature_sql_evidence import validate_source_trace
 
@@ -96,6 +96,25 @@ class GeoBench9795Tests(unittest.TestCase):
         self.assertIn("/collections/3/items", ogc_buf)
         for url in (ogc_buf, gs_buf):
             self.assertEqual(["139.44,35.44,139.94,35.94"], parse_qs(urlsplit(url).query)["bbox"])
+
+        # The GSR oracle uses the same metre radius as both REST requests.
+        gsr_corpus = protocol_corpus(corpus, "gsr")
+        statements = []
+        expected = oracle(gsr_corpus, statements.append)
+        buf, query = next((r, sql) for r, sql in zip(expected["requests"], statements)
+                          if r["id"] == "buffer-distance")
+        self.assertIn("ST_DWithin(geom::geography,ST_SetSRID(ST_MakePoint(139.69,35.69),4326)::geography,25000.0)", query)
+        self.assertEqual(by_id["buffer-distance"][0]["spatial_predicate"]["distance_deg"], 0.25)
+        for server in ("honua", "geoserver"):
+            url = request_url(server, "gsr", buf, "http://sut", corpus=gsr_corpus)
+            query = parse_qs(urlsplit(url).query)
+            self.assertEqual(["esriSRUnit_Meter"], query["units"])
+            self.assertEqual(25000, float(query["distance"][0]))
+            with self.assertRaisesRegex(ValueError, "linear distance"):
+                request_url(server, "gsr", by_id["buffer-distance"][0], "http://sut", corpus=corpus)
+        buf["spatial_predicate"]["distance_deg"] = 0.25
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            oracle(gsr_corpus, statements.append)
 
         gsr_reproj = request_url("honua", "gsr", by_id["reproject-bbox-3857-to-4326"][0], "http://honua:8080", corpus=corpus)
         gsr_qs = parse_qs(urlsplit(gsr_reproj).query)

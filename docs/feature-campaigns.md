@@ -473,7 +473,10 @@ Beyond the 100K-point uncompressed `v1` baseline, GeoBench includes:
   then run `python3 scripts/run-feature-campaign.py --corpus v2 --limit 1000 --compression gzip,br`.
   The v2 corpus exercises WKB decoding, ring-winding normalization, on-the-fly CRS
   reprojection (`EPSG:4326 <-> EPSG:3857`), and non-bbox spatial predicates
-  (`polygon-intersects` and `buffer-distance`).
+  (`polygon-intersects` and `buffer-distance`). The v2 distance check uses
+  a planar radius of 0.25 degrees for OGC and a geodesic radius of 25 km
+  for GeoServices REST. The manifest records the protocol-specific units
+  used in both the request and the independent PostGIS check.
 - **Oracle-validated WMS raster campaigns** (`--protocol wms` with `config/raster-corpus-v1.json`):
   Brings `wms-getmap`, `wms-reprojection`, and `wms-getfeatureinfo` into the paired
   campaign runner with strict PNG IHDR dimension and JSON FeatureCollection preflight checks.

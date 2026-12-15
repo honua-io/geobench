@@ -13,9 +13,9 @@ listing three result directories for a disjoint group of tracks.
 Optional "unsupported" receipts describe explicit protocol support gaps.
 "invalid_feature" optionally lists failed feature preflight directories.
 "invalid_raster" lists preflight manifests documenting pixel mismatches.
-"fatal_feature" lists two independent v2 GSR smoke runs when a Java
-heap failure interrupts preflight. The second run must reproduce the heap
-failure or independently prove a page limit violation from its raw body.
+"fatal_feature" lists two independent v2 GSR smoke runs. Each must prove
+a page limit violation from its raw body or show a Java heap failure
+in the parcel request. Both must use the same, valid distance predicate.
 These diagnostics count as neither support gaps nor valid timings.
 A coverage pass never authorizes publication.
 """
@@ -46,6 +46,7 @@ from feature_contract import (
     MODES,
     fingerprint,
     generator_budget,
+    protocol_corpus,
     request_url,
 )
 from raster_product_checks import audit_file
@@ -145,7 +146,7 @@ def wms_job(mode):
             "--repeats", str(spec["repetitions"]), "--attempts", str(spec["attempts"]),
             "--clients", *map(str, spec["clients"]), "--warm-per-client", str(spec["warm_per_client"]),
             "--generator-host", "<generator-host>", "--sut-host", "<sut-host>",
-            "--generator-cpus", str(PLAN["generator_cpus"])]
+            "--generator-cpus", str(PLAN["generator_cpus"]), "--retain-failed-bodies"]
     if mode == "moving":
         argv.append("--moving")
     return {"id": f"wms-{mode}", "runner": "wms_replay", "scenarios": rows,
@@ -223,7 +224,8 @@ def feature(directory, jobs):
     spec = PLAN["feature"]
     check_fields(manifest, {
         **MODES["comparison"], "mode": "comparison", "servers": SERVERS,
-        "corpus_key": job["corpus"], "corpus": load(ROOT / CORPORA[job["corpus"]]),
+        "corpus_key": job["corpus"],
+        "corpus": protocol_corpus(load(ROOT / CORPORA[job["corpus"]]), manifest["protocol"]),
         "scenarios": list(job["scenarios"]), "honua_profile": spec["honua_profile"],
         "compression": "identity", "number_matched_policy": "Exact", "seed": spec["seed"],
         "honua_compilation": "native-aot", "budget": BUDGET, "generator_budget": generator_budget(PLAN["generator_cpus"]),
@@ -523,6 +525,14 @@ def raster(path, jobs):
     return cells, withheld
 
 
+def check_failed_wms_body(directory, row):
+    digest = row["sha256"]
+    require(re.fullmatch("[0-9a-f]{64}", digest), "invalid failed WMS response digest")
+    body = directory / "failed-bodies" / (digest + ".body")
+    require(body.is_file() and body.stat().st_size == row["bytes"] and sha256(body) == digest,
+            "missing or modified failed WMS response body")
+
+
 def check_wms_attempts(path, blocks, proofs, moving, replay, spec):
     expected = replay["order"](spec["repetitions"], products=spec["products"], levels=spec["clients"])
     with gzip.open(path, "rt", newline="") as stream:
@@ -545,6 +555,7 @@ def check_wms_attempts(path, blocks, proofs, moving, replay, spec):
                 require(row["end_ns"] - row["start_ns"] == row["total_ns"] > 0
                         and row["bytes"] >= 0 and 0 <= row["status"] <= 599, "invalid WMS attempt")
                 if row["error"].strip():
+                    check_failed_wms_body(path.parent, row)
                     continue
                 row["headers_ns"] = int(row["headers_ns"])
                 require(row["status"] == 200 and row["bytes"] > 0 and 0 < row["headers_ns"] <= row["total_ns"]
@@ -689,7 +700,7 @@ def invalid_feature(directory, jobs):
     protocol = manifest["protocol"]
     corpus_key = manifest["corpus_key"]
     job = jobs[feature_id(protocol, corpus_key)]
-    corpus = load(ROOT / CORPORA[job["corpus"]])
+    corpus = protocol_corpus(load(ROOT / CORPORA[job["corpus"]]), protocol)
     check_fields(manifest, {"servers": SERVERS, "corpus_key": job["corpus"], "corpus": corpus,
                             "number_matched_policy": "Exact", "compression": "identity"})
     require(protocol in {"ogc", "gsr"}, "expected a feature query preflight")
@@ -784,9 +795,9 @@ def gsr_heap_failure(directory, manifest, attempt, corpus):
 
 def fatal_feature(directories, jobs):
     """Retain the scope of a mandatory preflight failure without attributing every request to the crash."""
-    require(len(directories) == 2, "need two independent GSR heap failures or one heap failure and an oversized page")
+    require(len(directories) == 2, "need two independent GSR parcel failures")
     job = jobs["feature-gsr-v2"]
-    corpus = load(ROOT / CORPORA["v2"])
+    corpus = protocol_corpus(load(ROOT / CORPORA["v2"]), "gsr")
     runs = []
     owners = set()
     inputs = set()
@@ -796,39 +807,30 @@ def fatal_feature(directories, jobs):
                                 "smoke": True, "compression": "identity", "number_matched_policy": "Exact",
                                 "reuse_fixture": False, "repetitions": 1, "honua_compilation": "native-aot",
                                 "budget": BUDGET})
-        # Only the first attempt predates GeoServer's corrected layer ordinals.
-        # The parcel request targets layer 1 in both snapshots.
-        expected = json.loads(json.dumps(corpus))
-        if i == 0 and manifest["corpus"] != corpus:
-            expected["tables"]["bench_roads"]["geoserver_gsr_layer"] = "2"
-            expected["tables"]["bench_admin_boundaries"]["geoserver_gsr_layer"] = "3"
-        require(manifest["corpus"] == expected and not (directory / "diagnostic-limits.json").exists(),
+        require(manifest["corpus"] == corpus and not (directory / "diagnostic-limits.json").exists(),
                 "unmatched or capped GSR diagnostic")
         attempts = load(directory / "attempts.json")
         require([a["server"] for a in attempts] == SERVERS, "expected exactly one paired GSR attempt")
         honua, geoserver = attempts
-        if i == 1 and manifest.get("capture_gsr_page") is True:
+        if manifest.get("capture_gsr_page") is True:
             runs.append(gsr_page_failure(directory, manifest, geoserver, corpus))
         else:
             runs.append(gsr_heap_failure(directory, manifest, geoserver, corpus))
         owners.add(manifest["owner"])
         inputs.add((manifest["images"]["geoserver"]["id"], manifest["dataset_sha256"],
                     geoserver["database_fingerprint"], geoserver["artifact_sha256"]["pair1-geoserver/oracle-values.json"]))
-        if i == 1:
-            failed, passed = semantic_receipt(directory, honua, corpus, "gsr")
-            require(honua["database_fingerprint"] == geoserver["database_fingerprint"]
-                    and honua["artifact_sha256"]["pair1-honua/oracle-values.json"]
-                    == geoserver["artifact_sha256"]["pair1-geoserver/oracle-values.json"],
-                    "different GSR fixture or oracle")
-            require([r["id"] for r in failed] == ["buffer-distance"] and "ordering-desc" in passed,
-                    "expected a matched Honua preflight with a distance-unit failure")
-            check_fields(honua, {"status": "failed", "repetition": 1, "cleaned": True, "rows": {}})
-            path = preflight_hashes(directory, honua, ("honua-container.log",))
-            exception = "Unsupported distance units: esriSRUnit_DecimalDegree"
-            require(failed[0]["failure"] == "missing feature collection"
-                    and f"System.ArgumentException: {exception}" in (path / "honua-container.log").read_text(),
-                    "missing Honua GSR unsupported distance-unit evidence")
-            failed[0]["exception"] = exception
+        failed, passed = semantic_receipt(directory, honua, corpus, "gsr")
+        require(honua["database_fingerprint"] == geoserver["database_fingerprint"]
+                and honua["artifact_sha256"]["pair1-honua/oracle-values.json"]
+                == geoserver["artifact_sha256"]["pair1-geoserver/oracle-values.json"],
+                "different GSR fixture or oracle")
+        check_fields(honua, {"repetition": 1, "cleaned": True})
+        require(honua["status"] in {"failed", "passed"} and (not failed or honua["status"] == "failed"),
+                "inconsistent Honua preflight result")
+        if i == 0:
+            first_checks = (failed, passed)
+        else:
+            require(first_checks == (failed, passed), "inconsistent Honua preflight checks")
     require(len(owners) == 2 and len({r["container"] for r in runs}) == 2 and len({r["time"] for r in runs}) == 2
             and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
     return {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),

@@ -38,6 +38,7 @@ from feature_contract import (
     generator_budget,
     immutable_image,
     oracle,
+    protocol_corpus,
     request_url,
     requires_exact_count,
     validate_plugin_jars,
@@ -863,7 +864,7 @@ def main():
         parser.error("A tuned Honua profile requires Honua in --servers")
     os.chdir(ROOT)
     corpus_key = "raster" if args.protocol == "wms" else args.corpus
-    corpus = json.loads((ROOT / CORPORA[corpus_key]).read_text())
+    corpus = protocol_corpus(json.loads((ROOT / CORPORA[corpus_key]).read_text()), args.protocol)
     if args.limit is not None and args.protocol != "wms":
         corpus["limit"] = args.limit
     if args.compression != "identity":

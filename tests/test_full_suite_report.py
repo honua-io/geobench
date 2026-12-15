@@ -37,17 +37,17 @@ class ReviewTables(unittest.TestCase):
 
     def test_report_includes_both_servers_failed_preflight_checks(self):
         coverage = {"fatal_feature": [{"job": "feature-gsr-v2", "scenarios": ["parcel-equality", "buffer-distance"],
-                                      "honua_failures": [{"id": "buffer-distance",
-                                                          "exception": "Unsupported distance units: esriSRUnit_DecimalDegree"}]}]}
+                                      "honua_failures": [{"id": "buffer-distance", "failure": "wrong feature count"}],
+                                      "failures": [{"failure": "java.lang.OutOfMemoryError: Java heap space"}] * 2}]}
         for scenario in ("parcel-equality", "buffer-distance"):
             reason = report.reason("feature-gsr-v2/" + scenario, coverage)
-            self.assertIn("Honua rejected distance in decimal degrees", reason)
-            self.assertIn("GeoServer ran out of Java heap memory", reason)
+            self.assertIn("Honua failed buffer-distance (wrong feature count)", reason)
+            self.assertIn("GeoServer ran out of Java heap memory in two separate preflights", reason)
         self.assertEqual(report.reason("feature-ogc-v2/buffer-distance", coverage), "")
-        coverage["fatal_feature"][0]["failures"] = [{"expected": 100, "returned": 101}]
+        coverage["fatal_feature"][0]["failures"] = [{"expected": 100, "returned": 101}] * 2
+        coverage["fatal_feature"][0]["honua_failures"] = []
         reason = report.reason("feature-gsr-v2/parcel-equality", coverage)
-        self.assertIn("request for 100 parcels returned 101", reason)
-        self.assertNotIn("two separate preflights", reason)
+        self.assertEqual(reason, "GeoServer received a request for 100 parcels and returned 101")
 
     def test_combines_distinct_formats_and_preserves_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
