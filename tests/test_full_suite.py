@@ -43,6 +43,36 @@ class MatrixTest(unittest.TestCase):
             with self.subTest(server=server), self.assertRaisesRegex(ValueError, field):
                 suite.benchmark(self.root, self.jobs)
 
+    def test_standard_results_must_match_the_calibrated_deployment(self):
+        images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
+        metadata = {"tests": {"pagination": {}}, "server_images": images, "server_tuning": {},
+                    "load_generator": {"cpus": 4, "generator_boot_id": "original"}}
+        for server in suite.SERVERS:
+            services = {key: {"configured_image": images[kind], "image_id": images[kind]}
+                        for key, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6"))}
+            self.save(f"{server}-runtime.json", {"geobench_dirty": False, "geobench_commit": "a" * 40,
+                                               "dataset_sha256": "b" * 64, "services": services})
+        calibration = {"pagination": suite.benchmark_identity(self.root, metadata)}
+        metadata["load_generator"]["cpus"] = 8
+        self.save("benchmark-metadata.json", metadata)
+        suite.check_benchmark_deployments([self.root], calibration)
+        path = self.root / "geoserver-runtime.json"
+        original = suite.load(path)
+        for key, value in (("geobench_dirty", True), ("dataset_sha256", "1" * 64), ("geobench_commit", "2" * 40)):
+            self.save(path, {**original, key: value})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                suite.check_benchmark_deployments([self.root], calibration)
+        service = original["services"]["geoserver"]
+        service["image_id"] = "sha256:" + "3" * 64
+        self.save(path, original)
+        with self.assertRaisesRegex(ValueError, "runtime image"):
+            suite.check_benchmark_deployments([self.root], calibration)
+        images["geoserver"] = service["configured_image"] = service["image_id"]
+        self.save(path, original)
+        self.save("benchmark-metadata.json", metadata)
+        with self.assertRaisesRegex(ValueError, "deployment differs"):
+            suite.check_benchmark_deployments([self.root], calibration)
+
     def test_filtered_wms_requires_matching_cql_audit_urls(self):
         for key, job in self.jobs.items():
             expected = "cql" if key == "benchmark-wms-filtered" else None

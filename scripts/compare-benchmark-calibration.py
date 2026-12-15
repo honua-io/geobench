@@ -12,24 +12,13 @@ from full_suite import (
     PLAN,
     SERVERS,
     benchmark,
+    benchmark_identity,
     benchmark_job,
     load,
     order,
     require,
 )
 from full_suite import benchmark_metrics as metrics
-
-
-def identity(directory, metadata):
-    # Quota and order are the only changes between treatments.
-    runtimes = [load(directory / f"{server}-runtime.json") for server in SERVERS]
-    return {
-        "generator": {k: v for k, v in metadata["load_generator"].items() if k != "cpus"},
-        "tuning": metadata["server_tuning"], "tests": metadata["tests"],
-        "services": [r["services"] for r in runtimes],
-        "datasets": [r["dataset_sha256"] for r in runtimes],
-        "commits": [r["geobench_commit"] for r in runtimes],
-    }
 
 
 def compare_rows(samples):
@@ -64,7 +53,7 @@ def compare(four, eight):
             jobs = [benchmark_job(track, targets[track]) for track in tracks]
             servers, hashes = benchmark(directory, {j["id"]: j for j in jobs}, cpus=cpus)
             require(servers == order(i), f"unexpected calibration order in {directory}")
-            current = identity(directory, metadata)
+            current = benchmark_identity(directory, metadata), metadata["tests"]
             if expected is None:
                 expected = current
             require(current == expected, "calibration inputs or deployment changed")

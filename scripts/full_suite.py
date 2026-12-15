@@ -1051,8 +1051,42 @@ def classify_calibration(report, expected, key):
     return failures
 
 
-def benchmark_calibration(root, groups, excluded=()):
+def benchmark_identity(directory, metadata):
+    """Identify the deployment without the workload selection, CPU treatment or arm order."""
+    runtimes = [load(directory / f"{server}-runtime.json") for server in SERVERS]
+    for server, runtime in zip(SERVERS, runtimes, strict=True):
+        require(runtime["geobench_dirty"] is False
+                and re.fullmatch("[a-f0-9]{40}", runtime["geobench_commit"])
+                and re.fullmatch("[a-f0-9]{64}", runtime["dataset_sha256"]),
+                f"{server} lacks a clean harness revision or dataset digest")
+        for service, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
+            actual = runtime["services"][service]
+            image = metadata["server_images"][kind]
+            require(actual["configured_image"] == image and re.fullmatch("sha256:[a-f0-9]{64}", actual["image_id"])
+                    and (not image.startswith("sha256:") or actual["image_id"] == image),
+                    f"{service} runtime image differs from declared image")
+    for field in ("geobench_commit", "dataset_sha256"):
+        require(runtimes[0][field] == runtimes[1][field], f"unmatched {field}")
+    return {
+        "generator": {k: v for k, v in metadata["load_generator"].items() if k != "cpus"},
+        "tuning": metadata["server_tuning"],
+        "services": [r["services"] for r in runtimes],
+        "dataset": runtimes[0]["dataset_sha256"],
+        "commit": runtimes[0]["geobench_commit"],
+    }
+
+
+def check_benchmark_deployments(directories, calibrated):
+    for directory in directories:
+        metadata = load(directory / "benchmark-metadata.json")
+        current = benchmark_identity(directory, metadata)
+        for track in metadata["tests"]:
+            require(current == calibrated.get(track), f"{track} deployment differs from calibration")
+
+
+def benchmark_calibration(root, groups, excluded=(), *, measurements=()):
     compare = runpy.run_path(str(HERE / "compare-benchmark-calibration.py"))["compare"]
+    calibrated = {}
     expected = {(track, scenario, server) for track, scenarios in PLAN["benchmark"]["calibration"].items()
                 for scenario in scenarios for server in SERVERS if track not in excluded}
     covered = set()
@@ -1062,6 +1096,12 @@ def benchmark_calibration(root, groups, excluded=()):
         require(len(four) == len(eight) == 3 and len(set(four + eight)) == 6, "need three distinct calibration pairs")
         report = compare(four, eight)
         require(report == load(root / group["result"]), "benchmark calibration differs from raw evidence")
+        # compare() checks all six deployments against the first one.
+        metadata = load(four[0] / "benchmark-metadata.json")
+        identity = benchmark_identity(four[0], metadata)
+        for probe in metadata["tests"]:
+            for track in PLAN["benchmark"]["calibration_families"][probe]:
+                calibrated[track] = identity
         def identity(row):
             return row["track"], row["scenario"], row["server"]
         cells = {identity(row) for row in report["rows"]}
@@ -1069,6 +1109,7 @@ def benchmark_calibration(root, groups, excluded=()):
         failures.extend(classify_calibration(report, cells, identity))
         covered.update(cells)
     require(covered == expected, "missing or unexpected standard calibration rows")
+    check_benchmark_deployments(measurements, calibrated)
     return failures
 
 
@@ -1191,7 +1232,8 @@ def verify(index_path):
         excluded = {track for track, family in PLAN["benchmark"]["calibration_families"].items()
                     if all(f"benchmark-{member}/{s}" in unsupported_cells for member in family
                            for s in PLAN["benchmark"]["tracks"][member])}
-        for row in benchmark_calibration(root, index["benchmark_calibration"], excluded):
+        directories = [root / name for name in index["benchmark"]]
+        for row in benchmark_calibration(root, index["benchmark_calibration"], excluded, measurements=directories):
             failed_calibrations.append({"job": f"benchmark-{row['track']}", **row})
 
     def raster_calibrations(field):

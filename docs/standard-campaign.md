@@ -48,6 +48,14 @@ Adaptive admission, response caching and rate limiting are disabled.
 
 ## Image and extension identity
 
+The copied system cards describe repository defaults. Their GeoServer
+3.0.1 and Honua nightly labels are placeholders. For the exact builds,
+use the image IDs of the running containers in `honua-runtime.json` and
+`geoserver-runtime.json` together with `benchmark-metadata.json`.
+The verifier compares those records with the corresponding calibration
+for every repetition. A change in image, database, dataset, harness
+revision, resource limits, tuning or generator identity blocks the report.
+
 Honua Server was built as Native AOT from revision
 `801c51bc1600c0b9473d70ba2921773900d3bc8e`. The two supplemental GeoServer
 images were built separately from the 2026-12-14 nightly for the GSR and
