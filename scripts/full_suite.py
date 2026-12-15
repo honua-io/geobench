@@ -411,6 +411,20 @@ def check_filtered_wms(directory, server, entry):
                 and params == {k: [v] for k, v in expected.items()}, "unexpected filtered WMS request")
 
 
+def benchmark_metrics(directory, track, scenario, server):
+    """Read the original tagged k6 samples before display rounding."""
+    raw = load(directory / f"{server}-{track}-run1.json")["metrics"]
+    definition = next(d for d in REPORT["TEST_DEFINITIONS"][track]["scenarios"] if d["id"] == scenario)
+    tags = {definition["tag_key"]: definition["tag_value"]}
+    duration = REPORT["metric_for_tags"](raw, "http_req_duration", tags)
+    requests = REPORT["metric_for_tags"](raw, "http_reqs", tags)
+    require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
+    rps = requests["count"] / PLAN["benchmark"]["measurement"]
+    p95 = duration["p(95)"]
+    require(all(math.isfinite(x) and x > 0 for x in (rps, p95)), "invalid k6 metrics")
+    return {"rps": rps, "p95": p95}
+
+
 def benchmark(directory, jobs, cpus=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})

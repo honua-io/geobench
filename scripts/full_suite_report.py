@@ -48,9 +48,12 @@ def measurements(index, root, eligible):
         for track, scenarios in results["honua"].items():
             repetitions[track] += 1
             for scenario in scenarios:
+                cell = f"benchmark-{track}/{scenario}"
+                if cell not in eligible:
+                    continue
                 for server in suite.SERVERS:
-                    metrics = results[server][track][scenario]
-                    record(f"benchmark-{track}/{scenario}", repetitions[track], server,
+                    metrics = suite.benchmark_metrics(root / directory, track, scenario, server)
+                    record(cell, repetitions[track], server,
                            metrics["rps"], metrics["p95"])
     for directory in index["feature"]:
         manifest = suite.load(root / directory / "campaign.json")

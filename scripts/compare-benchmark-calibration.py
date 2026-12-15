@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -11,7 +10,6 @@ from statistics import median
 
 from full_suite import (
     PLAN,
-    REPORT,
     SERVERS,
     benchmark,
     benchmark_job,
@@ -19,19 +17,7 @@ from full_suite import (
     order,
     require,
 )
-
-
-def metrics(directory, track, scenario, server):
-    raw = load(directory / f"{server}-{track}-run1.json")["metrics"]
-    definition = next(d for d in REPORT["TEST_DEFINITIONS"][track]["scenarios"] if d["id"] == scenario)
-    tags = {definition["tag_key"]: definition["tag_value"]}
-    duration = REPORT["metric_for_tags"](raw, "http_req_duration", tags)
-    requests = REPORT["metric_for_tags"](raw, "http_reqs", tags)
-    require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
-    rps = requests["count"] / PLAN["benchmark"]["measurement"]
-    p95 = duration["p(95)"]
-    require(all(math.isfinite(x) and x > 0 for x in (rps, p95)), "invalid k6 metrics")
-    return {"rps": rps, "p95": p95}
+from full_suite import benchmark_metrics as metrics
 
 
 def identity(directory, metadata):

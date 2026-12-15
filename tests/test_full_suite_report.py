@@ -103,6 +103,11 @@ class ReviewTables(unittest.TestCase):
                 save(f"{directory}/report.json", {"results": {arm: {"concurrent": {
                     "1": {"rps": rep, "p95": 1}, "workload:1:like": {"rps": 90, "p95": 4}}}
                     for arm in servers}})
+                for arm in servers:
+                    # Two values that round to the same one-decimal report number.
+                    save(f"{directory}/{arm}-concurrent-run1.json", {"metrics": {
+                        "http_reqs{concurrency:1}": {"count": rep * 120 + int(arm == "honua")},
+                        "http_req_duration{concurrency:1}": {"p(95)": 1.012 if arm == "honua" else 1.035}}})
             save("index.json", index)
             save("report.json", {"attempts": attempts})
             save("campaign.json", {"protocol": "ogc", "corpus_key": "v1"})
@@ -136,7 +141,10 @@ class ReviewTables(unittest.TestCase):
             self.assertEqual(rows["feature-ogc/mixed:vus:50"]["clients"], 50)
             self.assertEqual(rows["raster/wcs/small/vu16"]["pairs"], 5)
             text = report.markdown(output)
-            self.assertIn("| mixed | 1 | 5 | 3.00 | 3.00 |", text)
+            self.assertIn("| mixed | 1 | 5 | 3.01 | 3.00 |", text)
+            ratios = rows["benchmark-concurrent/1"]["honua_over_geoserver"]
+            self.assertAlmostEqual(ratios["rps"]["median"], 361 / 360)
+            self.assertAlmostEqual(ratios["p95"]["median"], 1.012 / 1.035)
             self.assertIn("| zoom256 | 4 | 6 |", text)
             self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld (geoserver failed the feature checks (count)) |", text)
             self.assertIn("Delivery diagnostic only", text)
