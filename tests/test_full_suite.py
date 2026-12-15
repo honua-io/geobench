@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import raster_product_checks as raster
 
 
 class MatrixTest(unittest.TestCase):
@@ -147,7 +148,7 @@ class MatrixTest(unittest.TestCase):
 
         checks = {name: counter(4, 4) for name in (
             "status is 200", "content-type is tiff", "TIFF has requested dimensions")}
-        checks[suite.TIFF_DIGEST_CHECK] = counter(3, 4)
+        checks[raster.TIFF_DIGEST_CHECK] = counter(3, 4)
         tag = "{bbox_size:small}"
         metrics = {"http_reqs": {"count": 4}, "iterations": {"count": 4}, "checks": counter(15, 16),
                    "errors": counter(1, 4), "http_req_failed": counter(0, 4),
@@ -161,7 +162,7 @@ class MatrixTest(unittest.TestCase):
         dimensions = {"small": {"width": 8, "height": 8}}
 
         def review():
-            return suite.raster_delivery(raw, [row], ["small"], dimensions, digest_checked=True)
+            return raster.raster_delivery(raw, [row], ["small"], dimensions, digest_checked=True)
 
         self.assertEqual(review(), ["1/4 TIFF digest checks failed including warmup",
                                     "small 1/3 response checks failed (0 HTTP failures)"])
@@ -172,9 +173,124 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             review()
         metrics["errors" + tag] = counter(1, 3)
-        checks.pop(suite.TIFF_DIGEST_CHECK)
+        checks.pop(raster.TIFF_DIGEST_CHECK)
         with self.assertRaises(ValueError):
             review()
+
+    def test_isolated_raster_warmup_withholds_only_the_incorrect_product(self):
+        def rate(passes, total):
+            return {"passes": passes, "fails": total - passes, "value": passes / total}
+
+        selected = ["small", "medium"]
+        settings = {"per_product_warmup": True, "window_mode": "aligned", "timeout_seconds": 10,
+                    "scenario_duration_seconds": 30, "warmup_duration_seconds": 15,
+                    "selected_scenarios": selected}
+        tests = {"wcs": settings}
+        self.save("benchmark-metadata.json", {"tests": tests})
+        (self.root / "generators").mkdir()
+        shapes = {}
+        rows = []
+        for server in suite.SERVERS:
+            errors = int(server == "geoserver")
+            checks = {name: rate(8, 8) for name in (
+                "status is 200", "content-type is tiff", "TIFF has requested dimensions")}
+            checks[raster.TIFF_DIGEST_CHECK] = rate(8 - errors, 8)
+            checks[raster.HTTP_COMPLETE_CHECK] = rate(8, 8)
+            metrics = {"http_reqs": {"count": 8, "rate": 8 / 120}, "iterations": {"count": 8},
+                       "checks": rate(40 - errors, 40), "errors": rate(errors, 8), "http_req_failed": rate(0, 8)}
+            shapes[server] = []
+            for name in selected:
+                shapes[server].append({"suite": "wcs", "request": name, "sha256": "f"*64,
+                                       "dimensions": {"width": 8, "height": 8}})
+                tag = "{bbox_size:" + name + "}"
+                warm = "{warmup_product:" + name + "}"
+                metrics.update({"http_reqs" + tag: {"count": 3}, "errors" + tag: rate(0, 3),
+                                "http_req_failed" + tag: rate(0, 3), "http_reqs" + warm: {"count": 1},
+                                "errors" + warm: rate(errors if name == "small" else 0, 1),
+                                "http_req_failed" + warm: rate(0, 1),
+                                "raster_output_pixels" + tag: {"count": 192},
+                                "raster_response_body_bytes" + tag: {"count": 1200}})
+                for metric in ("duration", "waiting", "receiving"):
+                    metrics["http_req_" + metric + tag] = {"med": 2, "p(95)": 3, "p(99)": 4}
+            file = self.save(f"{server}-wcs-run1.json", {"metrics": metrics, "root_group": {"checks": checks}})
+            self.save("generators/" + file.name, {"summary_sha256": suite.sha256(file), "k6_status": 99 * errors,
+                                                 "server": server, "suite": "wcs", "run": 1,
+                                                 "raster_body_sha256": dict.fromkeys(selected, "f"*64)})
+            rows.extend(raster.REPORT["raster_delivery_rows"](file, "wcs"))
+        filename = "geoserver-wcs-run1.json"
+        failures = {filename: suite.k6_results.file_failures(self.root / filename)}
+        report = {"valid": False, "invalid_runs": failures, "raster_delivery": sorted(rows, key=lambda r: r["run"])}
+
+        def isolate():
+            return raster.isolate(self.root, tests, report, shapes)
+
+        result, withheld, transport = isolate()
+        self.assertEqual(transport, [])
+        self.assertEqual(set(withheld), {"wcs/small"})
+        self.assertIn("warmup", withheld["wcs/small"][0])
+        self.assertEqual(set(result["results"]["geoserver"]["wcs"]), {"medium"})
+        self.assertEqual(result["results"]["geoserver"]["wcs"]["medium"]["p95"], 3)
+        self.assertFalse(report["valid"])
+        with patch.dict(settings, {"timeout_seconds": 1}), self.assertRaisesRegex(ValueError, "elapsed"):
+            isolate()
+        raw = suite.load(self.root / filename)
+        def replace_summary():
+            file = self.save(filename, raw)
+            receipt = suite.load(self.root / "generators" / filename)
+            self.save("generators/" + filename, dict(receipt, summary_sha256=suite.sha256(file)))
+            failures[filename] = suite.k6_results.file_failures(file)
+
+        checks = raw["root_group"]["checks"]
+        for name in ("status is 200", "content-type is tiff", "TIFF has requested dimensions"):
+            checks[name] = rate(7, 8)
+        raw["metrics"].update({"checks": rate(36, 40), "http_req_failed": rate(1, 8),
+                               "http_req_failed{warmup_product:small}": rate(1, 1)})
+        replace_summary()
+        _, withheld, transport = isolate()
+        self.assertEqual(transport, [])
+        self.assertEqual(set(withheld), {"wcs/small"})
+        self.assertIn("1 HTTP 500 XML", withheld["wcs/small"][0])
+        checks[raster.HTTP_COMPLETE_CHECK] = rate(7, 8)
+        raw["metrics"]["checks"] = rate(35, 40)
+        replace_summary()
+        self.assertTrue(isolate()[2])
+        raw["metrics"]["errors{warmup_product:medium}"] = rate(1, 1)
+        file = self.save(filename, raw)
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            isolate()
+        receipt = suite.load(self.root / "generators" / filename)
+        self.save("generators/" + filename, dict(receipt, summary_sha256=suite.sha256(file)))
+        with self.assertRaisesRegex(ValueError, "warmup totals"):
+            isolate()
+
+    def test_wms_calibration_needs_extended_trials_and_raw_receipts(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four/summary.json", "eight": "eight/summary.json", "result": "report.json"}
+        inputs = {}
+        spec = suite.PLAN["wms_replay"]
+        for key, cpus in (("four", 4), ("eight", 8)):
+            (self.root / key).mkdir()
+            summary = fixtures["wms"](cpus)
+            summary["source_sha256"] = suite.PLAN["raster_source_sha256"]
+            summary["cells"] = [dict(summary["cells"][0], product=p) for p in spec["products"]]
+            self.save(key + "/generator.json", summary["generator"])
+            inputs[key] = summary
+
+        def write_summary_and_report():
+            hashes = [suite.sha256(self.save(group[k], data)) for k, data in inputs.items()]
+            report = fixtures["compare"](*inputs.values())
+            self.assertTrue(report["eligible"])
+            self.save(group["result"], {**report, "inputs": hashes})
+
+        write_summary_and_report()
+        with self.assertRaisesRegex(ValueError, "attempts_per_block"):
+            suite.raster_calibration(self.root, group, True)
+        for summary in inputs.values():
+            summary["attempts_per_block"] = spec["calibration_attempts"]
+        write_summary_and_report()
+        (self.root / "four/generator.json").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "generator.json"):
+            suite.raster_calibration(self.root, group, True)
 
     def test_invalid_raster_requires_two_decoded_images_of_same_aligned_window(self):
         digest = suite.PLAN["raster_source_sha256"]

@@ -67,7 +67,7 @@ for (const server of ['geoserver', 'honua']) {
       load('raster-schedule', ctx);
       load(suite, ctx);
       const scenarios = Object.values(ctx.options.scenarios).filter(s => s.tags.bbox_size);
-      if (selected !== 'default') for (const exec of [ctx.options.scenarios.warmup.exec, ...scenarios.flatMap(s => [s.exec, s.exec])]) {
+      if (selected !== 'default') for (const exec of [Object.values(ctx.options.scenarios)[0].exec, ...scenarios.flatMap(s => [s.exec, s.exec])]) {
         try { ctx[exec](); } catch (e) { if (e !== capture) throw e; }
       }
       rows.push({ server, suite, selected, ids: scenarios.map(s => s.tags.bbox_size), urls });
@@ -104,7 +104,7 @@ console.log(JSON.stringify(rows));
                     ["small", "medium", "large"] + (["hd512"] if suite == "cog-export" else []) + ["native256"]
                     + (["source16", "source384"] if suite == "wcs" else []))
                 self.assertEqual(row["ids"], expected)
-                # Warmup selects the first window. Every measured scenario repeats it exactly.
+                # The first warmup selects the first product. Its measured requests repeat the same window.
                 self.assertEqual(row["urls"][0], row["urls"][1])
                 self.assertEqual(len(row["urls"]), 1 + 2 * len(specs))
                 for idx, spec in enumerate(specs):

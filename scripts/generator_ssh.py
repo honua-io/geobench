@@ -143,12 +143,12 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
             if not k6_status:
                 raise
             print(f"failed to collect summary after k6 exited with {k6_status}: {exc}", file=sys.stderr)
-        if monitor:
+        if monitor or route_probe:
             receipt["k6_status"] = k6_status
             if output.is_file():
                 receipt["summary_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
             receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-            if not k6_status and not receipt["utilization"]["samples"]:
+            if monitor and not k6_status and not receipt["utilization"]["samples"]:
                 raise ValueError("no valid generator utilization samples")
         status = k6_status
         return k6_status

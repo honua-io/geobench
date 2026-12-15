@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -119,6 +120,8 @@ class RasterRemoteTests(unittest.TestCase):
                 receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
                 digests = {"small": ("a" if suite == "wcs" else "b") * 64}
                 self.assertEqual(receipt["raster_body_sha256"], digests)
+                self.assertEqual(receipt["summary_sha256"], hashlib.sha256(self.output.read_bytes()).hexdigest())
+                self.assertEqual(receipt["k6_status"], 0)
                 self.assertIn("GEOBENCH_RASTER_BODY_SHA256=" + json.dumps(digests, separators=(",", ":")), docker)
                 self.assertEqual(receipt["k6_image"], remote.K6_IMAGE)
                 self.assertNotEqual(receipt["generator_docker_id"], receipt["sut_docker_id"])
@@ -131,6 +134,9 @@ class RasterRemoteTests(unittest.TestCase):
         self.k6_status = 99
         self.assertEqual(self.run_workload(), 99)
         self.assertEqual(json.loads(self.output.read_text()), self.summary)
+        receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
+        self.assertEqual(receipt["k6_status"], 99)
+        self.assertEqual(receipt["summary_sha256"], hashlib.sha256(self.output.read_bytes()).hexdigest())
 
     def test_failed_route_prevents_timed_requests_and_receipt(self):
         self.route_status = 99

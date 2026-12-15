@@ -65,15 +65,55 @@ and explain the response checks for each protocol.
 For OGC API Features on the complex fixture, both PostgreSQL containers
 use a 1 GiB shared memory ceiling (`/dev/shm`) within the 4 GiB database
 limit. During a preliminary run, parallel scans exhausted Docker’s default
-64 MiB ceiling at 10 concurrent clients. PostgreSQL reported error 53100
-and Honua returned HTTP 500. Keep this attempt as a failed diagnostic.
+64 MiB ceiling for both servers at 10 concurrent clients. PostgreSQL
+reported error 53100 and the mixed search warmup failed for both products.
+Keep this attempt as a failed diagnostic.
 The GeoServices REST preflights retain the default 64 MiB ceiling.
+
+The complex OGC road search asks for features within 0.25 degrees of
+`POINT(139.69 35.69)` in EPSG:4326. Both products receive the bounding box
+`139.44,35.44,139.94,35.94` and an inclusive planar distance filter.
+Honua uses `ST_Distance(geom,CAST('SRID=4326;POINT(139.69 35.69)','GEOMETRY')) <= 0.25`.
+GeoServer uses `distance(geom,POINT(139.69 35.69)) <= 0.25`. Earlier probes
+found that Honua interpreted the distance in metres and GeoServer rejected
+the original `DWITHIN` filter. The independent PostGIS `ST_DWithin` query
+still checks the complete result count and the requested ordered page.
 
 On these disposable test hosts, the separate key for signing the Honua
 audit log was unset. The background audit integrity check reported that
 configuration as unhealthy. The check reads the cached audit status and
 does not control request readiness. The workload and response checks
 still apply. These runs do not measure a deployment with signed audit logs.
+
+## Qualifying numeric raster downloads
+
+Treat each aligned product and client count as a separate comparison.
+Require both servers to pass the same pixel, mask and dimension checks
+before timing. During timing, check every response against that server’s
+preflight TIFF SHA-256. Retain all delivery counts, errors and timings,
+including those from failed requests.
+
+A comparison needs five complete paired measurements with no response
+errors for that product. Give each product its own 15-second warmup at
+the requested concurrency capped at five clients. Allow 10 seconds for
+pending requests to finish, run a 30-second measurement at the requested
+concurrency, then allow another 10 seconds to drain before warming the
+next product. Check both sets of per-product k6 counters
+against the run totals and the generator receipts. When a single product
+returns an incorrect TIFF or a complete XML HTTP 500 response, withhold that
+product at that load. Require every non-200 response to have status 500,
+k6 error code 1500, XML content type and a nonempty body before isolating
+those failures by product. Reconcile the status checks with the HTTP failure
+counts by product and phase. Preserve all failures in the report. A shared
+warmup failure, transport problem, interrupted run, server restart,
+saturated generator or unexplained discrepancy can affect other products.
+Withhold the affected run whenever the evidence cannot isolate the failure.
+
+At 16 clients, repeat each product on both four and eight generator CPUs.
+Both servers must pass the same correctness gates and their median request
+rate and p95 latency must each change by at most 5%. A calibration failure
+withholds all client counts for that product. Keep the full diagnostic
+record even when a product cannot be compared.
 
 ## Reproducing the feature campaigns
 

@@ -77,6 +77,7 @@
     "clients": [1, 4, 16],
     "repetitions": 6,
     "attempts": 512,
+    "calibration_attempts": 4096,
     "warm_per_client": 2
   },
   "separate_tracks": {

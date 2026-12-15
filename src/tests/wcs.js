@@ -77,7 +77,7 @@ export var options = {
   discardResponseBodies: true,
   scenarios: rasterSchedule(SCENARIOS, {
     vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
-    warmupExec: "warmupWcs", suffix: "coverage",
+    suffix: "coverage",
     exec: function (scenario) { return scenario.id + "Coverage"; },
   }),
   thresholds: rasterThresholds(SCENARIOS),
@@ -140,8 +140,4 @@ export function source16Coverage() {
 
 export function source384Coverage() {
   runCoverage(findScenario("source384"));
-}
-
-export function warmupWcs() {
-  runCoverage(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }

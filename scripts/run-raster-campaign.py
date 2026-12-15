@@ -66,7 +66,7 @@ def main():
     parser.add_argument("--duration", type=positive, default=30, help="measured seconds per scenario")
     parser.add_argument("--timeout", type=positive, default=60, help="HTTP timeout and drain interval in seconds")
     parser.add_argument("--keep-going", action="store_true", help="finish remaining pairs after a harness failure, then exit nonzero")
-    parser.add_argument("--warmup", type=positive, default=15, help="seconds per suite")
+    parser.add_argument("--warmup", type=positive, default=15, help="seconds per product")
     parser.add_argument("--wcs", nargs="+", default=["small", "medium", "large", "native256"])
     parser.add_argument("--export", nargs="+", default=["medium", "hd512", "native256"])
     parser.add_argument("--generator-host", default=os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"),

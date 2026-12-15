@@ -58,14 +58,20 @@ def geotiff_trial(summary, cpus):
         expected = {(track + "/" + name) for track, names in pins["scenarios"].items() for name in names}
         checked(set(group["scenarios"]) == expected, "incomplete GeoTIFF trial coverage")
         failed_pair = False
+        failed_products = set()
         for pair in group["pairs"]:
+            for name, reasons in pair.get("failed_products", {}).items():
+                checked(name in expected and reasons and pair["scenarios"][name]["issues"],
+                        "unexplained product failure in GeoTIFF calibration")
+                failed_products.add(name)
             if pair["issues"]:
                 # Keep an explicit failure for every affected arm. A malformed
                 # or incomplete trial cannot explain missing calibration rows.
                 errors = [product["arms"][arm]["delivery"]["errors"]
                           for product in pair["scenarios"].values() for arm in ARMS]
                 checked(pair["issues"] == ["pair report is invalid"] and set(pair["scenarios"]) == expected
-                        and all(type(value) is int and value >= 0 for value in errors) and any(errors),
+                        and all(type(value) is int and value >= 0 for value in errors)
+                        and (any(errors) or pair.get("transport_failures")),
                         "ineligible GeoTIFF calibration pair")
                 failed_pair = True
             for arm in ARMS:
@@ -80,7 +86,8 @@ def geotiff_trial(summary, cpus):
         for name, scenario in group["scenarios"].items():
             key = name, vus
             checked(key not in rows, "duplicate GeoTIFF cell")
-            valid = not failed_pair and scenario["eligible_pairs"] == count and "honua_over_geoserver" in scenario
+            valid = (not failed_pair and name not in failed_products and scenario["eligible_pairs"] == count
+                     and "honua_over_geoserver" in scenario)
             product = group["pairs"][0]["scenarios"][name]["product_sha256"] if valid else None
             rows[key] = (valid, scenario["arms"], ("rps", "p95"), product)
     return pins, rows

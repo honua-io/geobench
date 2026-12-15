@@ -43,7 +43,27 @@ python3 scripts/prepare-aws-compose.py --raster --output "$HOME/aws.yml"
 export COMPOSE_FILE="$PWD/docker-compose.yml:$PWD/config/docker-compose.raster-allocator.yml:$HOME/aws.yml:$PWD/config/docker-compose.raster-16.yml"
 ```
 
-The GeoServer allocator overlay sets two malloc arenas and a 131,072-byte trim threshold. Honua admits up to 16 raster requests from the one benchmark tenant. Both application pools start at three database connections and allow six. The WCS and ImageServer overlay below allows a queue of 100 operations with a 30-second acquisition limit. It leaves the application’s active heavy-work slots unchanged. The k6 client timeout is 10 seconds. A request exceeding that limit fails the trial even if the server completes it later.
+The GeoServer allocator overlay sets two malloc arenas and a 131,072-byte trim threshold. Honua admits up to 16 raster requests from the one benchmark tenant. Both application pools start at three database connections and allow six. The heavy-work overlay used for WCS, ImageServer and the queued WMS series allows a queue of 100 operations with a 30-second acquisition limit. It leaves the application’s active heavy-work slots unchanged. The k6 client timeout is 10 seconds. A request exceeding that limit fails the trial even if the server completes it later.
+
+## GeoServer raster tile cache
+
+GeoServer's ImageN tile cache stores intermediate images in memory. Its [memory capacity](https://docs.geoserver.org/3.0.x/en/user/configuration/image_processing/) is a fraction of JVM heap. It is independent of GeoWebCache and HTTP caching. The GeoServer 3.0.2 image reported a default of 0.5. A separate stress test found both HTTP errors and TIFFs with incorrect pixels or masks at that setting. HTTP 200 and dimensions alone could pass a bad response.
+
+The diagnostic ran against GeoServer alone. It alternated six numeric windows and then three WMS requests selected from the imagery failures. It saved each unique response body and the status, hash and size of every reply. The audit checked each observed TIFF against the source and each PNG against its own expected rendering. The test used a dedicated host, a loopback client on the coordinator cores, the same CPU and memory limits and JVM flags, a fresh container for each setting, and an explicit restart after configuration. It tested 16 clients with 16,384 numeric and 8,192 WMS responses per setting at fractions 0.5, 0.01 and 0.000001. It then checked one client with 2,048 numeric and 1,024 WMS responses per setting at the default and the remaining candidate. Elapsed time includes the first reference request for each URL and local recording overhead. The rates exclude those reference requests from the numerator. They can show sensitivity to cache settings. Only the independent-generator suites below support comparisons with Honua.
+
+The selection rule required a clean control at each client count. The default failed even with one client. The two smaller fractions each failed with 16 clients. We left the GeoServer default unchanged throughout the paired suites and retained the failures. Any response with invalid content disqualifies that timing. The diagnostic archive includes the scripts and source fixtures to reproduce the controls.
+
+| Cache fraction | Clients | WCS invalid | WCS attempts/s | WMS invalid | WMS attempts/s |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.5 | 16 | 21 | 51.09 | 1 | 82.89 |
+| 0.01 | 16 | 2 | 65.47 | 0 | 87.91 |
+| 0.000001 | 16 | 1 | 66.34 | 0 | 87.06 |
+| 0.5 | 1 | 3 | 27.18 | 0 | 34.57 |
+| 0.000001 | 1 | 0 | 29.50 | 0 | 36.27 |
+
+At 16 clients, 10 of the 21 invalid WCS replies at the default and both failures at 0.01 were HTTP 200 TIFFs with wrong data. The other invalid WCS replies were HTTP 500 XML. The WMS failure returned HTTP 200 XML. The controls do not establish a cause.
+
+The original four-CPU k6 calibration checked response headers and dimensions. We stopped after all five pairs because those checks could miss wrong pixels. Keep its manifest and raw files for diagnosis. Only the replacement series with per-response digests and a separate warmup for each product is eligible for timing.
 
 ## WCS and GeoTIFF export
 
@@ -79,7 +99,9 @@ measure_exports raster-preflight 4 "${products[@]}" \
   --duration 2 --warmup 1 --repetitions 1 --vus 16
 ```
 
-The timed series uses five paired repeats at each client count. Each suite starts with a 15-second warm-up at up to five clients. Each product then runs at the target concurrency for 30 seconds with a drain period equal to the request timeout.
+The timed series uses five paired repeats at each client count. Before each product, k6 warms the exact request for 15 seconds with up to five clients. The measured interval is 30 seconds at the target concurrency. A 10-second drain after each interval lets outstanding requests finish. The final drain ends when the last request finishes.
+
+The manifest links to the paired run directories. Confirm that each track declares `per_product_warmup` in `benchmark-metadata.json`. The generator receipts record the preflight hashes, k6 exit status and SHA-256 of the exported summary. Reconcile request counts, errors and HTTP failures for every `warmup_product` and measured `bbox_size` tag. A failed content check on an otherwise isolated HTTP 200 response disqualifies the corresponding product for that client count. An HTTP 500 exception also disqualifies its product. Keep other products only if every non-200 response is an explicit 500 with k6 code 1500 and a nonempty application/xml body, and the tagged totals match all failed requests. A transport error, any other status, missing evidence or an inconsistent total invalidates the pair. The calibration gates still apply to each comparison at all client counts.
 
 ```bash
 for cpus in 4 8; do
@@ -155,6 +177,29 @@ calibrate_imagery "" moving 4096 --moving --retain-failed-bodies
 ```
 
 The extended trials save failed response bodies under `failed-bodies/<SHA256>.body` after each timed block. Match them to the hashes in `attempts.csv.gz`. Treat them as private until reviewed for sensitive service details.
+
+### WMS with a bounded queue
+
+The first WMS moving-window series returned two 388-byte HTTP 200 responses that failed PNG validation. Honua logged a concurrency rejection for each `wms.getmap` at the same time. Keep the original series and longer calibration as diagnostics. To repeat all WMS measurements with the same heavy-work queue as WCS and ImageServer, apply the queue overlay on the original WMS stack. It sets `Limits__HeavyWork__MaxQueuedOperations=100` and `Limits__HeavyWork__AcquireTimeoutMs=30000`. The limit of eight active operations, 16 requests per tenant and six database connections remains unchanged.
+
+Start after both previous series finish. Restart both servers to clear process state and preserve the published style and coverage. Run preflight again, then calibrate every product on 4 and 8 generator CPUs with 4,096 attempts per block. Measure all client counts with 512 attempts per block. Treat any failed calibration or measurement as ineligible for that comparison. Do not substitute an earlier run of the same product.
+
+```bash
+export GEOBENCH_RASTER_RECEIPT_DIR="$HOME/queued-imagery"
+mkdir -p "$GEOBENCH_RASTER_RECEIPT_DIR"
+export COMPOSE_FILE="$COMPOSE_FILE:$PWD/config/docker-compose.raster-queue.yml"
+docker compose --profile honua up -d --no-deps --wait --wait-timeout 180 honua
+docker compose --profile geoserver restart --timeout 45 geoserver
+curl -fsS --retry 75 --retry-all-errors --retry-delay 2 -o /dev/null "$GS_URL/geoserver/web/"
+curl -fsS -u admin:geoserver "$GS_URL/geoserver/rest/settings.xml" \
+  | sed -n '/<jai>/,/<\/jai>/p' > "$GEOBENCH_RASTER_RECEIPT_DIR/jai.xml"
+test -s "$GEOBENCH_RASTER_RECEIPT_DIR/jai.xml"
+measure_imagery preflight 4 512 --clients 1 4 16 --preflight-only
+calibrate_imagery "" fixed 4096 --retain-failed-bodies
+measure_imagery fixed 8 512 --clients 1 4 16 --retain-failed-bodies
+calibrate_imagery "" moving 4096 --moving --retain-failed-bodies
+measure_imagery moving 8 512 --clients 1 4 16 --moving --retain-failed-bodies
+```
 
 ## Review and cleanup
 

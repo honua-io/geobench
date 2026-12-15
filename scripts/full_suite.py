@@ -6,7 +6,8 @@ lists manifest files. "raster_calibration" is a {four, eight, result}
 mapping to 4-CPU summary, 8-CPU summary and comparison report paths,
 or a list of these mappings for disjoint subsets of the raster matrix.
 GeoTIFF summaries must retain the adjacent campaign manifest and raw pairs.
-"wms_calibration" lists one such mapping per window mode. Each entry in
+"wms_calibration" lists one such mapping per window mode. WMS calibrations
+need the same PNG oracles, receipt and raw CSV attempts as timings. Each entry in
 "benchmark_calibration" follows that layout, with four and eight each
 listing three result directories for a disjoint group of tracks.
 Optional "unsupported" receipts describe explicit protocol support gaps.
@@ -47,6 +48,7 @@ from feature_contract import (
     generator_budget,
     request_url,
 )
+from raster_product_checks import audit_file
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -430,72 +432,6 @@ def invalid_raster(path):
     return {"job": "raster", "failed": mismatches}
 
 
-def raster_errors(raw, requests, metric, tag=""):
-    counter = raw[metric + tag]
-    numerator, denominator_rest = counter["passes"], counter["fails"]
-    require(all(type(v) is int and v >= 0 for v in (numerator, denominator_rest))
-            and numerator + denominator_rest == requests > 0
-            and k6_results.rate_value(counter) == numerator / requests, f"incomplete raster {metric}{tag}")
-    return numerator
-
-
-TIFF_DIGEST_CHECK = "TIFF matches preflight SHA-256"
-
-
-def raster_delivery(raw, rows, selected, dimensions, *, digest_checked):
-    """Rebuild a complete run, including failures omitted from rankable results."""
-    metrics = raw["metrics"]
-    requests = metrics["http_reqs"]["count"]
-    require(type(requests) is int and requests > 0 and requests == metrics["iterations"]["count"],
-            "raster iteration count differs from requests")
-    checks = raw["root_group"]["checks"]
-    required = {"status is 200", "content-type is tiff", "TIFF has requested dimensions"}
-    if digest_checked:
-        required.add(TIFF_DIGEST_CHECK)
-    require(set(checks) == required, "missing or unexpected raster TIFF checks")
-    for check in checks.values():
-        require(all(type(check[k]) is int and check[k] >= 0 for k in ("passes", "fails"))
-                and check["passes"] + check["fails"] == requests, "incomplete raster checks")
-    failures = [c["fails"] for c in checks.values()]
-    require(raster_errors(metrics, requests * len(checks), "checks") == requests * len(checks) - sum(failures),
-            "raster checks differ from aggregate")
-    errors = raster_errors(metrics, requests, "errors")
-    http_errors = raster_errors(metrics, requests, "http_req_failed")
-    require(max(failures) <= errors <= sum(failures) and http_errors <= errors, "inconsistent raster failures")
-    require(sorted(row["scenario"] for row in rows) == sorted(selected), "missing or duplicate raster deliveries")
-    require({k for k in metrics if k.startswith("http_reqs{")} == {"http_reqs{bbox_size:" + name + "}"
-            for name in selected}, "unexpected raster request tags")
-    reasons = []
-    if digest_checked and checks[TIFF_DIGEST_CHECK]["fails"]:
-        reasons.append(f'{checks[TIFF_DIGEST_CHECK]["fails"]}/{requests} TIFF digest checks failed including warmup')
-    for row in rows:
-        name, count = row["scenario"], row["requests"]
-        tag = "{bbox_size:" + name + "}"
-        require(type(count) is int and count > 0 and metrics["http_reqs" + tag]["count"] == count,
-                f"missing requests for {name}")
-        failed = raster_errors(metrics, count, "errors", tag)
-        http = raster_errors(metrics, count, "http_req_failed", tag)
-        require(row["errors"] == failed and row["http_failures"] == http <= failed, "invalid delivery error counts")
-        size = dimensions[name]
-        require(row["delivered_pixels"] == (count - failed) * size["width"] * size["height"]
-                and type(row["delivered_body_bytes"]) is int
-                and (row["delivered_body_bytes"] > 0 if failed < count else row["delivered_body_bytes"] == 0),
-                f"incomplete raster delivery for {name}")
-        for metric in ("duration", "waiting", "receiving"):
-            value = metrics["http_req_" + metric + tag]["p(95)"]
-            require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-                    f"invalid raster {metric} timing for {name}")
-        if failed:
-            reasons.append(f"{name} {failed}/{count} response checks failed ({http} HTTP failures)")
-    warm = requests - sum(r["requests"] for r in rows)
-    warm_errors = errors - sum(r["errors"] for r in rows)
-    warm_http = http_errors - sum(r["http_failures"] for r in rows)
-    require(warm > 0 and 0 <= warm_http <= warm_errors <= warm, "incomplete raster warmup")
-    if warm_errors:
-        reasons.append(f"warmup {warm_errors}/{warm} response checks failed ({warm_http} HTTP failures)")
-    return reasons
-
-
 def raster_pair(directory, pair, hashes):
     metadata = load(directory / "benchmark-metadata.json")
     require(metadata["servers"] == pair["servers"], "raster server order differs from manifest")
@@ -507,26 +443,10 @@ def raster_pair(directory, pair, hashes):
             digest = sha256(file)
             require(digest not in hashes, f"reused k6 result: {file}")
             hashes.add(digest)
-            raw = load(file)
-            selected = settings["selected_scenarios"]
-            check_schedule(raw, selected, PLAN["raster"])
-            rows = REPORT["raster_delivery_rows"](file, track)
-            selected_shapes = [e for e in shapes if e["suite"] == track]
-            dimensions = {e["request"]: e["dimensions"] for e in selected_shapes}
-            require(len(selected_shapes) == len(selected) and dimensions.keys() == set(selected),
-                    "missing, extra or duplicate raster preflight shapes")
-            receipt = load(directory / "generators" / file.name)
-            checked = "raster_body_sha256" in receipt
-            modes.add(checked)
-            if checked:
-                expected = {e["request"]: e["sha256"] for e in selected_shapes}
-                require(all(re.fullmatch("[a-f0-9]{64}", digest) for digest in expected.values())
-                        and expected == receipt["raster_body_sha256"], "TIFF checks differ from preflight")
-            failed = raster_delivery(raw, rows, selected, dimensions, digest_checked=checked)
-            messages = k6_results.file_failures(file)
-            require(bool(messages) == bool(failed) and all(m == "missing or failed response checks"
-                    or m.startswith(("errors=", "http_req_failed=")) for m in messages),
-                    f"unexplained raster failure in {file}: {messages}")
+            rows, checked, failed, messages, isolated, raw = audit_file(file, server, track, settings, shapes)
+            if isolated is None:
+                check_schedule(raw, settings["selected_scenarios"], PLAN["raster"])
+            modes.add((checked, isolated is not None))
             if failed:
                 failures[file.name] = messages
                 reasons.extend(f"pair {pair['pair']} {server} {track}/{message}" for message in failed)
@@ -556,21 +476,27 @@ def replay_raster(path, cpus, levels):
                 for pair in manifest["pairs"]}
     modes = {mode for _, mode in failures.values()}
     require(len(modes) == 1, "inconsistent TIFF digest validation across pairs")
-    checked = modes.pop()
+    checked, split = modes.pop()
     summary = runpy.run_path(str(HERE / "summarize-raster-pairs.py"))["summarize"](manifest, path.parent)
     cells, withheld = set(), {}
     for group in summary["groups"]:
         check_fields(group, {"profile": spec["profile"], "planned_pairs": REPETITIONS, "issues": []})
-        # A failed k6 file invalidates the entire counterbalanced pair in
-        # summarize-raster-pairs. Never recover or rank unaffected siblings.
-        reasons = []
+        global_reasons, by_product = [], {name: [] for name in scenarios}
         for pair in group["pairs"]:
             failed, _ = failures[pair["results_dir"]]
-            require(pair["issues"] == (["pair report is invalid"] if failed else []),
-                    f"unexplained raster pair issues: {pair['issues']}")
+            isolated = pair.get("failed_products")
+            if isolated:
+                require(split and failed and isolated.keys() <= scenarios,
+                        "unexpected isolated product failures")
+                for name, messages in isolated.items():
+                    by_product[name].extend(f"pair {pair['pair']} {message}" for message in messages)
+            else:
+                global_reasons.extend(failed)
+            expected = ["pair report is invalid"] if failed and not isolated else []
+            require(pair["issues"] == expected, f"unexplained raster pair issues: {pair['issues']}")
             require(set(pair["scenarios"]) == scenarios, "missing paired raster shapes")
-            reasons.extend(failed)
         for name, row in group["scenarios"].items():
+            reasons = global_reasons + by_product[name]
             cell = f"raster/{name}/vu{group['vus']}"
             cells.add(cell)
             require(len({p["scenarios"][name]["product_sha256"] for p in group["pairs"]}) == 1,
@@ -581,8 +507,12 @@ def replay_raster(path, cpus, levels):
             else:
                 require(row["eligible_pairs"] == REPETITIONS and "honua_over_geoserver" in row,
                         f"withheld raster {cell}: {row.get('withheld')}")
-            if reasons or not checked:
-                withheld[cell] = reasons if checked else [*reasons, "missing per-request TIFF digest validation"]
+            if not checked:
+                reasons.append("missing per-request TIFF digest validation")
+            if not split:
+                reasons.append("missing per-product warmups and generator bindings")
+            if reasons:
+                withheld[cell] = reasons
     require(cells == {f"raster/{name}/vu{vus}" for name in scenarios for vus in levels}, "raster scenario mismatch")
     return summary, frozenset(cells), withheld
 
@@ -593,8 +523,7 @@ def raster(path, jobs):
     return cells, withheld
 
 
-def check_wms_attempts(path, blocks, proofs, moving, replay):
-    spec = PLAN["wms_replay"]
+def check_wms_attempts(path, blocks, proofs, moving, replay, spec):
     expected = replay["order"](spec["repetitions"], products=spec["products"], levels=spec["clients"])
     with gzip.open(path, "rt", newline="") as stream:
         rows = csv.DictReader(stream)
@@ -627,12 +556,13 @@ def check_wms_attempts(path, blocks, proofs, moving, replay):
         require(next(rows, None) is None, "unexpected WMS attempts")
 
 
-def wms_replay(directory, jobs):
+def replay_wms(directory, cpus, *, calibration=False):
     replay = runpy.run_path(str(HERE / "replay-raster-products.py"))
     spec = PLAN["wms_replay"]
+    if calibration:
+        spec = {**spec, "clients": [max(spec["clients"])], "attempts": spec["calibration_attempts"]}
     summary = load(directory / "summary.json")
     require(type(summary["moving"]) is bool, "missing WMS window mode")
-    job = jobs["wms-moving" if summary["moving"] else "wms-fixed"]
     check_fields(summary, {"source_sha256": PLAN["raster_source_sha256"], "repetitions": spec["repetitions"],
                            "attempts_per_block": spec["attempts"], "warm_per_client": spec["warm_per_client"],
                            "clients": spec["clients"], "resource_errors": [], "resources_after": summary["resources_before"],
@@ -641,21 +571,33 @@ def wms_replay(directory, jobs):
     require(not replay["resource_errors"](summary["resources_before"], geoserver_settings=settings),
             "invalid WMS app or database budget")
     generator = summary["generator"]
-    check_fields(generator, {"mode": "ssh", "cpus": PLAN["generator_cpus"]})
+    check_fields(generator, {"mode": "ssh", "cpus": cpus})
     check_isolation(generator)
-    require(len(generator["identity"]["affinity"]) == PLAN["generator_cpus"], "WMS generator CPU quota mismatch")
+    identity = generator["identity"]
+    allowed = identity["available"]
+    require(len(allowed) >= PLAN["generator_cpus"] and allowed == sorted(set(allowed))
+            and identity["affinity"] == allowed[:cpus]
+            and identity["address_space_bytes"] == generator["memory_bytes"] == 4 * 1024**3
+            and identity["boot_id"] and generator["sut_boot_id"]
+            and identity["boot_id"] != generator["sut_boot_id"], "WMS generator isolation or budget mismatch")
     proofs = load(directory / "oracles.json")
     require(proofs.keys() == set(spec["products"]) | {"edge_control"}, "missing or extra WMS oracle")
     for product, proof in proofs.items():
         for arm in SERVERS:
             require(sha256(directory / f"{product}-{arm}.png") == proof["arms"][arm]["sha256"], "invalid WMS PNG")
     blocks = load(directory / "blocks.json")
-    check_wms_attempts(directory / "attempts.csv.gz", blocks, proofs, summary["moving"], replay)
+    check_wms_attempts(directory / "attempts.csv.gz", blocks, proofs, summary["moving"], replay, spec)
     cells = replay["summarize"](blocks, proofs, [], spec["repetitions"], spec["attempts"],
                                 products=spec["products"], levels=spec["clients"])
     require(cells == summary["cells"], "invalid WMS cells")
+    return summary
+
+
+def wms_replay(directory, jobs):
+    summary = replay_wms(directory, PLAN["generator_cpus"])
+    job = jobs["wms-moving" if summary["moving"] else "wms-fixed"]
     return job["id"], {f"{job['id']}/{c['product']}/vu{c['clients']}": c["withheld_reasons"]
-                       for c in cells if not c["qualified"]}
+                       for c in summary["cells"] if not c["qualified"]}
 
 
 def benchmark_series(directories, jobs):
@@ -1012,6 +954,9 @@ def raster_calibration(root, group, wms=False):
         require(type(four["moving"]) is bool and four["moving"] is eight["moving"], "WMS calibration mode mismatch")
         scenarios = spec["products"]
         vu = max(spec["clients"])
+        for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
+            regenerated = replay_wms(path.parent, cpus, calibration=True)
+            require(submitted == regenerated, f"WMS calibration differs from raw evidence: {path}")
     else:
         spec = PLAN["raster"]
         scenarios = raster_scenarios(four["manifest"])

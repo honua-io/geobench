@@ -18,19 +18,19 @@ export function rasterSchedule(selected, settings) {
     } };
   }
   var drainSeconds = rasterTimeoutSeconds();
-  var scenarios = {
-    warmup: {
+  var scenarios = {};
+  var offset = 0;
+  selected.forEach(function (scenario) {
+    scenarios["warmup_" + scenario.id] = {
       executor: "constant-vus",
       vus: Math.max(1, Math.min(5, settings.vus)),
       duration: settings.warmup,
       gracefulStop: drainSeconds + "s",
-      exec: settings.warmupExec,
-      tags: { phase: "warmup" },
-      startTime: "0s",
-    },
-  };
-  var offset = durationToSeconds(settings.warmup) + drainSeconds;
-  selected.forEach(function (scenario) {
+      exec: settings.exec(scenario),
+      tags: { phase: "warmup", warmup_product: scenario.id },
+      startTime: offset + "s",
+    };
+    offset += durationToSeconds(settings.warmup) + drainSeconds;
     scenarios[scenario.id + "_" + settings.suffix] = {
       executor: "constant-vus",
       vus: settings.vus,

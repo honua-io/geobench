@@ -241,8 +241,6 @@ def read_pair(directory, plan, manifest):
         meta = read_object(directory / "benchmark-metadata.json")
         tests = {t: meta["tests"][t] for t in TRACKS if t in meta["tests"]}
         report = read_object(directory / "report.json")
-        if report.get("valid") is not True or report.get("invalid_runs") != {}:
-            pair["issues"].append("pair report is invalid")
         if meta.get("runs") != 1 or report.get("runs") != 1:
             pair["issues"].append("each pair needs one fresh run per server")
         if not tests or sorted(meta["servers"]) != sorted(SERVERS) or report["run_metadata"]["tests"] != meta["tests"]:
@@ -291,6 +289,18 @@ def read_pair(directory, plan, manifest):
             pins[server]["raster_source_sha256"] = (audit.get("raster_source") or {}).get("source_sha256")
             if manifest.get("source_sha256") and pins[server]["raster_source_sha256"] != manifest["source_sha256"]:
                 pair["issues"].append(f"{server} raster source differs from manifest")
+        if (remote and manifest.get("window_mode") == "aligned"
+                and any(settings.get("per_product_warmup") for settings in tests.values())):
+            from raster_product_checks import isolate
+
+            report, failed_products, transport = isolate(directory, tests, report, shapes)
+            if transport:
+                pair["transport_failures"] = transport
+                pair["issues"].append("pair report is invalid")
+            elif failed_products:
+                pair["failed_products"] = failed_products
+        elif report.get("valid") is not True or report.get("invalid_runs") != {}:
+            pair["issues"].append("pair report is invalid")
         pair["workload"] = tests
         pair["server_tuning"] = tuning
         pair["configuration_sha256"] = fingerprint([pins, tests, tuning])
@@ -326,8 +336,10 @@ def read_pair(directory, plan, manifest):
                 if resources:
                     pair.setdefault("sampled_containers", {}).setdefault(track, {})[server] = resources
             for scenario in selected:
-                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(
+                key = f"{track}/{scenario}"
+                pair["scenarios"][key] = block = collect_scenario(
                     report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
+                block["issues"].extend(pair.get("failed_products", {}).get(key, []))
             add_attempt_timings(pair, directory, track, selected)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         pair["issues"].append(str(exc))

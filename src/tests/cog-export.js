@@ -95,7 +95,7 @@ if (SCENARIOS.length === 0) {
 export var options = {
   scenarios: rasterSchedule(SCENARIOS, {
     vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
-    warmupExec: "warmupCog", suffix: "cog",
+    suffix: "cog",
     exec: function (scenario) { return scenario.exec; },
   }),
   thresholds: rasterThresholds(SCENARIOS),
@@ -149,7 +149,3 @@ export function largeCog() { runCog(getScenario("large")); }
 export function hd512Cog() { runCog(getScenario("hd512")); }
 
 export function native256Cog() { runCog(getScenario("native256")); }
-
-export function warmupCog() {
-  runCog(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
-}
