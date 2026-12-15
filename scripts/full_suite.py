@@ -238,7 +238,8 @@ def check_v2_ogc_statistics(directory, attempt):
     data = load(path)
     tables = sorted(PLAN["feature"]["v2_table_rows"])
     statement = "VACUUM (ANALYZE) " + ", ".join("public." + name for name in tables)
-    require(data["statement"] == statement and data["ready"] is True
+    expected_index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
+    require(data["statement"] == statement and data["ready"] is True and data.get("index") == expected_index
             and 0 < data["vacuum_seconds"] <= 610 and 2 <= data["wait_seconds"] <= 300
             and data["workers"][-3:] == [0, 0, 0]
             and all(type(n) is int and n >= 0 for n in data["workers"]),

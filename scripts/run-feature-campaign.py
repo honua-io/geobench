@@ -516,9 +516,21 @@ def prepare_statistics(db, tables, corpus, protocol, path):
     statement = f"VACUUM (ANALYZE) {targets}"
     receipt = {"statement": statement, "workers": [], "ready": False}
     psql = ["psql", "-X", "-U", "geobench", "-d", "geobench", "-At", "-v", "ON_ERROR_STOP=1", "-c"]
-    started = time.monotonic()
+    maintenance = ["docker", "exec", "-e", "PGOPTIONS=-c statement_timeout=600000", db, *psql]
     try:
-        command("docker", "exec", "-e", "PGOPTIONS=-c statement_timeout=600000", db, *psql, statement, timeout=610)
+        # Both servers sort by ID within category. Check the exact definition,
+        # including on diagnostic attempts that reuse an existing fixture.
+        if "bench_parcels" in tables:
+            index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
+            command(*maintenance, index.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "), timeout=610)
+            receipt["index"] = command("docker", "exec", db, *psql,
+                                       "SELECT pg_get_indexdef(indexrelid) FROM pg_index "
+                                       "WHERE indexrelid = 'public.idx_bench_parcels_category_id'::regclass "
+                                       "AND indisvalid AND indisready AND indislive", timeout=10)
+            if receipt["index"] != index:
+                raise ValueError("Invalid complex OGC parcel index")
+        started = time.monotonic()
+        command(*maintenance, statement, timeout=610)
         after_vacuum = time.monotonic()
         receipt["vacuum_seconds"] = after_vacuum - started
         # Workers may still be processing other relations from the same import.

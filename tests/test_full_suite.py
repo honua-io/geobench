@@ -75,12 +75,14 @@ class MatrixTest(unittest.TestCase):
     def test_v2_ogc_requires_post_load_maintenance_evidence(self):
         (self.root / "pair").mkdir()
         data = {"statement": "VACUUM (ANALYZE) public.bench_admin_boundaries, public.bench_parcels, public.bench_roads",
+                "index": "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)",
                 "workers": [2, 0, 0, 0], "ready": True, "vacuum_seconds": 30.1, "wait_seconds": 3.1}
         name = "pair/post-load.json"
         receipt = self.save(name, data)
         attempt = {"id": "pair", "artifact_sha256": {name: suite.sha256(receipt)}}
         suite.check_v2_ogc_statistics(self.root, attempt)
         for change in ({"ready": False}, {"statement": "ANALYZE public.bench_parcels"},
+                       {"index": None}, {"index": data["index"].replace("category, id", "id, category")},
                        {"workers": [0, 1, 0]}, {"wait_seconds": 301}):
             with self.subTest(change=change):
                 self.save(name, data | change)

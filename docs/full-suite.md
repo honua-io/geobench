@@ -98,6 +98,22 @@ autovacuum workers in the database. Keep `post-load.json` for every
 attempt. Both servers retain normal autovacuum during measurements and
 the same HTTP timeout and calibration thresholds.
 
+The empty-result timeout recurred in the second calibration despite
+the post-load maintenance. We replayed GeoServer’s prepared SQL against
+a separate fresh copy of the data. When forced to use generic plans,
+PostgreSQL scanned the parcel primary key for the ordered results and
+the limited count. The two queries took 37.88 and 37.60 seconds. With
+a B-tree on `bench_parcels (category, id)` they each finished in under
+a millisecond. The automatic planner did not reproduce the slow choice
+in this replay, so the plan used during the original timeout is unknown.
+Keep both failed calibrations and the SQL replay as diagnostics.
+
+For the third calibration and all subsequent complex OGC runs, both
+servers get the same additional B-tree before post-load maintenance.
+The runner checks the definition of `idx_bench_parcels_category_id`
+and records it in `post-load.json`. No result from the previous schema
+enters these comparisons. The other tracks retain their original schemas.
+
 The full complex OGC comparison opts into `--record-invalid-windows` so a
 failed request does not stop other independent scenarios. The default
 runner still stops on an error. This option requires the complete paired

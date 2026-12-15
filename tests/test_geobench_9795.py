@@ -377,15 +377,24 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults
             db = "postgis-" + server
             with tempfile.TemporaryDirectory() as tmp:
                 receipt = Path(tmp) / "post-load.json"
-                with patch.object(runner, "command", side_effect=["VACUUM", "0", "0", "1", "0", "0", "0"]) as psql, \
+                index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
+                replies = ["CREATE INDEX", index, "VACUUM", "0", "0", "1", "0", "0", "0"]
+                with patch.object(runner, "command", side_effect=replies) as psql, \
                         patch.object(runner.time, "sleep"):
                     runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
-                    self.assertEqual(psql.call_args_list[0].args[-1], "VACUUM (ANALYZE) public.bench_parcels, public.bench_roads")
+                    self.assertEqual(psql.call_args_list[0].args[-1], index.replace("INDEX ", "INDEX IF NOT EXISTS "))
+                    self.assertIn("indisvalid AND indisready AND indislive", psql.call_args_list[1].args[-1])
+                    self.assertEqual(psql.call_args_list[2].args[-1], "VACUUM (ANALYZE) public.bench_parcels, public.bench_roads")
                     self.assertTrue(all(db in call.args for call in psql.call_args_list))
                     data = json.loads(receipt.read_text())
                     self.assertIs(data["ready"], True)
+                    self.assertEqual(data["index"], index)
                     self.assertEqual(data["workers"], [0, 0, 1, 0, 0, 0])
-                with patch.object(runner, "command", return_value="1"), \
+                with patch.object(runner, "command", side_effect=["CREATE INDEX", ""]), \
+                        self.assertRaisesRegex(ValueError, "parcel index"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                self.assertIs(json.loads(receipt.read_text())["ready"], False)
+                with patch.object(runner, "command", side_effect=replies[:3]), \
                         patch.object(runner.time, "monotonic", side_effect=[0, 10, 311]), \
                         self.assertRaisesRegex(ValueError, "autovacuum"):
                     runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
