@@ -276,6 +276,28 @@ for (const [server, path, layer] of [
   }
 }
 
+for (const server of ['honua', 'geoserver']) {
+  const xml = evalModule('src/tests/wms-helpers.js', {});
+  const cql = evalModule('src/tests/wms-helpers.js', {WMS_FILTERED_ENCODING: 'cql'});
+  const bad = evalModule('src/tests/wms-helpers.js', {WMS_FILTERED_ENCODING: 'bad'});
+  for (const [filterSpec, expected] of [
+    [{type: 'eq', field: 'category', value: "O'Connor"}, "category = 'O''Connor'"],
+    [{type: 'between', field: 'temperature', low: -2.5, high: 7.5}, "temperature BETWEEN -2.5 AND 7.5"],
+    [{type: 'prefix', field: 'feature_name', prefix: 'feature_548'}, "feature_name LIKE 'feature_548%'"],
+  ]) {
+    const params = {bbox: '1,2,3,4', width: 256, height: 256, filterSpec};
+    const query = ctx => new URL(ctx.buildWmsFilteredMapRequest(server, params).url).searchParams;
+    const original = query(xml);
+    const alternative = query(cql);
+    assert.ok(original.get('FILTER').includes('Filter'));
+    assert.equal(alternative.get('CQL_FILTER'), expected);
+    original.delete('FILTER');
+    alternative.delete('CQL_FILTER');
+    assert.equal(original.toString(), alternative.toString());
+    assert.throws(() => query(bad), /WMS_FILTERED_ENCODING/);
+  }
+}
+
 // 1. Honua + GeoServer WMTS & WCS URL generation
 const wmsCtx = evalModule('src/tests/wms-helpers.js', {});
 const honuaWmts = wmsCtx.buildWmtsGetTileRequest('honua', {level: 2, tileCol: 0, tileRow: 1});

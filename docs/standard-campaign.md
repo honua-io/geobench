@@ -109,6 +109,54 @@ both servers and the returned IDs differed. No sort was requested. This
 track measures the same user action with each product's own selection
 rules. It does not establish identical feature selection.
 
+### Attribute filters on maps
+
+The original `wms-filtered` track sent XML in the WMS `FILTER` parameter.
+It used the FES 2.0 namespace for Honua and the OGC namespace for GeoServer.
+The first paired measurement (`tiles-v5`) stopped at GeoServer.
+Its filtered track returned 34 invalid responses among 32,615 requests
+including warm-up. The interrupted XML group and its calibration are
+excluded from the speed comparison.
+
+A separate GeoServer run (`tiles-diag-v1`) repeated those windows with
+the same 2 GiB Java heap and added diagnostics. All 30 invalid responses
+out of 33,935 reported `Java heap space` in WMS service exceptions despite
+HTTP 200 status codes. JVM logs showed full garbage collections
+reclaiming little space, and a live object histogram showed
+over 20 million `javax.xml.namespace.QName` instances. These observations
+are specific to the tested build, encoding and limits. Diagnostics are
+excluded from timing.
+
+For the replacement track, `tiles-v6`, both products receive
+`CQL_FILTER` instead of `FILTER`. Set `WMS_FILTERED_ENCODING=cql` to
+select this vendor extension. The default in standalone GeoBench remains
+XML. The new group starts from smoke testing and repeats the entire
+calibration and measurement schedule with the original limits. Label this
+result **WMS GetMap with CQL filters** and keep the XML failure visible.
+
+The preflight (`tiles-diag-cql-v1`) used three fixed five-degree views from
+the response audit. Each filter selected the same set of fixture IDs in
+both databases, checked by count and a digest of sorted IDs.
+
+| Sample predicate | Selected points | Points in view |
+| --- | ---: | ---: |
+| Category equality | 368 | 3,667 |
+| Temperature interval | 927 | 5,936 |
+| Feature name prefix | 4 | 3,050 |
+
+For each view and each server, the XML and CQL responses were identical
+256 by 256 PNGs and differed from the unfiltered image. This comparison
+is within each renderer. These are representative samples. During the
+load test k6 derives the temperature interval and name prefix from
+deterministic helpers during initialization and varies the bounding box
+by virtual user and iteration.
+
+The retained `campaign-tools/results/tiles-diagnostics.sha256` covers
+the stopped XML repetition, the diagnostic repeat, the paired
+equivalence checks and the CQL smoke run, including the raw k6
+summaries and logs. Verify it from the root of the tiles archive with
+`sha256sum --check campaign-tools/results/tiles-diagnostics.sha256`.
+
 ### Tile delivery
 
 GeoWebCache is enabled for the tiles group, including the vector tile
@@ -144,6 +192,14 @@ in six tiles. All were at least 96 units outside the viewport. Each of the
 five zoom 14 pairs contained the same single feature.
 
 ### GeoServices REST
+
+The standard GeoServices feature queries request all fields, with no
+explicit page size or ordering. For this fixture, a sweep of the allowed
+query centers around all five cities bounded the number of points per
+request, including coordinate rounding. Bounds were 16–48, 90–158 and
+398–526 for square windows of 0.25°, 0.5° and 1° respectively. All are
+below the 1,000-record default. This workload does not test pagination
+or field selection.
 
 The GeoServices query probe returned the same 35 IDs, in different order.
 The identify probe returned the same single ID. Before comparing the

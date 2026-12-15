@@ -92,7 +92,7 @@ TITLES = {
     "benchmark-wms-getmap": "WMS maps of points",
     "benchmark-wms-reprojection": "WMS maps in a different projection",
     "benchmark-wms-getfeatureinfo": "WMS feature lookup by map position",
-    "benchmark-wms-filtered": "WMS maps filtered by attribute",
+    "benchmark-wms-filtered": "WMS maps filtered by attribute with CQL",
     "benchmark-wmts": "WMTS repeated tile requests",
     "benchmark-mvt-tiles": "Vector tiles by zoom level",
     "benchmark-geoservices-export": "GeoServices REST map export",
@@ -116,6 +116,9 @@ NOTES = {
     "benchmark-mvt-tiles": ("Compare features inside each tile. The two encoders can include "
                             "different features beyond the tile edge."),
     "benchmark-wms-getfeatureinfo": "Hit testing near a symbol edge can select different features.",
+    "benchmark-wms-filtered": ("Both servers received CQL_FILTER. Timings exclude the earlier XML FILTER "
+                               "attempt. In a repeat of that test, GeoServer ran out of Java heap space "
+                               "and returned XML errors with HTTP 200."),
     "feature-wms": ("Feature lookup uses each server’s native hit test. Selection and returned "
                     "geometry can differ even at the same map position."),
     "cog-export": ("Both responses must have the same georeferenced pixels. The test does "

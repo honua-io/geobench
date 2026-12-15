@@ -95,6 +95,8 @@ def benchmark_job(track, scenarios):
         "WMTS_CACHE_POLICY": "warm", "RESULT_TIMESTAMP": "<campaign>",
         f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
     }
+    if track == "wms-filtered":
+        env["WMS_FILTERED_ENCODING"] = "cql"
     if track == "concurrent":
         env.update(CONCURRENT_LEVELS=",".join(scenarios), CONCURRENT_WORKLOADS=",".join(spec["mix"]))
         rows = {s: int(s) for s in scenarios}
@@ -368,6 +370,36 @@ def check_raw(directory, metadata, *, raster_failures=None):
     return results
 
 
+WMS_CQL = {
+    "equality": ("146.5040,-38.5760,151.5040,-33.5760", "category = 'park'"),
+    "range": ("-47.8625,-24.7825,-42.8625,-19.7825", "temperature BETWEEN 24.968923912383616 AND 34.968923912383616"),
+    "like": ("139.6637,35.6637,144.6637,40.6637", "feature_name LIKE 'feature_548%'"),
+}
+
+
+def check_filtered_wms(directory, server, entry):
+    """Bind both filtered GetMap audits to the same predicates and map extents."""
+    check_fields(entry, {"filter_encoding": "cql"})
+    route, workspace = {
+        "honua": ("/ogc/services/default/wms", "default"),
+        "geoserver": ("/geoserver/wms", "geobench"),
+    }[server]
+    shapes = load(directory / f"{server}-response-shapes.json")
+    rows = [row for row in shapes["entries"] if row["suite"] == "wms-filtered"]
+    require(sorted(row["request"] for row in rows) == sorted(WMS_CQL), "missing or duplicate WMS filter audit")
+    for row in rows:
+        bbox, predicate = WMS_CQL[row["request"]]
+        expected = {
+            "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": f"{workspace}:bench_points",
+            "STYLES": "", "CRS": "CRS:84", "BBOX": bbox, "WIDTH": "256", "HEIGHT": "256",
+            "FORMAT": "image/png", "TRANSPARENT": "true", "CQL_FILTER": predicate,
+        }
+        url = urlparse(row["url"])
+        params = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
+        require(url.scheme == "http" and url.hostname and url.path == route and not url.fragment
+                and params == {k: [v] for k, v in expected.items()}, "unexpected filtered WMS request")
+
+
 def benchmark(directory, jobs, cpus=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
@@ -390,6 +422,8 @@ def benchmark(directory, jobs, cpus=None):
             job = jobs["benchmark-" + track]
             if track in benchmark_config.GSR_TRACKS:
                 require(tuning["geoserver"]["gsr_enabled"] is True, "GeoServer GSR plugin disabled")
+            if track == "wms-filtered":
+                check_filtered_wms(directory, server, entry)
             check_scenarios(track, entry, results[server][track], job["scenarios"])
             name = f"{server}-{track}-run1.json"
             elapsed = check_schedule(load(directory / name), job["scenarios"])

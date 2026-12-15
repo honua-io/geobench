@@ -333,6 +333,7 @@ build_k6_env_flags() {
     WMS_FILTERED_WARMUP
     WMS_FILTERED_VUS
     WMS_FILTERED_SCENARIOS
+    WMS_FILTERED_ENCODING
     WMS_REPROJECTION_DURATION
     WMS_REPROJECTION_WARMUP
     WMS_REPROJECTION_VUS
@@ -690,6 +691,8 @@ for test in tests:
         entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
         entry["per_product_warmup"] = True
         entry["timeout_seconds"] = int(os.environ.get("RASTER_TIMEOUT_SECONDS") or "60")
+    if test == "wms-filtered":
+        entry["filter_encoding"] = os.environ.get("WMS_FILTERED_ENCODING", "xml")
     if test == "geoservices-query-diagnostics":
         entry["id_field_by_server"] = {
             server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")

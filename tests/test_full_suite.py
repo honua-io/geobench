@@ -11,6 +11,7 @@ import unittest
 import zlib
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
@@ -29,6 +30,35 @@ class MatrixTest(unittest.TestCase):
         path = self.root / name
         path.write_text(json.dumps(data))
         return path
+
+    def test_filtered_wms_requires_matching_cql_audit_urls(self):
+        for key, job in self.jobs.items():
+            expected = "cql" if key == "benchmark-wms-filtered" else None
+            self.assertEqual(job["env"].get("WMS_FILTERED_ENCODING"), expected)
+        for server, route, layer in (("honua", "/ogc/services/default/wms", "default:bench_points"),
+                                     ("geoserver", "/geoserver/wms", "geobench:bench_points")):
+            rows = []
+            for scenario, (bbox, predicate) in suite.WMS_CQL.items():
+                query = urlencode({"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer,
+                                   "STYLES": "", "CRS": "CRS:84", "BBOX": bbox, "WIDTH": 256, "HEIGHT": 256,
+                                   "FORMAT": "image/png", "TRANSPARENT": "true", "CQL_FILTER": predicate})
+                rows.append({"suite": "wms-filtered", "request": scenario, "url": f"http://localhost{route}?{query}"})
+            name = f"{server}-response-shapes.json"
+            self.save(name, {"entries": rows})
+            meta = {"filter_encoding": "cql"}
+            suite.check_filtered_wms(self.root, server, meta)
+            with self.assertRaises(ValueError):
+                suite.check_filtered_wms(self.root, server, {"filter_encoding": "xml"})
+            for bad in (rows[:-1], rows + [rows[0]]):
+                self.save(name, {"entries": bad})
+                with self.assertRaisesRegex(ValueError, "WMS filter audit"):
+                    suite.check_filtered_wms(self.root, server, meta)
+            for old, new in (("CQL_FILTER", "FILTER"), ("park", "city"), ("24.9689", "23.9689"),
+                             ("548", "578"), ("&WIDTH=256", "&WIDTH=256&WIDTH=100"), ("bench_points", "parcels")):
+                bad = [r | {"url": r["url"].replace(old, new)} for r in rows]
+                self.save(name, {"entries": bad})
+                with self.subTest(old=old, server=server), self.assertRaisesRegex(ValueError, "filtered WMS"):
+                    suite.check_filtered_wms(self.root, server, meta)
 
     def test_v2_ogc_requires_post_load_maintenance_evidence(self):
         (self.root / "pair").mkdir()

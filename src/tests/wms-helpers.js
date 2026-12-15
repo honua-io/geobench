@@ -184,6 +184,25 @@ export function buildFilterXml(spec, dialect) {
   return buildOgcFilterXml(spec);
 }
 
+function buildFilterCql(spec) {
+  if (!spec || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(spec.field || "")) {
+    throw new Error("WMS CQL filter needs a field name");
+  }
+  function literal(value) {
+    return "'" + String(value).replace(/'/g, "''") + "'";
+  }
+  if (spec.type === "eq") {
+    return spec.field + " = " + literal(spec.value);
+  }
+  if (spec.type === "between") {
+    return spec.field + " BETWEEN " + toFinite(spec.low, 0) + " AND " + toFinite(spec.high, 0);
+  }
+  if (spec.type === "prefix") {
+    return spec.field + " LIKE " + literal(spec.prefix + "%");
+  }
+  throw new Error("Unsupported WMS filter type: " + spec.type);
+}
+
 export function buildWmsFilteredMapRequest(serverName, params) {
   var server = getServer(serverName);
   params = params || {};
@@ -195,7 +214,13 @@ export function buildWmsFilteredMapRequest(serverName, params) {
   var filterType = params.filterType || "custom";
   var layer = params.layer || server.config.layer;
   var url = server.config.baseUrl + server.config.path;
-  var filterParam = server.config.wmsFilterParam || "FILTER";
+  var encoding = __ENV.WMS_FILTERED_ENCODING || "xml";
+  if (encoding !== "xml" && encoding !== "cql") {
+    throw new Error("WMS_FILTERED_ENCODING must be xml or cql");
+  }
+  var filterParam = encoding === "cql" ? "CQL_FILTER" : (server.config.wmsFilterParam || "FILTER");
+  var filter = encoding === "cql" ? buildFilterCql(filterSpec)
+    : buildFilterXml(filterSpec, server.config.wmsFilterDialect);
 
   if (server.config.mapPath) {
     url += "?MAP=" + encodeURIComponent(server.config.mapPath) + "&SERVICE=WMS";
@@ -213,7 +238,7 @@ export function buildWmsFilteredMapRequest(serverName, params) {
   url += "&HEIGHT=" + height;
   url += "&FORMAT=image/png";
   url += "&TRANSPARENT=true";
-  url += "&" + filterParam + "=" + encodeURIComponent(buildFilterXml(filterSpec, server.config.wmsFilterDialect));
+  url += "&" + filterParam + "=" + encodeURIComponent(filter);
 
   return {
     url: url,

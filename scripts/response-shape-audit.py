@@ -606,6 +606,19 @@ def wms_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
         return []
     base, layer = wms_target(server)
     xml_key = "fes20_xml" if server.name == "honua" else "ogc_xml"
+    encoding = env("WMS_FILTERED_ENCODING", "xml")
+    if encoding not in ("xml", "cql"):
+        raise ValueError("WMS_FILTERED_ENCODING must be xml or cql")
+    cql = {
+        "equality": "category = 'park'",
+        "range": "temperature BETWEEN 24.968923912383616 AND 34.968923912383616",
+        "like": "feature_name LIKE 'feature_548%'",
+    }
+
+    def filter_query(fixture):
+        if encoding == "cql":
+            return "&CQL_FILTER=" + urllib.parse.quote(cql[fixture["request"]])
+        return "&FILTER=" + urllib.parse.quote(fixture[xml_key])
 
     return [
         {
@@ -617,7 +630,7 @@ def wms_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
                 f"{base}&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=CRS:84"
                 f"&BBOX={fixture['bbox_4326']}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
                 "&FORMAT=image/png&TRANSPARENT=true"
-                f"&FILTER={urllib.parse.quote(fixture[xml_key])}"
+                + filter_query(fixture)
             ),
         }
         for fixture in fixtures
