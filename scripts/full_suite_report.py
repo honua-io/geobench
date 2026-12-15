@@ -140,7 +140,7 @@ def reason(cell, coverage, *, supplemental=False):
     reasons = []
     for entry in coverage.get("unsupported", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
-            reasons.append(f"{entry['server']} reported {entry['reason']}")
+            reasons.append(entry["reason"])
     for entry in coverage.get("invalid_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             for server, failures in entry["failures"].items():
@@ -226,10 +226,35 @@ def build(path):
                                  "reason": explanation}
         return results
 
+    primary = table(eligible, invalid, unavailable)
+    additional = table(qualified, withheld, set(), supplemental=True)
+    shared = coverage.get("shared_raster_requests", [])
+    flag_conflicts(primary, additional, shared)
     return {"accounted": coverage["accounted"], "complete": coverage["complete"],
-            "planned": len(cells), "compared": len(eligible),
-            "cells": table(eligible, invalid, unavailable),
-            "supplemental": table(qualified, withheld, set(), supplemental=True)}
+            "planned": len(cells), "compared": len(eligible), "cells": primary,
+            "supplemental": additional, "shared_raster_requests": shared}
+
+
+def flag_conflicts(primary, additional, shared):
+    """Keep both original verdicts and identify timings with conflicting evidence."""
+    for name, row in primary.items():
+        if row["status"] != "compared":
+            continue
+        if name in additional and additional[name]["status"] == "withheld":
+            row["cautions"] = ["The extra check at this client count failed"]
+    for group in shared:
+        for name in group:
+            others = sorted(set(group) - {name})
+            for rows in (primary, additional):
+                if name not in rows or rows[name]["status"] != "compared":
+                    continue
+                # A separate protocol can reuse the exact same GeoServer request.
+                # Preserve the original pair, but show the conflicting evidence.
+                for other in others:
+                    if (primary[other]["status"] != "compared" or
+                            (other in additional and additional[other]["status"] != "compared")):
+                        rows[name].setdefault("cautions", []).append(
+                            f"The same GeoServer request appears in {other}, which failed a check")
 
 
 def markdown(report):
@@ -248,6 +273,14 @@ def markdown(report):
              "The table shows the median ratio and the full range across pairs. "
              "A range crossing 1 means the faster server changed between runs. "
              "These ranges describe observed variation, without estimating statistical significance."), ""]
+    cautions = sum(bool(row.get("cautions")) for row in report["cells"].values())
+    if report.get("shared_raster_requests"):
+        lines.extend([("GeoServer received identical requests in some WCS and ImageServer comparisons. "
+                      "These rows share a reference workload and cannot count as independent results."), ""])
+    if cautions:
+        lines.extend([(f"**{cautions} primary comparisons have conflicting evidence.** "
+                      "An extra control at the same client count or a test using the same GeoServer request "
+                      "failed a check. Keep the marked timings for diagnosis only."), ""])
     lines.extend(table_lines(report["cells"]))
     if report.get("supplemental"):
         checks = report["supplemental"]
@@ -268,11 +301,26 @@ def format_ratio(value):
 def table_lines(cells, level="##"):
     lines = []
     previous = None
+    notes = {}
+
+    def explain(note):
+        note = " ".join(note.split()).replace("|", "&#124;")
+        if len(note) <= 96:
+            return note
+        return f"see note {notes.setdefault(note, len(notes) + 1)}"
+
+    def finish_table():
+        if notes:
+            lines.append("")
+            lines.extend(f"{number}. {note}" for note, number in notes.items())
+            notes.clear()
+
     for name, row in cells.items():
         family, scenario = name.split("/", 1)
         if family == "raster":
             family, scenario = scenario.split("/", 1)
         if previous != family:
+            finish_table()
             previous = family
             tier = {"native_tile_delivery": "Native tile delivery", "baseline": "Baseline with warm service state"}
             lines.extend(["", f"{level} {TITLES[family]}", "", f"*{tier[row['cache_tier']]}*", ""])
@@ -287,14 +335,18 @@ def table_lines(cells, level="##"):
             scenario = "mixed"
         prefix = f"| {scenario} | {row['clients']} |"
         if row["status"] != "compared":
-            note = " ".join(row["reason"].split()).replace("|", "&#124;")
+            note = explain(row["reason"])
             lines.append(f"{prefix} — | — | — | — | — | {row['status']} ({note}) |")
             continue
         values = [row[server][key]["median"] for key in ("rps", "p95") for server in suite.SERVERS]
         ratio = row["honua_over_geoserver"]["rps"]
         metrics = " | ".join(f"{v:,.2f}" for v in values)
+        warning = ""
+        if row.get("cautions"):
+            warning = " **Diagnostic only** (" + explain(". ".join(row["cautions"])) + ")"
         lines.append(f"{prefix} {row['pairs']} | {metrics} | {format_ratio(ratio['median'])}× "
-                     f"({format_ratio(ratio['min'])}–{format_ratio(ratio['max'])}) |")
+                     f"({format_ratio(ratio['min'])}–{format_ratio(ratio['max'])}){warning} |")
+    finish_table()
     return lines
 
 

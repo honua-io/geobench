@@ -610,9 +610,39 @@ def replay_raster(path, cpus, levels):
     return summary, frozenset(cells), withheld
 
 
-def raster(path, jobs):
+def raster_request_urls(path, cells):
+    """Bind each measured cell to one GeoServer request across all repetitions."""
+    urls = {}
+    for pair in load(path)["pairs"]:
+        vu = pair["vus"]
+        seen = set()
+        shapes = load(path.parent / pair["results_dir"] / "geoserver-response-shapes.json")
+        for entry in shapes["entries"]:
+            cell = f"raster/{entry['suite']}/{entry['request']}/vu{vu}"
+            url = entry["url"]
+            require(cell in cells and cell not in seen and isinstance(url, str)
+                    and urlparse(url).scheme in ("http", "https") and urlparse(url).netloc,
+                    f"invalid GeoServer raster request for {cell}")
+            seen.add(cell)
+            require(urls.setdefault(cell, (vu, url)) == (vu, url), f"GeoServer request drift for {cell}")
+        require(seen == {c for c in cells if c.endswith(f"/vu{vu}")}, "missing GeoServer raster request")
+    require(urls.keys() == cells, "incomplete GeoServer raster requests")
+    return urls
+
+
+def shared_raster_requests(urls):
+    """Report exact URL aliases within a load level without exposing private addresses."""
+    groups = {}
+    for cell, key in urls.items():
+        groups.setdefault(key, []).append(cell)
+    return sorted(sorted(g) for g in groups.values() if len(g) > 1)
+
+
+def raster(path, jobs, *, requests=None):
     _, cells, withheld = replay_raster(path, PLAN["generator_cpus"], PLAN["raster"]["vus"])
     require(cells <= {f"raster/{s}" for s in jobs["raster"]["scenarios"]}, "raster scenario mismatch")
+    if requests is not None:
+        requests.update(raster_request_urls(path, cells))
     return cells, withheld
 
 
@@ -1219,9 +1249,13 @@ def verify(index_path):
         for job_id in benchmark_series([root / name for name in index["benchmark"]], jobs):
             add(job_id)
 
+    measured_requests = {}
+
     def raster_results(path, runner):
-        job_id, withheld = runner(path, jobs)
+        requests = {}
+        job_id, withheld = runner(path, jobs, requests=requests) if runner is raster else runner(path, jobs)
         add(job_id)
+        measured_requests.update(requests)
         failed_measurements.update(withheld)
 
     def claim(cells, target):
@@ -1316,6 +1350,7 @@ def verify(index_path):
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
             **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
+            "shared_raster_requests": shared_raster_requests(measured_requests),
             "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}
 
 

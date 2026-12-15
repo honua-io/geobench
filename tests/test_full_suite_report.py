@@ -17,6 +17,39 @@ class ReviewTables(unittest.TestCase):
         self.assertEqual(report.format_ratio(0.5), "0.500")
         self.assertEqual(report.format_ratio(1), "1.000")
 
+    def test_matching_requests_and_failed_load_controls_are_marked_for_review(self):
+        one, other = "raster/wcs/small/vu1", "raster/cog-export/small/vu1"
+        different = "raster/wcs/small/vu16"
+        image = "wms-fixed/native256/vu4"
+        pair = {"honua": {"rps": 10, "p95": 1}, "geoserver": {"rps": 5, "p95": 2}}
+        metrics = report.summarize({1: pair}, 1)
+        good = {"clients": 1, "pairs": 1, "status": "compared", "cache_tier": "baseline", **metrics}
+        bad = {"clients": 1, "status": "withheld", "cache_tier": "baseline", "reason": "wrong pixels"}
+        primary = {one: dict(good), other: bad, different: dict(good, clients=16), image: dict(good, clients=4)}
+        extra = {one: dict(good), other: bad, image: dict(bad, clients=4)}
+        report.flag_conflicts(primary, extra, [[one, other]])
+        self.assertEqual(primary[one]["status"], "compared")
+        self.assertIn(other, primary[one]["cautions"][0])
+        self.assertIn(other, extra[one]["cautions"][0])
+        self.assertNotIn("cautions", primary[different])
+        self.assertIn("this client count", primary[image]["cautions"][0])
+        rendered = report.markdown({"planned": 4, "compared": 3, "cells": primary, "supplemental": extra,
+                                    "shared_raster_requests": [[one, other]]})
+        self.assertIn("2 primary comparisons have conflicting evidence", rendered)
+        self.assertEqual(rendered.count("**Diagnostic only**"), 3)
+        self.assertIn("identical requests", rendered)
+
+    def test_long_exclusions_are_listed_once_below_each_table(self):
+        note = "Response check failed. " * 9
+        row = {"status": "withheld", "clients": 10, "reason": note, "cache_tier": "baseline"}
+        rows = {f"{job}/{scenario}": row for job in ("feature-gsr", "feature-gsr-v2")
+                for scenario in ("a", "b")}
+        text = "\n".join(report.table_lines(rows))
+        self.assertEqual(text.count("withheld (see note 1)"), 4)
+        self.assertEqual(text.count("1. " + note.strip()), 2)
+        self.assertNotIn("note 2", text)
+        self.assertEqual(rows["feature-gsr/a"]["reason"], note)
+
     def test_incomplete_index_stops_before_reading_results(self):
         with patch.object(report.suite, "verify", return_value={
                 "accounted": False, "issues": [], "unaccounted": ["feature-ogc/empty"]}):

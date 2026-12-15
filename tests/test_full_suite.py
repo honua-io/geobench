@@ -606,6 +606,31 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "f=pbf"):
             suite.support_gap(self.save("gap.json", receipt), self.jobs)
 
+    def test_shared_raster_requests_require_identical_urls_and_load(self):
+        pairs, cells = [], set()
+        expected = []
+        for vu in (1, 4):
+            expected.append([f"raster/{track}/small/vu{vu}" for track in ("cog-export", "wcs")])
+            for rep in (1, 2):
+                folder = f"trial-{vu}-{rep}"
+                (self.root / folder).mkdir()
+                pairs.append({"results_dir": folder, "vus": vu})
+                entries = []
+                for track, product in (("wcs", "small"), ("wcs", "medium"), ("cog-export", "small")):
+                    cells.add(f"raster/{track}/{product}/vu{vu}")
+                    entries.append({"suite": track, "request": product,
+                                    "url": f"http://host/wcs?size={product}"})
+                shapes = f"{folder}/geoserver-response-shapes.json"
+                self.save(shapes, {"entries": entries})
+        manifest = self.save("manifest.json", {"pairs": pairs})
+        urls = suite.raster_request_urls(manifest, cells)
+        self.assertEqual(suite.shared_raster_requests(urls), expected)
+        for malformed in (entries[:-1], entries + entries[:1], entries[:-1] + [dict(entries[-1], url="wrong")],
+                          entries[:-1] + [dict(entries[-1], url="http://host/wcs?size=medium")]):
+            self.save(shapes, {"entries": malformed})
+            with self.assertRaises(ValueError):
+                suite.raster_request_urls(manifest, cells)
+
     def test_archive_index_requires_full_unique_coverage_and_all_calibrations(self):
         groups = {k: [name for name, job in self.jobs.items() if job["runner"] == k]
                   for k in ("feature", "benchmark", "wms_replay", "raster")}
@@ -643,6 +668,16 @@ class MatrixTest(unittest.TestCase):
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             self.assertTrue(verify()["complete"])
+
+            aliases = ["raster/cog-export/small/vu1", "raster/wcs/small/vu1"]
+
+            def measured(path, jobs, *, requests):
+                requests.update(dict.fromkeys(aliases, (1, "http://host/wcs?size=small")))
+                return "raster", {}
+
+            raster.side_effect = measured
+            self.assertEqual(verify()["shared_raster_requests"], [aliases])
+            raster.side_effect = None
             feature_errors["feature-ogc-v2/mixed:vus:100"] = ["pair1-geoserver measurement: 1 invalid response"]
             failed_windows = verify()
             self.assertFalse(failed_windows["complete"])
