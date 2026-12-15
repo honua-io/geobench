@@ -69,8 +69,9 @@ dedicated external cache. The campaign profile is
 `stable-ogc-source-bounded-honua-automatic-bounded-generator-8cpu`.
 
 The [feature campaign guide](feature-campaigns.md) describes the shared
-checks. This AWS setup uses a separate load generator, a longer warmup
-and GeoServer 3.0.2. Use the settings below when comparing new runs.
+checks. This AWS setup used GeoServer 3.0.2 and a separate load generator
+with eight vCPUs. It followed the standard comparison timing of 180 seconds
+of warmup and 120 seconds of measurement per workload.
 
 ### Machines and resource limits
 
@@ -105,12 +106,14 @@ with the same 8 vCPU and 4 GiB limits as remote k6.
   AWS KMS used the EC2 instance profile. The `automatic-bounded` profile
   allowed six concurrent queries and a pool of 3–6 connections. Adaptive
   concurrency, anonymous pressure admission, per-feature links and response
-  caching were off.
+  caching were off. It ran in Production mode with `HONUA_BENCHMARK_QUIET_LOGS=true`.
+  The default and maximum record limits were 1,000 and 10,000.
 - **GeoServer 3.0.2** used the stable OGC API Features extension and
   Eclipse Adoptium Java `21.0.12.1+1-LTS` with
   `-Xms2g -Xmx2g -XX:+UseG1GC`. Its PostGIS store used a pool of 3–6
   connections, prepared statements with a limit of 50, exposed primary keys
-  and disabled loose bounding boxes.
+  and disabled loose bounding boxes. The image had the extension preinstalled,
+  no community extensions and `GEOSERVER_CSRF_DISABLED=true`.
 - **PostgreSQL 17.5 and PostGIS 3.5.2** used the same image, data and
   indexes for both products. The database allowed 200 connections in total.
   Both applications reached six active source connections in the samples.
