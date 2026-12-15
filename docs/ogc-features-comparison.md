@@ -1,6 +1,6 @@
-# OGC API Features on AWS, December 2026
+# OGC API Features comparison on AWS
 
-With ten users repeatedly searching the same 100,000 points, Honua Server
+In December 2026, ten users repeatedly searched 100,000 points. Honua Server
 handled **559 mixed searches per second** and GeoServer handled **224**.
 Honua completed more searches per second and had a lower 95th-percentile
 response time (p95) in all 20 paired comparisons.
@@ -21,7 +21,7 @@ divides Honua's search rate by GeoServer's within each pair, then takes the
 median and range of those five ratios. The range shows the observed spread
 across runs. It is not a confidence interval.
 
-The [engineering target](../honua-performance-handoff.md) was at least 25%
+The [engineering target](honua-performance-handoff.md) was at least 25%
 more searches per second with equal or lower p95 in four of five pairs for
 each workload. Mixed, larger area and parks met it in all five pairs.
 Small area missed it in all five, with a median gain of 17.8%.
@@ -61,6 +61,16 @@ include only valid responses that finished during the 120-second window.
 | Parks | 5 | 139,350 | 109,499 | 1,161.25 | 912.49 | 11.03 | 14.44 |
 
 ## Test setup
+
+All rows use the [bounded baseline and baseline cache tier](../METHODOLOGY.md#configuration-tiers).
+Each application has the same fixed database budget. The warmup allows
+database buffers and execution plans to fill. Neither server has a
+dedicated external cache. The campaign profile is
+`stable-ogc-source-bounded-honua-automatic-bounded-generator-8cpu`.
+
+The [feature campaign guide](feature-campaigns.md) describes the shared
+checks. This AWS setup uses a separate load generator, a longer warmup
+and GeoServer 3.0.2. Use the settings below when comparing new runs.
 
 ### Machines and resource limits
 
@@ -106,13 +116,13 @@ with the same 8 vCPU and 4 GiB limits as remote k6.
   Both applications reached six active source connections in the samples.
   PostgreSQL used 128 MiB of shared buffers, 4 MiB of work memory and
   JIT enabled. The table had a GiST index on `geom` and B-tree indexes on
-  the `id` primary key,
-  `category`, `status`, `temperature` and `feature_name` (`varchar_pattern_ops`).
+  the `id` primary key, `category`, `status`, `temperature` and `feature_name`
+  (`varchar_pattern_ops`).
 
 ### Data and requests
 
-The [generator](../../data/small/generate.py) produced 100,000 synthetic
-points with seed 42. The [v1 corpus](../../config/feature-corpus-v1.json)
+The [generator](../data/small/generate.py) produced 100,000 synthetic
+points with seed 42. The [v1 corpus](../config/feature-corpus-v1.json)
 uses longitude and latitude in `OGC:CRS84`. Anonymous GETs requested
 all ten attributes and geometry with `f=json&limit=100&sortby=id`,
 exact `numberMatched` and `Accept-Encoding: identity`. k6 accepted
@@ -170,7 +180,7 @@ Calibration covered the mixed workload at ten users. Each product ran
 three times in each condition. The largest difference between a local
 median and its remote baseline was 2.15%. Turning monitoring on locally
 changed p95 by −0.80% on Honua and −0.15% on GeoServer. Both products
-passed the [5% calibration checks](../feature-campaigns.md).
+passed the [5% calibration checks](feature-campaigns.md).
 
 | Product | Local, monitoring off (searches/s, p95 ms) | Local, monitoring on | Separate generator |
 | --- | ---: | ---: | ---: |
@@ -190,7 +200,19 @@ Recomputing the results from the raw k6 recordings reproduced all 40
 measurement rows. The generator's peak sampled CPU utilization was 13.1%
 across the 40 measured and six remote calibration windows.
 
-## Run identity and reproducibility
+## How to compare a new build
+
+1. Generate the dataset from seed 42 and check the dataset hash below.
+   Keep the workload, cache tier, resource limits and application settings
+   fixed. Record the image IDs and harness revision for the new run.
+2. Calibrate both products with the mixed workload before collecting the
+   five pairs. Repeat calibration whenever the monitoring or host setup
+   changes. Check the response contract on each fresh stack.
+3. Compare the same search within each pair at ten users. Keep other
+   client counts, images and workloads in separate tables. Follow the
+   [review and promotion process](../published/README.md) for new records.
+
+### Reference run and reproducibility
 
 Run `ogc-aot-20261214-aws-controller` finished at 05:49:47 UTC on
 15 December 2026 (14 December in Hawaii). The recorded GeoBench revision

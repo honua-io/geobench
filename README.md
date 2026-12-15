@@ -22,7 +22,7 @@ This December 2026 comparison covers repeated searches for point data
 through OGC API Features. Map rendering, raster imagery and edits were
 outside its scope.
 
-[Exact test setup, results for each run and limitations](docs/evidence/ogc-features-2026-12.md)
+[Exact test setup, results for each run and limitations](docs/ogc-features-comparison.md)
 · [How GeoBench checks comparisons](docs/feature-campaigns.md)
 
 ## About GeoBench
@@ -72,7 +72,7 @@ servers support which rows.
 
 ## Servers In The Harness
 
-These are the harness defaults. The [December test](docs/evidence/ogc-features-2026-12.md)
+These are the harness defaults. The [December test](docs/ogc-features-comparison.md)
 used a native AOT build of Honua Server and GeoServer 3.0.2.
 
 | Server | Runtime | Default Image |
