@@ -24,8 +24,12 @@ class ReviewTables(unittest.TestCase):
         self.assertIn("Initial | Honua | 2.000% | 5.490%", table)
         self.assertIn("Pooled | GeoServer | — | —", table)
         self.assertIn("withheld", table)
+        self.assertIn("All three GeoServer rows cover only the monitoring overhead check", table)
         controls["repeat"] = {"passed": True, "servers": {}}
-        self.assertIn("Only the repeat supplied timings", "\n".join(report.control_lines(controls)))
+        table = "\n".join(report.control_lines(controls))
+        self.assertIn("Only the repeat supplied timings", table)
+        self.assertIn("The initial calibration stopped", table)
+        self.assertNotIn("All three GeoServer rows", table)
 
     def test_small_positive_ratio_is_visible_for_tile_delivery(self):
         self.assertEqual(report.format_ratio(1 / 3200), "0.000313")

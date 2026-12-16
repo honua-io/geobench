@@ -273,13 +273,22 @@ def flag_conflicts(primary, additional, shared):
 def control_lines(controls):
     decision = ("The repeat passed. Only the repeat supplied timings." if controls["repeat"]["passed"] else
                 "The repeat also failed. All complex OGC timings are withheld.")
+    stopped = [name for name in ("original", "repeat") if controls[name].get("step") == "isolated-honua"]
+    if len(stopped) == 2:
+        scope = ("Both calibrations stopped at Honua’s isolated load test. "
+                 "All three GeoServer rows cover only the monitoring overhead check.")
+    elif stopped:
+        trial = "initial calibration" if stopped == ["original"] else "repeat"
+        scope = (f"The {trial} stopped at Honua’s isolated load test. "
+                 "The GeoServer figures for that attempt and the pooled figures cover only monitoring overhead.")
+    else:
+        scope = ""
     lines = ["## Complex OGC search controls", "",
              f"The initial calibration failed. Both servers repeated the checks under the same settings. {decision}",
              "", ("The table shows the largest absolute difference between control medians. "
              "The limit is 5% for each metric. Pooled values use only controls available in both attempts "
              "and have no effect on the decision. A dash means the comparison was unavailable."), "",
-             ("The first calibration stopped at Honua’s isolated load test. GeoServer’s initial and "
-              "pooled rows cover only the monitoring overhead check."), "",
+             *([scope, ""] if scope else []),
              "| Attempt | Server | Request rate | p95 latency |",
              "| --- | --- | ---: | ---: |"]
     for label, servers in (("Initial", controls["original"]["servers"]),
