@@ -64,6 +64,12 @@ function responseByteLength(response) {
 
 function shouldFullValidate(iteration) {
   if (validationSampleRate <= 1) return true;
+  // One sample per block, rotating through the weighted mix. The previous
+  // cycle + slot rule sampled just once in the first 919 requests at 1:100.
+  if (validationSampleRate % selected.length === 0) {
+    const block = Math.floor(iteration / validationSampleRate);
+    return iteration % validationSampleRate === block % selected.length;
+  }
   const cycle = Math.floor(iteration / selected.length);
   const slot = iteration % selected.length;
   return (cycle + slot) % validationSampleRate === 0;

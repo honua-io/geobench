@@ -45,17 +45,20 @@ def output_size(name):
 NATIVE256_BBOX = aligned_bbox("native256")
 
 
-def source_band(src, window, size=None):
-    # Read native pixels first so GDAL cannot silently choose a decimated overview.
-    values = src.read(1, window=window)
-    mask = src.read_masks(1, window=window)
+def nearest_pixels(values, mask, size):
     if size and values.shape != (size, size):
         import numpy as np
 
         # floor((k + 1/2) * source_size / output_size) at each output pixel center.
         centers = 2 * np.arange(size) + 1
         indices = np.ix_(centers * values.shape[0] // (2 * size), centers * values.shape[1] // (2 * size))
-        values, mask = values[indices], mask[indices]
+        return values[indices], mask[indices]
+    return values, mask
+
+
+def source_band(src, window, size=None):
+    # Read native pixels first so GDAL cannot silently choose a decimated overview.
+    values, mask = nearest_pixels(src.read(1, window=window), src.read_masks(1, window=window), size)
     expected = {
         "dtype": values.dtype.name,
         "sample_sha256": hashlib.sha256(values.astype(values.dtype.newbyteorder("<"), copy=False).tobytes()).hexdigest(),
@@ -115,6 +118,48 @@ def matches_aligned_request(entry, name):
     except ValueError:
         return False
     return False
+
+
+def aligned_difference(path, source, entry, body):
+    """Explain a failed fixed-window check using the original reply, without changing the verdict."""
+    pixels = entry.get("decoded_pixels") or {}
+    size = source.get("output_size")
+    if (source.get("status") != "aligned" or not matches_aligned_request(entry, entry["request"])
+            or entry.get("image_format") != "tiff" or pixels.get("status") != "decoded"
+            or entry.get("dimensions") != {"width": size, "height": size}
+            or len(pixels["bands"]) != 1 or pixels.get("crs") != "EPSG:4326"):
+        return None
+    delta = [actual - expected for actual, expected in zip(pixels["transform"], source["transform"], strict=True)]
+    if (all(pixels["bands"][0].get(key) == value for key, value in source["band"].items())
+            and all(abs(offset) <= 5e-9 for offset in delta)):
+        return None
+
+    import numpy as np
+    import rasterio
+    from rasterio.io import MemoryFile
+    from rasterio.windows import Window
+
+    try:
+        window = Window(source["column"], source["row"], source["source_width"], source["source_height"])
+        with rasterio.open(path, driver="GTiff") as src, MemoryFile(body) as memory, memory.open(driver="GTiff") as dst:
+            raw, valid = src.read(1, window=window), src.read_masks(1, window=window)
+            expected, mask = nearest_pixels(raw, valid, size)
+            samples, observed_mask = dst.read(1), dst.read_masks(1)
+            result = {
+                "pixels": size * size,
+                "different_samples": int(np.count_nonzero(samples != expected)),
+                "different_masks": int(np.count_nonzero(observed_mask != mask)),
+                "transform_delta": delta,
+            }
+            # Diagnostic only. A two-stage reduction is never an accepted reference.
+            if source["source_width"] >= 2 * size:
+                reduced, reduced_mask = nearest_pixels(raw[::2, ::2], valid[::2, ::2], size)
+                result["matches_stride_2_samples_and_mask"] = (
+                    np.array_equal(samples, reduced) and np.array_equal(observed_mask, reduced_mask)
+                )
+            return result
+    except (ValueError, OSError, rasterio.errors.RasterioError) as exc:
+        return {"status": "unavailable", "reason": type(exc).__name__}
 
 
 def verify_source_window(path: Path, specs, server, fetch):

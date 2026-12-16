@@ -23,7 +23,11 @@ from typing import Any
 
 from feature_contract import WMS_TARGETS
 from raster_evidence import decoded_raster_pixels, raster_shape
-from raster_source_evidence import aligned_bbox, verify_source_window
+from raster_source_evidence import (
+    aligned_bbox,
+    aligned_difference,
+    verify_source_window,
+)
 from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
@@ -1074,6 +1078,8 @@ def main() -> int:
     if "geoservices-identify" in enabled_tests:
         requests.extend(geoservices_identify_requests(server))
 
+    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
+    aligned_samples = []
     entries = []
     for spec in requests:
         try:
@@ -1092,7 +1098,10 @@ def main() -> int:
                     "status": status,
                     "content_type": content_type,
                 }
-                entries.append(summarize_entry(entry, body, None))
+                summary = summarize_entry(entry, body, None)
+                entries.append(summary)
+                if raster_source and spec.get("window_mode") == "aligned" and summary.get("raster_header_valid"):
+                    aligned_samples.append((summary, body))
         except Exception as exc:  # noqa: BLE001 - record each failed diagnostic request
             entries.append(summarize_error(spec, type(exc).__name__))
 
@@ -1103,10 +1112,13 @@ def main() -> int:
         "entries": entries,
     }
 
-    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
     coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
     if raster_source and coverage_specs:
         output["raster_source"] = verify_source_window(Path(raster_source), coverage_specs, server.name, http_get)
+        windows = output["raster_source"].get("aligned_windows", {})
+        for entry, body in aligned_samples:
+            if difference := aligned_difference(Path(raster_source), windows.get(entry["request"], {}), entry, body):
+                entry["source_difference"] = difference
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)

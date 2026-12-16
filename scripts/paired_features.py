@@ -14,11 +14,16 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from feature_calibration import GROUPS
 from feature_contract import MODES
-from feature_evidence import calibration_failures
+from feature_evidence import (
+    artifact_matches,
+    balanced_calibration,
+    calibration_failures,
+)
 
 SERVERS = ["honua", "geoserver"]
-GROUPS = ("observer_off", "observer_on", "isolated_generator")
+
 ORDER = [SERVERS, SERVERS[::-1], SERVERS, SERVERS[::-1], SERVERS]
 FEATURE = "run-feature-campaign.py"
 
@@ -100,6 +105,7 @@ def verify_plan(plan, remote, job, revision):
                     reuse_fixture=False, honua_compilation="native-aot")
     for key, value in expected.items():
         require(plan[key] == value, f"Wrong campaign setting {key}")
+    require_design(plan)
     require(not plan.get("smoke") and plan["corpus"]["requests"]
             and plan["generator_budget"]["cpus"] == 8 and plan["host_identity"]["logical_cpus"] >= 8,
             "Unexpected workload or CPU budget")
@@ -182,12 +188,63 @@ def observer_report(directory, plan):
     return observer_path, observer
 
 
+def require_design(plan):
+    required = plan["protocol"] == "ogc" and plan.get("corpus_key") == "v2"
+    require(balanced_calibration(plan) == required, "Complex OGC comparisons require within-fixture rotation")
+    return required
+
+
+def verify_balanced(directory, plan, generator):
+    from feature_control_review import review_balanced
+    _, remote, failures = review_balanced(directory, plan, generator)
+    require(not failures, f"Balanced calibration failed: {failures}")
+    return {server: {"receipt_sha256": digest(directory / f"calibration-{server}.json"), "generator": remote}
+            for server in SERVERS}
+
+
+def verify_calibration_archive(directory, plan):
+    """Match the runner's copied Honua controls to the verified source receipt after relocation."""
+    expected = read(directory / "calibration-honua.json")
+    for group in GROUPS:
+        for i, row in enumerate(expected[group]):
+            filename = f"{group}-{i}-{row['sha256']}.jsonl"
+            original = plan["calibration"][group][i]["raw_points"]
+            require(Path(original).parts[-3:] == (directory.name, "calibration", filename)
+                    and artifact_matches(directory / "calibration" / filename, row["sha256"]),
+                    "Archived calibration stream changed")
+            row["raw_points"] = original
+    require(plan["calibration"] == expected, "Embedded calibration differs from the Honua control receipt")
+
+
 def verify_calibrations(directory, plan):
     directory = directory.resolve()
-    _, observer = observer_report(directory, plan)
-    summary = verify_receipts(directory, plan, observer, read(directory / "generator-probe.json"))
+    generator = read(directory / "generator-probe.json")
+    if require_design(plan):
+        summary = verify_balanced(directory, plan, generator)
+        verify_calibration_archive(directory, plan)
+    else:
+        _, observer = observer_report(directory, plan)
+        summary = verify_receipts(directory, plan, observer, generator)
     require(read(directory / "both-calibrations.json") == {"binding": plan["binding"], "receipts": summary},
             "Calibration receipts have changed")
+
+
+def gsr_smoke(directory, plan, common):
+    """Run the entire ordered-page preflight on both servers before any controls."""
+    output = directory / "gsr-smoke"
+    # The single short load scenario follows the mandatory full-corpus checks
+    # and reverse-order probe. It is diagnostic traffic only.
+    args = [*common, "--mode", "diagnostic", "--smoke", "--output", output,
+            "--scenarios", plan["corpus"]["requests"][0]["id"]]
+    if plan["corpus_key"] == "v2":
+        args.append("--capture-gsr-page")
+    run(directory, FEATURE, *args, "--prepare-only")
+    smoke = read(output / "campaign.json")
+    for key in ("protocol", "servers", "corpus", "images", "dataset_sha256", "effective_compose",
+                "honua_profile", "isolated_generator", "generator_budget", "compression", "harness"):
+        require(smoke[key] == plan[key], f"GSR diagnostic differs from comparison in {key}")
+    run(directory, FEATURE, *args, "--resume")
+    verify_attempts(output, read(output / "report.json"), [SERVERS], "gsr")
 
 
 def campaign(directory, step, job, revision):
@@ -199,12 +256,11 @@ def campaign(directory, step, job, revision):
             "PostGIS needs a readable executable adapters/honua/init-raster.sh (0755)")
     remote = remote_config()
     flags = [v for k, value in remote.items() for v in ("--" + k.replace("_", "-"), str(value))]
-    args = ["--mode", "comparison", "--servers", *SERVERS, "--protocol", job["protocol"],
-            "--corpus", "v2" if job["corpus"] == "v2" else "v1",
-            "--honua-profile", "automatic-bounded", "--scenarios", ",".join(scenarios),
-            "--number-matched-policy", "Exact", "--compression", "identity", "--generator-cpus", "8",
-            "--validation-sample-rate", "100", "--seed", "42", "--aws-kms-instance-profile",
-            "--output", directory, *flags]
+    common = ["--servers", *SERVERS, "--protocol", job["protocol"],
+              "--corpus", "v2" if job["corpus"] == "v2" else "v1", "--honua-profile", "automatic-bounded",
+              "--number-matched-policy", "Exact", "--compression", "identity", "--generator-cpus", "8",
+              "--validation-sample-rate", "100", "--seed", "42", "--aws-kms-instance-profile", *flags]
+    args = [*common, "--mode", "comparison", "--scenarios", ",".join(scenarios), "--output", directory]
     if job["corpus"] == "v2" and job["protocol"] == "ogc":
         args.append("--record-invalid-windows")
     step("prepare")
@@ -216,16 +272,23 @@ def campaign(directory, step, job, revision):
         require(Path("data/complex/init.sql").stat().st_mode & 0o004, "PostGIS needs readable complex init.sql")
     generator = probe(remote, plan["images"]["k6"])
     write(directory / "generator-probe.json", generator)
+    if job["protocol"] == "gsr":
+        step("gsr-smoke")
+        gsr_smoke(directory, plan, common)
     calibration = ["--campaign", directory, "--scenarios", scenario]
     step("observer")
     run(directory, "run-observer-calibration.py", *calibration)
-    observer_path, observer = observer_report(directory, plan)
-    for server in SERVERS:
-        step("isolated-" + server)
-        run(directory, "run-isolated-generator.py", *calibration, *flags, "--server", server,
-            "--observer-report", observer_path, "--output-calibration", directory / f"calibration-{server}.json")
-    step("verify-calibration")
-    summary = verify_receipts(directory, plan, observer, generator)
+    if require_design(plan):
+        step("verify-calibration")
+        summary = verify_balanced(directory, plan, generator)
+    else:
+        observer_path, observer = observer_report(directory, plan)
+        for server in SERVERS:
+            step("isolated-" + server)
+            run(directory, "run-isolated-generator.py", *calibration, *flags, "--server", server,
+                "--observer-report", observer_path, "--output-calibration", directory / f"calibration-{server}.json")
+        step("verify-calibration")
+        summary = verify_receipts(directory, plan, observer, generator)
     write(directory / "both-calibrations.json", {"binding": plan["binding"], "receipts": summary})
     require(read(directory / "attempts.json") == [], "Unexpected previous attempts")
     require(probe(remote, plan["images"]["k6"]) == generator, "Generator drift before comparison")

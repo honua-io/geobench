@@ -67,6 +67,64 @@ At 16 clients, 10 of the 21 invalid WCS replies at the default and both failures
 
 The original four-CPU k6 calibration checked response headers and dimensions. We stopped after all five pairs because those checks could miss wrong pixels. Keep its manifest and raw files for diagnosis. Only the replacement series with per-response digests and a separate warmup for each product is eligible for timing.
 
+### Probe zero tile cache capacity
+
+Use a separate disposable project for each setting and client count. Prepare the pinned images and source as above, then run the [WMS setup](#wms-getmap-on-raster-imagery) through `publish.sh` with a fresh project name and receipt directory. Stop before timing. This loopback probe tests intermittent errors on six WCS products and three WMS windows. It omits the separate 600 → 256 mismatch.
+
+Use `0.5` as the control. [GeoServer documents](https://docs.geoserver.org/3.0.x/en/user/configuration/image_processing/) a capacity strictly between zero and one. The REST endpoint in 3.0.2 accepts and persists `0.0`, which gives a zero-byte budget. Use that value only for diagnosis. The in-range candidate `0.0000001` gives 214 bytes on the specified 2 GiB heap. With a threshold of 0.75, ImageN 0.9.3 gives the cache a weight limit of 160 bytes, smaller than the overhead of a single tile. These settings limit retention. Requests still enter the tile cache code. Record the actual settings after restart.
+
+```bash
+(
+  set -euo pipefail
+  capacity=0.0000001  # repeat separately with 0.5 and 0.0
+  clients=16          # repeat separately with 1
+  out="$GEOBENCH_RASTER_RECEIPT_DIR/probe-$capacity-$clients"
+  mkdir "$out"
+  [[ "$GS_URL" == "http://localhost:$GEOSERVER_PORT" ]]
+  settings="$GS_URL/geoserver/rest/settings"
+  read_jai() {
+    curl -fsS -u admin:geoserver "$settings.xml" | sed -n '/<jai>/,/<\/jai>/p'
+  }
+  read_jai > "$out/jai-before.xml"
+  grep -Fq '<memoryCapacity>0.5</memoryCapacity>' "$out/jai-before.xml"
+  if [[ "$capacity" != 0.5 ]]; then
+    jai=$(sed "s|<memoryCapacity>0.5<|<memoryCapacity>$capacity<|" "$out/jai-before.xml")
+    curl -fsS -u admin:geoserver -X PUT -H 'Content-Type: application/xml' \
+      -d "<global>$jai</global>" "$settings"
+  fi
+  docker compose --profile geoserver restart --timeout 45 geoserver
+  curl -fsS --retry 75 --retry-all-errors --retry-delay 2 -o /dev/null "$GS_URL/geoserver/web/"
+  read_jai > "$out/jai.xml"
+  python3 - "$out" "$capacity" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+def settings(file):
+    return {k.tag: k.text for k in ET.parse(Path(sys.argv[1]) / file).getroot()}
+
+before, after = settings("jai-before.xml"), settings("jai.xml")
+before["memoryCapacity"] = float(sys.argv[2])
+after["memoryCapacity"] = float(after["memoryCapacity"])
+if before != after or float(after["memoryThreshold"]) != 0.75:
+    raise SystemExit("Unexpected ImageN configuration after restart")
+PY
+  status=0
+  for track in wcs wms; do
+    count=16384
+    if [[ "$clients" == 1 ]]; then count=2048; fi
+    if [[ "$track" == wms ]]; then count=$((count / 2)); fi
+    taskset -c 0-3,8-11 python3 scripts/probe-geoserver-raster.py "$out/$track" \
+      --track "$track" --source "$GEOBENCH_RASTER_PATH" --port "$GEOSERVER_PORT" \
+      --clients "$clients" --count "$count" | tee "$out/$track.json" || status=1
+  done
+  docker compose --profile geoserver logs geoserver | gzip > "$out/server.log.gz"
+  exit "$status"
+)
+```
+
+Keep every probe, including its request manifest, event log, response bodies and failures. To check the saved evidence offline, repeat the Python command with `--replay` in place of `--port "$GEOSERVER_PORT"`. A clean probe cannot reinstate an invalid timing. A new configuration requires fresh preflight, generator calibration and paired measurements at all client counts. Keep those results separate from the original series.
+
 ## WCS and GeoTIFF export
 
 The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. Honua imports the cells into PostGIS raster blocks. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
@@ -91,7 +149,11 @@ This is a warm, repeated request for four source pixels. Honua disables WCS resp
 
 Preserve both response-shape files from a short diagnostic run before timing. For each request check the returned dimensions, coordinate reference system, transform, nodata mask and decoded sample values against the aligned source window.
 
-The following example separates the 600 → 256 downsample where GeoServer 3.0.2 returned different samples from the source reference on both tracks. Save it as a failed diagnostic. Never infer performance from this run. If another build passes that check, include `large` on both tracks in all subsequent trials. A product that fails preflight cannot contribute a timing at any concurrency.
+When an aligned TIFF decodes on the requested grid size but differs from the reference, the shape audit adds `source_difference` to the original response entry. It counts differing samples and mask cells and records observed minus expected transform coefficients in GDAL order. For a reduction by at least a factor of two, `matches_stride_2_samples_and_mask` checks whether first taking every other row and column from the top left, then resampling the reduced grid, explains the values. This diagnosis uses the same response bytes without retrying. Only the direct nearest-neighbor reference can pass.
+
+In the saved GeoServer 3.0.2 WCS diagnostics, both `standard/large_v2.tif` and `nosub/large_v2.tif` differ from the source reference at 49,152 of 65,536 pixels. Both match the two-stage sample pattern exactly. The masks and transforms agree with the reference. This observation describes the output without identifying which reader or resampler produced it.
+
+The following example separates this 600 → 256 downsample on both tracks. Save it as a failed diagnostic. Never infer performance from this run. If another build passes that check, include `large` on both tracks in all subsequent trials. A product that fails preflight cannot contribute a timing at any concurrency.
 
 ```bash
 export COMPOSE_FILE="$COMPOSE_FILE:$PWD/config/docker-compose.raster-queue.yml"

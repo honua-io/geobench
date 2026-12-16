@@ -864,6 +864,7 @@ class MatrixTest(unittest.TestCase):
     def test_invalid_feature_discloses_separate_post_validation_failures(self):
         _, attempts, _ = self.gsr_diagnostics()
         for error, text in [
+            ("SQL trace requires executed source feature projections", "feature projections"),
             ("SQL trace requires executed source feature projections and source counts", "source counts"),
             ("Missing executed Honua planner-profile evidence", "planner profile"),
             ("private raw error", "subsequent campaign check"),

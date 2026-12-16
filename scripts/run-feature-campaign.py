@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from feature_contract import (
     ARRIVAL_RATES,
@@ -46,7 +46,9 @@ from feature_contract import (
     validation_sample_rate,
 )
 from feature_evidence import (
+    BALANCED_DESIGN,
     HOST_MEASUREMENT_LOCK,
+    balanced_calibration,
     calibration_failures,
     completed_attempt,
     record_invalid_windows,
@@ -75,11 +77,12 @@ from feature_runtime import (
     read_process_file,
     sql,
 )
-from feature_sql_evidence import validate_source_trace
+from feature_sql_evidence import source_trace_options, validate_source_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
 TRACK_ACTIVITY_QUERY_BYTES = 16 * 1024
+GSR_K6_MAX_BYTES = 32 * 1024**2
 
 
 def write(path, data):
@@ -384,13 +387,21 @@ def share_expected_values(directory, config):
         json.dump(values, stream, allow_nan=False, separators=(",", ":"))
 
 
+class NoGsrRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def capture_gsr_page(directory, config):
     """Spool a diagnostic page to disk before k6 allocates its JavaScript objects."""
     first = config["requests"][0]
     write(directory / "preflight-input.json", config)
-    request = Request(first["url"], headers={"Accept-Encoding": "identity"})
+    # Match the identity-encoded k6 preflight, including redirects: 0.
+    request = Request(first["url"], headers={"Accept": "application/geo+json, application/json",
+                                            "Accept-Encoding": "identity"})
+    opener = build_opener(NoGsrRedirects)
     size = 0
-    with urlopen(request, timeout=120) as response, (directory / "gsr-page.body").open("wb") as output:
+    with opener.open(request, timeout=120) as response, (directory / "gsr-page.body").open("wb") as output:
         while chunk := response.read(1024 * 1024):
             size += len(chunk)
             if size > GSR_CAPTURE_MAX_BYTES:
@@ -401,17 +412,18 @@ def capture_gsr_page(directory, config):
     write(directory / "gsr-page.json", receipt)
     # A size guard alone cannot prove a page violation. The archive verifier
     # must decode the complete captured response and count actual features.
-    if size > 32 * 1024**2:
+    if size > GSR_K6_MAX_BYTES:
         raise ValueError("GSR page retained for offline validation before k6")
 
 
-def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name):
+def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name, *, verify_transfer=False):
     """Execute pinned k6 on a dedicated same-VPC generator VM over SSH."""
     config_file = directory / (name + "-input.json")
     output = directory / (name + ".jsonl")
     recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
                  and name.endswith(("-warmup", "-measurement")))
-    if recording and (output.exists() or output.is_symlink()):
+    verify_transfer = verify_transfer or recording
+    if verify_transfer and (output.exists() or output.is_symlink()):
         raise ValueError(f"{name}: refusing to replace existing point stream")
     log_file = directory / (name + ".log")
     write(config_file, config)
@@ -447,8 +459,8 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
             process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
                                      timeout=config["duration"] + DRAIN_SECONDS + 180)
         remote_points = f"{work_dir}/results/{output.name}"
-        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=recording, timeout=120)
-        if recording:
+        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=verify_transfer, timeout=120)
+        if verify_transfer:
             source_digest = subprocess.check_output(
                 [*ssh, host, "sha256sum " + shlex.quote(remote_points)], text=True, timeout=60).split()[0]
             with output.open("rb") as points:
@@ -462,7 +474,7 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     observed_ids = [row["id"] for row in checks]
     if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
         raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
-    if recording:
+    if verify_transfer:
         write(directory / (name + "-status.json"), {"k6_status": process.returncode, "points_sha256": source_digest})
     if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
         if config["protocol"] == "gsr" or config.get("expected_file"):
@@ -761,9 +773,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                               "ALTER SYSTEM SET auto_explain.log_min_duration=-1", "SELECT pg_reload_conf()"):
                 command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         profile = manifest.get("honua_profile", "baseline") if server == "honua" else None
-        corpus_tables = {("public", name) for name in manifest["corpus"].get("tables", {})} or {("public", manifest["corpus"].get("table", "bench_points"))}
-        require_counts = requires_exact_count(manifest)
-        write(path / "source-query.json", validate_source_trace(trace, profile, allowed_tables=corpus_tables, require_counts=require_counts, wms=manifest.get("protocol") == "wms"))
+        write(path / "source-query.json", validate_source_trace(trace, profile, **source_trace_options(manifest)))
         attempt["response_contract"] = [{k: v for k, v in row.items() if k != "failure"} for row in checks]
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
@@ -1032,7 +1042,8 @@ def main():
         manifest.update(smoke_schedule(corpus_key, args.protocol))
     if args.record_invalid_windows:
         manifest["record_invalid_windows"] = True
-        record_invalid_windows(manifest)
+        manifest["calibration_design"] = BALANCED_DESIGN
+        balanced_calibration(manifest)
     manifest["binding"] = fingerprint(manifest)
     directory = (args.output or ROOT / "results" / ("features-" + time.strftime("%Y%m%dT%H%M%S"))).resolve()
     if not directory.is_relative_to(ROOT / "results"):

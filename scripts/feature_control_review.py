@@ -1,40 +1,27 @@
-"""Replay the original and single repeat of the complex OGC generator controls.
+"""Replay complex OGC generator controls, including both original failed campaigns.
 
 Only the repeat's own controls can qualify its measurements. Medians pooled
 over the two campaigns are a sensitivity check, never an acceptance gate.
 """
 from datetime import datetime
 from pathlib import Path
-from statistics import median
 
 import feature_evidence as evidence
 import paired_features as paired
+from feature_calibration import (
+    GROUPS,
+    ISOLATED,
+    METRICS,
+    OFF,
+    ON,
+    balanced_order,
+    verify_distinct_generator,
+)
+from feature_calibration import control_statistics as _statistics
 from feature_contract import DRAIN_SECONDS
-from paired_features import GROUPS, SERVERS, read, require
+from paired_features import SERVERS, read, require
 
 SCENARIO = "mixed:vus:10"
-METRICS = ("throughput", "p95")
-OFF, ON, ISOLATED = GROUPS
-LIMIT = .05 + 1e-9
-
-
-def _statistics(groups):
-    """Use the same ratios, precision and failure order as calibration_failures."""
-    samples = {key: [{m: row[m] for m in METRICS} for row in rows] for key, rows in groups.items()}
-    medians = {g: {m: median(row[m] for row in rows) for m in METRICS} for g, rows in samples.items()}
-    changes = {"observer_on_vs_off": {m: medians[ON][m] / medians[OFF][m] - 1 for m in METRICS}}
-    failures = []
-    for metric in METRICS:
-        if ISOLATED in groups:
-            for group in (OFF, ON):
-                delta = medians[group][metric] / medians[ISOLATED][metric] - 1
-                changes.setdefault(group + "_vs_isolated", {})[metric] = delta
-                if abs(delta) > LIMIT:
-                    failures.append(f"local setup unsuitable: {group} {metric} varies by more than 5%")
-        if abs(changes["observer_on_vs_off"][metric]) > LIMIT:
-            failures.append(f"observer overhead exceeds 5%: {metric}")
-    return {"samples": samples, "medians": medians, "failures": failures,
-            "deltas_pct": {key: {m: 100 * value for m, value in row.items()} for key, row in changes.items()}}
 
 
 def _preflight(directory, plan, attempt):
@@ -65,6 +52,13 @@ def _preflight(directory, plan, attempt):
     for request, expected in zip(oracle["requests"], fixed, strict=True):
         suite.check_fields(request, expected)
     values = read(folder / "oracle-values.json")
+    if evidence.balanced_calibration(plan):
+        suite.check_fields(base, {"expected_file": "oracle-values.json", "phase": "warmup", "duration": 1,
+                                  "scenario": fixed[0]["id"], "vus": 1, "validation_sample_rate": 1})
+        specs = fixed + [{"id": "ordering-desc", "order": "desc"}]
+        inputs = base["requests"] + base["preflight_requests"]
+        for idx, (request, spec) in enumerate(zip(inputs, specs, strict=True)):
+            suite.preflight_query(plan["corpus"], attempt["server"], "ogc", request, spec, values, idx)
     queries = oracle["requests"] + oracle["preflight_requests"]
     checks = []
     for idx, (request, value) in enumerate(zip(queries, values, strict=True)):
@@ -96,9 +90,14 @@ def _sample(directory, plan, attempt, setup, group, row, used):
                 and read(directory / (name + "-input.json")) == expected
                 and read(directory / (name + "-preflight.json")) == checks, "Control input or preflight changed")
         digest = hashes[points]
+        if group == ISOLATED and evidence.balanced_calibration(plan):
+            status = name + "-status.json"
+            require(status in hashes and read(directory / status) == {"k6_status": 0, "points_sha256": digest},
+                    "Isolated control transfer or exit status mismatch")
         require(digest not in used, "Reused calibration stream")
         used.add(digest)
-        raw = evidence.summarize(directory / points, plan[phase], phase, window_requests=selected)
+        slots = plan["corpus"]["mixed"] if evidence.balanced_calibration(plan) else None
+        raw = evidence.summarize(directory / points, plan[phase], phase, window_requests=selected, validation_slots=slots)
         require(not raw["failures"] and not raw["counts"].get("clock_anomalies")
                 and not raw["counts"].get("dropped") and set(raw["requests"]) == selected,
                 "Incomplete or invalid control window")
@@ -117,7 +116,10 @@ def _ledger(directory, plan, path, report, server, used):
     require(report["binding"] == plan["binding"] and report["attempts"] == read(directory / (name + "-attempts.json")),
             "Control report and ledger disagree")
     paired.verify_attempts(directory, report, [[server]] * 3 if server else paired.ORDER[:3], "ogc")
-    groups = {s: {g: [] for g in ((ISOLATED,) if server else (OFF, ON))} for s in ([server] if server else SERVERS)}
+    balanced = evidence.balanced_calibration(plan)
+    require(not (balanced and server), "Unexpected independent generator control")
+    treatments = GROUPS if balanced else ((ISOLATED,) if server else (OFF, ON))
+    groups = {s: {g: [] for g in treatments} for s in ([server] if server else SERVERS)}
     for attempt in report["attempts"]:
         rep = attempt["repetition"]
         arm = attempt["server"]
@@ -128,10 +130,12 @@ def _ledger(directory, plan, path, report, server, used):
             require(set(attempt["isolated_rows"]) == {SCENARIO}, "Unexpected isolated scenarios")
             rows = {ISOLATED: attempt["isolated_rows"][SCENARIO]}
         else:
+            order = balanced_order(rep) if balanced else ([ON, OFF] if rep == 2 else [OFF, ON])
             require(set(attempt["calibration_rows"]) == {SCENARIO}
-                    and attempt["observer_order"] == ([ON, OFF] if rep == 2 else [OFF, ON]),
+                    and attempt["observer_order"] == order,
                     "Observer scenario or treatment order changed")
             rows = attempt["calibration_rows"][SCENARIO]
+            require(not balanced or list(rows) == order, "Wrong recorded treatment order")
         require(set(rows) == set(groups[arm]), "Wrong control treatments")
         for key, row in rows.items():
             _sample(directory, plan, attempt, setup, key, row, used)
@@ -167,6 +171,10 @@ def _isolated(directory, plan, probe, path, server, samples, used):
     require(report["server"] == server and report["scenarios"] == {SCENARIO: samples[ISOLATED]}
             and remote["boot_id"] == probe["boot_id"] and remote["logical_cpus"] == probe["docker_cpus"],
             "Isolated report or host mismatch")
+    return _receipt(directory, plan, server, samples, remote)
+
+
+def _receipt(directory, plan, server, samples, remote):
     receipt = read(directory / f"calibration-{server}.json")
     expected = {"server": server, "scenario": SCENARIO, "binding": plan["binding"],
                 "local_generator_identity": plan["host_identity"], "isolated_generator_identity": remote}
@@ -182,9 +190,35 @@ def _isolated(directory, plan, probe, path, server, samples, used):
     return reasons
 
 
+def review_balanced(directory, plan, probe, used=None):
+    """Verify all 36 raw windows before admitting any comparison traffic."""
+    require(evidence.balanced_calibration(plan), "Missing within-fixture calibration design")
+    require(probe["docker_cpus"] == plan["generator_budget"]["cpus"] and probe["boot_id"]
+            and probe["k6_image_id"] == plan["images"]["k6"]["id"], "Wrong control generator")
+    [path] = directory.glob("observer-*-report.json")
+    require(not any(directory.glob("isolated-*"))
+            and list(directory.glob("observer-*-attempts.json")) == [path.with_name(path.name.replace("-report", "-attempts"))]
+            and set(directory.glob("calibration-*.json")) == {directory / f"calibration-{s}.json" for s in SERVERS},
+            "Unscheduled generator control")
+    groups, passed = _observer(directory, plan, set() if used is None else used)
+    remote = read(path)["isolated_generator_identity"]
+    verify_distinct_generator(plan["host_identity"], remote)
+    require(remote.get("node") and remote["boot_id"] == probe["boot_id"] and remote["logical_cpus"] == probe["docker_cpus"],
+            "Isolated generator host mismatch")
+    failures = {}
+    for server in SERVERS:
+        reasons = _receipt(directory, plan, server, groups[server], remote)
+        if reasons:
+            failures[server] = reasons
+    require(passed == (not failures), "Combined calibration gate mismatch")
+    return groups, remote, failures
+
+
 def _terminal(directory, status, step, failures):
     if step == "observer":
         reason = "ValueError: Observer calibration failed, see observer report"
+    elif step == "verify-calibration":
+        reason = f"ValueError: Balanced calibration failed: {failures}"
     else:
         server = step.removeprefix("isolated-")
         reason = "ValueError: run-isolated-generator.py exited 1, see runner.log and retained reports"
@@ -197,14 +231,7 @@ def _terminal(directory, status, step, failures):
             "Unexpected failure mode or measurements after failed control")
 
 
-def _attempt(directory, used):
-    import full_suite as suite
-
-    job = suite.feature_job("ogc", "v2")
-    plan = suite.feature_plan(directory, {job["id"]: job})
-    require(evidence.record_invalid_windows(plan) and plan["scenarios"][0] == SCENARIO, "Wrong control workload")
-    status = read(directory / "runner-status.json")
-    probe = read(directory / "generator-probe.json")
+def _independent(directory, plan, probe, used):
     require(probe["docker_cpus"] == plan["generator_budget"]["cpus"] and probe["boot_id"]
             and probe["k6_image_id"] == plan["images"]["k6"]["id"], "Wrong control generator")
     groups, passed = _observer(directory, plan, used)
@@ -225,6 +252,22 @@ def _attempt(directory, used):
             and set(directory.glob("calibration-*.json")) ==
             {directory / f"calibration-{s}.json" for s in SERVERS if ISOLATED in groups[s]},
             "Unscheduled isolated controls")
+    return groups, passed, failed_step, failures
+
+
+def _attempt(directory, used):
+    import full_suite as suite
+
+    job = suite.feature_job("ogc", "v2")
+    plan = suite.feature_plan(directory, {job["id"]: job})
+    require(evidence.record_invalid_windows(plan) and plan["scenarios"][0] == SCENARIO, "Wrong control workload")
+    status = read(directory / "runner-status.json")
+    probe = read(directory / "generator-probe.json")
+    if evidence.balanced_calibration(plan):
+        groups, _, failures = review_balanced(directory, plan, probe, used)
+        passed, failed_step = not failures, "verify-calibration"
+    else:
+        groups, passed, failed_step, failures = _independent(directory, plan, probe, used)
     if passed:
         paired.verify_calibrations(directory, plan)
         require((status["step"], status["status"]) in {("complete", "passed"), ("comparison", "failed"),

@@ -94,9 +94,23 @@ the temporary environment file.
 For **separate community GSR evidence**, build with a compatible community
 GeoServer base digest and `--build-arg COMMUNITY=gsr`, then run with
 `--protocol gsr`. Both extension versions must match the core and pass the
-independent full-corpus preflight. An unsupported GSR request is a coverage gap;
-there is no fallback to OGC/WFS and no performance ratio for a missing row.
+independent full-corpus preflight. An unsupported GSR request leaves a coverage
+gap. Exclude the row from performance ratios and keep each protocol separate.
 Community modules are [distributed separately from official releases](https://docs.geoserver.org/main/en/user/community/).
+
+Before calibration, the paired runner saves a diagnostic under `gsr-smoke/`
+using the same builds, data, server configuration and isolated generator. Both
+servers must return the requested records in order, including the descending
+probe and the offsets in the corpus. The diagnostic runs one short load scenario
+after the full preflight and stops the campaign if either server fails. For
+the v2 corpus the runner also enables [first-page capture](full-suite.md#checking-a-server-that-ignores-page-limits).
+The capture sends the same Accept and encoding headers as k6 and refuses redirects.
+Keep those diagnostic responses separate from measured results.
+
+In the retained diagnostics the GeoServer `3.0.3-SNAPSHOT` community extension
+returned 100,000 records for each of the three 100-record point pages and
+the descending probe. Recheck a compatible build with `orderByFields`,
+`resultRecordCount` and `resultOffset` before attempting a timed comparison.
 
 ## Run
 
@@ -329,12 +343,16 @@ tables. Earlier runs only matched `bench_points`. They could also miss active
 queries when a long projection placed the table name beyond the first 1 KiB.
 
 `source-query.json` summarizes executed geometry-encoding SELECTs and source
-counts from the SQL trace. For these pinned profiles, every observed feature
-projection must read only the qualified `public.bench_points` relation, including
-inside pagination subqueries. Counts alone, parse/bind messages, SQL literals,
-unqualified names, other schemas and additional feature-data joins cannot prove
-source-backed feature reads. The recognizer targets the SQL shapes of the pinned
-profiles; an unrecognized shape needs a separate diagnostic review. Reporting
+counts from the SQL trace. Feature projections must read only the corpus's
+qualified source tables, including inside pagination subqueries. For v1 this
+is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
+coordinates. The verifier checks the guarded conversion, filter, ordering
+and pagination SQL, including the deep-page seek. GSR page requests omit
+`returnCountOnly`. For the automatic point profile, the trace must still
+show transaction-local serial settings paired with spatial source reads on
+the same database connection. Counts alone, parse/bind messages and SQL
+literals cannot prove source-backed feature reads. An unrecognized query
+shape needs a separate diagnostic review. Reporting
 revalidates the raw trace against its receipt. Older artifacts without this
 receipt do not satisfy the new evidence gate.
 
@@ -377,6 +395,46 @@ It never computes an overall winner or an average of percentiles across scenario
 A selected-scenario campaign only supports claims about those selected rows.
 
 ## Calibration
+
+### Complex OGC API Features comparison
+
+On the prepared two-host deployment, run the entire 15-row job in a fresh
+results directory. Use a new name and the 40-character source revision from the
+Native AOT image.
+
+```bash
+python3 scripts/paired_features.py feature-ogc-v2 \
+  --name "$NEW_CAMPAIGN_NAME" --revision "$HONUA_REVISION"
+```
+
+This job uses the `within-fixture-rotation-v1` design. The two earlier controls
+ran local traffic first, then isolated traffic on fresh fixtures. That left
+changes over time and fixture differences mixed in with the generator effect.
+For each product, start three fresh fixtures and run all three treatments on
+each fixture in the fixed order below. Only the local observer-on treatment
+collects five-second telemetry.
+
+| Repetition | First | Second | Third |
+| --- | --- | --- | --- |
+| 1 | Local, observer off | Local, observer on | Isolated |
+| 2 | Local, observer on | Isolated | Local, observer off |
+| 3 | Isolated | Local, observer off | Local, observer on |
+
+Every treatment runs the same mixed workload with 10 clients, 180 seconds of
+warmup and 120 seconds of measurement, with separate drains. The generator
+fully validates one response per complete block of 100 starts, rotating through
+the ten weighted slots at iterations 0, 101, 202 and so on. Replay checks the
+request mix and validation counts, including requests completed during drain.
+
+The runner keeps one shared calibration ledger and separate product receipts.
+It verifies all 36 raw windows before comparison traffic. For **each** product,
+the median throughput and p95 of each local treatment must be within 5% of
+the isolated generator, and the observer-on medians must be within 5% of
+observer-off. Any rejection stops the job. Keep that evidence and use a new
+campaign name after correcting the cause. Earlier controls remain reviewable
+under their original settings and cannot qualify a new comparison.
+
+### Other feature controls
 
 Collect the local observer half automatically from a prepared campaign:
 

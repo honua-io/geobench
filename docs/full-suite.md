@@ -293,6 +293,33 @@ both a clean measurement and a passing control at that exact client count.
 It cannot qualify a different load or change the primary comparison,
 including when the 16-client control fails.
 
+### Checking intermittent raster errors
+
+Follow the [loopback probe recipe](isolated-raster-campaign.md#probe-zero-tile-cache-capacity)
+on a disposable GeoServer. The probe checks every TIFF against the source
+and every map against the style and window. For older captures, supply
+the original ordered request manifest with `--urls` alongside `--replay`.
+It checks six coverage and three map products. The separate 600-to-256
+alignment error is reproducible on its own.
+
+On the build host we used the campaign image, a 2 GiB JVM heap, a
+four-CPU container with 4 GiB of memory, and separate CPUs for loopback
+traffic. Each row used a fresh container. We checked the cache setting
+after restart. WCS ran first, followed by WMS with the grayscale style.
+Counts exclude one initial check per URL. All initial checks passed.
+
+| Cache fraction | Clients | TIFF requests | HTTP 500 | Incorrect TIFFs with HTTP 200 | Map errors / requests |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.0 | 16 | 16,384 | 1 | 0 | 0 / 8,192 |
+| 0.0 | 1 | 2,048 | 1 | 0 | 0 / 1,024 |
+| 0.5 | 16 | 8,192 | 7 | 12 | 0 / 4,096 |
+
+Zero capacity still produced errors with one client. A separate diagnostic
+with stock GeoServer 3.0.2 and the experimental JVM flags
+`-XX:+UnlockExperimentalVMOptions -XX:hashCode=3` also produced errors.
+Neither experiment establishes the cause. These single-server checks
+cannot qualify a speed result or restore a withheld comparison.
+
 ## Reproducing the feature campaigns
 
 Run `python3 -B scripts/full_suite.py` to expand the plan. For the standard and
@@ -333,6 +360,15 @@ must each be within 5% of the separate generator. The monitored result
 must also be within 5% of the unmonitored result. Both servers must pass
 calibration before timing.
 
+The December complex OGC runs used separate fixtures for the local and
+isolated controls. New [complex OGC runs](feature-campaigns.md#complex-ogc-api-features-comparison)
+rotate the three configurations on each of three fresh fixtures per server
+to reduce the effects of changing load and fixture state. They also spread
+detailed response checks across the measurement window. The same 5% gate
+applies independently to each server. In December, the previous sampler
+could check only the first response in a mixed window of 900 requests.
+Both failed calibrations remain in the December record.
+
 The separate generator runs each timed comparison with an eight-CPU
 quota and 4 GiB of memory. The observer runs on the server host. Each
 scenario warms up for 180 seconds and measures for 120 seconds. The client
@@ -345,7 +381,15 @@ preflight, SQL, calibration and runtime records with each campaign.
 
 ### Checking a server that ignores page limits
 
-For a v2 GeoServices REST diagnostic smoke, add `--capture-gsr-page` to
+New paired GeoServices REST runs check both servers in a separate
+`gsr-smoke` directory before starting calibration. A failed check stops
+the run. The December GeoServer extension returned all 100,000 points for
+a request limited to 100 and returned the small bounding box in the wrong
+order. A separate complex request returned 60,335 features for a limit of
+100. Keep these rows excluded until both implementations return the
+requested page in the prescribed order.
+
+For a standalone v2 GeoServices REST diagnostic smoke, add `--capture-gsr-page` to
 `run-feature-campaign.py` with identity compression and the original corpus.
 The runner saves the first requested page to disk before k6 parses it.
 It stops before k6 above 32 MiB and aborts an incomplete capture above
@@ -353,9 +397,14 @@ It stops before k6 above 32 MiB and aborts an incomplete capture above
 complete response, URL, encoding, status, length and actual feature count.
 A generator memory failure alone cannot establish a server defect. Keep
 both diagnostic attempts under the same corrected request contract.
-Neither contributes to timing. Report missing Honua SQL evidence separately
-from response mismatches. A correct page alone cannot establish that the
-required execution plan was used.
+Neither contributes to timing. Check the Honua SQL trace separately from
+the response. The point queries use a guarded native point projection
+and request features without a separate count. The verifier checks
+that projection and the associated page, source and planner settings.
+The original verifier rejected the Honua traces. After correcting the
+verifier, we checked the recorded hashes and replayed the point trace and
+all four complex traces. All five passed the applicable SQL checks.
+A valid trace cannot compensate for incorrect results from either server.
 
 ## Reviewing the evidence
 

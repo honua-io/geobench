@@ -17,10 +17,9 @@ from feature_contract import (
     DRAIN_SECONDS,
     MODES,
     generator_budget,
-    requires_exact_count,
 )
 from feature_managed_kms import require_managed_source
-from feature_sql_evidence import validate_source_trace
+from feature_sql_evidence import source_trace_options, validate_source_trace
 
 HOST_MEASUREMENT_LOCK = f"/tmp/geobench-feature-campaign-{os.getuid()}.lock"
 
@@ -60,13 +59,14 @@ def point_records(path):
                 yield json.loads(line)
 
 
-def summarize(path, duration, phase="measurement", *, window_requests=None):
+def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None):
     counts = Counter()
     latencies = []
     http_durations = []
     requests = Counter()
     seen = set()
     starts, ends, outcomes, samples = (Counter() for _ in range(4))
+    validations = Counter()
     for entry in point_records(path):
         if entry.get("type") != "Point":
             continue
@@ -109,6 +109,11 @@ def summarize(path, duration, phase="measurement", *, window_requests=None):
             counts["invalid"] += value
         if metric == "feature_validated_full" and tags.get("phase") == phase:
             counts["validated_full"] += value
+        if validation_slots is not None and metric == "feature_validated_full":
+            if (value != 1 or tags.get("phase") not in (phase, "drain")
+                    or tags.get("valid") not in ("true", "false")):
+                raise ValueError("Invalid full validation metric")
+            validations[(tags["request"], tags["phase"], tags["valid"])] += 1
         if metric == "feature_latency" and tags.get("phase") == phase and tags.get("valid") == "true":
             latencies.append(value)
             requests[tags["request"]] += 1
@@ -121,6 +126,19 @@ def summarize(path, duration, phase="measurement", *, window_requests=None):
         if (starts != completed or ends != outcomes
                 or samples != {k: v for k, v in ends.items() if k[1] == phase}):
             raise ValueError("Inconsistent or undrained window evidence")
+    if validation_slots is not None:
+        # Include drain completions. Sampling uses the iteration at request start.
+        n = len(validation_slots)
+        total = sum(starts.values())
+        cycles, tail = divmod(total, n)
+        expected = Counter({key: cycles * count for key, count in Counter(validation_slots).items()})
+        expected.update(validation_slots[:tail])
+        selected = Counter(validation_slots[b % n] for b in range((total + 99) // 100) if b * 100 + b % n < total)
+        actual = Counter()
+        for (request, _, _), count in validations.items():
+            actual[request] += count
+        if starts != expected or validations - ends or actual != selected:
+            raise ValueError("Request mix or full validation sample differs from schedule")
     counts["cancelled"] = counts["started"] - counts["completed"]
     failures = []
     required = {"feature_started", "feature_completed", "feature_latency", "feature_invalid"}
@@ -160,6 +178,19 @@ def record_invalid_windows(manifest):
     return True
 
 
+BALANCED_DESIGN = "within-fixture-rotation-v1"
+
+
+def balanced_calibration(manifest):
+    """Older archived campaigns used independent local and remote fixtures."""
+    if "calibration_design" not in manifest:
+        return False
+    if (manifest["calibration_design"] != BALANCED_DESIGN or not record_invalid_windows(manifest)
+            or manifest["scenarios"][0] != "mixed:vus:10" or len(manifest["corpus"]["mixed"]) != 10):
+        raise ValueError("Unexpected calibration design or workload")
+    return True
+
+
 def completed_attempt(attempt, manifest):
     return (attempt.get("status") == "passed" or
             (attempt.get("status") == "invalid_measurements" and record_invalid_windows(manifest)))
@@ -195,7 +226,9 @@ def summarize_window(path, manifest, contract, scenario, phase):
             or [r["id"] for r in base["preflight_requests"]] != ["ordering-desc"]
             or _load_json(path / f"{name}-input.json") != expected):
         raise ValueError(f"{name}: input differs from preflight or schedule")
-    row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected)
+    slots = manifest["corpus"]["mixed"] if mixed else [scenario]
+    row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected,
+                    validation_slots=slots if balanced_calibration(manifest) else None)
     counts = row["counts"]
     if phase == "measurement" and not selected <= set(row["requests"]):
         row["failures"].append("missing measured corpus requests")
@@ -342,11 +375,8 @@ def _check_attempt(directory, manifest, recording, attempt):
         try:
             source_receipt = json.loads((Path(directory) / attempt["id"] / "source-query.json").read_text())
             profile = manifest.get("honua_profile", "baseline") if attempt["server"] == "honua" else None
-            corpus = manifest.get("corpus") or {}
-            corpus_tables = {("public", name) for name in corpus.get("tables", {})} or {("public", corpus.get("table", "bench_points"))}
-            require_counts = requires_exact_count(manifest)
             if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile,
-                                     allowed_tables=corpus_tables, require_counts=require_counts, wms=manifest.get("protocol") == "wms") != source_receipt:
+                                     **source_trace_options(manifest)) != source_receipt:
                 failures.append(f"attempt {attempt['id']}: source-query evidence mismatch")
             if "source_plans" in source_receipt:
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "

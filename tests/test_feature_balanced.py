@@ -1,0 +1,260 @@
+"""Exercise the rotating controls from fixture setup through offline replay."""
+
+import contextlib
+import gzip
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import feature_control_review as review
+import feature_evidence as evidence
+import full_suite
+import paired_features as paired
+from feature_contract import MODES
+
+spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts/run-observer-calibration.py")
+collector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(collector)
+
+
+def stream(slots, total, phase, p95, drain_last=False):
+    for i in range(total):
+        drain = drain_last and i == total - 1
+        metrics = {"started": 1, "completed": 1, "invalid": 0}
+        if not drain:
+            metrics["latency"] = p95
+        if i % 100 == (i // 100) % len(slots):
+            metrics["validated_full"] = 1
+        for metric, value in metrics.items():
+            tags = {"request": slots[i % len(slots)], "valid": "true",
+                    "phase": "drain" if drain and metric != "started" else phase}
+            yield json.dumps({"type": "Point", "metric": "feature_" + metric, "data": {"value": value, "tags": tags}})
+
+
+class RotatingControls(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.runner = collector.load_runner()
+        self.directory = Path(tmp) / "results" / "iteration"
+        self.directory.mkdir(parents=True)
+        self.plan = {
+            "mode": "comparison", **MODES["comparison"], "record_invalid_windows": True,
+            "calibration_design": evidence.BALANCED_DESIGN, "isolated_generator": {"present": True},
+            "protocol": "ogc", "corpus_key": "v2", "servers": paired.SERVERS,
+            "corpus": json.loads((ROOT / "config/feature-corpus-v2.json").read_text()),
+            "reuse_fixture": False, "compression": "identity", "number_matched_policy": "Exact",
+            "validation_sample_rate": 100, "binding": "test",
+            "scenarios": list(full_suite.feature_job("ogc", "v2")["scenarios"]),
+            "images": {"k6": {"reference": "k6", "id": "abc"}}, "generator_budget": {"cpus": 8},
+            "host_identity": {"node": "sut"}, "order": paired.ORDER, "harness": {"content": "abc"},
+        }
+        self.probe = {"boot_id": "remote", "docker_cpus": 8, "k6_image_id": "abc"}
+        self.remote = {"node": "client", "boot_id": "remote", "logical_cpus": 8}
+        paired.write(self.directory / "campaign.json", self.plan)
+        paired.write(self.directory / "generator-probe.json", self.probe)
+        paired.write(self.directory / "attempts.json", [])
+
+    def preflight(self, folder, attempt):
+        """Supply database replies but retain the runner's actual oracle and k6 input format."""
+        runner = self.runner
+        counts = full_suite.PLAN["feature"]["v2_table_rows"]
+        runner.write(folder / "database.json", {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True})
+        runner.write(folder / "post-load.json", {
+            "statement": "VACUUM (ANALYZE) " + ", ".join("public." + t for t in sorted(counts)),
+            "index": "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)",
+            "ready": True, "vacuum_seconds": 1, "wait_seconds": 2, "workers": [0, 0, 0],
+        })
+        corpus = self.plan["corpus"]
+        sql = Mock(return_value={"features": [{"id": 1}], "matched": 1})
+        config = runner.oracle(corpus, sql)
+        probe = dict(corpus, requests=[{"id": "ordering-desc", "order": "desc"}])
+        config["preflight_requests"] = runner.oracle(probe, sql)["requests"]
+        requests = config["requests"] + config["preflight_requests"]
+        for request in requests:
+            request["url"] = runner.request_url(attempt["server"], "ogc", request, "http://sut:8080", corpus=corpus)
+        runner.write(folder / "oracle.json", config)
+        runner.share_expected_values(folder, config)
+        config.update(protocol="ogc", duration=1, drain=runner.DRAIN_SECONDS, phase="warmup", vus=1,
+                      scenario=requests[0]["id"], validation_sample_rate=1, compression="identity",
+                      require_exact_count=runner.requires_exact_count(self.plan))
+        runner.write(folder / "preflight-input.json", config)
+        checks = [{"id": r["id"], "returned": 1, "expected": 1, "countMetadata": "number",
+                   "encoding": "identity"} for r in requests]
+        attempt.update(rows={}, response_contract=checks)
+        runner.write(folder / "preflight-preflight.json", [dict(c, failure=None) for c in checks])
+        config.update(duration=6, vus=10, validation_sample_rate=self.plan["validation_sample_rate"])
+        return config
+
+    def collect(self, geo_p95=105, change_input=None, bad_transfer=False):
+        def emit(path, config, name, isolated):
+            self.assertEqual("-isolated-" in name, isolated)
+            data = dict(config)
+            if change_input is not None:
+                change_input(name, data)
+            paired.write(path / (name + "-input.json"), data)
+            paired.write(path / (name + "-preflight.json"), paired.read(path / "preflight-preflight.json"))
+            raw = path / (name + ".jsonl")
+            latency = geo_p95 if "geoserver" in path.name and "observer_off" in name else 100
+            points = stream(self.plan["corpus"]["mixed"], 10, config["phase"], latency)
+            raw.write_text("\n".join([json.dumps({"file": str(raw)}), *points]))
+            if isolated:
+                digest = "unexpected" if bad_transfer and name.endswith("-warmup") else paired.digest(raw)
+                paired.write(path / (name + "-status.json"), {"k6_status": 0, "points_sha256": digest})
+            return raw, []
+
+        def execute(directory, plan, attempt, save, calibration_workload):
+            folder = directory / attempt["id"]
+            folder.mkdir()
+            paired.write(folder / "plugins.json", {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}})
+            config = self.preflight(folder, attempt)
+            calibration_workload(folder, {"k6": "x"}, "db", config, attempt, save)
+            hashes = {str(p.relative_to(directory)): paired.digest(p) for p in folder.iterdir()}
+            attempt.update(status="passed", cleaned=True, artifact_sha256=hashes)
+            save()
+
+        runner = SimpleNamespace(
+            ROOT=self.directory.parents[1], write=paired.write, source_fingerprint=lambda: "abc",
+            host_identity=lambda: self.plan["host_identity"], verify_snapshot=Mock(), execute_attempt=execute,
+            run_k6=lambda ids, path, config, name: emit(path, config, name, False),
+            run_remote_k6=lambda host, image, budget, tests, path, config, name, *, verify_transfer:
+                emit(path, config, name, verify_transfer),
+        )
+        args = ["observer", "--campaign", str(self.directory), "--scenarios", "mixed:vus:10"]
+        with (patch.object(collector, "Observer") as observer,
+              patch.object(collector, "load_runner", return_value=runner),
+              patch.object(collector, "remote_host_identity", return_value=self.remote),
+              patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as output):
+            observer.return_value.summary.return_value = {
+                "samples": 1, "failures": [],
+                "max_database_pressure": {"source_sessions": 1, "source_active": 1, "parallel_workers": 0},
+            }
+            self.assertEqual(collector.main(), 0)
+            self.assertEqual(observer.call_count, 6)
+        expected = "rejected (variation exceeds 5%)" if geo_p95 > 105 else "awaiting raw replay"
+        self.assertIn(f"Calibration {expected}.", output.getvalue())
+        self.assertEqual(len(list(self.directory.glob("*/*.jsonl"))), 36)
+
+    def test_equal_to_gate_is_accepted_and_archive_replays_after_move(self):
+        self.collect()
+        summary = paired.verify_balanced(self.directory, self.plan, self.probe)
+        paired.write(self.directory / "both-calibrations.json", {"binding": "test", "receipts": summary})
+        self.plan["calibration"] = paired.read(self.directory / "calibration-honua.json")
+        (self.directory / "calibration").mkdir()
+        for group in paired.GROUPS:
+            for i, row in enumerate(self.plan["calibration"][group]):
+                target = self.directory / "calibration" / f"{group}-{i}-{row['sha256']}.jsonl"
+                target.write_bytes((self.directory / row["raw_points"]).read_bytes())
+                row["raw_points"] = str(target)
+        archive = self.directory.parents[1] / "archive" / self.directory.name
+        archive.parent.mkdir()
+        self.directory.rename(archive)
+        for raw in archive.glob("*/*.jsonl"):
+            raw.with_suffix(".jsonl.gz").write_bytes(gzip.compress(raw.read_bytes()))
+            raw.unlink()
+        paired.verify_calibrations(archive, self.plan)
+        with (patch.dict(self.plan["calibration"], server="geoserver"),
+              self.assertRaisesRegex(ValueError, "Embedded calibration")):
+            paired.verify_calibrations(archive, self.plan)
+        with self.assertRaisesRegex(ValueError, "host mismatch"):
+            paired.verify_balanced(archive, self.plan, dict(self.probe, boot_id="changed"))
+        report = next(archive.glob("observer-*-report.json"))
+        data = paired.read(report)
+        data["attempts"][2]["observer_order"] = data["attempts"][0]["observer_order"]
+        paired.write(report, data)
+        paired.write(next(archive.glob("observer-*-attempts.json")), data["attempts"])
+        with self.assertRaisesRegex(ValueError, "treatment order"):
+            paired.verify_calibrations(archive, self.plan)
+
+    def test_excessive_variation_on_either_server_rejects_and_retains_both_receipts(self):
+        self.collect(geo_p95=105.001)
+        with self.assertRaisesRegex(ValueError, "geoserver.*observer_off p95") as ctx:
+            paired.verify_balanced(self.directory, self.plan, self.probe)
+        _, _, failures = review.review_balanced(self.directory, self.plan, self.probe)
+        status = {"step": "verify-calibration", "status": "failed", "reason": f"ValueError: {ctx.exception}"}
+        review._terminal(self.directory, status, "verify-calibration", failures)
+
+    def test_control_input_with_wrong_phase_rejected_even_with_matching_hash(self):
+        def change(name, data):
+            if name.endswith("observer_on-measurement"):
+                data["phase"] = "warmup"
+
+        self.collect(change_input=change)
+        with self.assertRaisesRegex(ValueError, "Control input or preflight changed"):
+            paired.verify_balanced(self.directory, self.plan, self.probe)
+
+    def test_partial_transfer_rejected(self):
+        self.collect(bad_transfer=True)
+        with self.assertRaisesRegex(ValueError, "transfer"):
+            paired.verify_balanced(self.directory, self.plan, self.probe)
+
+    def test_design_downgrade_rejected(self):
+        self.assertTrue(paired.require_design(self.plan))
+        self.plan.pop("calibration_design")
+        with self.assertRaisesRegex(ValueError, "within-fixture"):
+            paired.require_design(self.plan)
+
+    def test_k6_sampler_replays_weighted_and_single_requests(self):
+        # Execute the actual k6 loop and feed its metric tags to the offline verifier.
+        script = r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
+ .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+const config = JSON.parse(fs.readFileSync(0, 'utf8'));
+const exec = {scenario: {progress: 0, iterationInTest: 0}};
+const selected = [];
+class Metric {
+  constructor(name) {this.name = name;}
+  add(value, tags) {
+    console.log(JSON.stringify({type:'Point',metric:this.name,data:{value,tags}}));
+  }
+}
+const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config),
+  Counter:Metric, Trend:Metric, validateFeatureResponse:()=>null, console,
+  http:{get:(_url, opts)=>{
+    if (opts.responseType === 'text') selected.push(exec.scenario.iterationInTest);
+    exec.scenario.progress += 0.0001;
+    return {status:200,headers:{'Content-Type':'application/json'},body:'{}',json:()=>({})};
+  }}};
+vm.runInNewContext(source + ';this.iterate=iterate;', context);
+for (let i = 0; i < 1102; i++) {
+  exec.scenario.iterationInTest = i;
+  context.iterate();
+}
+const mixed = config.scenario === 'mixed';
+assert.deepEqual(selected, Array.from({length:12}, (_, i)=>100 * i + (mixed ? i % 10 : 0)));
+"""
+        raw = self.directory / "k6.jsonl"
+        for scenario in ("mixed", "parcel-equality"):
+            config = dict(self.plan["corpus"], scenario=scenario, validation_sample_rate=100, phase="measurement",
+                          protocol="ogc", duration=120, vus=10)
+            with raw.open("w") as points:
+                subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                               check=True, text=True, input=json.dumps(config), stdout=points)
+            slots = config["mixed"] if scenario == "mixed" else [scenario]
+            result = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+            self.assertEqual(result["failures"], [])
+            self.assertEqual(result["counts"]["validated_full"], 12)
+
+    def test_full_validation_includes_draining_requests(self):
+        slots = self.plan["corpus"]["mixed"]
+        points = list(stream(slots, 203, "measurement", 100, drain_last=True))
+        raw = self.directory / "raw.jsonl"
+        raw.write_text("\n".join(points))
+        summary = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+        self.assertEqual(summary["counts"]["validated_full"], 2)
+        raw.write_text("\n".join(points[:-1]))
+        with self.assertRaisesRegex(ValueError, "sample differs"):
+            evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)

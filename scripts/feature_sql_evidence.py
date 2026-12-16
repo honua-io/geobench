@@ -2,7 +2,7 @@
 import re
 from collections import Counter
 
-from feature_contract import honua_planner_settings
+from feature_contract import honua_planner_settings, requires_exact_count
 
 HEADER = re.compile(r'^\d{4}-\d\d-\d\d .*?\[(?P<pid>\d+)\] ')
 EXECUTION = re.compile(r'LOG:\s+.*?(?:execute [^:]+|statement):\s*(.*)$')
@@ -97,7 +97,15 @@ def relations(tokens):
     return result
 
 
-def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False):
+GEOMETRY_ENCODERS = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt', 'st_astwkb'}
+
+
+def query_functions(tokens):
+    return {token[1] for index, token in enumerate(tokens[:-1])
+            if token[0] in {'word', 'identifier'} and tokens[index + 1] == ('punct', '(')}
+
+
+def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False, gsr=False):
     """Require executed, transaction-local tuning followed by the matching source read.
 
     This recognizes the pinned Honua batch shapes, not arbitrary PostgreSQL SQL.
@@ -109,6 +117,10 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False)
     automatic = profile == 'automatic-bounded' and not nonpoint
     expected_settings = honua_planner_settings('baseline' if nonpoint and profile == 'automatic-bounded' else profile)
     expected = {kind for kind, settings in expected_settings.items() if settings}
+    # A GSR page never requests returnCountOnly. Automatic planning still
+    # requires serial spatial reads, with each scope local to its backend.
+    if automatic and gsr:
+        expected.discard('count')
     # The automatic first-page plan always turns off both JIT and parallel
     # workers, independently of the settings for standalone count statements.
     first_page_settings = {'jit', 'max_parallel_workers_per_gather'}
@@ -141,17 +153,24 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False)
             validate_first_page(statement, wms=wms)
             observed.update(('count', 'feature'))
             continue
+        if backend not in pending and not (automatic and gsr):
+            continue
+        tokens = query_tokens(statement)
+        functions = query_functions(tokens)
+        spatial = 'st_makeenvelope' in functions
         if backend not in pending:
+            # A missing SELECT ALL marker cannot excuse an unscoped GSR
+            # viewport. Unrelated SELECT ALL and nonspatial pages need no setting.
+            if (spatial and ('public', 'bench_points') in relations(tokens) and
+                    (functions & GEOMETRY_ENCODERS or honua_gsr_point(statement, tokens))):
+                raise ValueError('Missing paired Honua planner setting for GSR viewport')
             continue
         settings = pending.pop(backend)
-        tokens = query_tokens(statement)
-        functions = {token[1] for index, token in enumerate(tokens[:-1])
-                     if token[0] in {'word', 'identifier'} and tokens[index + 1] == ('punct', '(')}
         kind = 'count' if 'count' in functions else 'feature'
         scoped = tokens[:2] == [('word', 'select'), ('word', 'all')]
         source = relations(tokens) == {('public', 'bench_points')}
-        spatial = 'st_makeenvelope' in functions
-        projection = kind == 'count' or bool(functions & {'st_asbinary', 'st_asewkb'})
+        projection = (kind == 'count' or bool(functions & {'st_asbinary', 'st_asewkb'}) or
+                      (gsr and honua_gsr_point(statement, tokens)))
         identity = True
         if kind == 'count' and 'max_parallel_workers_per_gather' in settings:
             tag = 'serial-jit-off-source-count' if 'jit' in settings else 'serial-source-count'
@@ -272,6 +291,50 @@ HONUA_TOTAL_PAGES = tuple(' '.join(f'''
 WMS_TOTAL_PAGE = HONUA_TOTAL_PAGES[1].replace('LIMIT $16 OFFSET $17)', 'LIMIT $16)').removesuffix(' ASC')
 
 
+# Honua returns GSR point coordinates as a PostgreSQL point. Recognize the
+# guarded projection only with the pinned v1 pages, including the deep seek.
+GSR_POINT = '''AS attributes,
+    CASE WHEN GeometryType("geom"::geometry) = 'POINT' THEN (CASE WHEN
+    COALESCE((ST_X("geom"::geometry) + ST_Y("geom"::geometry) + COALESCE(ST_Z("geom"::geometry), 0)
+    + COALESCE(ST_M("geom"::geometry), 0)) * 0, 0) = 0 THEN "geom"::geometry END)::pg_catalog.point END AS xy'''
+
+
+def gsr_point_pages():
+    yield HONUA_SEEK_PAGE
+    filters = [
+        ('(TRUE)', 'ASC', 1), ('(TRUE)', 'DESC', 1),
+        ('(("category")::text = $1)', 'ASC', 2),
+        ('(("feature_name")::text LIKE $1)', 'ASC', 2),
+        ('((("temperature")::double precision >= $1 AND ("temperature")::double precision <= $2))', 'ASC', 3),
+    ]
+    for viewport in (INTERSECTS, SMALL_VIEWPORT):
+        # The GSR projection omits the eleven attribute bind positions.
+        predicate = re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) - 11}', viewport)
+        filters.append((f'(TRUE) AND ({predicate})', 'ASC', 5))
+    for predicate, order, limit in filters:
+        yield f'''FROM ({HONUA_PAGE_SELECT} WHERE {predicate}
+            ORDER BY "__honua_page_order_0" {order} LIMIT ${limit} OFFSET ${limit + 1})
+            AS page_source ORDER BY page_source."__honua_page_order_0" {order}'''
+
+
+GSR_POINT_SUFFIXES = tuple((' '.join(sql.split()), query_tokens(sql))
+                           for sql in (GSR_POINT + ' ' + page for page in gsr_point_pages()))
+
+
+def honua_gsr_point(statement, tokens):
+    if ('word', 'xy') not in tokens and ('word', 'point') not in tokens:
+        return False
+    sql = ' '.join(statement.split())
+    # Check literal values and bind positions in the SQL. Also match executed
+    # tokens so a comment or string cannot supply the expected suffix.
+    for suffix, page_tokens in GSR_POINT_SUFFIXES:
+        if sql.endswith(suffix) and tokens[-len(page_tokens):] == page_tokens:
+            prefix = tokens[:-len(page_tokens)]
+            if ('punct', ';') not in prefix and not relations(prefix):
+                return True
+    raise ValueError('Unexpected Honua GSR point projection or source page')
+
+
 def validate_first_page(statement, *, wms=False):
     projection, start, rest = statement.partition(' FROM (WITH matched ')
     page = ' '.join((start + rest).split())
@@ -300,11 +363,20 @@ def projection_relations(statement, tokens, honua_profile):
     return relations(tokens)
 
 
-def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *, wms=False):
+def source_trace_options(manifest):
+    """Use the same protocol and source checks during capture and report replay."""
+    corpus = manifest.get('corpus') or {}
+    tables = {('public', name) for name in corpus.get('tables', {})}
+    return {'allowed_tables': tables or {('public', corpus.get('table', 'bench_points'))},
+            'require_counts': requires_exact_count(manifest),
+            'wms': manifest.get('protocol') == 'wms', 'gsr': manifest.get('protocol') == 'gsr'}
+
+
+def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *, wms=False, gsr=False):
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
-    geometry_functions = {'st_asbinary', 'st_asewkb', 'st_asgeojson', 'st_astext', 'st_asewkt', 'st_astwkb'}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
+    native_points = False
     observed = set()
     for statement in executed_statements(trace):
         tokens = query_tokens(statement)
@@ -320,9 +392,10 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             continue
         if any(table[-1] == 'features' or (table[-1] in source_names and table not in sources) for table in tables):
             raise ValueError(f'Unexpected feature storage in SQL trace: {sorted(tables)}')
-        functions = {token[1] for index, token in enumerate(tokens[:-1])
-                     if token[0] in {'word', 'identifier'} and tokens[index + 1] == ('punct', '(')}
-        if functions & geometry_functions:
+        functions = query_functions(tokens)
+        native_point = gsr and honua_profile is not None and honua_gsr_point(statement, tokens)
+        native_points |= native_point
+        if native_point or functions & GEOMETRY_ENCODERS:
             if not tables or not tables <= sources:
                 raise ValueError(f'Feature projection did not read only allowed source tables: {sorted(tables)}')
             feature_queries += 1
@@ -331,11 +404,15 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
                 bounded_count_probes += 1
+    if not require_counts and not feature_queries:
+        raise ValueError('SQL trace requires executed source feature projections')
     if not feature_queries or (require_counts and not source_counts):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,
               'feature_relations': sorted('.'.join(table) for table in observed),
               'scope': 'Executed geometry-encoding SELECT statements in the pinned source-backed profiles'}
+    if native_points:
+        result['scope'] = 'Executed source feature SELECT statements including native PostgreSQL point projections'
     if bounded_count_probes:
         result['bounded_count_probes'] = bounded_count_probes
     if change_feed_reads:
@@ -347,5 +424,5 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         result['parallel_source_plans'] = parallel
     if honua_profile is not None:
         result['planner_profile'] = validate_honua_planner_profile(
-            trace, honua_profile, wms=wms, nonpoint=sources <= NONPOINT_SOURCES)
+            trace, honua_profile, wms=wms, nonpoint=sources <= NONPOINT_SOURCES, gsr=gsr)
     return result

@@ -871,6 +871,8 @@ def additional_failure(attempt, failed):
     if failed or attempt["status"] != "failed":
         return []
     messages = {
+        "SQL trace requires executed source feature projections":
+            "The SQL trace did not verify feature projections",
         "SQL trace requires executed source feature projections and source counts":
             "The SQL trace did not verify both feature projections and source counts",
         "Missing executed Honua planner-profile evidence":

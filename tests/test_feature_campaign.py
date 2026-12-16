@@ -10,6 +10,7 @@ import unittest
 from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -33,10 +34,11 @@ class FeatureCampaignTests(unittest.TestCase):
         response = Mock(status=200, headers={})
         response.geturl.return_value = url
         response.read.side_effect = [b'{"features":', b'[]}', b'']
-        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'urlopen') as opened:
+        with tempfile.TemporaryDirectory() as temp, patch('urllib.request.OpenerDirector.open') as opened:
             directory = Path(temp)
             opened.return_value.__enter__.return_value = response
             runner.capture_gsr_page(directory, config)
+            self.assertEqual(opened.call_args.args[0].get_header('Accept'), 'application/geo+json, application/json')
             self.assertEqual(opened.call_args.args[0].get_header('Accept-encoding'), 'identity')
             self.assertEqual(json.loads((directory / 'preflight-input.json').read_text()), config)
             data = (directory / 'gsr-page.body').read_bytes()
@@ -47,10 +49,42 @@ class FeatureCampaignTests(unittest.TestCase):
             self.assertEqual(receipt['status'], 200)
             self.assertEqual(receipt['bytes'], len(data))
 
+    def test_gsr_page_capture_rejects_redirect_without_requesting_another_url(self):
+        runner = load('run-feature-campaign')
+        config = {'requests': [{'url': 'http://example.test/FeatureServer/1/query'}]}
+        with tempfile.TemporaryDirectory() as temp, patch('urllib.request.HTTPHandler.http_open') as opened:
+            directory = Path(temp)
+            response = Mock(code=302, msg='Found')
+            response.info.return_value = {'location': '/other'}
+            opened.return_value = response
+            with self.assertRaises(HTTPError) as caught:
+                runner.capture_gsr_page(directory, config)
+            self.assertEqual(caught.exception.code, 302)
+            opened.assert_called_once()
+            self.assertFalse((directory / 'gsr-page.json').exists())
+
+    def test_gsr_oversized_page_stops_before_k6_with_complete_receipt(self):
+        runner = load('run-feature-campaign')
+        self.assertEqual(runner.GSR_K6_MAX_BYTES, 32 * 1024**2)
+        url = 'http://example.test/FeatureServer/1/query?resultRecordCount=100'
+        config = {'requests': [{'url': url}]}
+        response = Mock(status=200, headers={})
+        response.geturl.return_value = url
+        body = b'{"features":[{},{}]}'
+        response.read.side_effect = [body[:-1], body[-1:], b'']
+        with tempfile.TemporaryDirectory() as temp, patch('urllib.request.OpenerDirector.open') as opened:
+            directory = Path(temp)
+            opened.return_value.__enter__.return_value = response
+            with patch.object(runner, 'GSR_K6_MAX_BYTES', len(body) - 1):
+                with self.assertRaisesRegex(ValueError, 'offline validation before k6'):
+                    runner.capture_gsr_page(directory, config)
+            self.assertEqual((directory / 'gsr-page.body').read_bytes(), body)
+            self.assertEqual(json.loads((directory / 'gsr-page.json').read_text())['bytes'], len(body))
+
     def test_gsr_truncated_page_cannot_receive_a_completion_receipt(self):
         runner = load('run-feature-campaign')
         config = {'requests': [{'url': 'http://example.test/FeatureServer/1/query'}]}
-        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'urlopen') as opened:
+        with tempfile.TemporaryDirectory() as temp, patch('urllib.request.OpenerDirector.open') as opened:
             directory = Path(temp)
             response = opened.return_value.__enter__.return_value
             response.read.side_effect = [b'{"features":', b'[]}', b'']
