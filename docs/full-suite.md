@@ -202,6 +202,14 @@ size on every request. Preflight and sampled checks also inspect PNG
 dimensions or the JSON feature array. Map rendering times do not establish
 pixel equality. Imagery from a raster source has separate pixel checks.
 
+Both servers logged individual requests during the sustained WMS test.
+In the third pair, both recorded map and lookup requests at the INFO
+level. Over the five pairs, the captured output per attempt ranged from
+3.08 to 3.24 GB for Honua and 4.65 to 4.73 GB for GeoServer (decimal GB).
+Those totals include warmups and checks. We collected the container logs
+after each attempt. The totals describe output volume. We did not measure
+how much reached disk or how logging affected the timings.
+
 ## Checking WMS imagery
 
 The verifier checks both servers’ request paths, HTTP status, PNG

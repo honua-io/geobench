@@ -48,6 +48,10 @@ Adaptive admission, response caching and rate limiting are disabled.
 
 ## Image and extension identity
 
+The base group used GeoBench `e71daf74ceed990c49cf76d2845ee2d266d8db8e`.
+The standard GeoServices REST group used
+`216c2df0c99793653f90fb76c1a9ad3ae523d346`.
+
 The copied system cards describe repository defaults. Their GeoServer
 3.0.1 and Honua nightly labels are placeholders. For the exact builds,
 use the image IDs of the running containers in `honua-runtime.json` and
@@ -104,6 +108,18 @@ standard groups use the point fixture. The raster fixture remains disabled.
 The server runs with quiet logs, no test schema headers, no anonymous
 pressure rejection and no per-feature OGC links. The maximum and default
 record counts are 10,000 and 1,000. The standard GeoServices layer ID is 0.
+
+### Point searches and pagination
+
+The standard OGC API Features and WFS searches request up to 100 points
+in windows measuring 0.1°, 5° or 30° on each side. One large WFS window
+ends at 90° north, which clips its height. WFS 2.0.0 requests specify JSON
+and `COUNT=100` without a sort order. The checks cover result counts and
+geographic bounds. The servers can return different point IDs within a
+window, so these measurements describe the cost of a bounded search.
+
+Pagination uses offsets of 100, 10,000 and 90,000 records. The mixed
+workload varies the search width from 0.5° to 10.5°.
 
 ### Rendering and feature identification
 
@@ -258,10 +274,10 @@ the runtime receipts, summaries, generator samples and probe responses.
    an absolute tolerance of 5%.
 3. Run five paired measurements with eight generator CPUs. Alternate
    product order each repetition, starting with Honua. Each track gets a
-   60-second warm-up followed by 120 seconds per scenario. Use ten virtual
-   users except in the mixed concurrency test, which uses 1, 10, 50 and
-   100. Its query mix is 40% bounding box, 30% equality, 20% range and
-   10% pattern match.
+   60-second warm-up with five virtual users, followed by 120 seconds per
+   scenario. Use ten virtual users except in the mixed concurrency test,
+   which uses 1, 10, 50 and 100. Its query mix is 40% bounding box,
+   30% equality, 20% range and 10% pattern match.
 4. Verify the per-scenario k6 metrics, generator utilization, deployment
    identity, equal database budgets and response checks against the plan.
    An incomplete or failed calibration, any request errors or invalid

@@ -24,13 +24,15 @@ export GEOBENCH_RASTER_PATH="$HOME/bench_raster.tif"
 echo "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b  $GEOBENCH_RASTER_PATH" | sha256sum -c -
 ```
 
+For the local raster import, configure the host’s psql client with a password file (`~/.pgpass`, mode `0600`). Use host `127.0.0.1`, port `25432`, database and user `geobench`, and the `postgis-honua` service password from Compose. Keep that file outside the repository and the evidence archive.
+
 Run the following from the repository root on each host.
 
 ```bash
 export COMPOSE_DISABLE_ENV_FILE=1 COMPOSE_PATH_SEPARATOR=:
 export HONUA_PORT=8081 GEOSERVER_PORT=8082 RASTER_DB_PORT=25432
 export HONUA_URL="http://localhost:$HONUA_PORT" GS_URL="http://localhost:$GEOSERVER_PORT"
-export PGURL="postgresql://geobench:geobench_pass@127.0.0.1:$RASTER_DB_PORT/geobench"
+export PGURL="postgresql://geobench@127.0.0.1:$RASTER_DB_PORT/geobench"
 export HONUA_STORAGE_PROFILE=source HONUA_COLLECTION_ID=1 GEOBENCH_RASTER_ENABLED=1
 export HONUA_MAX_CONCURRENT_QUERIES=6 HONUA_MAX_CONNECTION_POOL_SIZE=6 HONUA_MIN_CONNECTION_POOL_SIZE=3
 export HONUA_ADAPTIVE_ADMISSION_ENABLED=false HONUA_ANONYMOUS_PRESSURE_ADMISSION_ENABLED=false

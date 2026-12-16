@@ -182,8 +182,8 @@ with 0.05° pixels, 256 × 256 tiles, DEFLATE compression and a NoData value of
 zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
 compatible GeoTIFF. The default grid has valid samples everywhere. For a
 separate NoData run, generate a fixture with
-`python3 data/small/generate_raster.py --nodata-stripes /tmp/bench-masked.tif`
-and set `GEOBENCH_RASTER_PATH=/tmp/bench-masked.tif`. Each 64 × 64 native
+`python3 data/small/generate_raster.py --nodata-stripes "$HOME/bench-masked.tif"`
+and set `GEOBENCH_RASTER_PATH="$HOME/bench-masked.tif"`. Each 64 × 64 native
 window then contains 512 invalid pixels. Install Rasterio in the Python
 environment running the harness to audit decoded samples, masks and georeferencing.
 
