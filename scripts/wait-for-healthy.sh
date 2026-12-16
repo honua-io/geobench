@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GeoBench: Wait for all services to become healthy.
+# Wait for each running GeoBench profile and its dedicated database.
 set -euo pipefail
 
 TIMEOUT="${TIMEOUT:-300}"
@@ -9,39 +9,39 @@ ELAPSED=0
 echo "Waiting for services (timeout: ${TIMEOUT}s)..."
 
 while [ "${ELAPSED}" -lt "${TIMEOUT}" ]; do
-  ALL_HEALTHY=true
+  running=$(docker compose --profile '*' ps --status running --format '{{.Service}}')
+  active=false
+  healthy=true
 
-  # Check PostGIS
-  if ! docker compose exec -T postgis pg_isready -U geobench -d geobench -q 2>/dev/null; then
-    ALL_HEALTHY=false
-    echo "  [${ELAPSED}s] PostGIS: not ready"
-  fi
+  for profile in honua geoserver qgis; do
+    db="postgis-$profile"
+    server="$profile"
+    case "$profile" in
+      honua)     url="http://localhost:${HONUA_PORT:-8081}/healthz/live" ;;
+      geoserver) url="http://localhost:${GEOSERVER_PORT:-8082}/geoserver/web/" ;;
+      qgis)      server=qgis-server
+                 url="http://localhost:${QGIS_PORT:-8083}/wfs3/collections" ;;
+    esac
 
-  # Check Honua (if running)
-  if docker compose ps --status running 2>/dev/null | grep -q honua; then
-    if ! curl -sf http://localhost:${HONUA_PORT:-8081}/healthz/live >/dev/null 2>&1; then
-      ALL_HEALTHY=false
-      echo "  [${ELAPSED}s] Honua: not ready"
+    # A partially started pair is active, but never ready.
+    if ! grep -Fxq -e "$db" -e "$server" <<< "$running"; then
+      continue
     fi
-  fi
-
-  # Check GeoServer (if running)
-  if docker compose ps --status running 2>/dev/null | grep -q geoserver; then
-    if ! curl -sf http://localhost:${GEOSERVER_PORT:-8082}/geoserver/web/ >/dev/null 2>&1; then
-      ALL_HEALTHY=false
-      echo "  [${ELAPSED}s] GeoServer: not ready"
+    active=true
+    if ! grep -Fxq "$db" <<< "$running" ||
+       ! docker compose --profile "$profile" exec -T "$db" \
+         pg_isready -h 127.0.0.1 -U geobench -d geobench -q; then
+      healthy=false
+      echo "  [${ELAPSED}s] $db: not ready"
     fi
-  fi
-
-  # Check QGIS Server (if running)
-  if docker compose ps --status running 2>/dev/null | grep -q qgis; then
-    if ! curl -sf "http://localhost:${QGIS_PORT:-8083}/?SERVICE=WFS&REQUEST=GetCapabilities" >/dev/null 2>&1; then
-      ALL_HEALTHY=false
-      echo "  [${ELAPSED}s] QGIS Server: not ready"
+    if ! grep -Fxq "$server" <<< "$running" ||
+       ! curl -sf --max-time 5 "$url" >/dev/null; then
+      healthy=false
+      echo "  [${ELAPSED}s] $server: not ready"
     fi
-  fi
+  done
 
-  if [ "${ALL_HEALTHY}" = true ]; then
+  if [ "$active" = true ] && [ "$healthy" = true ]; then
     echo "All services healthy (${ELAPSED}s)."
     exit 0
   fi
