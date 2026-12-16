@@ -259,7 +259,8 @@ STYLE_PAYLOAD="$(
 api PUT "/api/v1/admin/metadata/layers/${LAYER_ID}/style" "${STYLE_PAYLOAD}" >/dev/null
 echo "  Applied explicit default style: color=${POINT_STYLE_COLOR}, radius=${POINT_STYLE_RADIUS}"
 
-# Imported storage is a separate profile. Source-backed campaigns never copy rows.
+# Only the imported profile runs this extra copy. Honua can also build a
+# publication snapshot during setup, even for a source-backed layer.
 if [ "${HONUA_STORAGE_PROFILE:-imported}" = "imported" ]; then
 # Step 5: Populate features table
 echo "[5/8] Populating features table from bench_points..."

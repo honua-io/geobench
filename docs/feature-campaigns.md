@@ -196,8 +196,12 @@ fresh private PostGIS storage, network and ephemeral loopback port. Both server
 and DB have 4 CPUs / 4 GiB; source pools target six connections. The load generator
 defaults to 4 CPUs / 4 GiB. Normal metadata caches remain enabled. Honua exact
 response caching, adaptive admission and anonymous pressure shedding are disabled. Honua uses exact
-`numberMatched` to match GeoServer's count behavior. Imported storage is not
-part of this source-backed profile.
+`numberMatched` to match GeoServer's count behavior. Both servers query the
+source tables. When the source and catalog share a database, Honua also
+materializes a snapshot when publishing each layer during setup. The
+adapter skips its separate import. To assess query spills, compare changes
+in PostgreSQL's temporary file counters during traffic. Cumulative totals
+can include setup activity.
 
 Current Honua images have no shell, so the harness probes readiness with the
 image's own `/app/honua-healthcheck --ready` and reads the server's `/proc` files
