@@ -310,11 +310,18 @@ harness snapshots, runtime settings and original output together. The
 [verifier](../scripts/full_suite.py) documents the private index format in
 `--help`. Paths in it are relative to the index file.
 
+To check all the raw evidence once, choose a new private directory outside
+the checkout. This writes the coverage check (`review.json`), per-row results
+(`report.json`) and tables (`report.md`) together. If a row is unaccounted
+for, the command stops before creating the directory.
+
 ```bash
-python3 -B scripts/full_suite.py --verify "$INDEX"
-python3 -B scripts/full_suite_report.py "$INDEX" --json
-python3 -B scripts/full_suite_report.py "$INDEX"
+python3 -B scripts/full_suite_report.py "$INDEX" --review-dir "$NEW_DIR"
 ```
+
+To diagnose an incomplete run, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
+It prints the coverage check and returns a nonzero status for any exclusion
+or gap.
 
 `accounted` requires evidence for every planned row. `complete` additionally
 requires every row to qualify for a comparison. Review the per-pair range,

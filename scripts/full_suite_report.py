@@ -204,7 +204,7 @@ def cache_tier(job):
     return "baseline"
 
 
-def build(path):
+def review(path):
     coverage = suite.verify(path)
     suite.require(coverage["accounted"], f"unresolved evidence: {coverage['issues']}, {coverage['unaccounted']}")
     cells = {f"{job['id']}/{scenario}": clients for job in suite.inventory()["jobs"]
@@ -237,10 +237,15 @@ def build(path):
     additional = table(qualified, withheld, set(), supplemental=True)
     shared = coverage.get("shared_raster_requests", [])
     flag_conflicts(primary, additional, shared)
-    return {"accounted": coverage["accounted"], "complete": coverage["complete"],
-            "planned": len(cells), "compared": len(eligible), "cells": primary,
-            "supplemental": additional, "shared_raster_requests": shared,
-            "feature_control": coverage.get("feature_control")}
+    report = {"accounted": coverage["accounted"], "complete": coverage["complete"],
+              "planned": len(cells), "compared": len(eligible), "cells": primary,
+              "supplemental": additional, "shared_raster_requests": shared,
+              "feature_control": coverage.get("feature_control")}
+    return coverage, report
+
+
+def build(path):
+    return review(path)[1]
 
 
 def flag_conflicts(primary, additional, shared):
@@ -389,13 +394,27 @@ def table_lines(cells, level="##"):
     return lines
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index", type=Path)
-    parser.add_argument("--json", action="store_true", help="include ranges for all metrics")
-    args = parser.parse_args()
-    report = build(args.index)
-    print(json.dumps(report, indent=2, allow_nan=False) if args.json else markdown(report), end="\n" if args.json else "")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="include ranges for all metrics")
+    output.add_argument("--review-dir", type=Path, metavar="NEW_DIR",
+                        help="write private coverage, JSON and Markdown together after one verification")
+    args = parser.parse_args(argv)
+    dest = args.review_dir
+    if dest is not None and dest.exists():
+        parser.error("--review-dir requires a new directory")
+    coverage, report = review(args.index)
+    if dest is None:
+        print(json.dumps(report, indent=2, allow_nan=False) if args.json else markdown(report), end="\n" if args.json else "")
+        return
+    files = {"review.json": json.dumps(coverage, indent=2, allow_nan=False) + "\n",
+             "report.json": json.dumps(report, indent=2, allow_nan=False) + "\n",
+             "report.md": markdown(report)}
+    dest.mkdir(mode=0o700)
+    for name, text in files.items():
+        (dest / name).write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

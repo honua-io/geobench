@@ -71,6 +71,15 @@ class ReviewTables(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "feature-ogc/empty"):
                 report.build(Path("index.json"))
 
+    def test_incomplete_index_creates_no_review_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "evidence"
+            with patch.object(report.suite, "verify", return_value={
+                    "accounted": False, "issues": ["missing archive"], "unaccounted": []}):
+                with self.assertRaisesRegex(ValueError, "missing archive"):
+                    report.main(["index.json", "--review-dir", str(dest)])
+            self.assertFalse(dest.exists())
+
     def test_paired_ratio_is_not_division_of_medians(self):
         pairs = {rep: {"honua": {"rps": h, "p95": 5}, "geoserver": {"rps": g, "p95": 3}}
                  for rep, (h, g) in enumerate([(10, 1), (1, 10), (11, 11)], 1)}
@@ -196,7 +205,13 @@ class ReviewTables(unittest.TestCase):
             next(j for j in coverage["unsupported"] if j["job"] == "feature-gsr")["scenarios"].remove("page-deep")
             with patch.object(report.suite, "verify", return_value=coverage), patch.object(
                     report.runpy, "run_path", return_value={"summarize": lambda *_: {"groups": groups}}):
-                output = report.build(root / "index.json")
+                dest = root / "evidence"
+                report.main([str(root / "index.json"), "--review-dir", str(dest)])
+                report.suite.verify.assert_called_once_with(root / "index.json")
+            self.assertEqual(dest.stat().st_mode & 0o077, 0)
+            self.assertEqual(json.loads((dest / "review.json").read_text()), coverage)
+            output = json.loads((dest / "report.json").read_text())
+            self.assertEqual((dest / "report.md").read_text(), report.markdown(output))
             rows = output["cells"]
             self.assertEqual(set(rows), all_cells)
             self.assertEqual(rows["feature-gsr/page-deep"], {"clients": 10, "cache_tier": "baseline",
