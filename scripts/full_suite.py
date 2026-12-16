@@ -51,6 +51,7 @@ from feature_contract import (
     BUDGET,
     CONCURRENCY,
     CORPORA,
+    DRAIN_SECONDS,
     GSR_CAPTURE_MAX_BYTES,
     MODES,
     fingerprint,
@@ -301,6 +302,7 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1):
     if job["id"] == "feature-ogc-v2":
         for attempt in attempts:
             check_v2_ogc_statistics(directory, attempt)
+            check_v2_ogc_preflight(directory, manifest, attempt)
         for pattern in ("observer-*-report.json", "isolated-*-report.json"):
             for report_path in directory.glob(pattern):
                 for attempt in load(report_path)["attempts"]:
@@ -799,7 +801,9 @@ def benchmark_series(directories, jobs):
 
 
 def preflight_hashes(directory, attempt, names):
-    require(attempt["id"] == f"pair1-{attempt['server']}", "invalid preflight attempt")
+    repetition = attempt["repetition"]
+    require(type(repetition) is int and 1 <= repetition <= REPETITIONS and attempt["server"] in SERVERS
+            and attempt["id"] == f"pair{repetition}-{attempt['server']}", "invalid preflight attempt")
     for name in names:
         relative = f"{attempt['id']}/{name}"
         require(sha256(directory / relative) == attempt["artifact_sha256"][relative],
@@ -864,6 +868,30 @@ def semantic_receipt(directory, attempt, corpus, protocol):
                     f"invalid {server} preflight success")
             passed.append(row["id"])
     return failed, passed
+
+
+def check_v2_ogc_preflight(directory, manifest, attempt):
+    """Independently verify the baseline used to check this fixture's timed k6 inputs."""
+    corpus = manifest["corpus"]
+    failed, _ = semantic_receipt(directory, attempt, corpus, "ogc")
+    require(not failed, f"{attempt['id']}: failed measurement preflight")
+    path = preflight_hashes(directory, attempt, ["oracle.json"])
+    config = load(path / "preflight-input.json")
+    metadata = {k: v for k, v in corpus.items() if k != "requests"}
+    check_fields(config, {**metadata, "phase": "warmup", "duration": 1, "drain": DRAIN_SECONDS,
+                          "scenario": corpus["requests"][0]["id"], "vus": 1, "validation_sample_rate": 1})
+    requests = config["requests"] + config["preflight_requests"]
+    host = manifest["isolated_generator"]["sut_host"]
+    urls = [urlparse(request["url"]) for request in requests]
+    require(urls[0].port and all(url.netloc == f"{host}:{urls[0].port}" for url in urls),
+            f"{attempt['id']}: incorrect measurement endpoint")
+    source = load(path / "oracle.json")
+    values = load(path / "oracle-values.json")
+    queries = source["requests"] + source["preflight_requests"]
+    for request, value, query in zip(requests, values, queries, strict=True):
+        expected = {k: v for k, v in request.items() if k not in ("expected_index", "expected_count")}
+        require("expected" not in request and query == dict(expected, expected=value),
+                f"{attempt['id']}: measurement input differs from the database oracle")
 
 
 def additional_failure(attempt, failed):

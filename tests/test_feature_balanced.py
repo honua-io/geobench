@@ -95,6 +95,66 @@ class RotatingControls(unittest.TestCase):
         config.update(duration=6, vus=10, validation_sample_rate=self.plan["validation_sample_rate"])
         return config
 
+    def test_measurements_reconstruct_both_servers_preflights_in_every_pair(self):
+        job = full_suite.feature_job("ogc", "v2")
+        self.plan["isolated_generator"]["sut_host"] = "sut"
+        self.plan["calibration"] = {group: [] for group in paired.GROUPS}
+        attempts = []
+        for rep, servers in enumerate(paired.ORDER, 1):
+            for server in servers:
+                folder = self.directory / f"pair{rep}-{server}"
+                folder.mkdir()
+                attempt = {"id": folder.name, "server": server, "repetition": rep}
+                self.preflight(folder, attempt)
+                checks = paired.read(folder / "preflight-preflight.json")
+                (folder / "preflight.log").write_text(json.dumps({"msg": "PREFLIGHT " + json.dumps(checks)}))
+                attempt["rows"] = {k: {"vus": v} for k, v in job["scenarios"].items()}
+                attempt["artifact_sha256"] = {str(p.relative_to(self.directory)): paired.digest(p)
+                                              for p in folder.iterdir()}
+                attempts.append(attempt)
+        report = {"publishable": True, "accounted": True, "publication_failures": []}
+        paired.write(self.directory / "report.json", report)
+        paired.write(self.directory / "generator-probe-after.json", self.probe)
+
+        def verify():
+            paired.write(self.directory / "attempts.json", attempts)
+            with (patch.object(full_suite, "feature_plan", return_value=self.plan),
+                  patch.object(paired, "verify_calibrations"), patch.object(paired, "verify_attempts"),
+                  patch.object(evidence, "report", return_value=report)):
+                return full_suite.feature(self.directory, {job["id"]: job})
+
+        with patch.object(full_suite, "check_v2_ogc_preflight", wraps=full_suite.check_v2_ogc_preflight) as audit:
+            self.assertEqual(verify(), job["id"])
+            self.assertEqual([call.args[2]["id"] for call in audit.call_args_list], [a["id"] for a in attempts])
+        # A matching digest and successfully replayed timing report cannot establish
+        # that the last fixture's baseline was itself the scheduled workload.
+        target = attempts[-1]
+        name = f"{target['id']}/preflight-input.json"
+        path = self.directory / name
+        original = paired.read(path)
+        first = original["requests"][0]
+        for change, message in [
+            ({"url": first["url"] + "&extra=1"}, "preflight URL"),
+            ({"url": first["url"].replace("sut:8080", "wrong:8080")}, "measurement endpoint"),
+            ({"expected_index": 1}, "oracle index"),
+            ({"expected_count": 2}, "oracle count"),
+        ]:
+            with self.subTest(change=change):
+                paired.write(path, {**original, "requests": [first | change, *original["requests"][1:]]})
+                target["artifact_sha256"][name] = paired.digest(path)
+                with self.assertRaisesRegex(ValueError, message):
+                    verify()
+        paired.write(path, original)
+        target["artifact_sha256"][name] = paired.digest(path)
+        name = f"{target['id']}/oracle-values.json"
+        path = self.directory / name
+        values = paired.read(path)
+        values[0]["features"][0]["id"] += 1
+        paired.write(path, values)
+        target["artifact_sha256"][name] = paired.digest(path)
+        with self.assertRaisesRegex(ValueError, "database oracle"):
+            verify()
+
     def collect(self, geo_p95=105, change_input=None, bad_transfer=False):
         def emit(path, config, name, isolated):
             self.assertEqual("-isolated-" in name, isolated)
