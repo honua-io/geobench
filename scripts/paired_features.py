@@ -21,6 +21,7 @@ from feature_evidence import (
     balanced_calibration,
     calibration_failures,
 )
+from feature_runtime import validate_ogc_work_mem
 
 SERVERS = ["honua", "geoserver"]
 
@@ -105,6 +106,8 @@ def verify_plan(plan, remote, job, revision):
                     reuse_fixture=False, honua_compilation="native-aot")
     for key, value in expected.items():
         require(plan[key] == value, f"Wrong campaign setting {key}")
+    require(plan.get("v2_ogc_work_mem_mib") == job.get("v2_ogc_work_mem_mib"), "Wrong campaign work_mem profile")
+    validate_ogc_work_mem(plan)
     require_design(plan)
     require(not plan.get("smoke") and plan["corpus"]["requests"]
             and plan["generator_budget"]["cpus"] == 8 and plan["host_identity"]["logical_cpus"] >= 8,
@@ -263,6 +266,8 @@ def campaign(directory, step, job, revision):
     args = [*common, "--mode", "comparison", "--scenarios", ",".join(scenarios), "--output", directory]
     if job["corpus"] == "v2" and job["protocol"] == "ogc":
         args.append("--record-invalid-windows")
+    if "v2_ogc_work_mem_mib" in job:
+        args.extend(["--v2-ogc-work-mem-mib", str(job["v2_ogc_work_mem_mib"])])
     step("prepare")
     run(directory, FEATURE, *args, "--prepare-only")
     plan = read(directory / "campaign.json")
@@ -349,14 +354,21 @@ def main():
     parser.add_argument("job", choices=sorted(jobs))
     parser.add_argument("--revision", required=True, help="Expected full Honua source commit")
     parser.add_argument("--name", required=True, help="New campaign directory name under results/")
+    parser.add_argument("--v2-ogc-work-mem-mib", type=int, choices=(16,),
+                        help="Set PostgreSQL work_mem in MiB for both OGC v2 databases")
     args = parser.parse_args()
+    job = jobs[args.job]
+    if args.v2_ogc_work_mem_mib is not None:
+        if job["protocol"] != "ogc" or job["corpus"] != "v2":
+            parser.error("--v2-ogc-work-mem-mib requires the feature-ogc-v2 job")
+        job = {**job, "v2_ogc_work_mem_mib": args.v2_ogc_work_mem_mib}
     require(re.fullmatch("[0-9a-f]{40}", args.revision), "Invalid Honua commit")
     require(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", args.name), "Invalid campaign name")
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupt)
     with (Path.home() / ".geobench-feature-campaign.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return execute(Path.cwd() / "results" / args.name, jobs[args.job], args.revision)
+        return execute(Path.cwd() / "results" / args.name, job, args.revision)
 
 
 if __name__ == "__main__":

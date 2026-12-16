@@ -723,6 +723,19 @@ class MatrixTest(unittest.TestCase):
 
             retry = ["first", "feature-ogc-v2"]
             other_features = [job for job in groups["feature"] if job != retry[1]]
+            tuned = verify(v2_ogc_work_mem_mib=16)
+            self.assertTrue(tuned["complete"])
+            self.assertEqual(tuned["v2_ogc_work_mem_mib"], 16)
+            self.assertNotIn("v2_ogc_work_mem_mib", verify())
+            for value in (None, "16", 16.0, 32, True):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "work_mem"):
+                    verify(v2_ogc_work_mem_mib=value)
+            with self.assertRaisesRegex(ValueError, "legacy controls"):
+                verify(v2_ogc_work_mem_mib=16, feature_control=retry)
+            missing = verify(v2_ogc_work_mem_mib=16, feature=other_features)
+            self.assertTrue(any("work_mem" in issue for issue in missing["issues"]))
+            duplicate = verify(v2_ogc_work_mem_mib=16, feature=groups["feature"] + [retry[1]])
+            self.assertFalse(duplicate["accounted"])
             controls = {"original": {"passed": False}, "repeat": {"passed": True}}
             with patch("feature_control_review.review", return_value=controls):
                 self.assertTrue(verify(feature_control=retry)["complete"])

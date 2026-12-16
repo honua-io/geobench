@@ -20,7 +20,7 @@ import feature_control_review as review
 import feature_evidence as evidence
 import full_suite
 import paired_features as paired
-from feature_contract import MODES
+from feature_contract import MODES, fingerprint
 
 spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts/run-observer-calibration.py")
 collector = importlib.util.module_from_spec(spec)
@@ -51,6 +51,8 @@ class RotatingControls(unittest.TestCase):
             "mode": "comparison", **MODES["comparison"], "record_invalid_windows": True,
             "calibration_design": evidence.BALANCED_DESIGN, "isolated_generator": {"present": True},
             "protocol": "ogc", "corpus_key": "v2", "servers": paired.SERVERS,
+            "effective_compose": {s: {"services": {f"postgis-{s}": {"command": ["postgres"]}}}
+                                  for s in paired.SERVERS},
             "corpus": json.loads((ROOT / "config/feature-corpus-v2.json").read_text()),
             "reuse_fixture": False, "compression": "identity", "number_matched_policy": "Exact",
             "validation_sample_rate": 100, "binding": "test",
@@ -68,7 +70,11 @@ class RotatingControls(unittest.TestCase):
         """Supply database replies but retain the runner's actual oracle and k6 input format."""
         runner = self.runner
         counts = full_suite.PLAN["feature"]["v2_table_rows"]
-        runner.write(folder / "database.json", {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True})
+        database = {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True,
+                    "settings": {"work_mem": "4096"}}
+        runner.write(folder / "database.json", database)
+        runner.write(folder / "compose.json", self.plan["effective_compose"][attempt["server"]])
+        attempt["database_fingerprint"] = fingerprint(database)
         runner.write(folder / "post-load.json", {
             "statement": "VACUUM (ANALYZE) " + ", ".join("public." + t for t in sorted(counts)),
             "index": "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)",

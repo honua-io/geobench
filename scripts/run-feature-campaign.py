@@ -76,6 +76,7 @@ from feature_runtime import (
     owned_ids,
     read_process_file,
     sql,
+    validate_ogc_work_mem,
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
 
@@ -162,8 +163,14 @@ def read_test_kms(network, env_file):
     return {"network": network, "environment": env}
 
 
-def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1", test_kms=None, managed_kms=None, protocol="ogc"):
+def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"],
+                 control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None,
+                 number_matched_policy="Exact", corpus_key="v1", test_kms=None, managed_kms=None,
+                 protocol="ogc", v2_ogc_work_mem_mib=None):
     load_budget = generator_budget(generator_cpus)
+    if v2_ogc_work_mem_mib is not None and (type(v2_ogc_work_mem_mib) is not int or v2_ogc_work_mem_mib != 16
+                                           or corpus_key != "v2" or protocol != "ogc"):
+        raise ValueError("Only OGC v2 supports the 16 MiB work_mem profile")
     if control_host not in CONTROL_HOSTS:
         raise ValueError(f"Unknown control host: {control_host}")
     if honua_profile not in HONUA_PROFILES:
@@ -205,6 +212,8 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
                     # Parallel scans of the complex fixture exhaust Docker's
                     # default 64 MiB /dev/shm. The same 4 GiB cgroup cap applies.
                     service["shm_size"] = 1024 ** 3
+                    if v2_ogc_work_mem_mib is not None:
+                        service["command"].extend(["-c", f"work_mem={v2_ogc_work_mem_mib}MB"])
                 # Keep 01-init.sql (bench_points) so both adapters' base layer and
                 # sequential collection/GSR IDs stay intact, and mount complex tables as 02-complex.sql.
                 volumes = list(service.get("volumes", []))
@@ -652,7 +661,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                                generator_cpus, manifest.get("control_host", "localhost"),
                                sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
                                number_matched_policy=manifest.get("number_matched_policy", "Exact"),
-                               corpus_key=corpus_key, protocol=manifest["protocol"], test_kms=manifest.get("test_kms"), managed_kms=manifest.get("managed_kms"))
+                               corpus_key=corpus_key, protocol=manifest["protocol"], test_kms=manifest.get("test_kms"),
+                               managed_kms=manifest.get("managed_kms"), v2_ogc_work_mem_mib=manifest.get("v2_ogc_work_mem_mib"))
     for volume in composition["services"]["k6"]["volumes"]:
         if volume.get("target") == "/tests":
             volume["source"] = str(directory / "harness" / "src/tests")
@@ -719,6 +729,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         database = sql(db, db_sql)
         write(path / "database.json", database)
         validate_database(database, corpus_key)
+        validate_ogc_work_mem(manifest, database)
         attempt["database_fingerprint"] = fingerprint(database)
         traffic_base = f"http://{isolated['sut_host']}:{port}" if isolated else f"http://{server}:8080"
         if manifest["protocol"] == "wms":
@@ -878,6 +889,8 @@ def main():
     parser.add_argument("--protocol", choices=("ogc", "gsr", "wms"), default="ogc")
     parser.add_argument("--corpus", choices=("v1", "v2"), default="v1",
                         help="Feature corpus version: v1 (100K points) or v2 (complex polygons/lines/reprojection/predicates)")
+    parser.add_argument("--v2-ogc-work-mem-mib", type=int, choices=(16,),
+                        help="Set PostgreSQL work_mem in MiB for both OGC v2 databases")
     parser.add_argument("--limit", type=int,
                         help="Override default feature page size (e.g. 1000)")
     parser.add_argument("--compression", choices=COMPRESSION_POLICIES, default="identity",
@@ -922,6 +935,11 @@ def main():
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
     args = parser.parse_args()
+    if args.v2_ogc_work_mem_mib is not None and (args.protocol != "ogc" or args.corpus != "v2"):
+        parser.error("--v2-ogc-work-mem-mib requires --protocol ogc --corpus v2")
+    tuned_comparison = args.v2_ogc_work_mem_mib is not None and args.mode == "comparison"
+    if tuned_comparison and not args.record_invalid_windows:
+        parser.error("Balanced calibration for --v2-ogc-work-mem-mib comparisons requires --record-invalid-windows")
     try:
         load_budget = generator_budget(args.generator_cpus)
         sample_rate = validation_sample_rate(args.validation_sample_rate)
@@ -1011,7 +1029,12 @@ def main():
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
-                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, protocol=args.protocol, test_kms=test_kms, managed_kms=managed_kms) for s in args.servers}}
+                "effective_compose": {s: make_compose(
+                    "fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host,
+                    sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
+                    number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, protocol=args.protocol,
+                    test_kms=test_kms, managed_kms=managed_kms, v2_ogc_work_mem_mib=args.v2_ogc_work_mem_mib)
+                    for s in args.servers}}
     if managed_kms:
         manifest["managed_kms"] = managed_kms
     if test_kms:
@@ -1020,6 +1043,10 @@ def main():
         manifest["isolated_generator"] = isolated_generator
     if corpus_key == "v2":
         manifest["profile"] += "-corpus-v2"
+    if args.v2_ogc_work_mem_mib is not None:
+        manifest["v2_ogc_work_mem_mib"] = args.v2_ogc_work_mem_mib
+        manifest["profile"] += f"-work-mem-{args.v2_ogc_work_mem_mib}mib"
+    validate_ogc_work_mem(manifest)
     if args.capture_gsr_page:
         manifest["capture_gsr_page"] = True
     if args.v2_diagnostic_subset:
@@ -1054,8 +1081,12 @@ def main():
         existing_manifest = directory / "campaign.json"
         if existing_manifest.exists():
             existing = json.loads(existing_manifest.read_text())
-            if not args.resume or existing["binding"] != manifest["binding"]:
+            if (not args.resume or existing["binding"] != manifest["binding"]
+                    or existing.get("v2_ogc_work_mem_mib") != args.v2_ogc_work_mem_mib):
                 raise ValueError("Resume refused before writing artifacts: configuration/harness fingerprint differs, or --resume missing")
+            validate_ogc_work_mem(existing)
+            if tuned_comparison and not balanced_calibration(existing):
+                raise ValueError("Resume refused: tuned comparisons require balanced calibration")
         if args.calibration:
             calibration = json.loads(args.calibration.read_text())
             archive = directory / "calibration"

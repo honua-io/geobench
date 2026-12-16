@@ -259,6 +259,21 @@ class PublicationTests(unittest.TestCase):
         package = Path(self.promote(apply=True)["destination"])
         self.assertEqual(publisher.verify_package(package, self.run_id)["artifacts"], 3)
 
+    def test_standalone_publication_cannot_promote_tuned_ogc(self):
+        self.write("report.json", {"v2_ogc_work_mem_mib": 16})
+        with self.assertRaisesRegex(ValueError, "full-suite"):
+            publisher.collect(self.root, self.run_id, self.names)
+        names = ["report.md", "report.json", "campaign.json"]
+        for label in ("campaign.json", "report.json"):
+            with self.subTest(label=label):
+                for name, body in (("campaign.json", {"mode": "comparison"}),
+                                   ("report.json", {"valid": True, "publishable": True})):
+                    if name == label:
+                        body["v2_ogc_work_mem_mib"] = 16
+                    self.write(name, body)
+                with self.assertRaisesRegex(ValueError, "full-suite"):
+                    publisher.collect(self.root, self.run_id, names)
+
     def test_credentials_and_nonfinite_or_duplicate_json_are_refused(self):
         for contents in [
             '{"password":"private"}', '{"env":{"POSTGRES_PASSWORD":"private"}}',

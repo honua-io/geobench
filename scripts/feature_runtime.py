@@ -16,6 +16,41 @@ from feature_contract import SOURCE_TABLES
 LABEL = "io.geobench.campaign"
 
 
+def validate_ogc_work_mem(manifest, database=None):
+    """Check the declared profile against Compose and, when supplied, live pg_settings."""
+    tuned = "v2_ogc_work_mem_mib" in manifest
+    if not tuned and (manifest.get("protocol"), manifest.get("corpus_key")) != ("ogc", "v2"):
+        return
+    if tuned:
+        mib = manifest["v2_ogc_work_mem_mib"]
+        if (type(mib) is not int or mib != 16 or manifest.get("protocol") != "ogc"
+                or manifest.get("corpus_key") != "v2"):
+            raise ValueError("Only OGC v2 supports the 16 MiB work_mem profile")
+    compose = manifest.get("effective_compose")
+    servers = manifest.get("servers")
+    if (not isinstance(compose, dict) or not compose or not isinstance(servers, list)
+            or not all(isinstance(server, str) for server in servers)
+            or set(compose) != set(servers) or len(compose) != len(servers)):
+        raise ValueError("Missing work_mem database configuration")
+    for server, config in compose.items():
+        try:
+            command = config["services"][f"postgis-{server}"]["command"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"Missing PostgreSQL work_mem command for {server}") from exc
+        if (not isinstance(command, list) or command[:1] != ["postgres"]
+                or not all(isinstance(arg, str) for arg in command)):
+            raise ValueError(f"Malformed PostgreSQL work_mem command for {server}")
+        settings = [arg for arg in command if re.search(r"(?<!\w)(?:-c)?work_mem\b", arg, re.IGNORECASE)]
+        if settings != (["work_mem=16MB"] if tuned else []) or (tuned and command[-2:] != ["-c", "work_mem=16MB"]):
+            raise ValueError(f"Unexpected PostgreSQL work_mem command for {server}")
+    if database is not None:
+        if not isinstance(database, dict):
+            raise ValueError("Invalid PostgreSQL work_mem evidence")
+        settings = database.get("settings")
+        if not isinstance(settings, dict) or settings.get("work_mem") != ("16384" if tuned else "4096"):
+            raise ValueError("PostgreSQL work_mem differs from the campaign profile")
+
+
 def command(*args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
 

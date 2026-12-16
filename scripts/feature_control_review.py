@@ -39,8 +39,8 @@ def _preflight(directory, plan, attempt):
             and all(f"{prefix}/{name}" in hashes for name in required), "Incomplete control setup")
     suite.check_v2_ogc_statistics(directory, attempt)
     counts = suite.PLAN["feature"]["v2_table_rows"]
-    suite.check_fields(read(folder / "database.json"), {"table_rows": counts, "rows": sum(counts.values()),
-                                                        "analyzed": True})
+    database = evidence.verify_ogc_database(directory, plan, attempt)
+    suite.check_fields(database, {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True})
     base = read(folder / "preflight-input.json")
     oracle = read(folder / "oracle.json")
     fixed = plan["corpus"]["requests"]
@@ -276,6 +276,8 @@ def _attempt(directory, used):
         _terminal(directory, status, failed_step, failures)
     result = {"campaign": directory.name, "passed": passed, "step": status["step"],
               "servers": {s: _statistics(groups[s]) for s in SERVERS}}
+    if "v2_ogc_work_mem_mib" in plan:
+        result["v2_ogc_work_mem_mib"] = plan["v2_ogc_work_mem_mib"]
     # A fresh checkout has a new empty Git commit; every file digest must still match.
     settings = {k: v for k, v in plan.items() if k not in {"binding", "calibration", "owner", "host", "fixtures"}}
     settings["harness"] = plan["harness"]["content"]

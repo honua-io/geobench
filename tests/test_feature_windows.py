@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import feature_evidence as evidence
 import full_suite
 import paired_features
-from feature_contract import DRAIN_SECONDS, MODES
+from feature_contract import DRAIN_SECONDS, MODES, fingerprint
 
 RUNNER = runpy.run_path(str(ROOT / "scripts" / "run-feature-campaign.py"))
 
@@ -27,13 +27,15 @@ def write(path, value):
     path.write_text(json.dumps(value))
 
 
-def sample(request, phase, *, invalid=False, drain=False):
+def sample(request, phase, *, invalid=False, drain=False, validated=False):
     tags = {"request": request, "phase": phase, "scenario": "feature"}
     def emit(metric, value):
         return json.dumps({"type": "Point", "metric": metric, "data": {"value": value, "tags": tags}}) + "\n"
     body = emit("feature_started", 1)
     tags.update(phase="drain" if drain else phase, valid="false" if invalid else "true")
     body += emit("feature_completed", 1) + emit("feature_invalid", int(invalid))
+    if validated:
+        body += emit("feature_validated_full", 1)
     if not drain:
         body += emit("feature_latency", 5)
     return body
@@ -54,6 +56,8 @@ class RecordWindowTests(unittest.TestCase):
             "corpus": corpus, "servers": ["honua", "geoserver"], "reuse_fixture": False,
             "compression": "identity", "number_matched_policy": "Exact", "validation_sample_rate": 100,
             "profile": "test", "binding": "test", "scenarios": list(self.job["scenarios"]),
+            "effective_compose": {s: {"services": {f"postgis-{s}": {"command": ["postgres"]}}}
+                                  for s in paired_features.SERVERS},
         }
         self.base = {"drain": DRAIN_SECONDS, "compression": "identity", "protocol": "ogc",
                      "require_exact_count": True, "mixed": corpus["mixed"], "requests": corpus["requests"],
@@ -68,9 +72,13 @@ class RecordWindowTests(unittest.TestCase):
         name = f"pair{rep}-{server}"
         folder = self.directory / name
         folder.mkdir()
-        attempt = {"id": name, "server": server, "repetition": rep, "status": "passed", "database_fingerprint": "test",
+        database = {"settings": {"work_mem": "4096"}}
+        write(folder / "database.json", database)
+        write(folder / "compose.json", self.plan["effective_compose"][server])
+        attempt = {"id": name, "server": server, "repetition": rep, "status": "passed",
+                   "database_fingerprint": fingerprint(database),
                    "response_contract": self.contract, "rows": {}}
-        for filename in ("runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json",
+        for filename in ("runtime.json", "oracle.json", "source-query.log", "source-query.json",
                          "telemetry.jsonl", "plugins.json", "effective-store.json"):
             write(folder / filename, {})
         write(folder / "plugins.json", {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}})
@@ -88,7 +96,8 @@ class RecordWindowTests(unittest.TestCase):
             write(folder / f"{label}-preflight.json", self.checks)
             scenario, phase = config["scenario"], config["phase"]
             requests = list(config["mixed"]) if scenario == "mixed" else [scenario]
-            records = "".join(sample(request, phase, invalid=label in bad and i == 0)
+            records = "".join(sample(request, phase, invalid=label in bad and i == 0,
+                                     validated=i == 0 and evidence.balanced_calibration(self.plan))
                               for i, request in enumerate(requests))
             records += sample(requests[0], phase, drain=True)
             raw = folder / f"{label}.jsonl"

@@ -417,6 +417,18 @@ python3 scripts/paired_features.py feature-ogc-v2 \
   --name "$NEW_CAMPAIGN_NAME" --revision "$HONUA_REVISION"
 ```
 
+To test a larger sort allowance, append `--v2-ogc-work-mem-mib 16` to
+that command and choose a fresh campaign name. The default is 4 MiB.
+The option sets PostgreSQL `work_mem` on both databases for calibration
+and measurement. Each sort in each worker can use this allowance. Both
+database containers still have a 4 GiB limit. Check memory pressure and
+temporary writes under load before interpreting a change in throughput.
+
+The paired runner enables `--record-invalid-windows` for this job. Direct
+comparison runs using `run-feature-campaign.py` with the larger allowance
+also require that flag. A campaign cannot change settings on resume.
+For review, follow the [suite index instructions](full-suite.md#complex-ogc-database-settings).
+
 This job uses the `within-fixture-rotation-v1` design. The two earlier controls
 ran local traffic first, then isolated traffic on fresh fixtures. That left
 changes over time and fixture differences mixed in with the generator effect.

@@ -24,6 +24,8 @@ Optional "feature_control" is the pair of complex OGC calibration
 directories in order. If the repeat passes, its directory must also
 be in "feature". A second failed gate with no measurements withholds
 the workload. Neither attempt may be substituted for the other.
+Optional "v2_ogc_work_mem_mib": 16 requires one complete replacement
+complex OGC campaign, including fresh balanced calibration for both servers.
 A coverage pass never authorizes publication.
 """
 
@@ -59,6 +61,7 @@ from feature_contract import (
     protocol_corpus,
     request_url,
 )
+from feature_runtime import validate_ogc_work_mem
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
 HERE = Path(__file__).resolve().parent
@@ -268,6 +271,9 @@ def feature_plan(directory, jobs):
         "validation_sample_rate": 100, "reuse_fixture": False,
     })
     require(not manifest.get("smoke"), "smoke is not a comparison")
+    validate_ogc_work_mem(manifest)
+    if "v2_ogc_work_mem_mib" in manifest:
+        paired_features.require_design(manifest)
     if job["id"] == "feature-ogc-v2":
         check_v2_ogc_databases(manifest)
     require(manifest["managed_kms"] and manifest["snapshot_sha256"], "missing KMS or harness evidence")
@@ -283,6 +289,8 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1):
     """Rebuild the saved feature report against the archived raw point streams."""
     manifest = feature_plan(directory, jobs)
     job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
+    require(manifest.get("v2_ogc_work_mem_mib") == job.get("v2_ogc_work_mem_mib"),
+            "feature work_mem differs from the suite index")
     spec = PLAN["feature"]
     attempts = load(directory / "attempts.json")
     expected = [(rep, server) for rep, servers in enumerate(manifest["order"], 1) for server in servers]
@@ -913,6 +921,7 @@ def additional_failure(attempt, failed):
 def invalid_feature(directory, jobs):
     """Replay both semantic preflight receipts. Report mismatches without inferring unsupported APIs."""
     manifest = load(directory / "campaign.json")
+    require("v2_ogc_work_mem_mib" not in manifest, "tuned OGC requires a measured feature campaign")
     protocol = manifest["protocol"]
     corpus_key = manifest["corpus_key"]
     job = jobs[feature_id(protocol, corpus_key)]
@@ -1387,7 +1396,14 @@ def verify(index_path, *, replay_workers=1):
     required = {"benchmark", "feature", "raster", "wms_replay", "benchmark_calibration", "raster_calibration",
                 "wms_calibration"}
     optional = {"unsupported", "fatal_feature", "supplemental_calibration", "feature_control", *invalid}
-    require(required <= index.keys() <= required | optional, "invalid or incomplete index keys")
+    profile = {}
+    if "v2_ogc_work_mem_mib" in index:
+        mib = index["v2_ogc_work_mem_mib"]
+        require(type(mib) is int and mib == 16, "expected v2_ogc_work_mem_mib of 16")
+        require("feature_control" not in index, "tuned OGC cannot reuse legacy controls")
+        profile["v2_ogc_work_mem_mib"] = mib
+        jobs["feature-ogc-v2"] = {**jobs["feature-ogc-v2"], **profile}
+    require(required <= index.keys() <= required | optional | profile.keys(), "invalid or incomplete index keys")
     for field in required | optional:
         require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
                 f"malformed {field} index")
@@ -1395,6 +1411,8 @@ def verify(index_path, *, replay_workers=1):
     for path in index["feature"]:
         check(f"feature {path}", lambda path=path: add(
             feature(root / path, jobs, invalid_measurements=failed_measurements, replay_workers=replay_workers)))
+    if profile and not any(name.startswith("feature-ogc-v2/") for name in covered):
+        issues.append("tuned work_mem requires the measured complex OGC campaign")
     for name, runner in (("wms_replay", wms_replay), ("raster", raster)):
         for path in index[name]:
             check(f"{name} {path}", lambda path=path, runner=runner: raster_results(root / path, runner))
@@ -1451,7 +1469,7 @@ def verify(index_path, *, replay_workers=1):
     return {"complete": covered == planned and not issues, "accounted": not unaccounted and not issues,
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
-            **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
+            **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
             "shared_raster_requests": shared_raster_requests(measured_requests),
             "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}
 

@@ -16,9 +16,11 @@ from feature_contract import (
     CONCURRENCY,
     DRAIN_SECONDS,
     MODES,
+    fingerprint,
     generator_budget,
 )
 from feature_managed_kms import require_managed_source
+from feature_runtime import validate_ogc_work_mem
 from feature_sql_evidence import source_trace_options, validate_source_trace
 
 HOST_MEASUREMENT_LOCK = f"/tmp/geobench-feature-campaign-{os.getuid()}.lock"
@@ -338,6 +340,32 @@ def calibration_failures(evidence, binding):
     return reasons
 
 
+def verify_ogc_database(directory, manifest, attempt):
+    """Bind a control or measurement to its own hashed database and launch command."""
+    prefix = attempt["id"]
+    folder = Path(directory) / prefix
+    # Both replay paths check every supplied digest. Require the exact local keys too.
+    hashes = attempt.get("artifact_sha256", {})
+    if (Path(prefix).name != prefix or prefix in {"", ".."} or folder.is_symlink()
+            or f"{prefix}/database.json" not in hashes or (folder / "database.json").is_symlink()):
+        raise ValueError("Missing attempt-local database.json receipt")
+    database = _load_json(folder / "database.json")
+    if not isinstance(database, dict):
+        raise TypeError("Invalid database.json receipt")
+    validate_ogc_work_mem(manifest, database)
+    if f"{prefix}/compose.json" not in hashes or (folder / "compose.json").is_symlink():
+        raise ValueError("Missing attempt-local compose.json receipt")
+    server = attempt["server"]
+    service = f"postgis-{server}"
+    expected = manifest["effective_compose"][server]["services"][service]["command"]
+    actual = _load_json(folder / "compose.json")["services"][service]["command"]
+    if actual != expected:
+        raise ValueError("PostgreSQL command differs from the campaign profile")
+    if fingerprint(database) != attempt.get("database_fingerprint"):
+        raise ValueError("Database fingerprint differs from database.json")
+    return database
+
+
 def _check_attempt(directory, manifest, recording, attempt):
     """Replay one archived attempt without modifying the report or its inputs."""
     failures = []
@@ -352,6 +380,12 @@ def _check_attempt(directory, manifest, recording, attempt):
             failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
     if completed_attempt(attempt, manifest):
         required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
+        if ("v2_ogc_work_mem_mib" in manifest
+                or (manifest.get("protocol") == "ogc" and manifest.get("corpus_key") == "v2")):
+            try:
+                verify_ogc_database(directory, manifest, attempt)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                failures.append(f"attempt {attempt['id']}: invalid OGC database evidence: {exc}")
         if attempt["server"] == "honua" and manifest.get("managed_kms"):
             required.add("managed-source.json")
             path = Path(directory) / attempt["id"]
@@ -413,6 +447,9 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1):
     failures = []
     plan_shapes = []
     recording = record_invalid_windows(manifest)
+    if ("v2_ogc_work_mem_mib" in manifest and manifest["mode"] == "comparison"
+            and not balanced_calibration(manifest)):
+        raise ValueError("Tuned OGC work_mem requires balanced calibration")
     invalid_scenarios = defaultdict(list)
     expected = {(rep, server) for rep in range(1, manifest["repetitions"] + 1)
                 for server in manifest["servers"]}
@@ -500,6 +537,8 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1):
               "server_database_budget": manifest.get("budget", BUDGET),
               "generator_budget": manifest.get("generator_budget", generator_budget()),
               "profile": manifest["profile"], "attempts": attempts, "scenarios": by_scenario, "paired_ratios": pairs}
+    if "v2_ogc_work_mem_mib" in manifest:
+        result["v2_ogc_work_mem_mib"] = manifest["v2_ogc_work_mem_mib"]
     if recording:
         result.update(accounted=accounted, invalid_scenarios=dict(invalid_scenarios))
     if not write:
@@ -511,6 +550,8 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1):
              f"Valid: {result['valid']}. Publishable: {result['publishable']}.", "",
              f"Server/database budget (each): {json.dumps(result['server_database_budget'], sort_keys=True)}.",
              f"Generator budget (same for both products): {json.dumps(result['generator_budget'], sort_keys=True)}.", ""]
+    if "v2_ogc_work_mem_mib" in result:
+        lines += [f"OGC v2 specifies PostgreSQL `work_mem` of {result['v2_ogc_work_mem_mib']} MiB on each database.", ""]
     lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
     if plan_shapes:
         lines += ["", "Preflight query plans (auto_explain, diagnostic):"] + [f"- {shape}" for shape in plan_shapes]

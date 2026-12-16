@@ -224,6 +224,8 @@ def review(path, *, replay_workers=1):
         results = {}
         for name, clients in cells.items():
             context = {"clients": clients, "cache_tier": cache_tier(name.split("/", 1)[0])}
+            if name.startswith("feature-ogc-v2/") and "v2_ogc_work_mem_mib" in coverage:
+                context["v2_ogc_work_mem_mib"] = coverage["v2_ogc_work_mem_mib"]
             if name in passed:
                 results[name] = {**context, "status": "compared", **rows[name]}
             elif name in rejected or name in unsupported:
@@ -242,6 +244,8 @@ def review(path, *, replay_workers=1):
               "planned": len(cells), "compared": len(eligible), "cells": primary,
               "supplemental": additional, "shared_raster_requests": shared,
               "feature_control": coverage.get("feature_control")}
+    if "v2_ogc_work_mem_mib" in coverage:
+        report["v2_ogc_work_mem_mib"] = coverage["v2_ogc_work_mem_mib"]
     return coverage, report
 
 
@@ -395,6 +399,8 @@ def table_lines(cells, level="##"):
             previous = family
             tier = {"native_tile_delivery": "Native tile delivery", "baseline": "Baseline with warm service state"}
             lines.extend(["", f"{level} {TITLES[family]}", "", f"*{tier[row['cache_tier']]}*", ""])
+            if "v2_ogc_work_mem_mib" in row:
+                lines.extend([f"Both databases used PostgreSQL `work_mem` of {row['v2_ogc_work_mem_mib']} MiB.", ""])
             if family in NOTES:
                 lines.extend([NOTES[family], ""])
             lines.extend([

@@ -421,6 +421,26 @@ requests get a detailed check. Feature searches use exact counts, identity
 encoding and the `automatic-bounded` Honua planner profile. Keep the full
 preflight, SQL, calibration and runtime records with each campaign.
 
+### Complex OGC database settings
+
+The December runs used PostgreSQL `work_mem` of 4 MiB. A
+[fresh comparison](feature-campaigns.md#complex-ogc-api-features-comparison)
+can use 16 MiB for both databases. This choice applies only to the 15
+complex OGC API Features rows. It leaves the 4 GiB database limits and
+the 5% calibration gate unchanged.
+
+For a 16 MiB run, set the top-level field `"v2_ogc_work_mem_mib": 16`
+in a new private suite index. In `feature`, use one freshly calibrated
+`feature-ogc-v2` campaign for all 15 rows. Omit `feature_control` from
+this index and keep the earlier controls with the original index. Do
+not combine rows from the two runs. Omit the setting for a default run.
+
+Replay checks each database's launch command and its recorded
+`pg_settings.work_mem` value in KiB (4096 or 16384) for both calibration
+and measurement. The review table identifies the larger setting, including
+on withheld rows. Standalone publication of the 16 MiB campaign is blocked.
+The full suite still requires operator review before publication.
+
 ### Checking a server that ignores page limits
 
 New paired GeoServices REST runs check both servers in a separate
