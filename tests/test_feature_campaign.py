@@ -386,6 +386,10 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
                     {'id':'retry','server':'honua','repetition':1,'status':'passed','rows':{}}]
         with tempfile.TemporaryDirectory() as temp:
             result = report(temp, manifest, attempts)
+            self.assertEqual(result, report(temp, manifest, attempts, write=False, replay_workers=2))
+            for invalid in (0, 11):
+                with self.assertRaises(ValueError):
+                    report(temp, manifest, attempts, write=False, replay_workers=invalid)
         self.assertFalse(result['valid'])
         self.assertFalse(result['publishable'])
         self.assertTrue(any('old' in failure for failure in result['failures']))

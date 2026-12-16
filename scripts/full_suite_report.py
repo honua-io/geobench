@@ -204,8 +204,8 @@ def cache_tier(job):
     return "baseline"
 
 
-def review(path):
-    coverage = suite.verify(path)
+def review(path, *, replay_workers=1):
+    coverage = suite.verify(path, replay_workers=replay_workers)
     suite.require(coverage["accounted"], f"unresolved evidence: {coverage['issues']}, {coverage['unaccounted']}")
     cells = {f"{job['id']}/{scenario}": clients for job in suite.inventory()["jobs"]
              for scenario, clients in job["scenarios"].items()}
@@ -406,6 +406,8 @@ def table_lines(cells, level="##"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index", type=Path)
+    parser.add_argument("--replay-workers", type=int, choices=range(1, 11), default=1,
+                        help="parallel processes for offline feature evidence checks (default 1)")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="include ranges for all metrics")
     output.add_argument("--review-dir", type=Path, metavar="NEW_DIR",
@@ -414,7 +416,7 @@ def main(argv=None):
     dest = args.review_dir
     if dest is not None and dest.exists():
         parser.error("--review-dir requires a new directory")
-    coverage, report = review(args.index)
+    coverage, report = review(args.index, replay_workers=args.replay_workers)
     if dest is None:
         print(json.dumps(report, indent=2, allow_nan=False) if args.json else markdown(report), end="\n" if args.json else "")
         return

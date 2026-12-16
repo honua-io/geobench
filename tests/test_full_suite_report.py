@@ -210,8 +210,8 @@ class ReviewTables(unittest.TestCase):
             with patch.object(report.suite, "verify", return_value=coverage), patch.object(
                     report.runpy, "run_path", return_value={"summarize": lambda *_: {"groups": groups}}):
                 dest = root / "evidence"
-                report.main([str(root / "index.json"), "--review-dir", str(dest)])
-                report.suite.verify.assert_called_once_with(root / "index.json")
+                report.main([str(root / "index.json"), "--replay-workers", "2", "--review-dir", str(dest)])
+                report.suite.verify.assert_called_once_with(root / "index.json", replay_workers=2)
             self.assertEqual(dest.stat().st_mode & 0o077, 0)
             self.assertEqual(json.loads((dest / "review.json").read_text()), coverage)
             output = json.loads((dest / "report.json").read_text())

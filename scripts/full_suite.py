@@ -278,7 +278,7 @@ def feature_plan(directory, jobs):
     return manifest
 
 
-def feature(directory, jobs, *, invalid_measurements=None):
+def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1):
     """Rebuild the saved feature report against the archived raw point streams."""
     manifest = feature_plan(directory, jobs)
     job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
@@ -309,7 +309,7 @@ def feature(directory, jobs, *, invalid_measurements=None):
     for treatment in ("observer_off", "observer_on", "isolated_generator"):
         for i, row in enumerate(manifest["calibration"][treatment]):
             row["raw_points"] = str(directory / "calibration" / f"{treatment}-{i}-{row['sha256']}.jsonl")
-    report = feature_evidence.report(directory, manifest, attempts, write=False)
+    report = feature_evidence.report(directory, manifest, attempts, write=False, replay_workers=replay_workers)
     require(report == load(directory / "report.json"), "feature report differs from raw evidence")
     recording = feature_evidence.record_invalid_windows(manifest)
     if recording:
@@ -1273,7 +1273,7 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
             "supplemental_withheld_cells": sorted(withheld), "invalid_supplemental_calibrations": failures}
 
 
-def verify(index_path):
+def verify(index_path, *, replay_workers=1):
     index = load(index_path)
     root = index_path.parent
     jobs = {j["id"]: j for j in inventory()["jobs"]}
@@ -1364,7 +1364,7 @@ def verify(index_path):
     check("benchmark", series)
     for path in index["feature"]:
         check(f"feature {path}", lambda path=path: add(
-            feature(root / path, jobs, invalid_measurements=failed_measurements)))
+            feature(root / path, jobs, invalid_measurements=failed_measurements, replay_workers=replay_workers)))
     for name, runner in (("wms_replay", wms_replay), ("raster", raster)):
         for path in index[name]:
             check(f"{name} {path}", lambda path=path, runner=runner: raster_results(root / path, runner))

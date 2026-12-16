@@ -331,6 +331,11 @@ for, the command stops before creating the directory.
 python3 -B scripts/full_suite_report.py "$INDEX" --review-dir "$NEW_DIR"
 ```
 
+Add `--replay-workers 5` to check five feature attempts at a time on
+a machine with enough memory. The default is one. This only changes
+how the archived evidence is read. The verifier still checks every
+file and compares the reconstructed report with the original.
+
 To diagnose an incomplete run, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
 It prints the coverage check and returns a nonzero status for any exclusion
 or gap.

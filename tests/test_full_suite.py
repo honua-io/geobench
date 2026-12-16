@@ -707,7 +707,7 @@ class MatrixTest(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             feature_errors = {}
 
-            def feature(path, jobs, *, invalid_measurements):
+            def feature(path, jobs, *, invalid_measurements, replay_workers):
                 if path.name == "feature-ogc-v2":
                     invalid_measurements.update(feature_errors)
                 return path.name

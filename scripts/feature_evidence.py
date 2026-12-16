@@ -7,6 +7,8 @@ import os
 import statistics
 import zlib
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from feature_contract import (
@@ -303,7 +305,81 @@ def calibration_failures(evidence, binding):
     return reasons
 
 
-def report(directory, manifest, attempts, *, write=True):
+def _check_attempt(directory, manifest, recording, attempt):
+    """Replay one archived attempt without modifying the report or its inputs."""
+    failures = []
+    plan_shapes = []
+    invalid_scenarios = defaultdict(list)
+    hashes = attempt.get("artifact_sha256", {})
+    if not hashes:
+        failures.append(f"attempt {attempt['id']}: missing artifact integrity receipt")
+    for relative, expected_hash in hashes.items():
+        path = (Path(directory) / relative).resolve()
+        if not path.is_relative_to(Path(directory).resolve()) or not artifact_matches(path, expected_hash):
+            failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
+    if completed_attempt(attempt, manifest):
+        required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
+        if attempt["server"] == "honua" and manifest.get("managed_kms"):
+            required.add("managed-source.json")
+            path = Path(directory) / attempt["id"]
+            try:
+                if any(f"{attempt['id']}/{name}" not in hashes for name in ("managed-source.json", "runtime.json")):
+                    raise ValueError("missing managed KMS evidence digest")
+                require_managed_source(json.loads((path / "managed-source.json").read_text()))
+                runtime = json.loads((path / "runtime.json").read_text())
+                if runtime["honua"]["managed_kms"] != manifest["managed_kms"]:
+                    raise ValueError("provider binding drift")
+            except (OSError, ValueError, KeyError, TypeError):
+                failures.append(f"attempt {attempt['id']}: missing or invalid managed KMS evidence")
+        if attempt["server"] == "geoserver":
+            required.update({"plugins.json", "effective-store.json"})
+        for scenario in manifest["scenarios"]:
+            for phase in ("warmup", "measurement"):
+                required.update({f"{scenario}-{phase}.jsonl", f"{scenario}-{phase}-input.json", f"{scenario}-{phase}-preflight.json"})
+        recorded = {Path(name).name for name in hashes}
+        if not required <= recorded:
+            failures.append(f"attempt {attempt['id']}: missing required runtime/semantic/measurement artifacts")
+        try:
+            source_receipt = json.loads((Path(directory) / attempt["id"] / "source-query.json").read_text())
+            profile = manifest.get("honua_profile", "baseline") if attempt["server"] == "honua" else None
+            corpus = manifest.get("corpus") or {}
+            corpus_tables = {("public", name) for name in corpus.get("tables", {})} or {("public", corpus.get("table", "bench_points"))}
+            require_counts = requires_exact_count(manifest)
+            if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile,
+                                     allowed_tables=corpus_tables, require_counts=require_counts, wms=manifest.get("protocol") == "wms") != source_receipt:
+                failures.append(f"attempt {attempt['id']}: source-query evidence mismatch")
+            if "source_plans" in source_receipt:
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "
+                                   f"{source_receipt['parallel_source_plans']} with parallel workers")
+            if source_receipt.get("bounded_count_probes"):
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
+        except (OSError, ValueError, KeyError, TypeError):
+            failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
+        if recording:
+            try:
+                for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
+                    invalid_scenarios[scenario].extend(reasons)
+            except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
+                failures.append(f"attempt {attempt['id']}: invalid window evidence: {exc}")
+        else:
+            for scenario, row in attempt.get("rows", {}).items():
+                try:
+                    raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
+                    if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
+                        failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
+                except (OSError, ValueError, KeyError, TypeError):
+                    failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")
+    if not completed_attempt(attempt, manifest):
+        failures.append(f"attempt {attempt['id']}: {attempt.get('error', attempt.get('status'))}")
+    failures.extend(attempt.get("fairness_failures", []))
+    if set(attempt.get("rows", {})) != set(manifest["scenarios"]):
+        failures.append(f"attempt {attempt['id']}: missing scenarios")
+    return failures, plan_shapes, dict(invalid_scenarios)
+
+
+def report(directory, manifest, attempts, *, write=True, replay_workers=1):
+    if not 1 <= replay_workers <= 10:
+        raise ValueError("replay_workers must be between 1 and 10")
     failures = []
     plan_shapes = []
     recording = record_invalid_windows(manifest)
@@ -316,71 +392,18 @@ def report(directory, manifest, attempts, *, write=True):
     actual = {(a["repetition"], a["server"]) for a in attempts if completed_attempt(a, manifest)}
     if expected != actual:
         failures.append("missing or failed scheduled repetitions")
-    for attempt in attempts:
-        hashes = attempt.get("artifact_sha256", {})
-        if not hashes:
-            failures.append(f"attempt {attempt['id']}: missing artifact integrity receipt")
-        for relative, expected_hash in hashes.items():
-            path = (Path(directory) / relative).resolve()
-            if not path.is_relative_to(Path(directory).resolve()) or not artifact_matches(path, expected_hash):
-                failures.append(f"attempt {attempt['id']}: missing or modified evidence {relative}")
-        if completed_attempt(attempt, manifest):
-            required = {"runtime.json", "database.json", "oracle.json", "source-query.log", "source-query.json", "pressure-probe.json", "telemetry.jsonl", "bottlenecks.json"}
-            if attempt["server"] == "honua" and manifest.get("managed_kms"):
-                required.add("managed-source.json")
-                path = Path(directory) / attempt["id"]
-                try:
-                    if any(f"{attempt['id']}/{name}" not in hashes for name in ("managed-source.json", "runtime.json")):
-                        raise ValueError("missing managed KMS evidence digest")
-                    require_managed_source(json.loads((path / "managed-source.json").read_text()))
-                    runtime = json.loads((path / "runtime.json").read_text())
-                    if runtime["honua"]["managed_kms"] != manifest["managed_kms"]:
-                        raise ValueError("provider binding drift")
-                except (OSError, ValueError, KeyError, TypeError):
-                    failures.append(f"attempt {attempt['id']}: missing or invalid managed KMS evidence")
-            if attempt["server"] == "geoserver":
-                required.update({"plugins.json", "effective-store.json"})
-            for scenario in manifest["scenarios"]:
-                for phase in ("warmup", "measurement"):
-                    required.update({f"{scenario}-{phase}.jsonl", f"{scenario}-{phase}-input.json", f"{scenario}-{phase}-preflight.json"})
-            recorded = {Path(name).name for name in hashes}
-            if not required <= recorded:
-                failures.append(f"attempt {attempt['id']}: missing required runtime/semantic/measurement artifacts")
-            try:
-                source_receipt = json.loads((Path(directory) / attempt["id"] / "source-query.json").read_text())
-                profile = manifest.get("honua_profile", "baseline") if attempt["server"] == "honua" else None
-                corpus = manifest.get("corpus") or {}
-                corpus_tables = {("public", name) for name in corpus.get("tables", {})} or {("public", corpus.get("table", "bench_points"))}
-                require_counts = requires_exact_count(manifest)
-                if validate_source_trace((Path(directory) / attempt["id"] / "source-query.log").read_text(), profile,
-                                         allowed_tables=corpus_tables, require_counts=require_counts, wms=manifest.get("protocol") == "wms") != source_receipt:
-                    failures.append(f"attempt {attempt['id']}: source-query evidence mismatch")
-                if "source_plans" in source_receipt:
-                    plan_shapes.append(f"{attempt['id']}: {source_receipt['source_plans']} source-table plans, "
-                                       f"{source_receipt['parallel_source_plans']} with parallel workers")
-                if source_receipt.get("bounded_count_probes"):
-                    plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
-            except (OSError, ValueError, KeyError, TypeError):
-                failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
-            if recording:
-                try:
-                    for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
-                        invalid_scenarios[scenario].extend(reasons)
-                except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
-                    failures.append(f"attempt {attempt['id']}: invalid window evidence: {exc}")
-            else:
-                for scenario, row in attempt.get("rows", {}).items():
-                    try:
-                        raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
-                        if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
-                            failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
-                    except (OSError, ValueError, KeyError, TypeError):
-                        failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")
-        if not completed_attempt(attempt, manifest):
-            failures.append(f"attempt {attempt['id']}: {attempt.get('error', attempt.get('status'))}")
-        failures.extend(attempt.get("fairness_failures", []))
-        if set(attempt.get("rows", {})) != set(manifest["scenarios"]):
-            failures.append(f"attempt {attempt['id']}: missing scenarios")
+    check = partial(_check_attempt, directory, manifest, recording)
+    if replay_workers == 1 or len(attempts) < 2:
+        outcomes = map(check, attempts)
+    else:
+        # Map preserves attempt order, including when multiple attempts fail.
+        with ProcessPoolExecutor(max_workers=min(replay_workers, len(attempts))) as pool:
+            outcomes = list(pool.map(check, attempts))
+    for errors, shapes, invalid in outcomes:
+        failures.extend(errors)
+        plan_shapes.extend(shapes)
+        for scenario, reasons in invalid.items():
+            invalid_scenarios[scenario].extend(reasons)
     by_scenario = defaultdict(dict)
     pairs = []
     for scenario in manifest["scenarios"]:
