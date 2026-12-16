@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import math
 import runpy
 import shutil
 import sys
@@ -258,6 +259,23 @@ class MatrixTest(unittest.TestCase):
                         {"rows": [dict(good, p95_delta_pct=6), bad]}):
             with self.assertRaises(ValueError):
                 failures({**report, **changes})
+
+    def test_raster_rate_allows_only_adjacent_floats_for_fractional_counts(self):
+        def count(value, passes=1, fails=568):
+            metric = {"passes": passes, "fails": fails, "value": value}
+            return raster.raster_errors({"errors": metric}, 569, "errors")
+
+        # Observed k6 warmup rate for a single failed hd512 request.
+        self.assertEqual(count(0.001757469244288225), 1)
+        for direction in (0.0, 1.0):
+            adjacent = math.nextafter(1 / 569, direction)
+            self.assertEqual(count(adjacent), 1)
+            with self.assertRaises(ValueError):
+                count(math.nextafter(adjacent, direction))
+        for value, passes, fails in ((math.nextafter(0, 1), 0, 569), (math.nextafter(1, 0), 569, 0),
+                                     (1 / 569, 1, 567), (1 / 569, 2, 567), (None, 1, 568), (0, 1, 568)):
+            with self.subTest(value=value, passes=passes), self.assertRaises(ValueError):
+                count(value, passes, fails)
 
     def test_raster_counters_distinguish_tiff_body_failure_from_missing_evidence(self):
         def counter(passes, total):

@@ -20,9 +20,16 @@ def require(condition, message):
 def raster_errors(raw, requests, metric, tag=""):
     counter = raw[metric + tag]
     numerator, denominator_rest = counter["passes"], counter["fails"]
-    require(all(type(v) is int and v >= 0 for v in (numerator, denominator_rest))
-            and numerator + denominator_rest == requests > 0
-            and k6_results.rate_value(counter) == numerator / requests, f"incomplete raster {metric}{tag}")
+    message = f"incomplete raster {metric}{tag}"
+    require(all(type(v) is int and v >= 0 for v in (numerator, denominator_rest, requests))
+            and numerator + denominator_rest == requests > 0, message)
+    expected = numerator / requests
+    reported = k6_results.rate_value(counter)
+    # k6 may serialize a fractional rate one float from the exact count ratio.
+    # Zero and all-failed counters must agree exactly. Always use the integer counts.
+    require(reported == expected or (
+        0 < numerator < requests and reported is not None and 0 < reported < 1
+        and reported == math.nextafter(expected, reported)), message)
     return numerator
 
 

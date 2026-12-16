@@ -258,6 +258,10 @@ For each product and client count, compare the four-CPU and eight-CPU generator 
 
 Review both tables together. When a primary result passes but the extra control at its own client count fails, retain the timing for diagnosis only. Apply the same caution when a different track uses the identical GeoServer URL at the same client count and fails a check. An exclusion in one track does not establish which server caused the problem. Inspect the individual response checks. Avoid counting repeated GeoServer requests as independent results.
 
+Use the integer k6 counters for failures. Their sum must match the request count exactly. A fractional rate can differ from the calculated fraction by one adjacent floating-point value. Rates of zero and one must match exactly.
+
+In the one-client GeoTIFF control, k6 recorded one failed warmup request out of 569 for the GeoServer 512-pixel export. Its decimal rate rounded one step above the calculated fraction. The original verifier rejected the whole pair. We kept the original files and regenerated both summaries and the calibration report from the archived measurements using `summarize-raster-pairs.py` and `compare-raster-calibration.py`. The failed request still excludes that product. The verifier checks the regenerated files against the raw counts.
+
 Keep every command’s exit status, the raw run directories, manifests, summaries, calibration reports and original source digest. The WMS directories include per-attempt CSV files, block order, generator identity, image samples and oracle reports. The export directories include the full k6 logs, generator receipts, response samples and server metadata.
 
 Archive and verify these records before removing the disposable Compose volumes. On the imagery host, in the same isolated project, run `docker compose --profile honua --profile geoserver down -v`. Release the temporary instances and campaign-specific resources through the AWS campaign owner.
