@@ -1,7 +1,9 @@
 # Honua Server and GeoServer on AWS
 
-The December 2026 comparison is in progress. The [earlier pilot](ogc-features-comparison.md)
-tested four searches at a single load. Its timings are excluded from this campaign.
+We have evidence for all 188 planned cases in the December 2026 comparison.
+Some cases did not qualify for a speed comparison. The results and exclusions
+are under review. The [earlier pilot](ogc-features-comparison.md) tested four
+searches at a single load. Its timings are excluded from this campaign.
 
 ## What we test
 
@@ -29,7 +31,10 @@ For example, one point search takes 50 minutes of load testing. Each
 server warms up for three minutes and runs for two minutes, five times.
 All 15 point scenarios take 12½ hours on one pair of hosts, plus setup,
 calibration, time for outstanding requests to finish and evidence checks.
-Separate groups run in parallel.
+Separate groups ran in parallel. The first AWS stack started at 10:15 UTC
+on December 15, 2026. We confirmed deletion of the last stack at 04:26 UTC
+on December 16. Those 18 hours and 11 minutes include setup, attempts that
+failed checks, transfers and teardown. Verification continued locally.
 
 The standard tests use the existing GeoBench workload definitions. The separate
 [feature search campaigns](feature-campaigns.md) check ordered results

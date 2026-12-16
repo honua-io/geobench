@@ -9,10 +9,13 @@ GeoBench is an open benchmark suite for geospatial feature and map servers.
 It uses [k6](https://k6.io/) to send the same requests to each server, with a
 separate PostGIS database loaded from the same data for each one.
 
-The [full AWS comparison](docs/full-suite.md) is in progress.
-The [December 2026 pilot](docs/ogc-features-comparison.md) covers four point
-searches through OGC API Features with ten simultaneous users.
-It leaves maps, imagery and heavier loads untested.
+The [full AWS comparison](docs/full-suite.md) accounts for all 188 planned
+cases, from point searches to maps and imagery. The results are under review.
+Some cases failed checks or required features the servers did not both support.
+
+The [earlier pilot](docs/ogc-features-comparison.md) covered four point
+searches with ten simultaneous users. Those timings are excluded from the
+full comparison.
 
 For new feature tests, use the [feature campaign guide](docs/feature-campaigns.md).
 Diagnostic mode helps investigate a single setup. Comparison mode checks
