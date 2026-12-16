@@ -244,10 +244,19 @@ generator budget and retain every repetition. Do not change a running campaign's
 budget or combine rows across generator configurations.
 
 The default `--honua-profile baseline` explicitly disables Honua's serial-read
-and serial-count options, providing a database-planner control even when server
-defaults change. Each explicitly tuned profile pins the other serial option off
-unless that option is named in the profile. These controls preserve the earlier
-untuned/tuned behavior; they are not evidence of a newer server's shipping defaults.
+and serial-count options. Each explicitly tuned profile disables any serial
+option absent from its name. These settings control the serial options even
+when server defaults change.
+
+On every profile, including `baseline`, supporting Honua versions can request a
+custom plan for an ordered first page of line or polygon features inside a
+bounding box or its exact count. The SQL diagnostic pairs each
+`honua:custom-ordered-viewport` query with the immediately preceding statement
+on the same PostgreSQL backend. That statement requests transaction-local
+`force_custom_plan` only when `plan_cache_mode` is `auto`. Older versions can
+issue ordinary untagged queries. The `scoped_count_queries` and
+`scoped_feature_queries` totals include these pairs. The trace alone cannot
+establish whether the condition held or PostgreSQL used a custom plan.
 
 Use `--honua-profile automatic-bounded` for a server implementing automatic
 bounded planning ([server issue #5338](https://github.com/honua-io/honua-server/issues/5338)). It leaves all planner flags absent and
@@ -307,8 +316,9 @@ All nine profiles have distinct configuration fingerprints. Before timed traffic
 the SQL diagnostic must show the profile's settings actually executing on the
 same database backend immediately before their eligible source queries. Report
 generation independently checks this raw trace. An ignored or unsupported option,
-unexpected tuning in the baseline, or missing half of the combined profile fails
-validation. These profiles test planner choices; their names imply no speed benefit.
+an unpaired planner setting, or missing half of the combined profile fails
+validation. The optional line and polygon setting cannot satisfy required
+serial or JIT checks. Measure each profile before drawing performance conclusions.
 
 Each scenario runs warmup and measurement in separate k6 processes, with a
 35-second graceful drain after each. The HTTP timeout is 30 seconds. No process

@@ -32,9 +32,12 @@ server warms up for three minutes and runs for two minutes, five times.
 All 15 point scenarios take 12½ hours on one pair of hosts, plus setup,
 calibration, time for outstanding requests to finish and evidence checks.
 Separate groups ran in parallel. The first AWS stack started at 10:15 UTC
-on December 15, 2026. We confirmed deletion of the last stack at 04:26 UTC
+on December 15, 2026. We confirmed deletion of the ninth stack at 04:26 UTC
 on December 16. Those 18 hours and 11 minutes include setup, attempts that
 failed checks, transfers and teardown. Verification continued locally.
+A separate [complex OGC retry](#complex-ogc-retry) used a tenth pair of
+hosts for about 5 hours and 38 minutes on December 16, including setup
+and teardown.
 
 The standard tests use the existing GeoBench workload definitions. The separate
 [feature search campaigns](feature-campaigns.md) check ordered results
@@ -45,7 +48,7 @@ and authorization tests.
 
 ## Test environment
 
-We allocated nine pairs of EC2 instances in the same availability zone
+We used the same EC2 configuration for all ten pairs in one availability zone
 (`eu-north-1c`). Each pair runs one group at a time. Each group uses a
 `c7i.4xlarge` server host with a 350 GiB encrypted gp3 root disk and a separate
 `c7i.2xlarge` load generator with a 48 GiB encrypted gp3 root disk. Both run
@@ -162,6 +165,45 @@ Any invalid response excludes the entire scenario across both servers
 and all repetitions. Its reasons remain in `invalid_scenarios` and the
 coverage index. The campaign can be accounted for with failed scenarios,
 but is still invalid and ineligible for publication.
+
+### Complex OGC retry
+
+**All 15 comparisons remain withheld.** On December 16, both servers
+passed the revised calibration. The retry stopped during the first of five
+paired trials after 18 of 150 scheduled measurements. A required response
+check timed out before GeoServer’s fourth measurement.
+
+We used [GeoBench 2b622a1](https://github.com/honua-io/geobench/commit/2b622a199796030e2afc02e1ee73e1ff194de339)
+with the same server images, data, resource limits and 5% tolerance.
+For each server, we [rotated the three generator configurations](feature-campaigns.md#complex-ogc-api-features-comparison)
+on each of three freshly loaded databases. Each calibration run had 180 seconds
+of warmup and 120 seconds of measurement. For Honua, the largest differences
+between configurations were 0.49% in throughput and 1.65% in p95 latency.
+For GeoServer, they were 1.70% and 2.50%, respectively. These percentages
+measure the effect of the generator setup within each server.
+
+The following counts include requests that finished after the timer stopped.
+
+- Honua completed 15 measurements. At 10 clients, 52 of 121 requests for
+  the 1,000-parcel page returned HTTP 503 after waiting five seconds for
+  database admission. In the mixed workload, 34 of 860 requests failed at
+  50 clients and 1,297 of 1,863 failed at 100 clients.
+- GeoServer completed three measurements. During warmup for the
+  1,000-parcel page, 36 of 86 requests timed out. In the 12 checks before
+  measurement, the medium road search received no first byte within
+  30 seconds. The harness stopped before sending any timed requests for
+  that parcel page.
+
+We separately replayed Honua’s SQL locally on one connection with the
+same data and PostGIS image. On the sixth execution of the prepared
+1,000-parcel query, PostgreSQL switched to a generic plan. All ten generic
+plans tested for that page wrote about 593 MiB of temporary blocks each.
+All 13 custom plans avoided the disk sort. Counts and ordered results
+matched across plan types for both page sizes on parcels and roads.
+We did not capture plans during the timed AWS runs, so we cannot tell
+whether the plan change caused the AWS failures.
+
+### Distance searches
 
 The complex OGC road search asks for features within 0.25 degrees of
 `POINT(139.69 35.69)` in EPSG:4326. Both products receive the bounding box
@@ -360,12 +402,12 @@ must each be within 5% of the separate generator. The monitored result
 must also be within 5% of the unmonitored result. Both servers must pass
 calibration before timing.
 
-The December complex OGC runs used separate fixtures for the local and
-isolated controls. New [complex OGC runs](feature-campaigns.md#complex-ogc-api-features-comparison)
+The initial complex OGC runs used separate fixtures for the local and
+isolated controls. The [revised tests](feature-campaigns.md#complex-ogc-api-features-comparison)
 rotate the three configurations on each of three fresh fixtures per server
 to reduce the effects of changing load and fixture state. They also spread
 detailed response checks across the measurement window. The same 5% gate
-applies independently to each server. In December, the previous sampler
+applies independently to each server. The previous sampler
 could check only the first response in a mixed window of 900 requests.
 Both failed calibrations remain in the December record.
 

@@ -1,0 +1,154 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from feature_sql_evidence import validate_source_trace
+
+
+def execution(sql, pid=42, phase='execute _auto0'):
+    return f'2026-12-16 12:00:00 UTC [{pid}] LOG: duration: 1.0 ms {phase}: {sql}\n'
+
+
+def one_line(sql):
+    return ' '.join(sql.split())
+
+
+SETTING = ("SELECT CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' "
+           "THEN pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true) END")
+TAG = 'SELECT ALL /* honua:custom-ordered-viewport */'
+COUNT = (f'{TAG} COUNT(*)::bigint FROM "public"."bench_parcels" '
+         'WHERE (ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))')
+# Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
+# type checks and the two Web Mercator point cases without copying whole logs.
+NATIVE = one_line('''
+    "id"::bigint AS objectid, ST_AsBinary(CASE WHEN CASE ST_GeometryType("geom"::geometry)
+    WHEN 'ST_Point' THEN COALESCE((ST_X("geom"::geometry) + ST_Y("geom"::geometry) +
+    COALESCE(ST_Z("geom"::geometry), 0) + COALESCE(ST_M("geom"::geometry), 0)) * 0, 0) = 0
+    ELSE COALESCE((ST_3DPerimeter("geom"::geometry) + ST_3DLength("geom"::geometry) +
+    ST_XMin("geom"::geometry) + ST_XMax("geom"::geometry) + ST_YMin("geom"::geometry) +
+    ST_YMax("geom"::geometry) + ST_ZMin("geom"::geometry) + ST_ZMax("geom"::geometry) +
+    CASE ST_GeometryType("geom"::geometry) WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid("geom"::geometry))
+    + ST_Y(ST_Centroid("geom"::geometry)) ELSE 0 END) * 0, 0) = 0 END THEN "geom"::geometry END)
+''')
+POINT = one_line('''
+    CASE ST_Zmflag({g})
+    WHEN 0 THEN ST_SetSRID(ST_MakePoint(ST_X({g}), LEAST(GREATEST(ST_Y({g}), -85.0511287798066), 85.0511287798066)), 4326)
+    WHEN 1 THEN ST_SetSRID(ST_MakePointM(ST_X({g}), LEAST(GREATEST(ST_Y({g}), -85.0511287798066), 85.0511287798066), ST_M({g})), 4326)
+    WHEN 2 THEN ST_SetSRID(ST_MakePoint(ST_X({g}), LEAST(GREATEST(ST_Y({g}), -85.0511287798066), 85.0511287798066), ST_Z({g})), 4326)
+    ELSE ST_SetSRID(ST_MakePoint(ST_X({g}), LEAST(GREATEST(ST_Y({g}), -85.0511287798066), 85.0511287798066), ST_Z({g}), ST_M({g})), 4326) END
+''')
+MERCATOR = NATIVE.removesuffix('"geom"::geometry END)') + one_line('''
+    ST_Transform(CASE ST_GeometryType("geom"::geometry) WHEN 'ST_Point' THEN {point}
+    WHEN 'ST_MultiPoint' THEN (SELECT ST_Multi(ST_Collect({part})) FROM ST_Dump("geom"::geometry) AS pt)
+    ELSE ST_ClipByBox2D("geom"::geometry, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326)) END, 3857) END)
+''').format(point=POINT.format(g='"geom"::geometry'), part=POINT.format(g='pt.geom'))
+FIELDS = ['id', 'feature_name', 'category', 'status', 'priority', 'assessed_value', 'country_code', 'description']
+TYPES = ', '.join(f"'pg_catalog.{t}'::pg_catalog.regtype" for t in ('text', 'varchar', 'bpchar', 'bool', 'int2', 'int4', 'int8'))
+ATTRIBUTES = ('((jsonb_build_object($1::text, "area_sqm", $2::text, "created_at", $3::text, "updated_at"))' +
+              ''.join(f''' || CASE WHEN pg_catalog.pg_typeof("{field}") OPERATOR(pg_catalog.=) ANY (ARRAY[ {TYPES}]) '''
+                      f'''THEN '{{}}'::jsonb ELSE jsonb_build_object(${position}::text, "{field}") END'''
+                      for position, field in enumerate(FIELDS, 4)) +
+              ') AS attributes' +
+              ''.join(f', "{field}" AS __honua_native_attribute_{i}' for i, field in enumerate(FIELDS)))
+PAGE = (f'{TAG} {NATIVE} AS geometry, {ATTRIBUTES} '
+        'FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", "area_sqm", '
+        '"assessed_value", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0" '
+        'FROM "public"."bench_parcels" WHERE (ST_Intersects("geom"::geometry, ST_MakeEnvelope($12, $13, $14, $15, 4326))) '
+        'ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17) AS page_source '
+        'ORDER BY page_source."__honua_page_order_0" ASC')
+LEGACY = execution(COUNT.replace(TAG, 'SELECT')) + execution(PAGE.replace(TAG, 'SELECT'))
+
+
+def planner(trace, source='bench_parcels', profile='automatic-bounded', **options):
+    return validate_source_trace(trace, profile, {('public', source)}, **options)['planner_profile']
+
+
+class OrderedViewportTests(unittest.TestCase):
+    def test_counts_and_pages_can_be_scoped_independently_on_interleaved_backends(self):
+        pair = execution(SETTING, 42) + execution(SETTING, 99) + execution('SELECT 1', 73)
+        pair += execution(PAGE, 99) + execution(COUNT, 42)
+        for source, first, second in (('bench_parcels', 'area_sqm', 'assessed_value'),
+                                      ('bench_roads', 'length_m', 'speed_limit_kph'),
+                                      ('bench_admin_boundaries', 'area_sqkm', 'population')):
+            for trace, counts in [(LEGACY, (0, 0)), (LEGACY + pair, (1, 1)),
+                                  (LEGACY + execution(SETTING) + execution(COUNT), (1, 0)),
+                                  (LEGACY + execution(SETTING) + execution(PAGE), (0, 1))]:
+                with self.subTest(source=source, counts=counts):
+                    trace = trace.replace('area_sqm', first).replace('assessed_value', second)
+                    summary = planner(trace.replace('bench_parcels', source), source)
+                    self.assertEqual(counts, (summary['scoped_count_queries'], summary['scoped_feature_queries']))
+
+    def test_input_and_output_transforms_and_unfiltered_gsr_pages(self):
+        transformed = (execution(SETTING) + execution(COUNT) + execution(SETTING) + execution(PAGE))
+        transformed = transformed.replace('ST_MakeEnvelope(', 'ST_Transform(ST_MakeEnvelope(')
+        transformed = transformed.replace('4326)', '3857), 4326)')
+        self.assertEqual(1, planner(transformed, profile='baseline')['scoped_count_queries'])
+        page = PAGE.replace(NATIVE, MERCATOR)
+        self.assertEqual(1, planner(execution(SETTING) + execution(page),
+                                    gsr=True, require_counts=False)['scoped_feature_queries'])
+        filtered = page.replace('WHERE (', 'WHERE (TRUE) AND (')
+        planner(execution(filtered.replace(TAG, 'SELECT')), gsr=True, require_counts=False)
+        with self.assertRaises(ValueError):
+            planner(execution(SETTING) + execution(filtered), gsr=True, require_counts=False)
+
+    def test_tag_and_exact_guarded_setting_must_execute_consecutively_on_the_same_backend(self):
+        for statement in (PAGE, COUNT):
+            for before in ('', execution(SETTING, 99), execution(SETTING) + execution('SELECT 1'),
+                           execution(SETTING, phase='bind _auto0'), execution(SETTING, phase='parse _auto0'),
+                           execution(SETTING) * 2, execution(SETTING.replace('true', 'false')),
+                           execution(SETTING.replace("'auto'", "'force_generic_plan'")),
+                           execution(SETTING.replace('force_custom_plan', 'force_generic_plan')),
+                           execution("SELECT pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)")):
+                with self.subTest(before=before, statement=statement), self.assertRaises(ValueError):
+                    planner(LEGACY + before + execution(statement))
+            with self.assertRaises(ValueError):
+                planner(LEGACY + execution(SETTING) + execution(statement.replace(TAG, 'SELECT ALL')))
+
+    def test_unpaired_or_nonlocal_plan_mode_changes_are_rejected_without_a_tag(self):
+        for sql in (SETTING, SETTING.replace('true', 'false'), 'SET LOCAL plan_cache_mode = force_custom_plan',
+                    "SELECT set_config('plan_cache_mode', 'force_custom_plan', false)",
+                    "SET SESSION plan_cache_mode = force_custom_plan", 'RESET plan_cache_mode'):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
+                planner(LEGACY + execution(sql))
+        planner(LEGACY + execution("SELECT current_setting('plan_cache_mode')"))
+        planner(LEGACY + execution("SELECT 1 /* SET LOCAL plan_cache_mode = force_custom_plan */"))
+
+    def test_tagged_count_starting_on_a_continuation_line_requires_the_selected_corpus(self):
+        before = LEGACY + execution(SETTING)
+        self.assertEqual(1, planner(before + execution('\n\t' + COUNT))['scoped_count_queries'])
+        with self.assertRaises(ValueError):
+            planner(before + execution('\n\t' + COUNT.replace('bench_parcels', 'bench_roads')))
+
+    def test_outer_projection_must_preserve_ids_geometry_and_attribute_binds(self):
+        for original, altered in (('"id"::bigint', '0 * "id"::bigint'),
+                                  ('END THEN "geom"::geometry END)', 'END THEN ST_Centroid("geom"::geometry) END)'),
+                                  (NATIVE, '"id"::bigint AS objectid, ST_AsBinary(ST_Centroid("geom"::geometry))'),
+                                  (ATTRIBUTES.split(' AS attributes')[0], 'NULL'),
+                                  ('$11::text', '$1::text'),
+                                  (NATIVE, MERCATOR.replace('END, 3857)', 'END, 4326)'))):
+            field = 'attribute' if original in ATTRIBUTES and original not in NATIVE else 'ID or geometry'
+            with self.subTest(altered=altered[:50]), self.assertRaisesRegex(ValueError, field):
+                planner(LEGACY + execution(SETTING) + execution(PAGE.replace(original, altered)))
+
+    def test_tagged_reads_require_a_pure_source_envelope_and_ordered_page_or_exact_count(self):
+        for statement in (PAGE.replace('ST_AsBinary', 'ST_Area'), PAGE.replace(' ASC', ' DESC'),
+                          PAGE.replace('LIMIT $16', 'LIMIT 1'), PAGE.replace('"id" AS', '"category" AS'),
+                          PAGE.replace('"category", ', ''), PAGE.replace('ST_AsBinary', 'COUNT(*), ST_AsBinary'),
+                          PAGE.replace('AS attributes', 'AS distance'),
+                          PAGE.replace(ATTRIBUTES, '(SELECT 1 FROM "public"."bench_parcels") AS attributes'),
+                          PAGE.replace('WHERE (', 'WHERE (ST_DWithin(geom, $18, $19)) AND ('),
+                          COUNT.replace('COUNT(*)', 'COUNT(id)'), COUNT.replace('bench_parcels', 'bench_roads'),
+                          COUNT.replace('ST_Intersects', 'ST_Touches'), COUNT.replace('$4', '$1'),
+                          PAGE.replace('WHERE (', 'WHERE (TRUE) OR ('),
+                          COUNT.replace('WHERE (', 'WHERE TRUE /* (') + ' */',
+                          PAGE.replace('WHERE (', 'WHERE "category" = $18 AND (')):
+            with self.subTest(statement=statement), self.assertRaises(ValueError):
+                planner(LEGACY + execution(SETTING) + execution(statement))
+
+    def test_new_setting_cannot_satisfy_point_or_required_serial_evidence(self):
+        trace = LEGACY + execution(SETTING) + execution(PAGE)
+        with self.assertRaises(ValueError):
+            planner(trace, profile='serial-reads')
+        with self.assertRaises(ValueError):
+            planner(trace.replace('bench_parcels', 'bench_points'), 'bench_points', profile='baseline')
