@@ -58,6 +58,21 @@ class ReviewTables(unittest.TestCase):
         self.assertEqual(rendered.count("**Diagnostic only**"), 3)
         self.assertIn("identical requests", rendered)
 
+    def test_mark_native_lookups_mixes_and_cached_delivery_only(self):
+        cells = {f"{job['id']}/{scenario}": {"status": "compared"} for job in report.suite.inventory()["jobs"]
+                 for scenario in job["scenarios"]}
+        cells["feature-wms/mixed:vus:50"] = {"status": "withheld"}
+        report.flag_endpoint_differences(cells)
+        marked = {name for name, row in cells.items() if "diagnostic_reason" in row}
+        self.assertEqual(len(marked), 12)
+        self.assertIn("feature-wms/mixed:vus:1", marked)
+        self.assertIn("feature-wms/wms-getfeatureinfo-medium", marked)
+        self.assertIn("benchmark-wms-getfeatureinfo/small", marked)
+        self.assertIn("benchmark-wmts/z0", marked)
+        self.assertNotIn("feature-wms/mixed:vus:50", marked)
+        self.assertNotIn("feature-wms/wms-reprojection-small", marked)
+        self.assertNotIn("feature-ogc/mixed:vus:1", marked)
+
     def test_long_exclusions_are_listed_once_below_each_table(self):
         note = "Response check failed. " * 9
         row = {"status": "withheld", "clients": 10, "reason": note, "cache_tier": "baseline"}

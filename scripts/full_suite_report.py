@@ -237,6 +237,7 @@ def review(path, *, replay_workers=1):
     additional = table(qualified, withheld, set(), supplemental=True)
     shared = coverage.get("shared_raster_requests", [])
     flag_conflicts(primary, additional, shared)
+    flag_endpoint_differences(primary)
     report = {"accounted": coverage["accounted"], "complete": coverage["complete"],
               "planned": len(cells), "compared": len(eligible), "cells": primary,
               "supplemental": additional, "shared_raster_requests": shared,
@@ -246,6 +247,18 @@ def review(path, *, replay_workers=1):
 
 def build(path):
     return review(path)[1]
+
+
+def flag_endpoint_differences(primary):
+    """Retain native behavior timings but keep them out of equal-work claims."""
+    for name, row in primary.items():
+        if row["status"] != "compared":
+            continue
+        if name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
+                            "feature-wms/mixed:")):
+            row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
+        elif name.startswith("benchmark-wmts/"):
+            row["diagnostic_reason"] = "Honua renders each request and GeoServer can reuse tiles"
 
 
 def flag_conflicts(primary, additional, shared):
@@ -332,6 +345,11 @@ def markdown(report):
         lines.extend([(f"**{cautions} primary comparisons have conflicting evidence.** "
                       "An extra control at the same client count or a test using the same GeoServer request "
                       "failed a check. Keep the marked timings for diagnosis only."), ""])
+    native = sum(bool(row.get("diagnostic_reason")) for row in report["cells"].values())
+    if native:
+        lines.extend([(f"**{native} rows measure different server behavior.** Map lookups can return "
+                       "different features, including in mixed WMS requests. WMTS uses different cache "
+                       "policies. Keep these timings separate from comparisons of equivalent work."), ""])
     if controls := report.get("feature_control"):
         lines.extend(control_lines(controls))
     lines.extend(table_lines(report["cells"]))
@@ -395,8 +413,11 @@ def table_lines(cells, level="##"):
         ratio = row["honua_over_geoserver"]["rps"]
         metrics = " | ".join(f"{v:,.2f}" for v in values)
         warning = ""
-        if row.get("cautions"):
-            warning = " **Diagnostic only** (" + explain(". ".join(row["cautions"])) + ")"
+        reasons = list(row.get("cautions", []))
+        if row.get("diagnostic_reason"):
+            reasons.append(row["diagnostic_reason"])
+        if reasons:
+            warning = " **Diagnostic only** (" + explain(". ".join(reasons)) + ")"
         lines.append(f"{prefix} {row['pairs']} | {metrics} | {format_ratio(ratio['median'])}× "
                      f"({format_ratio(ratio['min'])}–{format_ratio(ratio['max'])}){warning} |")
     finish_table()

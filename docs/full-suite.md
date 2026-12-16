@@ -32,8 +32,8 @@ calibration, time for outstanding requests to finish and evidence checks.
 Separate groups run in parallel.
 
 The standard tests use the existing GeoBench workload definitions. The separate
-[feature campaigns](feature-campaigns.md) check ordered responses against
-PostGIS before timing. Similar tasks under different protocols, validation
+[feature search campaigns](feature-campaigns.md) check ordered results
+against PostGIS before timing. Similar tasks under different protocols, validation
 rules or cache settings are never pooled. The plan lists additional diagnostic
 profiles and single-server operations outside the comparison, including edits
 and authorization tests.
@@ -181,6 +181,27 @@ configuration as unhealthy. The check reads the cached audit status and
 does not control request readiness. The workload and response checks
 still apply. These runs do not measure a deployment with signed audit logs.
 
+## Reading the point maps
+
+The sustained WMS test uses the same 100,000 points as the searches.
+GeoServer’s default GetFeatureInfo renderer returned an exception during
+the first calibration. For the second attempt we used its bounding-box
+lookup with a three-pixel minimum buffer, as in the
+[standard maps](standard-campaign.md#rendering-and-feature-identification).
+Honua allowed 100 queued operations and a 30-second wait for a render slot.
+
+Both servers received the same map position and a limit of ten features.
+In a pre-run check of the largest view, both returned ten features but
+their IDs did not overlap. Honua included null geometry and GeoServer
+included point geometry. No sort order was specified. Treat all map
+lookups and the four mixed WMS rows as diagnostics. The mix cycles through
+three map extents, two reprojections and two lookups.
+
+For this test the client checks status, encoding, content type and response
+size on every request. Preflight and sampled checks also inspect PNG
+dimensions or the JSON feature array. Map rendering times do not establish
+pixel equality. Imagery from a raster source has separate pixel checks.
+
 ## Checking WMS imagery
 
 The verifier checks both servers’ request paths, HTTP status, PNG
@@ -193,7 +214,9 @@ original control images are retained.
 
 To decode and compare all 72 control PNGs independently, set `WMS_ROOT`
 to the directory containing the two measured runs and their four
-calibration runs. From the repository root, run
+calibration runs. For each of the two additional client counts, the four
+extra calibration runs provide another 48 PNGs, bringing the total to 168.
+From the repository root, run
 
 ```bash
 uv run --no-project --with numpy --with pillow python - "$WMS_ROOT" <<'PY'
@@ -289,16 +312,23 @@ sudo systemd-run --unit=geobench-ogc --uid=ubuntu --working-directory="$PWD" \
       --revision 801c51bc1600c0b9473d70ba2921773900d3bc8e'
 ```
 
-The first scenario mixes requests with ten clients. Compare three samples
+The first scenario mixes requests with ten clients. Calibration uses this
+scenario only. Compare three samples
 each with monitoring off, monitoring on and a separate generator for each
 server. For both median throughput and median p95, the two local modes
 must each be within 5% of the separate generator. The monitored result
 must also be within 5% of the unmonitored result. Both servers must pass
-calibration before timing. Each comparison
-scenario warms up for 180 seconds and measures for 120 seconds. Use exact
-counts, identity compression, the `automatic-bounded` Honua planner profile
-and one detailed response check per 100 timed requests. Keep the full preflight,
-SQL, calibration and runtime records with each campaign.
+calibration before timing.
+
+The separate generator runs each timed comparison with an eight-CPU
+quota and 4 GiB of memory. The observer runs on the server host. Each
+scenario warms up for 180 seconds and measures for 120 seconds. The client
+uses a 30-second HTTP timeout and allows 35 seconds to finish outstanding
+requests. Rates exclude requests completed after the measurement window.
+The measured elapsed time includes response checks. Around 1% of timed
+requests get a detailed check. Feature searches use exact counts, identity
+encoding and the `automatic-bounded` Honua planner profile. Keep the full
+preflight, SQL, calibration and runtime records with each campaign.
 
 ### Checking a server that ignores page limits
 
