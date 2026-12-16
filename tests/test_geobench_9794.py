@@ -187,6 +187,8 @@ for (let i = 0; i < 1000; i++) {
 assert.equal(validateCalls, 10);
 assert.equal(jsonCalls, 10);
 assert.equal(responseTypes.filter(t => t === 'text').length, 10);
+assert.deepEqual(responseTypes.flatMap((type, index) => type === 'text' ? [index] : []),
+                 [0, 101, 202, 303, 404, 505, 606, 707, 808, 909]);
 assert.equal(responseTypes.filter(t => t === 'binary').length, 990);
 for (const r of records.filter(r => r.name === 'feature_validated_full')) {
   fullValidatedIds.add(r.tags.request);
@@ -303,7 +305,7 @@ for (const bad of [
                         {"type": "Point", "metric": "feature_invalid", "data": {"value": 0, "tags": {"phase": "measurement"}}},
                         {"type": "Point", "metric": "feature_latency", "data": {"value": 10.0 + idx * 0.01, "tags": {"phase": "measurement", "valid": "true", "request": "equality"}}},
                     ]
-                    p.write_text("\n".join(map(json.dumps, pts)) + f"\n")
+                    p.write_text("\n".join(map(json.dumps, pts)) + "\n")
                     # Add a unique trailing newline/comment point per file so sha256 differs across groups
                     p.write_text(p.read_text() + json.dumps({"type": "Metric", "metric": f"tag_{group}_{idx}"}) + "\n")
                     summary = summarize(p, 1)

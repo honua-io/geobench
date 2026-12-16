@@ -7,9 +7,9 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { rasterSchedule } from "./raster-schedule.js";
+import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
-import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -77,7 +77,7 @@ export var options = {
   discardResponseBodies: true,
   scenarios: rasterSchedule(SCENARIOS, {
     vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
-    warmupExec: "warmupWcs", suffix: "coverage",
+    suffix: "coverage",
     exec: function (scenario) { return scenario.id + "Coverage"; },
   }),
   thresholds: rasterThresholds(SCENARIOS),
@@ -92,6 +92,7 @@ function findScenario(id) {
 function runCoverage(scenario) {
   var req = buildWcsGetCoverageRequest(SERVER_NAME, {
     coverage: coverageId,
+    scenarioId: scenario.id,
     bbox: coverageBbox(COVERAGE_SIZES[scenario.id], scenario.salt, scenario.bbox),
     width: scenario.width,
     height: scenario.height,
@@ -101,24 +102,13 @@ function runCoverage(scenario) {
   var res = http.get(req.url, {
     tags: { name: req.name },
     responseType: "binary",
+    timeout: rasterTimeoutSeconds() + "s",
+    redirects: 0,
   });
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var dimensions = parseTiffDimensions(res.body);
-  var ok = check(res, {
-    "status is 200": function () {
-      return res.status === 200;
-    },
-    "content-type is present": function () {
-      return contentType.length > 0;
-    },
-    "content-type is not xml": function () {
-      return contentType.indexOf("xml") === -1;
-    },
-    "TIFF has requested dimensions": function () {
-      return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
-    },
-  });
+  var ok = check(res, tiffChecks(res, contentType, dimensions, scenario));
 
   if (!ok) {
     logFirstRasterFailure("wcs", SERVER_NAME, scenario, "tiff", res, contentType, dimensions);
@@ -150,8 +140,4 @@ export function source16Coverage() {
 
 export function source384Coverage() {
   runCoverage(findScenario("source384"));
-}
-
-export function warmupWcs() {
-  runCoverage(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
 }

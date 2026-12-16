@@ -20,6 +20,7 @@ GEOSERVER_PREPARED_STATEMENTS="${GEOSERVER_PREPARED_STATEMENTS:-true}"
 GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS="${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:-50}"
 ENABLE_GWC=0
 ENABLE_WMTS=0
+ENABLE_MVT=0
 ENABLE_WCS=0
 
 case " ${GEOBENCH_TESTS} " in
@@ -28,6 +29,7 @@ case " ${GEOBENCH_TESTS} " in
     ENABLE_GWC=1
     ;;&
   *" mvt-tiles "*)
+    ENABLE_MVT=1
     ENABLE_GWC=1
     ;;&
   *" wcs "*|*" cog-export "*)
@@ -101,10 +103,13 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgi
   }' \
   -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (feature type may already exist)"
 
-# Optional: publish complex geometry feature types for feature-corpus-v2
+# Publish complex geometry feature types for feature-corpus-v2
 if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
-  echo "[optional] Publishing complex geometry feature types..."
+  echo "Publishing complex geometry feature types..."
   for tbl in bench_parcels bench_roads bench_admin_boundaries; do
+    if curl -sf "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes/${tbl}.json" ${AUTH} -o /dev/null; then
+      continue
+    fi
     curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes" \
       ${AUTH} \
       -H "Content-Type: application/json" \
@@ -118,7 +123,7 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
           "latLonBoundingBox": {"minx": -180, "maxx": 180, "miny": -90, "maxy": 90, "crs": "EPSG:4326"}
         }
       }' \
-      -o /dev/null -w "  ${tbl}: HTTP %{http_code}\n" || echo "  (${tbl} may already exist)"
+      -o /dev/null -w "  ${tbl}: HTTP %{http_code}\n"
   done
 fi
 
@@ -177,6 +182,18 @@ fi
 
 if [ "${ENABLE_GWC}" = "1" ]; then
   echo "[5/6] Keeping GeoWebCache enabled for bench_points..."
+  if [ "${ENABLE_MVT}" = "1" ]; then
+    # The vector tiles extension registers the encoder. GeoWebCache must
+    # also advertise this MIME type on the published layer.
+    GWC="${GS_URL}/geoserver/gwc/rest/layers/geobench:bench_points.xml"
+    GWC_LAYER="$(curl -fsS -u "${GS_USER}:${GS_PASS}" "$GWC")"
+    if ! grep -qF '<string>application/vnd.mapbox-vector-tile</string>' <<< "$GWC_LAYER"; then
+      GWC_LAYER="$(sed 's#</mimeFormats>#<string>application/vnd.mapbox-vector-tile</string></mimeFormats>#' <<< "$GWC_LAYER")"
+      curl -fsS -u "${GS_USER}:${GS_PASS}" -X PUT "$GWC" -H "Content-Type: application/xml" -d "$GWC_LAYER" -o /dev/null
+    fi
+    curl -fsS -u "${GS_USER}:${GS_PASS}" "$GWC" |
+      grep -F '<string>application/vnd.mapbox-vector-tile</string>' >/dev/null
+  fi
   if [ "${ENABLE_WMTS}" = "1" ]; then
     echo "  WMTS cache policy: ${WMTS_CACHE_POLICY}"
     if [ "${WMTS_CACHE_POLICY}" != "warm" ]; then

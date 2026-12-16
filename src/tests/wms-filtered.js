@@ -10,7 +10,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { deterministicInt, deterministicRange } from "./deterministic.js";
 import { buildBbox, validateImageResponse } from "./raster-helpers.js";
 import { buildWmsFilteredMapRequest } from "./wms-helpers.js";
@@ -101,11 +101,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupWmsFiltered",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   VARIANTS.forEach(function (variant) {
     scenarios[variant.id + "_filter"] = {
       executor: "constant-vus",
@@ -113,12 +111,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: variant.id + "Filter",
       tags: { query_type: variant.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

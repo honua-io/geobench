@@ -1,0 +1,104 @@
+{
+  "servers": ["honua", "geoserver"],
+  "repetitions": 5,
+  "generator_cpus": 8,
+  "raster_source_sha256": "24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b",
+  "benchmark": {
+    "harness_snapshots": {
+      "tiles-v6": {
+        "base_commit": "c9627733e2a12ddbb83c2642df652c633a1ef08b",
+        "tools_sha256": "06cfef25e494779ba317f056d3fd406aac112e4cbbf18e2d008df9e2ad275fb7"
+      }
+    },
+    "warmup": 60,
+    "measurement": 120,
+    "vus": 10,
+    "mix": {"bbox": 0.4, "equality": 0.3, "range": 0.2, "like": 0.1},
+    "tracks": {
+      "attribute-filter": ["equality", "range", "like"],
+      "spatial-bbox": ["small", "medium", "large"],
+      "pagination": ["shallow", "medium", "deep"],
+      "concurrent": ["1", "10", "50", "100"],
+      "wfs-getfeature": ["base", "small", "medium", "large"],
+      "wfs-filtered": ["equality", "range", "like"],
+      "wms-getmap": ["small", "medium", "large"],
+      "wms-reprojection": ["small", "medium", "large"],
+      "wms-getfeatureinfo": ["small", "medium", "large"],
+      "wms-filtered": ["equality", "range", "like"],
+      "wmts": ["z0", "z1", "z2"],
+      "mvt-tiles": ["z4", "z8", "z12", "z14"],
+      "geoservices-export": ["small", "medium", "large"],
+      "geoservices-query": ["small", "medium", "large"],
+      "geoservices-identify": ["small", "medium", "large"],
+      "geoservices-pbf": ["small", "medium", "large", "page1000"]
+    },
+    "calibration": {
+      "spatial-bbox": ["small"],
+      "concurrent": ["100"],
+      "wfs-getfeature": ["small"],
+      "wms-getmap": ["small"],
+      "wmts": ["z0"],
+      "mvt-tiles": ["z14"],
+      "geoservices-export": ["small"],
+      "geoservices-query": ["small"],
+      "geoservices-pbf": ["small"]
+    },
+    "calibration_families": {
+      "spatial-bbox": ["spatial-bbox", "attribute-filter", "pagination"],
+      "concurrent": ["concurrent"],
+      "wfs-getfeature": ["wfs-getfeature", "wfs-filtered"],
+      "wms-getmap": ["wms-getmap", "wms-reprojection", "wms-getfeatureinfo", "wms-filtered"],
+      "wmts": ["wmts"],
+      "mvt-tiles": ["mvt-tiles"],
+      "geoservices-export": ["geoservices-export"],
+      "geoservices-query": ["geoservices-query", "geoservices-identify"],
+      "geoservices-pbf": ["geoservices-pbf"]
+    },
+    "warm_tile_cache": ["wmts"]
+  },
+  "feature": {
+    "protocols": {"ogc": "v1", "gsr": "v1", "wms": "raster"},
+    "v2_protocols": ["ogc", "gsr"],
+    "v2_table_rows": {"bench_parcels": 600000, "bench_roads": 350000, "bench_admin_boundaries": 50000},
+    "honua_profile": "automatic-bounded",
+    "seed": 42,
+    "first_scenario": "mixed:vus:10"
+  },
+  "raster": {
+    "profile": "baseline",
+    "warmup": 15,
+    "measurement": 30,
+    "timeout": 10,
+    "vus": [1, 4, 16],
+    "window_mode": "aligned",
+    "format": "geotiff",
+    "tracks": {
+      "wcs": ["small", "medium", "large", "native256", "source16", "source384"],
+      "cog-export": ["small", "medium", "large", "hd512", "native256"]
+    }
+  },
+  "wms_replay": {
+    "modes": ["fixed", "moving"],
+    "products": ["native256", "zoom256", "native512", "reduce256", "mercator256"],
+    "clients": [1, 4, 16],
+    "repetitions": 6,
+    "attempts": 512,
+    "calibration_attempts": 4096,
+    "warm_per_client": 2
+  },
+  "supplemental_calibration": {
+    "raster": [1, 4],
+    "wms-fixed": [1, 4],
+    "wms-moving": [1, 4]
+  },
+  "separate_tracks": {
+    "geoservices-query-diagnostics": "Diagnostic concurrency and payload variants for investigating individual queries.",
+    "mixed-read-write": "Honua only. Operational read and edit workload.",
+    "rbac-rls": "Honua only. Operational authorization and field masking workload."
+  },
+  "separate_profiles": {
+    "arrival_rates": "Diagnostic open-loop load. The comparison uses closed-loop concurrency.",
+    "moving-wcs-export": "Changing raster windows require an independent oracle for each timed location.",
+    "OmitWhenExpensive": "Honua-only count policy. Cross-product comparisons require exact counts."
+  }
+}

@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from feature_contract import (
     ARRIVAL_RATES,
@@ -31,6 +31,7 @@ from feature_contract import (
     DRAIN_SECONDS,
     GEOSERVER_EXTRA_JAVA_OPTS,
     GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS,
+    GSR_CAPTURE_MAX_BYTES,
     HONUA_PROFILES,
     MODES,
     NUMBER_MATCHED_POLICIES,
@@ -38,17 +39,31 @@ from feature_contract import (
     generator_budget,
     immutable_image,
     oracle,
+    protocol_corpus,
     request_url,
+    requires_exact_count,
     validate_plugin_jars,
     validation_sample_rate,
 )
 from feature_evidence import (
+    BALANCED_DESIGN,
     HOST_MEASUREMENT_LOCK,
+    balanced_calibration,
     calibration_failures,
+    completed_attempt,
+    record_invalid_windows,
     report,
     summarize,
+    summarize_window,
 )
 from feature_geoserver import geoserver_sorting
+from feature_managed_kms import (
+    inspected_kms_binding,
+    kms_binding,
+    kms_compose_environment,
+    managed_source_sql,
+    require_managed_source,
+)
 from feature_runtime import (
     DB_FINGERPRINT_SQL,
     LABEL,
@@ -57,15 +72,18 @@ from feature_runtime import (
     command,
     db_fingerprint_sql,
     inspect,
+    local_observer_placement,
     owned_ids,
     read_process_file,
     sql,
+    validate_ogc_work_mem,
 )
-from feature_sql_evidence import validate_source_trace
+from feature_sql_evidence import source_trace_options, validate_source_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
 TRACK_ACTIVITY_QUERY_BYTES = 16 * 1024
+GSR_K6_MAX_BYTES = 32 * 1024**2
 
 
 def write(path, data):
@@ -105,7 +123,7 @@ def host_identity():
     stable_cpu = [line for line in cpu.splitlines() if line.startswith(("vendor_id", "model name", "cpu family", "model\t", "stepping"))]
     return {"node": platform.node(), "platform": platform.platform(), "logical_cpus": os.cpu_count(),
             "cpu": stable_cpu, "memory_total": Path('/proc/meminfo').read_text().splitlines()[0],
-            "docker_engine": docker_engine_identity()}
+            "docker_engine": docker_engine_identity(), **local_observer_placement()}
 
 
 def resolve_images(args):
@@ -145,8 +163,14 @@ def read_test_kms(network, env_file):
     return {"network": network, "environment": env}
 
 
-def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"], control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None, number_matched_policy="Exact", corpus_key="v1", test_kms=None):
+def make_compose(owner, server, images, honua_profile="baseline", generator_cpus=BUDGET["cpus"],
+                 control_host="localhost", sut_bind_ip="127.0.0.1", extra_allowed_host=None,
+                 number_matched_policy="Exact", corpus_key="v1", test_kms=None, managed_kms=None,
+                 protocol="ogc", v2_ogc_work_mem_mib=None):
     load_budget = generator_budget(generator_cpus)
+    if v2_ogc_work_mem_mib is not None and (type(v2_ogc_work_mem_mib) is not int or v2_ogc_work_mem_mib != 16
+                                           or corpus_key != "v2" or protocol != "ogc"):
+        raise ValueError("Only OGC v2 supports the 16 MiB work_mem profile")
     if control_host not in CONTROL_HOSTS:
         raise ValueError(f"Unknown control host: {control_host}")
     if honua_profile not in HONUA_PROFILES:
@@ -181,6 +205,15 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
                                   "-c", f"track_activity_query_size={TRACK_ACTIVITY_QUERY_BYTES}",
                                   "-c", "shared_preload_libraries=auto_explain"]
             if corpus_key == "v2":
+                # The 1M-row fixture includes hundreds of millions of vertices.
+                # Keep the TCP readiness probe, but allow time for COPY and indexing.
+                service["healthcheck"]["retries"] = 330
+                if protocol == "ogc":
+                    # Parallel scans of the complex fixture exhaust Docker's
+                    # default 64 MiB /dev/shm. The same 4 GiB cgroup cap applies.
+                    service["shm_size"] = 1024 ** 3
+                    if v2_ogc_work_mem_mib is not None:
+                        service["command"].extend(["-c", f"work_mem={v2_ogc_work_mem_mib}MB"])
                 # Keep 01-init.sql (bench_points) so both adapters' base layer and
                 # sequential collection/GSR IDs stay intact, and mount complex tables as 02-complex.sql.
                 volumes = list(service.get("volumes", []))
@@ -195,16 +228,40 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         if name == "k6":
             service["user"] = f"{os.getuid()}:{os.getgid()}"
     networks = {"default": {"labels": labels}}
+    if server == "geoserver" and corpus_key == "raster":
+        # The renderer can fail while clearing concurrent GetFeatureInfo layers.
+        # Use GeoServer's bounding-box path with a three-pixel hit radius.
+        services[server]["environment"]["EXTRA_JAVA_OPTS"] = (
+            GEOSERVER_EXTRA_JAVA_OPTS
+            + " -Dorg.geoserver.wms.featureinfo.render.enabled=false"
+            + " -Dorg.geoserver.wms.featureinfo.minBuffer=3"
+        )
     # Compare the same exact count-metadata policy unless OmitWhenExpensive is explicitly selected.
     if server == "honua":
         services[server]["environment"]["OgcFeatures__NumberMatchedPolicy"] = number_matched_policy
+        if corpus_key == "v2":
+            # Layer publication takes an initial snapshot even in source mode.
+            # Extend only this untimed setup operation for the complex fixture.
+            services[server]["environment"]["LayerPublishing__MaterializationTimeoutSeconds"] = "1200"
+        if corpus_key == "raster":
+            # Queue up to the largest WMS client population instead of
+            # immediately returning an exception document under contention.
+            services[server]["environment"].update({
+                "Limits__HeavyWork__MaxQueuedOperations": "100",
+                "Limits__HeavyWork__AcquireTimeoutMs": "30000",
+            })
         # Owned, isolated databases use production connection reset behavior.
         services[server]["environment"]["HONUA_TEST_SCHEMA_HEADERS"] = "false"
+        service = services[server]
+        if managed_kms and test_kms:
+            raise ValueError("Select one Honua KMS provider per campaign")
+        if managed_kms:
+            service["environment"].update(kms_compose_environment(managed_kms))
         if test_kms:
-            service = services[server]
             networks["test-kms"] = {"external": True, "name": test_kms["network"]}
             service["networks"]["test-kms"] = {}
             service["environment"].update(test_kms["environment"])
+        if test_kms or managed_kms:
             service["environment"].pop("Operations__SecretChannel__KeyRingSecret", None)
             service["environment"].pop("GEOBENCH_OPERATION_KEYRING_SECRET", None)
             storage = "/var/lib/honua/storage"
@@ -231,13 +288,13 @@ def record_resources(owner):
     return {kind: owned_ids(owner, kind) for kind in ("container", "volume", "network")}
 
 
-def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus"]):
+def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus"], managed_kms=None):
     load_budget = generator_budget(generator_cpus)
     if honua_profile is not None and honua_profile not in HONUA_PROFILES:
         raise ValueError(f"Unknown Honua profile: {honua_profile}")
     # Capture only profile-owned keys: other Database values may contain secrets.
     planner_keys = {key for options in HONUA_PROFILES.values() for key in options}
-    result = {"docker_engine": docker_engine_identity()}
+    result = {"docker_engine": docker_engine_identity(), **local_observer_placement()}
     for name, identity in ids.items():
         info = inspect(identity)
         role = "postgis" if name.startswith("postgis-") else name
@@ -246,7 +303,11 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
                         "memory": info["HostConfig"]["Memory"],
                         "environment": [e for e in info["Config"].get("Env", [])
                                         if e.partition("=")[0] in planner_keys or e.startswith(("Limits__", "Cache__", "OgcFeatures__", "EXTRA_JAVA_OPTS=", "JAVA_OPTS=", "INSTALL_EXTENSIONS=", "STABLE_EXTENSIONS=", "COMMUNITY_EXTENSIONS=", "ASPNETCORE_ENVIRONMENT=", "HONUA_TEST_SCHEMA_HEADERS=", "HostValidation__AllowedHosts__"))]}
+        if info["HostConfig"].get("CpusetCpus"):
+            result[name]["cpuset"] = info["HostConfig"]["CpusetCpus"]
         if name == "honua":
+            if managed_kms:
+                result[name]["managed_kms"] = inspected_kms_binding(info["Config"]["Env"], managed_kms)
             schema_entries = [e for e in result[name]["environment"]
                               if e.partition("=")[0] == "HONUA_TEST_SCHEMA_HEADERS"]
             if schema_entries != ["HONUA_TEST_SCHEMA_HEADERS=false"]:
@@ -323,10 +384,56 @@ def k6_script_files(protocol):
     return ["feature-campaign.js", "feature-validation.js"]
 
 
-def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name):
+def share_expected_values(directory, config):
+    """Store bulky v2 geometry oracles once per fixture, separately from run parameters."""
+    values = []
+    for request in config["requests"] + config["preflight_requests"]:
+        request["expected_index"] = len(values)
+        request["expected_count"] = len(request["expected"]["features"])
+        values.append(request.pop("expected"))
+    config["expected_file"] = "oracle-values.json"
+    with (directory / config["expected_file"]).open("w") as stream:
+        json.dump(values, stream, allow_nan=False, separators=(",", ":"))
+
+
+class NoGsrRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def capture_gsr_page(directory, config):
+    """Spool a diagnostic page to disk before k6 allocates its JavaScript objects."""
+    first = config["requests"][0]
+    write(directory / "preflight-input.json", config)
+    # Match the identity-encoded k6 preflight, including redirects: 0.
+    request = Request(first["url"], headers={"Accept": "application/geo+json, application/json",
+                                            "Accept-Encoding": "identity"})
+    opener = build_opener(NoGsrRedirects)
+    size = 0
+    with opener.open(request, timeout=120) as response, (directory / "gsr-page.body").open("wb") as output:
+        while chunk := response.read(1024 * 1024):
+            size += len(chunk)
+            if size > GSR_CAPTURE_MAX_BYTES:
+                raise ValueError(f"GSR diagnostic capture exceeded {GSR_CAPTURE_MAX_BYTES} bytes")
+            output.write(chunk)
+        receipt = {"url": response.geturl(), "status": response.status, "bytes": size,
+                   "time": datetime.now(UTC).isoformat(), "encoding": response.headers.get("Content-Encoding", "identity")}
+    write(directory / "gsr-page.json", receipt)
+    # A size guard alone cannot prove a page violation. The archive verifier
+    # must decode the complete captured response and count actual features.
+    if size > GSR_K6_MAX_BYTES:
+        raise ValueError("GSR page retained for offline validation before k6")
+
+
+def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, name, *, verify_transfer=False):
     """Execute pinned k6 on a dedicated same-VPC generator VM over SSH."""
     config_file = directory / (name + "-input.json")
     output = directory / (name + ".jsonl")
+    recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
+                 and name.endswith(("-warmup", "-measurement")))
+    verify_transfer = verify_transfer or recording
+    if verify_transfer and (output.exists() or output.is_symlink()):
+        raise ValueError(f"{name}: refusing to replace existing point stream")
     log_file = directory / (name + ".log")
     write(config_file, config)
     host = remote["generator_host"]
@@ -340,6 +447,9 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
                        check=True, timeout=30)
         subprocess.run([*scp, *[str(tests_dir / fname) for fname in scripts],
                         f"{host}:{work_dir}/tests/"], check=True, timeout=60)
+        if config.get("expected_file"):
+            subprocess.run([*scp, str(directory / config["expected_file"]), f"{host}:{work_dir}/results/"],
+                           check=True, timeout=120)
         subprocess.run([*scp, str(config_file), f"{host}:{work_dir}/results/{config_file.name}"], check=True, timeout=60)
         docker_cmd = " ".join([
             "docker", "run", "--rm", "--pull=never",
@@ -357,7 +467,14 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
         with log_file.open("w") as log:
             process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
                                      timeout=config["duration"] + DRAIN_SECONDS + 180)
-        subprocess.run([*scp, f"{host}:{work_dir}/results/{output.name}", str(output)], check=False, timeout=120)
+        remote_points = f"{work_dir}/results/{output.name}"
+        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=verify_transfer, timeout=120)
+        if verify_transfer:
+            source_digest = subprocess.check_output(
+                [*ssh, host, "sha256sum " + shlex.quote(remote_points)], text=True, timeout=60).split()[0]
+            with output.open("rb") as points:
+                if hashlib.file_digest(points, "sha256").hexdigest() != source_digest:
+                    raise ValueError(f"{name}: generator point stream transfer mismatch")
     finally:
         subprocess.run([*ssh, host, f"rm -rf {shlex.quote(work_dir)}"], check=False, timeout=30)
     checks = preflight_results(log_file.read_text())
@@ -366,8 +483,10 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     observed_ids = [row["id"] for row in checks]
     if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
         raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
-    if process.returncode or any(row["failure"] for row in checks):
-        if config["protocol"] == "gsr":
+    if verify_transfer:
+        write(directory / (name + "-status.json"), {"k6_status": process.returncode, "points_sha256": source_digest})
+    if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
+        if config["protocol"] == "gsr" or config.get("expected_file"):
             write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
                   for r in checks if r["failure"]])
         raise ValueError(f"{name}: semantic preflight/load failed; see retained log")
@@ -393,16 +512,63 @@ def run_k6(ids, directory, config, name):
     if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
         raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
     if process.returncode or any(row["failure"] for row in checks):
-        if config["protocol"] == "gsr":
+        if config["protocol"] == "gsr" or config.get("expected_file"):
             write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
                   for r in checks if r["failure"]])
         raise ValueError(f"{name}: semantic preflight/load failed; see retained log")
     return output, checks
 
 
-def wait_ready(compose, server, log):
-    subprocess.run([*compose, "up", "-d", "--wait", "--wait-timeout", "300"], check=True,
-                   stdout=log, stderr=subprocess.STDOUT, timeout=360)
+def wait_ready(compose, server, log, corpus_key="v1"):
+    seconds = 1800 if corpus_key == "v2" else 300
+    subprocess.run([*compose, "up", "-d", "--wait", "--wait-timeout", str(seconds)], check=True,
+                   stdout=log, stderr=subprocess.STDOUT, timeout=seconds + 60)
+
+
+def prepare_statistics(db, tables, corpus, protocol, path):
+    """Complete complex OGC bulk-load maintenance before collecting any measurements."""
+    if (corpus, protocol) != ("v2", "ogc"):
+        for table in tables:
+            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", f"ANALYZE public.{table}")
+        return
+    if not tables or not all(re.fullmatch("[a-z_][a-z0-9_]*", name) for name in tables):
+        raise ValueError("Invalid complex fixture tables")
+    targets = ", ".join("public." + table for table in tables)
+    statement = f"VACUUM (ANALYZE) {targets}"
+    receipt = {"statement": statement, "workers": [], "ready": False}
+    psql = ["psql", "-X", "-U", "geobench", "-d", "geobench", "-At", "-v", "ON_ERROR_STOP=1", "-c"]
+    maintenance = ["docker", "exec", "-e", "PGOPTIONS=-c statement_timeout=600000", db, *psql]
+    try:
+        # Both servers sort by ID within category. Check the exact definition,
+        # including on diagnostic attempts that reuse an existing fixture.
+        if "bench_parcels" in tables:
+            index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
+            command(*maintenance, index.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "), timeout=610)
+            receipt["index"] = command("docker", "exec", db, *psql,
+                                       "SELECT pg_get_indexdef(indexrelid) FROM pg_index "
+                                       "WHERE indexrelid = 'public.idx_bench_parcels_category_id'::regclass "
+                                       "AND indisvalid AND indisready AND indislive", timeout=10)
+            if receipt["index"] != index:
+                raise ValueError("Invalid complex OGC parcel index")
+        started = time.monotonic()
+        command(*maintenance, statement, timeout=610)
+        after_vacuum = time.monotonic()
+        receipt["vacuum_seconds"] = after_vacuum - started
+        # Workers may still be processing other relations from the same import.
+        # Do not change autovacuum settings for any part of the campaign.
+        while time.monotonic() - after_vacuum < 300:
+            workers = int(command("docker", "exec", db, *psql,
+                                  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                  "AND backend_type = 'autovacuum worker'", timeout=10))
+            receipt["workers"].append(workers)
+            receipt["wait_seconds"] = time.monotonic() - after_vacuum
+            if receipt["workers"][-3:] == [0, 0, 0] and receipt["wait_seconds"] <= 300:
+                receipt["ready"] = True
+                return
+            time.sleep(1)
+        raise ValueError("Post-load autovacuum did not finish within five minutes")
+    finally:
+        write(path / "post-load.json", receipt)
 
 
 def provisioning_host(control_host, sut_bind_ip="127.0.0.1"):
@@ -433,10 +599,51 @@ def validate_database(database, corpus_key):
         raise ValueError("Dataset must contain 100K analyzed points")
 
 
+def gate_comparison(directory, manifest):
+    """Do not collect diagnostic windows when either shared control failed."""
+    if record_invalid_windows(manifest):
+        from paired_features import verify_calibrations
+        verify_calibrations(directory, manifest)
+
+
+def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed_sample_rate, save):
+    recording = record_invalid_windows(manifest)
+    if recording:
+        config["record_invalid_windows"] = True
+    for scenario in manifest["scenarios"]:
+        parts = scenario.split(":")
+        config.update({"scenario": parts[0], "vus": int(parts[2]) if len(parts) == 3 and parts[1] == "vus" else 10,
+                       "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None,
+                       "validation_sample_rate": timed_sample_rate})
+        print(f"{attempt['id']} {scenario}: warmup, measurement, drain", flush=True)
+        observer.activity = scenario + ":warmup-and-drain"
+        config.update({"phase": "warmup", "duration": manifest["warmup"]})
+        warm_path, _ = execute_k6(config, scenario + "-warmup")
+        warm = (summarize_window(path, manifest, attempt["response_contract"], scenario, "warmup")
+                if recording else summarize(warm_path, manifest["warmup"], "warmup"))
+        if warm["failures"] and not recording:
+            raise ValueError(f"Warmup failed: {warm['failures']}")
+        observer.activity = scenario + ":measurement-and-drain"
+        config.update({"phase": "measurement", "duration": manifest["measurement"]})
+        measured_path, _ = execute_k6(config, scenario + "-measurement")
+        row = (summarize_window(path, manifest, attempt["response_contract"], scenario, "measurement")
+               if recording else summarize(measured_path, manifest["measurement"]))
+        row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
+        required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
+        if not recording and not required <= set(row["requests"]):
+            row["failures"].append("missing measured corpus requests")
+        attempt["rows"][scenario] = row
+        save()
+        if row["failures"] and not recording:
+            raise ValueError(f"Measured scenario failed: {row['failures']}")
+
+
 def execute_attempt(directory, manifest, attempt, save, calibration_workload=None):
     verify_snapshot(directory, manifest)
     generator_cpus = manifest.get("generator_budget", generator_budget())["cpus"]
     server = attempt["server"]
+    if server == "honua" and manifest.get("managed_kms") and kms_binding(os.environ) != manifest["managed_kms"]:
+        raise ValueError("Managed KMS selectors differ from the prepared campaign")
     fixture = manifest.setdefault("fixtures", {}).get(server) if manifest.get("reuse_fixture") else None
     owner = manifest["owner"] + ("-fixture-" + server if manifest.get("reuse_fixture") else "-" + attempt["id"])
     if fixture and (fixture["binding"] != manifest["binding"] or record_resources(owner) != fixture["resources"]):
@@ -454,7 +661,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                                generator_cpus, manifest.get("control_host", "localhost"),
                                sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
                                number_matched_policy=manifest.get("number_matched_policy", "Exact"),
-                               corpus_key=corpus_key, test_kms=manifest.get("test_kms"))
+                               corpus_key=corpus_key, protocol=manifest["protocol"], test_kms=manifest.get("test_kms"),
+                               managed_kms=manifest.get("managed_kms"), v2_ogc_work_mem_mib=manifest.get("v2_ogc_work_mem_mib"))
     for volume in composition["services"]["k6"]["volumes"]:
         if volume.get("target") == "/tests":
             volume["source"] = str(directory / "harness" / "src/tests")
@@ -467,14 +675,17 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     try:
         with (path / "provision.log").open("w") as log:
             try:
-                wait_ready(compose, server, log)
+                wait_ready(compose, server, log, corpus_key)
             finally:
                 identities = record_resources(owner)
                 attempt["resources"] = identities
                 save()
             ids = {name: command(*compose, "ps", "-q", name) for name in (server, "postgis-" + server, "k6")}
-            runtime = runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus)
+            runtime = runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms"))
             write(path / "runtime.json", runtime)
+            for service, spec in manifest["effective_compose"][server]["services"].items():
+                if runtime[service].get("cpuset") != (spec.get("cpuset") or None):
+                    raise ValueError(f"Runtime CPU placement drift: {service}")
             if runtime["docker_engine"] != manifest["host_identity"]["docker_engine"]:
                 raise ValueError("Docker engine identity/resource drift from prepared campaign")
             if server == "geoserver":
@@ -497,8 +708,11 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                    "GEOSERVER_PREPARED_STATEMENTS": "true",
                    "GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS": str(GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS)}
             if not fixture:
+                # Publication snapshots and live extents for the million-row
+                # complex fixture are separate from the PostGIS bootstrap.
+                setup_timeout = 2400 if corpus_key == "v2" else 180
                 subprocess.run(["bash", str(directory / "harness" / "adapters" / server / "setup.sh")], env=env, cwd=ROOT,
-                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=setup_timeout)
         store = geoserver_store(base, env["GS_PASS"]) if server == "geoserver" else None
         service = None
         if store:
@@ -507,11 +721,15 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 service = geoserver_sorting(base, env["GS_PASS"], configure=not fixture)
                 write(path / "effective-service.json", service)
         db = ids["postgis-" + server]
-        for table in active_tables:
-            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", f"ANALYZE public.{table}")
+        if server == "honua" and manifest.get("managed_kms"):
+            receipt = sql(db, managed_source_sql(active_tables))
+            require_managed_source(receipt)
+            write(path / "managed-source.json", receipt)
+        prepare_statistics(db, active_tables, corpus_key, manifest["protocol"], path)
         database = sql(db, db_sql)
         write(path / "database.json", database)
         validate_database(database, corpus_key)
+        validate_ogc_work_mem(manifest, database)
         attempt["database_fingerprint"] = fingerprint(database)
         traffic_base = f"http://{isolated['sut_host']}:{port}" if isolated else f"http://{server}:8080"
         if manifest["protocol"] == "wms":
@@ -534,6 +752,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             for request in expected["requests"] + expected["preflight_requests"]:
                 request["url"] = request_url(server, manifest["protocol"], request, traffic_base, expected["limit"], corpus=manifest["corpus"])
         write(path / "oracle.json", expected)
+        if corpus_key == "v2":
+            share_expected_values(path, expected)
         timed_sample_rate = manifest.get("validation_sample_rate", DEFAULT_VALIDATION_SAMPLE_RATE)
         load_budget = manifest.get("generator_budget", generator_budget(generator_cpus))
         tests_dir = directory / "harness" / "src/tests"
@@ -547,22 +767,24 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         config = {**expected, "protocol": manifest["protocol"], "duration": 1, "drain": DRAIN_SECONDS,
                   "phase": "warmup", "scenario": first_scenario, "vus": 1, "validation_sample_rate": 1,
                   "compression": manifest.get("compression", "identity"),
-                  "require_exact_count": manifest.get("number_matched_policy", "Exact") == "Exact"}
+                  "require_exact_count": requires_exact_count(manifest)}
+        if manifest.get("capture_gsr_page"):
+            capture_gsr_page(path, config)
         # Separate SQL diagnostic pass: inspect actual reads, then disable tracing before warmup.
         for statement in ("ALTER SYSTEM SET log_min_duration_statement=0",
                           "ALTER SYSTEM SET auto_explain.log_min_duration=0", "SELECT pg_reload_conf()"):
             command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         since = datetime.now(UTC).isoformat()
-        _, checks = execute_k6(config, "preflight")
-        trace = command("docker", "logs", "--since", since, db, stderr=subprocess.STDOUT)
-        (path / "source-query.log").write_text(trace)
-        for statement in ("ALTER SYSTEM SET log_min_duration_statement=-1",
-                          "ALTER SYSTEM SET auto_explain.log_min_duration=-1", "SELECT pg_reload_conf()"):
-            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
+        try:
+            _, checks = execute_k6(config, "preflight")
+        finally:
+            trace = command("docker", "logs", "--since", since, db, stderr=subprocess.STDOUT)
+            (path / "source-query.log").write_text(trace)
+            for statement in ("ALTER SYSTEM SET log_min_duration_statement=-1",
+                              "ALTER SYSTEM SET auto_explain.log_min_duration=-1", "SELECT pg_reload_conf()"):
+                command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         profile = manifest.get("honua_profile", "baseline") if server == "honua" else None
-        corpus_tables = {("public", name) for name in manifest["corpus"].get("tables", {})} or {("public", manifest["corpus"].get("table", "bench_points"))}
-        require_counts = manifest["protocol"] != "wms" and manifest.get("number_matched_policy", "Exact") == "Exact"
-        write(path / "source-query.json", validate_source_trace(trace, profile, allowed_tables=corpus_tables, require_counts=require_counts))
+        write(path / "source-query.json", validate_source_trace(trace, profile, **source_trace_options(manifest)))
         attempt["response_contract"] = [{k: v for k, v in row.items() if k != "failure"} for row in checks]
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
@@ -585,30 +807,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 if reasons:
                     raise ValueError("Comparison calibration prerequisite: " + "; ".join(reasons))
             with Observer(path, list(ids.values()), db) as observer:
-                for scenario in manifest["scenarios"]:
-                    parts = scenario.split(":")
-                    config.update({"scenario": parts[0], "vus": int(parts[2]) if len(parts) == 3 and parts[1] == "vus" else 10,
-                                   "rate": int(parts[2]) if len(parts) == 3 and parts[1] == "rate" else None,
-                                   "validation_sample_rate": timed_sample_rate})
-                    print(f"{attempt['id']} {scenario}: warmup, measurement, drain", flush=True)
-                    observer.activity = scenario + ":warmup-and-drain"
-                    config.update({"phase": "warmup", "duration": manifest["warmup"]})
-                    warm_path, _ = execute_k6(config, scenario + "-warmup")
-                    warm = summarize(warm_path, manifest["warmup"], "warmup")
-                    if warm["failures"]:
-                        raise ValueError(f"Warmup failed: {warm['failures']}")
-                    observer.activity = scenario + ":measurement-and-drain"
-                    config.update({"phase": "measurement", "duration": manifest["measurement"]})
-                    measured_path, _ = execute_k6(config, scenario + "-measurement")
-                    row = summarize(measured_path, manifest["measurement"])
-                    row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
-                    required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
-                    if not required <= set(row["requests"]):
-                        row["failures"].append("missing measured corpus requests")
-                    attempt["rows"][scenario] = row
-                    save()
-                    if row["failures"]:
-                        raise ValueError(f"Measured scenario failed: {row['failures']}")
+                execute_windows(path, manifest, attempt, config, execute_k6, observer, timed_sample_rate, save)
             summary = observer.summary()
         write(path / "bottlenecks.json", summary)
         if summary["failures"] or not summary["samples"]:
@@ -617,7 +816,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if pressure["source_sessions"] > BUDGET["source_connections"] or pressure["source_active"] > BUDGET["source_connections"]:
             attempt["fairness_failures"].append("observed source-query pressure exceeds six connections")
         # Verify effective settings and image/resource identity again after traffic.
-        if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
+        if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms")) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
             attempt["fairness_failures"].append("runtime/database configuration drift")
         if server == "geoserver":
             current_jars = command("docker", "exec", ids[server], "sh", "-c",
@@ -630,6 +829,9 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 if current_service != service:
                     attempt["fairness_failures"].append("GeoServer feature service configuration drift")
         attempt["status"] = "passed" if not attempt["fairness_failures"] else "failed"
+        if (calibration_workload is None and attempt["status"] == "passed" and record_invalid_windows(manifest)
+                and any(r["failures"] or r["warmup"]["failures"] for r in attempt["rows"].values())):
+            attempt["status"] = "invalid_measurements"
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
         attempt.update({"status": "failed", "error": str(exc)})
         if (path / "coverage-gaps.json").exists():
@@ -662,6 +864,24 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         save()
 
 
+def smoke_schedule(corpus, protocol):
+    # The short window can end before every complex GET in the mix has returned.
+    if (corpus, protocol) == ("v2", "ogc"):
+        return {"repetitions": 1, "warmup": 60, "measurement": 60, "smoke": True}
+    return {"repetitions": 1, "warmup": 2, "measurement": 3, "smoke": True}
+
+
+def diagnostic_subset(corpus, scenarios):
+    """Retain only selected requests, including all constituents of any mixed scenario."""
+    selected = set(scenarios)
+    include_mixed = any(key.startswith("mixed:") for key in scenarios)
+    if include_mixed:
+        selected.update(corpus["mixed"])
+    requests = [r for r in corpus["requests"] if r["id"] in selected]
+    return {**corpus, "requests": requests, "mixed": corpus["mixed"] if include_mixed else [],
+            "table": requests[0]["table"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=MODES, default="diagnostic")
@@ -669,6 +889,8 @@ def main():
     parser.add_argument("--protocol", choices=("ogc", "gsr", "wms"), default="ogc")
     parser.add_argument("--corpus", choices=("v1", "v2"), default="v1",
                         help="Feature corpus version: v1 (100K points) or v2 (complex polygons/lines/reprojection/predicates)")
+    parser.add_argument("--v2-ogc-work-mem-mib", type=int, choices=(16,),
+                        help="Set PostgreSQL work_mem in MiB for both OGC v2 databases")
     parser.add_argument("--limit", type=int,
                         help="Override default feature page size (e.g. 1000)")
     parser.add_argument("--compression", choices=COMPRESSION_POLICIES, default="identity",
@@ -691,6 +913,8 @@ def main():
                         help="Interface IP to bind the ephemeral SUT port when --generator-host is set (default 0.0.0.0)")
     parser.add_argument("--ssh-key", help="Optional SSH private key path for --generator-host")
     parser.add_argument("--ssh-port", type=int, help="Optional SSH port for --generator-host")
+    parser.add_argument("--aws-kms-instance-profile", action="store_true",
+                        help="Use two production AWS KMS keys with the SUT EC2 instance profile")
     parser.add_argument("--test-kms-network", help="Private Docker network for a diagnostic Honua KMS emulator")
     parser.add_argument("--test-kms-env", type=Path, help="Local emulator environment from Honua start-test-kms.sh")
     parser.add_argument("--output", type=Path)
@@ -698,16 +922,30 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Write immutable inputs and calibration binding without starting stacks")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--scenarios", help="Comma-separated corpus IDs or mixed:vus:N / mixed:rate:N")
+    parser.add_argument("--capture-gsr-page", action="store_true",
+                        help="Diagnostic v2 GSR smoke only. Save the first page before semantic validation.")
+    parser.add_argument("--v2-diagnostic-subset", action="store_true",
+                        help="Diagnostic only: preflight selected v2 scenarios and the ordering probe")
     parser.add_argument("--arrival-rates", action="store_true")
     parser.add_argument("--reuse-fixture", action="store_true", help="Diagnostic only: reuse owned fingerprint-verified fixtures between repetitions")
-    parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup, 3s measurement")
+    parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup and 3s measurement (60s each for v2 OGC)")
+    parser.add_argument("--record-invalid-windows", action="store_true",
+                        help="Retain fully drained failed windows for a complete isolated v2 OGC comparison")
     parser.add_argument("--calibration", type=Path)
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
     args = parser.parse_args()
+    if args.v2_ogc_work_mem_mib is not None and (args.protocol != "ogc" or args.corpus != "v2"):
+        parser.error("--v2-ogc-work-mem-mib requires --protocol ogc --corpus v2")
+    tuned_comparison = args.v2_ogc_work_mem_mib is not None and args.mode == "comparison"
+    if tuned_comparison and not args.record_invalid_windows:
+        parser.error("Balanced calibration for --v2-ogc-work-mem-mib comparisons requires --record-invalid-windows")
     try:
         load_budget = generator_budget(args.generator_cpus)
         sample_rate = validation_sample_rate(args.validation_sample_rate)
+        if args.aws_kms_instance_profile and ("honua" not in args.servers or args.test_kms_network or args.test_kms_env):
+            parser.error("AWS KMS instance-profile runs require Honua with no test emulator")
+        managed_kms = kms_binding(os.environ) if args.aws_kms_instance_profile else None
         test_kms = read_test_kms(args.test_kms_network, args.test_kms_env)
         if test_kms and (args.mode != "diagnostic" or "honua" not in args.servers):
             parser.error("The test KMS requires a diagnostic campaign with Honua")
@@ -732,6 +970,10 @@ def main():
         parser.error("Fixture reuse is diagnostic only")
     if args.smoke and args.mode != "diagnostic":
         parser.error("Smoke overrides are diagnostic only")
+    if args.capture_gsr_page and (args.mode != "diagnostic" or not args.smoke or args.protocol != "gsr"
+                                  or args.corpus != "v2" or args.compression != "identity"
+                                  or args.limit is not None or args.v2_diagnostic_subset):
+        parser.error("--capture-gsr-page requires an unmodified identity-encoded v2 GSR diagnostic smoke")
     if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be a positive integer")
     if args.number_matched_policy != "Exact" and args.mode == "comparison" and "geoserver" in args.servers:
@@ -740,7 +982,7 @@ def main():
         parser.error("A tuned Honua profile requires Honua in --servers")
     os.chdir(ROOT)
     corpus_key = "raster" if args.protocol == "wms" else args.corpus
-    corpus = json.loads((ROOT / CORPORA[corpus_key]).read_text())
+    corpus = protocol_corpus(json.loads((ROOT / CORPORA[corpus_key]).read_text()), args.protocol)
     if args.limit is not None and args.protocol != "wms":
         corpus["limit"] = args.limit
     if args.compression != "identity":
@@ -751,6 +993,10 @@ def main():
     valid = {r["id"] for r in corpus["requests"]} | {f"mixed:vus:{v}" for v in CONCURRENCY} | {f"mixed:rate:{v}" for v in ARRIVAL_RATES}
     if not scenarios or len(set(scenarios)) != len(scenarios) or not set(scenarios) <= valid:
         parser.error("Unknown or duplicate scenarios")
+    if args.v2_diagnostic_subset:
+        if corpus_key != "v2" or args.mode != "diagnostic" or not args.scenarios:
+            parser.error("--v2-diagnostic-subset requires --mode diagnostic --corpus v2 and --scenarios")
+        corpus = diagnostic_subset(corpus, scenarios)
     images = resolve_images(args)
     small_dataset = ROOT / "data/small/init.sql"
     if not small_dataset.exists():
@@ -760,7 +1006,8 @@ def main():
         complex_dataset = ROOT / "data/complex/init.sql"
         if not complex_dataset.exists():
             subprocess.run([sys.executable, "data/complex/generate.py"], check=True)
-        dataset_hashes["data/complex/init.sql"] = hashlib.sha256(complex_dataset.read_bytes()).hexdigest()
+        with complex_dataset.open("rb") as stream:
+            dataset_hashes["data/complex/init.sql"] = hashlib.file_digest(stream, "sha256").hexdigest()
         dataset_sha256 = fingerprint(dataset_hashes)
     else:
         dataset_sha256 = dataset_hashes["data/small/init.sql"]
@@ -782,13 +1029,28 @@ def main():
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
-                "effective_compose": {s: make_compose("fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host, sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host, number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, test_kms=test_kms) for s in args.servers}}
+                "effective_compose": {s: make_compose(
+                    "fingerprint", s, images, args.honua_profile, args.generator_cpus, args.control_host,
+                    sut_bind_ip=sut_bind_ip, extra_allowed_host=extra_allowed_host,
+                    number_matched_policy=args.number_matched_policy, corpus_key=corpus_key, protocol=args.protocol,
+                    test_kms=test_kms, managed_kms=managed_kms, v2_ogc_work_mem_mib=args.v2_ogc_work_mem_mib)
+                    for s in args.servers}}
+    if managed_kms:
+        manifest["managed_kms"] = managed_kms
     if test_kms:
         manifest["test_kms"] = test_kms
     if isolated_generator:
         manifest["isolated_generator"] = isolated_generator
     if corpus_key == "v2":
         manifest["profile"] += "-corpus-v2"
+    if args.v2_ogc_work_mem_mib is not None:
+        manifest["v2_ogc_work_mem_mib"] = args.v2_ogc_work_mem_mib
+        manifest["profile"] += f"-work-mem-{args.v2_ogc_work_mem_mib}mib"
+    validate_ogc_work_mem(manifest)
+    if args.capture_gsr_page:
+        manifest["capture_gsr_page"] = True
+    if args.v2_diagnostic_subset:
+        manifest["profile"] += "-diagnostic-subset"
     if args.limit is not None:
         manifest["profile"] += f"-limit-{args.limit}"
     if args.compression != "identity":
@@ -804,7 +1066,11 @@ def main():
     if "honua" in args.servers and manifest["honua_compilation"] != "native-aot":
         manifest["profile"] += "-honua-jit-or-unverified-diagnostic"
     if args.smoke:
-        manifest.update({"repetitions": 1, "warmup": 2, "measurement": 3, "smoke": True})
+        manifest.update(smoke_schedule(corpus_key, args.protocol))
+    if args.record_invalid_windows:
+        manifest["record_invalid_windows"] = True
+        manifest["calibration_design"] = BALANCED_DESIGN
+        balanced_calibration(manifest)
     manifest["binding"] = fingerprint(manifest)
     directory = (args.output or ROOT / "results" / ("features-" + time.strftime("%Y%m%dT%H%M%S"))).resolve()
     if not directory.is_relative_to(ROOT / "results"):
@@ -815,8 +1081,12 @@ def main():
         existing_manifest = directory / "campaign.json"
         if existing_manifest.exists():
             existing = json.loads(existing_manifest.read_text())
-            if not args.resume or existing["binding"] != manifest["binding"]:
+            if (not args.resume or existing["binding"] != manifest["binding"]
+                    or existing.get("v2_ogc_work_mem_mib") != args.v2_ogc_work_mem_mib):
                 raise ValueError("Resume refused before writing artifacts: configuration/harness fingerprint differs, or --resume missing")
+            validate_ogc_work_mem(existing)
+            if tuned_comparison and not balanced_calibration(existing):
+                raise ValueError("Resume refused: tuned comparisons require balanced calibration")
         if args.calibration:
             calibration = json.loads(args.calibration.read_text())
             archive = directory / "calibration"
@@ -872,6 +1142,7 @@ def main():
         if args.prepare_only:
             print(f"Prepared {directory}; calibration binding: {manifest['binding']}")
             return 0
+        gate_comparison(directory, manifest)
         try:
             for rep, order in enumerate(manifest["order"], 1):
                 for server in order:
@@ -881,7 +1152,7 @@ def main():
                     attempts.append(attempt)
                     save()
                     execute_attempt(directory, manifest, attempt, save)
-                if args.mode == "comparison" and any(a["repetition"] == rep and a["status"] != "passed" for a in attempts):
+                if args.mode == "comparison" and any(a["repetition"] == rep and not completed_attempt(a, manifest) for a in attempts):
                     # Avoid hours of load after a reproducibility/correctness prerequisite fails.
                     for pending_rep in range(rep + 1, manifest["repetitions"] + 1):
                         for pending_server in manifest["order"][pending_rep - 1]:

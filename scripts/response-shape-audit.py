@@ -21,8 +21,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from feature_contract import WMS_TARGETS
 from raster_evidence import decoded_raster_pixels, raster_shape
-from raster_source_evidence import aligned_bbox, verify_source_window
+from raster_source_evidence import (
+    aligned_bbox,
+    aligned_difference,
+    verify_source_window,
+)
 from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
@@ -259,6 +264,30 @@ def geoservices_feature_shape(payload: Any) -> dict[str, Any]:
         if isinstance(raw_features, list):
             features = raw_features
 
+    # Only treat provider-generated identity fields as aliases when every
+    # feature proves the exact relationship to the fixture's source id.
+    aliases = []
+    rows = [feature.get("attributes", {}) for feature in features if isinstance(feature, dict)]
+    points = [feature.get("geometry", {}) for feature in features if isinstance(feature, dict)]
+    core_hash = None
+    if (
+        len(rows) == len(features) and rows
+        and all(isinstance(row, dict) and type(row.get("id")) is int for row in rows)
+        and all(isinstance(point, dict) and "x" in point and "y" in point for point in points)
+    ):
+        if all(type(row.get("objectid")) is int and row["objectid"] == row["id"] for row in rows):
+            aliases.append("objectid")
+        if all(row.get("synthetic_id") == f"bench_points.{row['id']}" for row in rows):
+            aliases.append("synthetic_id")
+        normalized = [
+            ({k: v for k, v in row.items() if k not in aliases}, point["x"], point["y"])
+            for row, point in zip(rows, points, strict=True)
+        ]
+        # Unordered comparison preserves duplicate counts and checks the
+        # entire set of attributes and point coordinates, not just row 1.
+        canonical = sorted(json.dumps(record, sort_keys=True) for record in normalized)
+        core_hash = hashlib.sha256(json.dumps(canonical).encode()).hexdigest()
+
     first_feature = features[0] if features else {}
     if not isinstance(first_feature, dict):
         first_feature = {}
@@ -312,8 +341,10 @@ def geoservices_feature_shape(payload: Any) -> dict[str, Any]:
     return {
         "top_level_keys": top_level_keys(payload),
         "feature_count": len(features),
-        "first_feature_property_keys": sorted(attributes.keys()),
-        "first_feature_property_types": first_value_type_map(attributes),
+        "verified_identity_aliases": aliases,
+        "point_records_sha256": core_hash,
+        "first_feature_property_keys": sorted(set(attributes) - set(aliases)),
+        "first_feature_property_types": first_value_type_map({k: v for k, v in attributes.items() if k not in aliases}),
         "first_feature_geometry_type": geometry_type,
         "first_feature_id_kind": feature_id_kind,
         "feature_id_sample": feature_ids,
@@ -476,57 +507,37 @@ def wfs_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
     ]
 
 
-def wms_getfeatureinfo_requests(server: ServerConfig) -> list[dict[str, str]]:
-    sample_bbox_4326 = "139.2325,35.2325,139.3325,35.3325"
-    if server.name == "honua":
-        return [
-            {
-                "family": "feature",
-                "protocol": "wms",
-                "suite": "wms-getfeatureinfo",
-                "request": "small",
-                "url": (
-                    f"{server.base_url}/ogc/services/default/wms?"
-                    f"SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=bench_points&STYLES=&"
-                    f"QUERY_LAYERS=bench_points&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
-                    f"&INFO_FORMAT=application/json&I=128&J=128&FEATURE_COUNT=10"
-                ),
-            }
-        ]
-    if server.name == "geoserver":
-        return [
-            {
-                "family": "feature",
-                "protocol": "wms",
-                "suite": "wms-getfeatureinfo",
-                "request": "small",
-                "url": (
-                    f"{server.base_url}/geoserver/wms?"
-                    f"SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=geobench:bench_points&STYLES=&"
-                    f"QUERY_LAYERS=geobench:bench_points&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
-                    f"&INFO_FORMAT=application/json&I=128&J=128&FEATURE_COUNT=10"
-                ),
-            }
-        ]
+def wms_target(server: ServerConfig) -> tuple[str, str]:
+    """Use the same path, layer and QGIS project overrides as the timed k6 suites."""
+    default_path, default_layer = WMS_TARGETS[server.name]
+    prefix = server.name.upper()
+    path = env(f"{prefix}_WMS_PATH", "") or default_path
+    layer = env(f"{prefix}_WMS_LAYER", "") or default_layer
+    base = f"{server.base_url}{path}?"
     if server.name == "qgis":
-        map_path = urllib.parse.quote(env("QGIS_MAP_PATH", "/etc/qgisserver/geobench.qgs"))
-        return [
-            {
-                "family": "feature",
-                "protocol": "wms",
-                "suite": "wms-getfeatureinfo",
-                "request": "small",
-                "url": (
-                    f"{server.base_url}/ows/?MAP={map_path}&"
-                    f"SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=bench_points&STYLES=&"
-                    f"QUERY_LAYERS=bench_points&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
-                    f"&INFO_FORMAT=application/json&I=128&J=128&FEATURE_COUNT=10"
-                ),
-            }
-        ]
-    return []
+        project = env("QGIS_MAP_PATH", "") or "/etc/qgisserver/geobench.qgs"
+        base += f"MAP={urllib.parse.quote(project)}&"
+    return base + "SERVICE=WMS&VERSION=1.3.0", urllib.parse.quote(layer, safe=":")
 
 
+def wms_getfeatureinfo_requests(server: ServerConfig) -> list[dict[str, str]]:
+    if server.name not in WMS_TARGETS:
+        return []
+    base, layer = wms_target(server)
+    sample_bbox_4326 = "139.2325,35.2325,139.3325,35.3325"
+    return [
+        {
+            "family": "feature",
+            "protocol": "wms",
+            "suite": "wms-getfeatureinfo",
+            "request": "small",
+            "url": (
+                f"{base}&REQUEST=GetFeatureInfo&LAYERS={layer}&STYLES=&QUERY_LAYERS={layer}"
+                f"&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
+                "&INFO_FORMAT=application/json&I=128&J=128&FEATURE_COUNT=10"
+            ),
+        }
+    ]
 
 
 def wms_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
@@ -595,16 +606,23 @@ def wms_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
         },
     ]
 
-    if server.name == "honua":
-        base = f"{server.base_url}/ogc/services/default/wms"
-        layer = "bench_points"
-        xml_key = "fes20_xml"
-    elif server.name == "geoserver":
-        base = f"{server.base_url}/geoserver/wms"
-        layer = "geobench:bench_points"
-        xml_key = "ogc_xml"
-    else:
+    if server.name not in ("honua", "geoserver"):
         return []
+    base, layer = wms_target(server)
+    xml_key = "fes20_xml" if server.name == "honua" else "ogc_xml"
+    encoding = env("WMS_FILTERED_ENCODING", "xml")
+    if encoding not in ("xml", "cql"):
+        raise ValueError("WMS_FILTERED_ENCODING must be xml or cql")
+    cql = {
+        "equality": "category = 'park'",
+        "range": "temperature BETWEEN 24.968923912383616 AND 34.968923912383616",
+        "like": "feature_name LIKE 'feature_548%'",
+    }
+
+    def filter_query(fixture):
+        if encoding == "cql":
+            return "&CQL_FILTER=" + urllib.parse.quote(cql[fixture["request"]])
+        return "&FILTER=" + urllib.parse.quote(fixture[xml_key])
 
     return [
         {
@@ -613,29 +631,41 @@ def wms_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
             "suite": "wms-filtered",
             "request": fixture["request"],
             "url": (
-                f"{base}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=CRS:84"
+                f"{base}&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=CRS:84"
                 f"&BBOX={fixture['bbox_4326']}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}"
                 "&FORMAT=image/png&TRANSPARENT=true"
-                f"&FILTER={urllib.parse.quote(fixture[xml_key])}"
+                + filter_query(fixture)
             ),
         }
         for fixture in fixtures
     ]
-def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
-    if server.name != "geoserver":
-        return []
 
-    base = f"{server.base_url}/geoserver/gwc/service/wmts"
+
+def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
+    if server.name not in ("geoserver", "honua"):
+        return []
+    honua = server.name == "honua"
+    path = env("HONUA_WMTS_PATH", "/ogc/services/default/wmts") if honua else "/geoserver/gwc/service/wmts"
+    prefix = os.getenv("HONUA_WMTS_TILE_MATRIX_PREFIX", "") if honua else "EPSG:900913:"
+    params = {
+        "SERVICE": "WMTS",
+        "VERSION": "1.0.0",
+        "REQUEST": "GetTile",
+        "LAYER": env("HONUA_WMTS_LAYER", "default:bench_points") if honua else env("GEOSERVER_WMTS_LAYER", "geobench:bench_points"),
+        "STYLE": "default" if honua else "",
+        "TILEMATRIXSET": env("HONUA_WMTS_TILE_MATRIX_SET", "WebMercatorQuad") if honua else "EPSG:900913",
+        "TILEMATRIX": f"{prefix}0",
+        "TILECOL": 0,
+        "TILEROW": 0,
+        "FORMAT": "image/png",
+    }
     return [
         {
             "family": "raster",
             "protocol": "wmts",
             "suite": "wmts",
             "request": "z0",
-            "url": (
-                f"{base}?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=geobench:bench_points"
-                f"&STYLE=&TILEMATRIXSET=EPSG:900913&TILEMATRIX=EPSG:900913:0&TILECOL=0&TILEROW=0&FORMAT=image/png"
-            ),
+            "url": f"{server.base_url}{path}?{urllib.parse.urlencode(params)}",
         },
     ]
 
@@ -693,7 +723,11 @@ def coverage_requests(server: ServerConfig, suite: str, explicit_nearest: bool =
             }
             url = f"{server.base_url}{path}?{urllib.parse.urlencode(params)}"
         else:
-            url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format)
+            # GeoServer 3.0.2 pads the 2x2 crop with nodata under SCALESIZE.
+            # A uniform factor gives the requested 256x256 grid from the same two source cells.
+            scale = 128 if fixed and name == "small" and server.name == "geoserver" else None
+            url = coverage_url(f"{server.base_url}{path}", server.name, coverage, bbox, size, size, request_format,
+                               scale_factor=scale)
             if explicit_nearest:
                 method = "nearest neighbor" if honua else "http://www.opengis.net/def/interpolation/OGC/1/nearest-neighbor"
                 url += "&" + urllib.parse.urlencode({"INTERPOLATION": method})
@@ -737,87 +771,49 @@ def geoservices_identify_requests(server: ServerConfig) -> list[dict[str, str]]:
             ),
         },
     ]
+
+
 def raster_requests(server: ServerConfig, enabled_tests: list[str]) -> list[dict[str, str]]:
     requests: list[dict[str, str]] = []
     sample_bbox_4326 = "139.2325,35.2325,139.3325,35.3325"
     sample_bbox_3857 = reproject_bbox_4326_to_3857(sample_bbox_4326)
+    if server.name in WMS_TARGETS:
+        base, layer = wms_target(server)
+        for suite, request, crs, bbox in (
+            ("wms-getmap", "small", "CRS:84", sample_bbox_4326),
+            ("wms-reprojection", "small-3857", "EPSG:3857", sample_bbox_3857),
+        ):
+            if suite not in enabled_tests:
+                continue
+            requests.append(
+                {
+                    "family": "raster",
+                    "protocol": "wms",
+                    "suite": suite,
+                    "request": request,
+                    "url": (
+                        f"{base}&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS={crs}&BBOX={bbox}"
+                        f"&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true"
+                    ),
+                }
+            )
+    export_path = None
     if server.name == "honua":
-        if "wms-getmap" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-getmap",
-                    "request": "small",
-                    "url": f"{server.base_url}/ogc/services/default/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=bench_points&STYLES=&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        if "wms-reprojection" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-reprojection",
-                    "request": "small-3857",
-                    "url": f"{server.base_url}/ogc/services/default/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=bench_points&STYLES=&CRS=EPSG:3857&BBOX={sample_bbox_3857}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        if "geoservices-export" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "geoservices-rest",
-                    "suite": "geoservices-export",
-                    "request": "small",
-                    "url": f"{server.base_url}/rest/services/default/MapServer/export?bbox={sample_bbox_4326}&bboxSR=4326&imageSR=4326&size={DEFAULT_IMAGE_SIZE},{DEFAULT_IMAGE_SIZE}&format=png&transparent=true&f=image",
-                }
-            )
-        return requests
-    if server.name == "geoserver":
-        if "wms-getmap" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-getmap",
-                    "request": "small",
-                    "url": f"{server.base_url}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=geobench:bench_points&STYLES=&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        if "wms-reprojection" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-reprojection",
-                    "request": "small-3857",
-                    "url": f"{server.base_url}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=geobench:bench_points&STYLES=&CRS=EPSG:3857&BBOX={sample_bbox_3857}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        return requests
-    if server.name == "qgis":
-        map_path = urllib.parse.quote(env("QGIS_MAP_PATH", "/etc/qgisserver/geobench.qgs"))
-        if "wms-getmap" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-getmap",
-                    "request": "small",
-                    "url": f"{server.base_url}/ows/?MAP={map_path}&SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=bench_points&STYLES=&CRS=CRS:84&BBOX={sample_bbox_4326}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        if "wms-reprojection" in enabled_tests:
-            requests.append(
-                {
-                    "family": "raster",
-                    "protocol": "wms",
-                    "suite": "wms-reprojection",
-                    "request": "small-3857",
-                    "url": f"{server.base_url}/ows/?MAP={map_path}&SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=bench_points&STYLES=&CRS=EPSG:3857&BBOX={sample_bbox_3857}&WIDTH={DEFAULT_IMAGE_SIZE}&HEIGHT={DEFAULT_IMAGE_SIZE}&FORMAT=image/png&TRANSPARENT=true",
-                }
-            )
-        return requests
+        service = env("HONUA_GSR_SERVICE_ID", env("HONUA_SERVICE_NAME", "default"))
+        export_path = f"/rest/services/{urllib.parse.quote(service, safe='')}/MapServer/export"
+    elif server.name == "geoserver" and env("GEOSERVER_GSR_ENABLED", "0") == "1":
+        service = env("GEOSERVER_GSR_SERVICE", "geobench")
+        export_path = f"/geoserver/gsr/services/{urllib.parse.quote(service, safe='')}/MapServer/export"
+    if export_path and "geoservices-export" in enabled_tests:
+        requests.append(
+            {
+                "family": "raster",
+                "protocol": "geoservices-rest",
+                "suite": "geoservices-export",
+                "request": "small",
+                "url": f"{server.base_url}{export_path}?bbox={sample_bbox_4326}&bboxSR=4326&imageSR=4326&size={DEFAULT_IMAGE_SIZE},{DEFAULT_IMAGE_SIZE}&format=png&transparent=true&f=image",
+            }
+        )
     return requests
 
 
@@ -1082,6 +1078,8 @@ def main() -> int:
     if "geoservices-identify" in enabled_tests:
         requests.extend(geoservices_identify_requests(server))
 
+    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
+    aligned_samples = []
     entries = []
     for spec in requests:
         try:
@@ -1100,7 +1098,10 @@ def main() -> int:
                     "status": status,
                     "content_type": content_type,
                 }
-                entries.append(summarize_entry(entry, body, None))
+                summary = summarize_entry(entry, body, None)
+                entries.append(summary)
+                if raster_source and spec.get("window_mode") == "aligned" and summary.get("raster_header_valid"):
+                    aligned_samples.append((summary, body))
         except Exception as exc:  # noqa: BLE001 - record each failed diagnostic request
             entries.append(summarize_error(spec, type(exc).__name__))
 
@@ -1111,10 +1112,13 @@ def main() -> int:
         "entries": entries,
     }
 
-    raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
     coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
     if raster_source and coverage_specs:
         output["raster_source"] = verify_source_window(Path(raster_source), coverage_specs, server.name, http_get)
+        windows = output["raster_source"].get("aligned_windows", {})
+        for entry, body in aligned_samples:
+            if difference := aligned_difference(Path(raster_source), windows.get(entry["request"], {}), entry, body):
+                entry["source_difference"] = difference
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)

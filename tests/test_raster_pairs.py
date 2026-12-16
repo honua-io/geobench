@@ -60,6 +60,12 @@ class RasterPairTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_wrong_timeout_invalidates_pair(self):
+        plan = self.pair(1)
+        group, = pairs.summarize({"pairs": [plan], "timeout_seconds": 10}, self.root)["groups"]
+        self.assertIn("wcs timeout is invalid or differs from manifest", group["pairs"][0]["issues"])
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+
     def pair(self, n, vus=1, profile="baseline", scenarios=("small", "medium"), h_latency=8, g_latency=16, window_mode="aligned"):
         order = ["honua", "geoserver"] if n % 2 else ["geoserver", "honua"]
         name = f"{profile}-{vus}-{n}"
@@ -120,6 +126,41 @@ class RasterPairTests(unittest.TestCase):
         self.assertEqual(group["pairs"][0]["provenance"]["honua"]["raster_source_sha256"], "b" * 64)
         self.assertEqual(group["database_io"]["wcs"]["honua"]["database"]["blocks_hit"]["median"], 66)
         self.assertNotIn("database_io", result)
+
+    def test_isolated_pairs_use_verified_generator_provenance_and_refuse_unproved_placements(self):
+        plan = self.pair(1)
+        config = {"mode": "ssh", "cpus": 8, "memory_bytes": 4294967296, "k6_image": "k6@sha256:" + "c" * 64,
+                  "generator_host": "load", "sut_host": "sut.example"}
+        manifest = {"pairs": [plan], "generator": config, "scenarios": {"wcs": ["small", "medium"]}}
+        directory = self.root / plan["results_dir"]
+        self.change(plan, "benchmark-metadata.json", lambda m: m.update(load_generator={"mode": "ssh"}))
+        for server, port in (("honua", 8081), ("geoserver", 8082)):
+            receipt = {**config, "endpoint": f"http://sut.example:{port}", "generator_boot_id": "g-boot",
+                       "sut_boot_id": "s-boot", "generator_docker_id": "g-engine", "sut_docker_id": "s-engine",
+                       "generator_engine_cpus": 12, "image_id": "sha256:" + "3" * 64,
+                       "route_probe": {"passed": True, "verified_requests": 1, "server": server, "suite": "wcs"}}
+            write(directory / f"generators/{server}-wcs-run1.json", receipt)
+
+        def summarize():
+            return pairs.summarize(manifest, self.root)["groups"][0]
+
+        group = summarize()
+        self.assertIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
+        for server in pairs.SERVERS:
+            driver = group["pairs"][0]["provenance"][server]["services"]["driver"]
+            self.assertEqual((driver["cpus"], driver["image_id"]), (8, "sha256:" + "3" * 64))
+        path = directory / "generators/geoserver-wcs-run1.json"
+        for field, value in (("cpus", 4), ("sut_docker_id", "g-engine"), ("route_probe", {}),
+                             ("endpoint", "http://other:8082"), ("generator_docker_id", "unrelated"),
+                             ("generator_engine_cpus", 4)):
+            with self.subTest(field=field):
+                write(path, {**receipt, field: value})
+                self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
+        path.unlink()
+        self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
+        write(path, receipt)
+        del manifest["generator"]
+        self.assertIn("withheld", summarize()["scenarios"]["wcs/small"])
 
     def test_real_report_is_eligible_when_k6_runs_are_valid(self):
         plan = self.pair(1, scenarios=("small",))
@@ -222,7 +263,7 @@ class RasterPairTests(unittest.TestCase):
         directory = self.root / plan["results_dir"]
         self.assertIn("tables_unavailable", pairs.io_receipt(directory, "honua", "wcs"))
         for changed in ({}, {"honua.raster_data": {"toast_hit": 15, "toast_read": 0}}):
-            self.change(plan, io, lambda r: r["summary"].update(changed_tables=changed))
+            self.change(plan, io, lambda r, changed=changed: r["summary"].update(changed_tables=changed))
             receipt = pairs.io_receipt(directory, "honua", "wcs")
             self.assertEqual(receipt["changed_tables"], changed)
             self.assertNotIn("tables_unavailable", receipt)

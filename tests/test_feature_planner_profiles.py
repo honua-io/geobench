@@ -43,6 +43,39 @@ def first_page(predicate=BOUND):
 
 
 class PlannerProfileTests(unittest.TestCase):
+    def test_only_wms_accepts_the_unpaged_info_query_and_jit_off_projected_points(self):
+        info = first_page(SMALL).replace(" OFFSET $17", "").removesuffix(" ASC")
+        projected = READ.replace("SELECT ALL", "SELECT ALL /* honua:projected-point-viewport */")
+        trace = execution(COMBINED_SETTING) + execution(info) + execution(COUNT_SETTING) + execution(projected)
+        verified = validate_source_trace(trace, "automatic-bounded", wms=True)
+        self.assertEqual((2, 1), (verified["feature_queries"], verified["source_count_queries"]))
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace, "automatic-bounded")
+        for altered in (trace.replace("LIMIT $16", "LIMIT 0"), trace.replace("projected-point-viewport", "unrelated"),
+                        trace.replace("ST_AsBinary(geom)", "1")):
+            with self.assertRaises(ValueError):
+                validate_source_trace(altered, "automatic-bounded", wms=True)
+
+    def test_automatic_serial_planning_is_not_applied_to_v2_nonpoint_sources(self):
+        for source in ("bench_parcels", "bench_roads", "bench_admin_boundaries"):
+            sources = {("public", source)}
+            trace = (execution(READ) + execution(COUNT)).replace("bench_points", source)
+            planner = validate_source_trace(trace, "automatic-bounded", sources)["planner_profile"]
+            self.assertEqual({"profile": "automatic-bounded", "scoped_count_queries": 0,
+                              "scoped_feature_queries": 0}, planner)
+            for wrong in (execution(READ_SETTING) + trace, trace.replace(source, "bench_points"),
+                          trace.replace("ST_AsBinary", "st_area")):
+                with self.assertRaises(ValueError):
+                    validate_source_trace(wrong, "automatic-bounded", sources)
+        with self.assertRaises(ValueError):
+            validate_source_trace(execution(READ) + execution(COUNT), "automatic-bounded")
+
+    def test_twkb_point_projection_still_requires_correct_relation(self):
+        trace = execution(READ.replace("ST_AsBinary", "ST_AsTWKB"))
+        self.assertEqual(1, validate_source_trace(trace, require_counts=False)["feature_queries"])
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace.replace("bench_points", "other"), require_counts=False)
+
     def test_automatic_first_page_binds_geometry_or_builds_envelope_and_counts_matched_keys(self):
         for predicate in (INTERSECTS, SMALL, BOUND):
             with self.subTest(predicate=predicate):

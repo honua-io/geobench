@@ -57,10 +57,43 @@ def fairness(directory):
     return {"passed": proc.returncode == 0, "findings": (proc.stdout or proc.stderr).strip().splitlines()}
 
 
-def provenance(directory, server):
+def isolated_driver(directory, server, tracks, config):
+    driver = None
+    for track in tracks:
+        receipt = read_object(directory / "generators" / f"{server}-{track}-run1.json")
+        if any(receipt.get(key) != config.get(key) for key in
+               ("mode", "generator_host", "sut_host", "k6_image", "cpus", "memory_bytes")):
+            raise ValueError(f"{server}/{track} generator differs from manifest")
+        endpoint = str(receipt.get("endpoint", ""))
+        sut = re.escape(config["sut_host"])
+        if not re.fullmatch(rf"http://{sut}:[0-9]+", endpoint) or not 0 < int(endpoint.rsplit(":", 1)[1]) <= 65535:
+            raise ValueError(f"{server}/{track} generator endpoint differs from manifest")
+        if receipt.get("route_probe") != {"passed": True, "verified_requests": 1, "server": server, "suite": track}:
+            raise ValueError(f"{server}/{track} lacks a passing route probe")
+        topology = [receipt.get(f"{host}_{key}") for key in ("boot_id", "docker_id") for host in ("sut", "generator")]
+        if not all(topology) or topology[0] == topology[1] or topology[2] == topology[3]:
+            raise ValueError(f"{server}/{track} generator shares its host or Docker engine with the SUT")
+        if not (type(receipt.get("generator_engine_cpus")) is int and type(config.get("cpus")) is int
+                and 0 < config["cpus"] <= receipt["generator_engine_cpus"] and positive(config["memory_bytes"])
+                and re.fullmatch(r".+@sha256:[a-f0-9]{64}", config["k6_image"])
+                and re.fullmatch(r"sha256:[a-f0-9]{64}", receipt.get("image_id") or "")):
+            raise ValueError(f"{server}/{track} is missing generator image or CPU capacity evidence")
+        current = {"mode": "ssh", "configured_image": config["k6_image"], "image_id": receipt["image_id"],
+                   "cpus": config["cpus"], "memory_bytes": config["memory_bytes"],
+                   "generator_engine_cpus": receipt["generator_engine_cpus"], "topology_sha256": fingerprint(topology)}
+        if driver is not None and current != driver:
+            raise ValueError(f"{server} generator changed between workloads")
+        driver = current
+    return driver
+
+
+def provenance(directory, server, driver=None):
     runtime = read_object(directory / f"{server}-runtime.json")
     services = {}
     for role, name in (("server", server), ("database", f"postgis-{server}"), ("driver", "k6")):
+        if role == "driver" and driver is not None:
+            services[role] = driver
+            continue
         service = runtime["services"][name]
         if not (re.fullmatch(r"sha256:[a-f0-9]{64}", service.get("image_id") or "")
                 and positive(service.get("cpus")) and positive(service.get("memory_bytes"))):
@@ -208,8 +241,6 @@ def read_pair(directory, plan, manifest):
         meta = read_object(directory / "benchmark-metadata.json")
         tests = {t: meta["tests"][t] for t in TRACKS if t in meta["tests"]}
         report = read_object(directory / "report.json")
-        if report.get("valid") is not True or report.get("invalid_runs") != {}:
-            pair["issues"].append("pair report is invalid")
         if meta.get("runs") != 1 or report.get("runs") != 1:
             pair["issues"].append("each pair needs one fresh run per server")
         if not tests or sorted(meta["servers"]) != sorted(SERVERS) or report["run_metadata"]["tests"] != meta["tests"]:
@@ -234,7 +265,14 @@ def read_pair(directory, plan, manifest):
         pair["fairness"] = fairness(directory)
         if not pair["fairness"]["passed"]:
             pair["issues"].append("strict database-budget fairness audit failed")
-        pair["provenance"] = pins = {s: provenance(directory, s) for s in SERVERS}
+        generator = manifest.get("generator")
+        remote = (meta.get("load_generator") or {}).get("mode") == "ssh"
+        if (generator is not None) != remote or (remote and generator.get("mode") != "ssh"):
+            raise ValueError("load generator mode differs between the campaign and pair metadata")
+        drivers = {s: isolated_driver(directory, s, tests, generator) for s in SERVERS} if remote else {}
+        if remote and drivers["honua"] != drivers["geoserver"]:
+            raise ValueError("different isolated generators or quotas were used between servers")
+        pair["provenance"] = pins = {s: provenance(directory, s, drivers.get(s)) for s in SERVERS}
         h, g = (pins[s] for s in SERVERS)
         if any(h[key] != g[key] for key in ("geobench_commit", "geobench_dirty", "dataset_sha256")):
             pair["issues"].append("harness or dataset provenance differs between servers")
@@ -251,6 +289,18 @@ def read_pair(directory, plan, manifest):
             pins[server]["raster_source_sha256"] = (audit.get("raster_source") or {}).get("source_sha256")
             if manifest.get("source_sha256") and pins[server]["raster_source_sha256"] != manifest["source_sha256"]:
                 pair["issues"].append(f"{server} raster source differs from manifest")
+        if (remote and manifest.get("window_mode") == "aligned"
+                and any(settings.get("per_product_warmup") for settings in tests.values())):
+            from raster_product_checks import isolate
+
+            report, failed_products, transport = isolate(directory, tests, report, shapes)
+            if transport:
+                pair["transport_failures"] = transport
+                pair["issues"].append("pair report is invalid")
+            elif failed_products:
+                pair["failed_products"] = failed_products
+        elif report.get("valid") is not True or report.get("invalid_runs") != {}:
+            pair["issues"].append("pair report is invalid")
         pair["workload"] = tests
         pair["server_tuning"] = tuning
         pair["configuration_sha256"] = fingerprint([pins, tests, tuning])
@@ -259,6 +309,9 @@ def read_pair(directory, plan, manifest):
             if ("postgis_log_min_duration_statement" in manifest and
                     settings.get("postgis_log_min_duration_statement") != manifest["postgis_log_min_duration_statement"]):
                 pair["issues"].append(f"{track} database statement logging differs from manifest")
+            timeout = settings.get("timeout_seconds", 60)
+            if type(timeout) is not int or not 1 <= timeout <= 60 or timeout != manifest.get("timeout_seconds", 60):
+                pair["issues"].append(f"{track} timeout is invalid or differs from manifest")
             window_mode = settings.get("window_mode", "moving")
             if window_mode not in ("moving", "aligned") or window_mode != manifest.get("window_mode", window_mode):
                 pair["issues"].append(f"{track} window mode is invalid or differs from manifest")
@@ -283,8 +336,10 @@ def read_pair(directory, plan, manifest):
                 if resources:
                     pair.setdefault("sampled_containers", {}).setdefault(track, {})[server] = resources
             for scenario in selected:
-                pair["scenarios"][f"{track}/{scenario}"] = collect_scenario(
+                key = f"{track}/{scenario}"
+                pair["scenarios"][key] = block = collect_scenario(
                     report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
+                block["issues"].extend(pair.get("failed_products", {}).get(key, []))
             add_attempt_timings(pair, directory, track, selected)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         pair["issues"].append(str(exc))
@@ -360,7 +415,7 @@ def summarize(manifest, root):
     return {"groups": groups, "manifest": {k: v for k, v in manifest.items() if k != "pairs"},
             "scope": "Ranges and medians describe independent blocks. Ratios are paired Honua/GeoServer. "
                      "Requests/s divides exact tagged completions by the configured scenario duration in seconds. "
-                     "PostGIS I/O covers the whole k6 process, including warmup and drain. File-backed reader I/O is outside that window’s counters."}
+                     "PostGIS I/O covers the route probe when enabled, warmup, measured workload and drain. File-backed reader I/O is outside those counters."}
 
 
 def main():

@@ -67,7 +67,7 @@ for (const server of ['geoserver', 'honua']) {
       load('raster-schedule', ctx);
       load(suite, ctx);
       const scenarios = Object.values(ctx.options.scenarios).filter(s => s.tags.bbox_size);
-      if (selected !== 'default') for (const exec of [ctx.options.scenarios.warmup.exec, ...scenarios.flatMap(s => [s.exec, s.exec])]) {
+      if (selected !== 'default') for (const exec of [Object.values(ctx.options.scenarios)[0].exec, ...scenarios.flatMap(s => [s.exec, s.exec])]) {
         try { ctx[exec](); } catch (e) { if (e !== capture) throw e; }
       }
       rows.push({ server, suite, selected, ids: scenarios.map(s => s.tags.bbox_size), urls });
@@ -104,7 +104,7 @@ console.log(JSON.stringify(rows));
                     ["small", "medium", "large"] + (["hd512"] if suite == "cog-export" else []) + ["native256"]
                     + (["source16", "source384"] if suite == "wcs" else []))
                 self.assertEqual(row["ids"], expected)
-                # Warmup selects the first window. Every measured scenario repeats it exactly.
+                # The first warmup selects the first product. Its measured requests repeat the same window.
                 self.assertEqual(row["urls"][0], row["urls"][1])
                 self.assertEqual(len(row["urls"]), 1 + 2 * len(specs))
                 for idx, spec in enumerate(specs):
@@ -113,6 +113,14 @@ console.log(JSON.stringify(rows));
                     load_url, audit_url = urlsplit(first), urlsplit(spec["url"])
                     self.assertEqual((load_url.netloc, load_url.path), (audit_url.netloc, audit_url.path))
                     self.assertEqual(parse_qs(load_url.query), parse_qs(audit_url.query))
+                    if name == "geoserver" and spec["request"] == "small":
+                        query = parse_qs(load_url.query)
+                        self.assertEqual(query["SCALEFACTOR"], ["128"])
+                        self.assertNotIn("SCALESIZE", query)
+                        self.assertFalse(matches_aligned_request(
+                            {**spec, "url": spec["url"] + "&SCALESIZE=i(256),j(256)"}, "small"))
+                        self.assertFalse(matches_aligned_request(
+                            {**spec, "url": spec["url"].replace("SCALEFACTOR=128", "SCALEFACTOR=127")}, "small"))
                     self.assertTrue(matches_aligned_request(spec, spec["request"]))
                     self.assertEqual(spec["window_mode"], "aligned" if selected == "aligned" else "moving")
                     size = output_size(spec["request"])
@@ -124,6 +132,24 @@ console.log(JSON.stringify(rows));
 
 @unittest.skipUnless(importlib.util.find_spec("rasterio"), "Rasterio required")
 class Native256SourceTests(unittest.TestCase):
+    def test_export_and_coverage_share_geoserver_comparator_with_distinct_honua_endpoints(self):
+        env = {"RASTER_WINDOW_MODE": "aligned", "COG_EXPORT_FORMAT": "tiff",
+               "WCS_SCENARIOS": "small,medium,large,native256",
+               "COG_EXPORT_SCENARIOS": "small,medium,large,native256"}
+        with patch.dict(os.environ, env, clear=True):
+            for server in ("honua", "geoserver"):
+                config = AUDIT["ServerConfig"](server, "http://example")
+                wcs, exports = (AUDIT["coverage_requests"](config, suite) for suite in ("wcs", "cog-export"))
+                self.assertEqual(len(wcs), 4)
+                for coverage, export in zip(wcs, exports, strict=True):
+                    self.assertEqual(coverage["request"], export["request"])
+                    self.assertEqual(coverage["protocol"], "wcs")
+                    if server == "geoserver":
+                        self.assertEqual(coverage["url"], export["url"])
+                    else:
+                        self.assertEqual(export["protocol"], "imageserver")
+                        self.assertNotEqual(urlsplit(coverage["url"]).path, urlsplit(export["url"]).path)
+
     def test_actual_crop_samples_mask_and_grid_gate_equal_outputs(self):
         import numpy as np
         import rasterio

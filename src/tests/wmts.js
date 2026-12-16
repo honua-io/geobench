@@ -7,7 +7,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmtsGetTileRequest } from "./wms-helpers.js";
 
@@ -67,11 +67,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupWmts",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   SCENARIOS.forEach(function (scenario) {
     scenarios[scenario.id + "_tile"] = {
       executor: "constant-vus",
@@ -79,12 +77,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: scenario.id + "Tile",
       tags: { tile_level: scenario.id },
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

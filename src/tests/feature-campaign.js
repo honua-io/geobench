@@ -1,9 +1,16 @@
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
+import { SharedArray } from 'k6/data';
 import { validateFeatureResponse } from './feature-validation.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
+// The v2 oracle can contain hundreds of thousands of vertices. Only materialize
+// an expected response when this VU actually needs a semantic validation.
+const sharedExpected = config.expected_file ? new SharedArray('feature-oracle', () => {
+  const directory = __ENV.CAMPAIGN_INPUT.slice(0, __ENV.CAMPAIGN_INPUT.lastIndexOf('/') + 1);
+  return JSON.parse(open(directory + config.expected_file));
+}) : null;
 const started = new Counter('feature_started');
 const completed = new Counter('feature_completed');
 const invalid = new Counter('feature_invalid');
@@ -26,6 +33,7 @@ const scenario = config.rate ? {
   preAllocatedVUs: 100, maxVUs: 100,
 } : {executor: 'constant-vus', vus: config.vus};
 export const options = {
+  ...(sharedExpected ? {setupTimeout: '150s'} : {}),
   scenarios: {feature: {...scenario, duration: config.duration + 's', gracefulStop: config.drain + 's'}},
   summaryTrendStats: ['min', 'med', 'p(95)', 'p(99)', 'max'],
   thresholds: {feature_invalid: ['count==0']},
@@ -56,6 +64,12 @@ function responseByteLength(response) {
 
 function shouldFullValidate(iteration) {
   if (validationSampleRate <= 1) return true;
+  // One sample per block, rotating through the weighted mix. The previous
+  // cycle + slot rule sampled just once in the first 919 requests at 1:100.
+  if (validationSampleRate % selected.length === 0) {
+    const block = Math.floor(iteration / validationSampleRate);
+    return iteration % validationSampleRate === block % selected.length;
+  }
   const cycle = Math.floor(iteration / selected.length);
   const slot = iteration % selected.length;
   return (cycle + slot) % validationSampleRate === 0;
@@ -75,7 +89,8 @@ function query(request, fullValidate, expectedBytes) {
     if (contentType && !isJsonContentType(contentType)) failure = failure || 'unexpected content-type';
     if (!failure) {
       try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
-      failure = failure || validateFeatureResponse(payload, request.expected, config.protocol, requestFields,
+      const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
+      failure = failure || validateFeatureResponse(payload, expected, config.protocol, requestFields,
         {outputCrs: request.output_crs, requireExactCount});
     }
   } else if (!failure) {
@@ -92,6 +107,8 @@ export function setup() {
     const result = query(request, true, 0);
     bytes[request.id] = result.bytes;
     return {id: request.id, failure: result.failure,
+      returned: result.payload && Array.isArray(result.payload.features) ? result.payload.features.length : undefined,
+      expected: sharedExpected ? request.expected_count : request.expected && request.expected.features.length,
       failureBody: result.failure ? String(result.response.body).slice(0, 500) : undefined,
       countMetadata: result.payload && typeof result.payload.numberMatched,
       encoding: headerValue(result.response.headers, 'Content-Encoding') || 'identity'};

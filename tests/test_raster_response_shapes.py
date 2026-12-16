@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from raster_evidence import compare_raster_samples, raster_shape
-from raster_source_evidence import aligned_request_url
+from raster_source_evidence import aligned_request_url, audited_shape_entries, compare_raster_evidence
 
 AUDIT = runpy.run_path(str(SCRIPTS / "response-shape-audit.py"))
 FAIRNESS = runpy.run_path(str(SCRIPTS / "audit-fairness.py"))
@@ -114,6 +114,31 @@ class RasterEvidenceTests(unittest.TestCase):
             self.assertEqual("Not comparable", consumer["compare_shape_group"]([valid, row])[0])
         self.assertTrue(valid["raster_header_valid"])
         self.assertEqual("unavailable", valid["decoded_pixels"]["status"])
+
+    def test_wms_audit_uses_k6_layer_and_path_defaults_and_overrides(self):
+        for name, path, layer in (
+            ("honua", "/ogc/services/default/wms", "default:bench_points"),
+            ("geoserver", "/geoserver/wms", "geobench:bench_points"),
+            ("qgis", "/ows/", "bench_points"),
+        ):
+            server = AUDIT["ServerConfig"](name, "http://unit")
+            overrides = {f"{name.upper()}_WMS_LAYER": "custom:a & b", f"{name.upper()}_WMS_PATH": "/custom/wms",
+                         "QGIS_MAP_PATH": "/maps/test project.qgs"}
+            for values in ({}, overrides):
+                with self.subTest(name=name, values=values), patch.dict(os.environ, values, clear=True):
+                    rows = AUDIT["raster_requests"](server, ["wms-getmap", "wms-reprojection"])
+                    rows += AUDIT["wms_getfeatureinfo_requests"](server)
+                    rows += AUDIT["wms_filtered_requests"](server)
+                    self.assertEqual(3 if name == "qgis" else 6, len(rows))
+                    for row in rows:
+                        url = urlsplit(row["url"])
+                        self.assertEqual("/custom/wms" if values else path, url.path)
+                        query = parse_qs(url.query)
+                        self.assertEqual(["custom:a & b" if values else layer], query["LAYERS"])
+                        if row["suite"] == "wms-getfeatureinfo":
+                            self.assertEqual(query["LAYERS"], query["QUERY_LAYERS"])
+                        if name == "qgis":
+                            self.assertEqual([values.get("QGIS_MAP_PATH", "/etc/qgisserver/geobench.qgs")], query["MAP"])
 
     def test_coverage_scenarios_match_k6_dimensions_and_server_overrides(self):
         values = {"WCS_SCENARIOS": "small,large", "COG_EXPORT_SCENARIOS": "hd512",
@@ -271,6 +296,55 @@ class RasterEvidenceTests(unittest.TestCase):
             # Reusing the WCS handler does not establish source identity for another coverage ID.
             write_audit(folder, "geoserver", export_status=None, distinct_export_coverage=True)
             self.assertEqual({"wcs": "Comparable", "cog-export": "Partial"}, verdicts(folder, ["cog-export"]))
+
+    @unittest.skipUnless(importlib.util.find_spec("rasterio"), "optional Rasterio decoder")
+    def test_aligned_mismatch_diagnosis_reuses_reply_and_keeps_strict_source_gate(self):
+        import numpy as np
+        from rasterio.io import MemoryFile
+        from rasterio.transform import from_origin
+
+        def tiff(values, transform):
+            with MemoryFile() as mem:
+                with mem.open(driver="GTiff", width=values.shape[1], height=values.shape[0], count=1, dtype="uint16",
+                              nodata=0, crs="EPSG:4326", transform=transform) as ds:
+                    ds.write(values, 1)
+                return mem.read()
+
+        raw = np.indices((600, 600)).sum(axis=0) + 1
+        centers = np.floor((np.arange(256) + 0.5) * 600 / 256).astype(int)
+        exact = raw[np.ix_(centers, centers)]
+        skipped = centers // 2 * 2
+        decimated = raw[np.ix_(skipped, skipped)]
+        grid = from_origin(-61.1, 31.1, 30 / 256, 30 / 256)
+        shifted = from_origin(-61.15, 31.15, 30 / 256, 30 / 256)
+        native = from_origin(-61.1, 31.1, 0.05, 0.05)
+        start = (600 - 64) // 3
+        crop = from_origin(-61.1 + start * 0.05, 31.1 - start * 0.05, 0.05, 0.05)
+        control = tiff(raw[start:start + 64, start:start + 64], crop)
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.tif"
+            source.write_bytes(tiff(raw, native))
+            output = Path(folder) / "audit.json"
+            env = {"GEOBENCH_RASTER_PATH": str(source), "RASTER_WINDOW_MODE": "aligned",
+                   "WCS_SCENARIOS": "large", "COG_EXPORT_SCENARIOS": "large", "COG_EXPORT_FORMAT": "tiff"}
+            argv = ["audit", "--server", "geoserver", "--tests", "wcs", "cog-export", "--output", str(output)]
+            replies = [tiff(decimated, shifted), tiff(exact, grid), control]
+            fetch = Mock(side_effect=[(200, "image/tiff", reply) for reply in replies])
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", argv), \
+                    patch.dict(AUDIT["main"].__globals__, http_get=fetch):
+                self.assertEqual(0, AUDIT["main"]())
+            self.assertEqual(3, fetch.call_count)  # Both products and a single shared native control.
+            wrong, correct = audited_shape_entries(json.loads(output.read_text()), "geoserver")
+        diff = wrong["source_difference"]
+        self.assertEqual(65536, diff["pixels"])
+        self.assertEqual(49152, diff["different_samples"])
+        self.assertEqual(0, diff["different_masks"])
+        self.assertTrue(diff["matches_stride_2_samples_and_mask"])
+        self.assertAlmostEqual(-0.05, diff["transform_delta"][0])
+        self.assertAlmostEqual(0.05, diff["transform_delta"][3])
+        self.assertNotIn("source_difference", correct)
+        self.assertEqual("Not comparable", compare_raster_evidence([wrong, wrong])[0])
+        self.assertEqual("Comparable", compare_raster_evidence([correct, correct])[0])
 
     @unittest.skipUnless(importlib.util.find_spec("rasterio"), "optional Rasterio decoder")
     def test_png_compression_independent_pixel_comparison_and_truncated_body(self):

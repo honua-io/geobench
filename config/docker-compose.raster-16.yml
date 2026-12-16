@@ -1,0 +1,6 @@
+# Allow a single tenant to have all 16 benchmark requests in flight.
+# Both application pools retain their configured six database connections.
+services:
+  honua:
+    environment:
+      Limits__Raster__MaxConcurrentPerTenant: "16"

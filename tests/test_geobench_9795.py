@@ -6,12 +6,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from feature_contract import CORPORA, oracle, request_url
+from feature_contract import CORPORA, oracle, protocol_corpus, request_url
 from feature_runtime import db_fingerprint_sql
 from feature_sql_evidence import validate_source_trace
 
@@ -85,8 +85,36 @@ class GeoBench9795Tests(unittest.TestCase):
         self.assertIn("S_INTERSECTS", parse_qs(urlsplit(ogc_poly).query)["filter"][0])
 
         ogc_buf = request_url("honua", "ogc", by_id["buffer-distance"][0], "http://honua:8080", corpus=corpus)
-        self.assertIn("DWITHIN", parse_qs(urlsplit(ogc_buf).query)["filter"][0])
+        self.assertEqual(
+            "ST_Distance(geom,CAST('SRID=4326;POINT(139.69 35.69)','GEOMETRY')) <= 0.25",
+            parse_qs(urlsplit(ogc_buf).query)["filter"][0],
+        )
+        gs_buf = request_url("geoserver", "ogc", by_id["buffer-distance"][0], "http://geoserver:8080", corpus=corpus)
+        self.assertEqual(
+            "distance(geom,POINT(139.69 35.69)) <= 0.25", parse_qs(urlsplit(gs_buf).query)["filter"][0],
+        )
         self.assertIn("/collections/3/items", ogc_buf)
+        for url in (ogc_buf, gs_buf):
+            self.assertEqual(["139.44,35.44,139.94,35.94"], parse_qs(urlsplit(url).query)["bbox"])
+
+        # The GSR oracle uses the same metre radius as both REST requests.
+        gsr_corpus = protocol_corpus(corpus, "gsr")
+        statements = []
+        expected = oracle(gsr_corpus, statements.append)
+        buf, query = next((r, sql) for r, sql in zip(expected["requests"], statements)
+                          if r["id"] == "buffer-distance")
+        self.assertIn("ST_DWithin(geom::geography,ST_SetSRID(ST_MakePoint(139.69,35.69),4326)::geography,25000.0)", query)
+        self.assertEqual(by_id["buffer-distance"][0]["spatial_predicate"]["distance_deg"], 0.25)
+        for server in ("honua", "geoserver"):
+            url = request_url(server, "gsr", buf, "http://sut", corpus=gsr_corpus)
+            query = parse_qs(urlsplit(url).query)
+            self.assertEqual(["esriSRUnit_Meter"], query["units"])
+            self.assertEqual(25000, float(query["distance"][0]))
+            with self.assertRaisesRegex(ValueError, "linear distance"):
+                request_url(server, "gsr", by_id["buffer-distance"][0], "http://sut", corpus=corpus)
+        buf["spatial_predicate"]["distance_deg"] = 0.25
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            oracle(gsr_corpus, statements.append)
 
         gsr_reproj = request_url("honua", "gsr", by_id["reproject-bbox-3857-to-4326"][0], "http://honua:8080", corpus=corpus)
         gsr_qs = parse_qs(urlsplit(gsr_reproj).query)
@@ -107,13 +135,41 @@ class GeoBench9795Tests(unittest.TestCase):
     def test_wms_raster_corpus_urls_and_campaign_script(self):
         corpus = json.loads((ROOT / CORPORA["raster"]).read_text())
         by_id = {req["id"]: req for req in corpus["requests"]}
-        honua_map = request_url("honua", "wms", by_id["wms-reprojection-small"], "http://honua:8080", corpus=corpus)
-        self.assertIn("/ogc/services/default/wms?", honua_map)
-        self.assertEqual(["EPSG:3857"], parse_qs(urlsplit(honua_map).query)["CRS"])
-        gs_gfi = request_url("geoserver", "wms", by_id["wms-getfeatureinfo-small"], "http://geoserver:8080", corpus=corpus)
-        self.assertIn("/geoserver/wms?", gs_gfi)
-        self.assertEqual(["GetFeatureInfo"], parse_qs(urlsplit(gs_gfi).query)["REQUEST"])
-        self.assertEqual(["application/json"], parse_qs(urlsplit(gs_gfi).query)["INFO_FORMAT"])
+        for server, path, layer in (
+            ("honua", "/ogc/services/default/wms", "default:bench_points"),
+            ("geoserver", "/geoserver/wms", "geobench:bench_points"),
+        ):
+            for key in ("wms-getmap-small", "wms-reprojection-small", "wms-getfeatureinfo-small"):
+                with self.subTest(server=server, key=key):
+                    request = by_id[key]
+                    url = urlsplit(request_url(server, "wms", request, "http://unit", corpus=corpus))
+                    self.assertEqual(path, url.path)
+                    query = parse_qs(url.query)
+                    self.assertEqual([layer], query["LAYERS"])
+                    self.assertEqual([request["operation"]], query["REQUEST"])
+                    self.assertEqual([request["crs"]], query["CRS"])
+                    if request["operation"] == "GetFeatureInfo":
+                        self.assertEqual([layer], query["QUERY_LAYERS"])
+                        self.assertEqual(["application/json"], query["INFO_FORMAT"])
+
+    def test_runner_forwards_wms_overrides_to_k6(self):
+        runner = (ROOT / "scripts/run-benchmark.sh").read_text()
+        # Exercise the flag builder without starting or tearing down a Compose stack.
+        start = runner.index("build_k6_env_flags() {")
+        build_flags = runner[start:runner.index("\n}", start) + 2]
+        env = {"QGIS_MAP_PATH": "/maps/test project.qgs"}
+        for name in ("HONUA", "GEOSERVER", "QGIS"):
+            env[f"{name}_WMS_LAYER"] = f"{name}:a & b"
+            env[f"{name}_WMS_PATH"] = f"/custom/{name}/wms"
+        for suite in ("wms-getmap", "wms-reprojection", "wms-filtered", "wms-getfeatureinfo", "wmts"):
+            result = subprocess.run(["bash", "-c", build_flags + "\nbuild_k6_env_flags " + suite],
+                                    env=env, text=True, check=True, capture_output=True)
+            flags = result.stdout.splitlines()
+            if suite == "wmts":
+                self.assertEqual([], flags)
+            else:
+                self.assertEqual(["--env"] * len(env), flags[::2])
+                self.assertEqual(env, dict(flag.split("=", 1) for flag in flags[1::2]))
 
     def test_feature_validation_supports_complex_geometries_reprojection_and_omit_count(self):
         subprocess.run(["node", "--input-type=module", "-e", r"""
@@ -186,6 +242,62 @@ function evalModule(path, env = {}, extra = {}) {
   return ctx;
 }
 
+// WMS targets used by GetMap, reprojection, GetFeatureInfo and filtered maps.
+for (const [server, path, layer] of [
+  ['honua', '/ogc/services/default/wms', 'default:bench_points'],
+  ['geoserver', '/geoserver/wms', 'geobench:bench_points'],
+  ['qgis', '/ows/', 'bench_points'],
+]) {
+  const name = server === 'honua' ? 'honua_wms' : server;
+  const prefix = server.toUpperCase();
+  for (const custom of [false, true]) {
+    const env = custom ? {
+      [prefix + '_WMS_LAYER']: 'custom:a & b',
+      [prefix + '_WMS_PATH']: '/custom/wms',
+      QGIS_MAP_PATH: '/maps/test project.qgs',
+    } : {};
+    const raster = evalModule('src/tests/raster-helpers.js', env);
+    const filtered = evalModule('src/tests/wms-helpers.js', env);
+    const params = {bbox: '1,2,3,4', width: 256, height: 256, filterSpec: {type: 'eq', field: 'category', value: 'park'}};
+    const requests = [
+      raster.buildMapRequest(name, params),
+      raster.buildMapRequest(name, {...params, crs: 'EPSG:3857'}),
+      raster.buildGetFeatureInfoRequest(name, params),
+    ];
+    if (server !== 'qgis') requests.push(filtered.buildWmsFilteredMapRequest(server, params));
+    for (const req of requests) {
+      const url = new URL(req.url);
+      assert.equal(url.pathname, custom ? '/custom/wms' : path);
+      const query = url.searchParams;
+      assert.equal(query.get('LAYERS'), custom ? 'custom:a & b' : layer);
+      if (query.get('REQUEST') === 'GetFeatureInfo') assert.equal(query.get('QUERY_LAYERS'), query.get('LAYERS'));
+      if (server === 'qgis') assert.equal(query.get('MAP'), env.QGIS_MAP_PATH || '/etc/qgisserver/geobench.qgs');
+    }
+  }
+}
+
+for (const server of ['honua', 'geoserver']) {
+  const xml = evalModule('src/tests/wms-helpers.js', {});
+  const cql = evalModule('src/tests/wms-helpers.js', {WMS_FILTERED_ENCODING: 'cql'});
+  const bad = evalModule('src/tests/wms-helpers.js', {WMS_FILTERED_ENCODING: 'bad'});
+  for (const [filterSpec, expected] of [
+    [{type: 'eq', field: 'category', value: "O'Connor"}, "category = 'O''Connor'"],
+    [{type: 'between', field: 'temperature', low: -2.5, high: 7.5}, "temperature BETWEEN -2.5 AND 7.5"],
+    [{type: 'prefix', field: 'feature_name', prefix: 'feature_548'}, "feature_name LIKE 'feature_548%'"],
+  ]) {
+    const params = {bbox: '1,2,3,4', width: 256, height: 256, filterSpec};
+    const query = ctx => new URL(ctx.buildWmsFilteredMapRequest(server, params).url).searchParams;
+    const original = query(xml);
+    const alternative = query(cql);
+    assert.ok(original.get('FILTER').includes('Filter'));
+    assert.equal(alternative.get('CQL_FILTER'), expected);
+    original.delete('FILTER');
+    alternative.delete('CQL_FILTER');
+    assert.equal(original.toString(), alternative.toString());
+    assert.throws(() => query(bad), /WMS_FILTERED_ENCODING/);
+  }
+}
+
 // 1. Honua + GeoServer WMTS & WCS URL generation
 const wmsCtx = evalModule('src/tests/wms-helpers.js', {});
 const honuaWmts = wmsCtx.buildWmtsGetTileRequest('honua', {level: 2, tileCol: 0, tileRow: 1});
@@ -212,10 +324,13 @@ assert.equal(gc.get('FORMAT'), 'image/tiff');
 class FakeMetric { add() {} }
 const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric});
 const rasterHelpers = evalModule("src/tests/raster-helpers.js");
+const timing = evalModule('src/tests/duration-helpers.js');
 const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});
-const stub = {rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: () => 10, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+const stub = {rasterTimeoutSeconds: schedule.rasterTimeoutSeconds, rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: timing.durationToSeconds, isolatedSchedule: timing.isolatedSchedule, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
 evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
-evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
+const wmts = evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
+assert.deepEqual(Object.values(wmts.options.scenarios).map(s => s.startTime), ['0s', '90s', '240s', '390s']);
+assert.ok(Object.values(wmts.options.scenarios).every(s => s.gracefulStop === '30s'));
 
 // 3. MVT tile coordinate math and URLs
 const mvtCtx = evalModule('src/tests/mvt-tiles.js', {SERVER: 'honua'}, {...stub, deterministicChoice: arr => arr[0]});
@@ -255,25 +370,90 @@ assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({updateResults
 assert.equal(rwCtx.applyEditsSucceeded({status: 200, json: () => ({deleteResults: []})}, 'deleteResults'), false);
 """], cwd=ROOT, check=True)
 
+    def test_only_complex_ogc_waits_for_post_load_workers_on_both_databases(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_load")
+        tables = ["bench_parcels", "bench_roads"]
+        for server in ("honua", "geoserver"):
+            db = "postgis-" + server
+            with tempfile.TemporaryDirectory() as tmp:
+                receipt = Path(tmp) / "post-load.json"
+                index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
+                replies = ["CREATE INDEX", index, "VACUUM", "0", "0", "1", "0", "0", "0"]
+                with patch.object(runner, "command", side_effect=replies) as psql, \
+                        patch.object(runner.time, "sleep"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                    self.assertEqual(psql.call_args_list[0].args[-1], index.replace("INDEX ", "INDEX IF NOT EXISTS "))
+                    self.assertIn("indisvalid AND indisready AND indislive", psql.call_args_list[1].args[-1])
+                    self.assertEqual(psql.call_args_list[2].args[-1], "VACUUM (ANALYZE) public.bench_parcels, public.bench_roads")
+                    self.assertTrue(all(db in call.args for call in psql.call_args_list))
+                    data = json.loads(receipt.read_text())
+                    self.assertIs(data["ready"], True)
+                    self.assertEqual(data["index"], index)
+                    self.assertEqual(data["workers"], [0, 0, 1, 0, 0, 0])
+                with patch.object(runner, "command", side_effect=["CREATE INDEX", ""]), \
+                        self.assertRaisesRegex(ValueError, "parcel index"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                self.assertIs(json.loads(receipt.read_text())["ready"], False)
+                with patch.object(runner, "command", side_effect=replies[:3]), \
+                        patch.object(runner.time, "monotonic", side_effect=[0, 10, 311]), \
+                        self.assertRaisesRegex(ValueError, "autovacuum"):
+                    runner.prepare_statistics(db, tables, "v2", "ogc", Path(tmp))
+                self.assertIs(json.loads(receipt.read_text())["ready"], False)
+                for corpus, protocol in (("v1", "ogc"), ("v2", "gsr"), ("raster", "wms")):
+                    with patch.object(runner, "command") as psql:
+                        runner.prepare_statistics(db, tables, corpus, protocol, Path(tmp))
+                        self.assertEqual([call.args[-1] for call in psql.call_args_list],
+                                         ["ANALYZE public.bench_parcels", "ANALYZE public.bench_roads"])
+
+    def test_only_complex_ogc_smoke_allows_time_for_the_complete_mix(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_smoke")
+        for corpus, protocol in (("v2", "ogc"), ("v1", "ogc"), ("v2", "gsr"), ("raster", "wms")):
+            with self.subTest(corpus=corpus, protocol=protocol):
+                warmup, measured = (60, 60) if (corpus, protocol) == ("v2", "ogc") else (2, 3)
+                self.assertEqual(runner.smoke_schedule(corpus, protocol),
+                                 {"repetitions": 1, "warmup": warmup, "measurement": measured, "smoke": True})
+        self.assertEqual(runner.MODES["diagnostic"]["repetitions"], 3)
+        self.assertEqual(runner.MODES["comparison"], {"repetitions": 5, "warmup": 180, "measurement": 120})
+
+    def test_complex_ogc_shared_memory_ceiling_matches_without_changing_database_budget(self):
+        runner = load_module("scripts/run-feature-campaign.py", "runner_9795_shm")
+        for server in ("honua", "geoserver"):
+            db = "postgis-" + server
+            original = {"services": {server: {"environment": {}}, db: {"healthcheck": {"retries": 30}},
+                                     "k6": {"volumes": []}}}
+            with patch.object(runner, "command", return_value=json.dumps(original)):
+                for corpus, protocol in (("v2", "ogc"), ("v2", "gsr"), ("v1", "ogc")):
+                    with self.subTest(server=server, corpus=corpus, protocol=protocol):
+                        config = runner.make_compose("owned", server, {}, corpus_key=corpus, protocol=protocol)
+                        settings = config["services"][db]
+                        expected = 1024 ** 3 if (corpus, protocol) == ("v2", "ogc") else None
+                        self.assertEqual(settings.get("shm_size"), expected)
+                        self.assertEqual(settings["deploy"]["resources"]["limits"]["memory"], str(4 * 1024 ** 3))
+
     def test_campaign_runner_v2_corpus_omit_count_and_sql_evidence(self):
         runner = load_module("scripts/run-feature-campaign.py", "runner_9795")
         original = {
             "services": {
                 "honua": {"environment": {}},
-                "postgis-honua": {"volumes": [{"target": "/docker-entrypoint-initdb.d/01-init.sql", "source": "./data/small/init.sql"}]},
+                "postgis-honua": {
+                    "healthcheck": {"retries": 30},
+                    "volumes": [{"target": "/docker-entrypoint-initdb.d/01-init.sql", "source": "./data/small/init.sql"}],
+                },
                 "k6": {"volumes": []},
             }
         }
         with patch.object(runner, "command", return_value=json.dumps(original)):
             composed = runner.make_compose("owned", "honua", {}, number_matched_policy="OmitWhenExpensive", corpus_key="v2")
         self.assertEqual("OmitWhenExpensive", composed["services"]["honua"]["environment"]["OgcFeatures__NumberMatchedPolicy"])
+        self.assertEqual("1200", composed["services"]["honua"]["environment"]["LayerPublishing__MaterializationTimeoutSeconds"])
+        self.assertEqual(330, composed["services"]["postgis-honua"]["healthcheck"]["retries"])
         mounts = {v["target"]: v["source"] for v in composed["services"]["postgis-honua"]["volumes"]}
         self.assertTrue(mounts["/docker-entrypoint-initdb.d/01-init.sql"].endswith("data/small/init.sql"))
         self.assertTrue(mounts["/docker-entrypoint-initdb.d/02-complex.sql"].endswith("data/complex/init.sql"))
 
         # GeoServer GSR v2 uses distinct layer IDs per table and fails closed when missing
         corpus = json.loads((ROOT / CORPORA["v2"]).read_text())
-        for table, expected_layer in (("bench_parcels", "1"), ("bench_roads", "2"), ("bench_admin_boundaries", "3")):
+        for table, expected_layer in (("bench_parcels", "1"), ("bench_roads", "3"), ("bench_admin_boundaries", "0")):
             url = request_url("geoserver", "gsr", {"table": table}, "http://geoserver:8080", corpus=corpus)
             self.assertIn(f"/FeatureServer/{expected_layer}/query", url)
         with self.assertRaisesRegex(ValueError, "Missing geoserver_gsr_layer"):

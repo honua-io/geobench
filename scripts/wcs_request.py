@@ -4,15 +4,15 @@ import argparse
 import urllib.parse
 
 
-def window_params(version, bbox, width, height):
+def window_params(version, bbox, width, height, *, scale_factor=None):
     if version == "2.0.1":
         west, south, east, north = bbox.split(",")
         return [("SUBSET", f"Long({west},{east})"), ("SUBSET", f"Lat({south},{north})"),
-                ("SCALESIZE", f"i({width}),j({height})")]
+                ("SCALEFACTOR", str(scale_factor)) if scale_factor is not None else ("SCALESIZE", f"i({width}),j({height})")]
     return [("BBOX", bbox), ("WIDTH", width), ("HEIGHT", height)]
 
 
-def coverage_url(base, server, coverage, bbox, width, height, image_format):
+def coverage_url(base, server, coverage, bbox, width, height, image_format, *, scale_factor=None):
     version = "2.0.1" if server == "geoserver" else "1.0.0"
     params = [("SERVICE", "WCS"), ("VERSION", version), ("REQUEST", "GetCoverage")]
     if version == "2.0.1":
@@ -21,7 +21,7 @@ def coverage_url(base, server, coverage, bbox, width, height, image_format):
             image_format = "image/tiff"
     else:
         params.extend([("COVERAGE", coverage), ("CRS", "EPSG:4326")])
-    params.extend(window_params(version, bbox, width, height))
+    params.extend(window_params(version, bbox, width, height, scale_factor=scale_factor))
     params.append(("FORMAT", image_format))
     return f"{base}?{urllib.parse.urlencode(params)}"
 

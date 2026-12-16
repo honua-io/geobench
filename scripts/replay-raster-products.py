@@ -42,12 +42,12 @@ GS_SETTINGS = {
 }
 
 
-def order(repetitions, products=PRODUCTS, arms=ARMS):
+def order(repetitions, products=PRODUCTS, arms=ARMS, levels=(1, 4)):
     for repeat in range(repetitions):
-        for clients in ((1, 4) if repeat % 2 == 0 else (4, 1)):
+        for clients in (levels if repeat % 2 == 0 else reversed(levels)):
             for offset in range(len(products)):
                 index = (repeat + offset) % len(products)
-                arm_order = arms if (repeat + (clients == 4) + index) % 2 == 0 else arms[::-1]
+                arm_order = arms if (repeat + levels.index(clients) + index) % 2 == 0 else arms[::-1]
                 for arm in arm_order:
                     yield repeat + 1, clients, products[index], arm
 
@@ -64,26 +64,31 @@ def resource_snapshot(names):
             "oom_killed": record["State"]["OOMKilled"], "restarts": record["RestartCount"],
             "cpu_nanos": record["HostConfig"]["NanoCpus"], "memory_bytes": record["HostConfig"]["Memory"],
             "settings": {key: env.get(key) for key in settings},
+            "cpuset": record["HostConfig"].get("CpusetCpus"),
         }
         if role.endswith("-db"):
             result[role]["postgres_options"] = record["Config"]["Cmd"]
         if role == "honua":
-            result[role]["source_revision"] = env.get("HONUA_GIT_SHA")
+            result[role]["source_revision"] = env.get("HONUA_GIT_SHA") or (
+                record["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")
     return result
 
 
-def resource_errors(snapshot):
+def resource_errors(snapshot, *, geoserver_settings=GS_SETTINGS):
     errors = []
     for role, item in snapshot.items():
         if (item["cpu_nanos"], item["memory_bytes"]) != (4_000_000_000, 4 * 1024**3):
             errors.append(f"{role} resource budget")
         if item["state"] != "running" or item["oom_killed"] or item["restarts"]:
             errors.append(f"{role} unavailable, restarted or OOM")
+    for suffix in ("", "-db"):
+        if snapshot["honua" + suffix].get("cpuset") != snapshot["geoserver" + suffix].get("cpuset"):
+            errors.append(f"different CPU affinity for {suffix or 'application'}")
     if snapshot["honua-db"]["image_id"] != snapshot["geoserver-db"]["image_id"]:
         errors.append("different database images")
     if snapshot["honua-db"]["postgres_options"] != snapshot["geoserver-db"]["postgres_options"]:
         errors.append("different database process options")
-    if snapshot["honua"]["settings"] != HONUA_SETTINGS or snapshot["geoserver"]["settings"] != GS_SETTINGS:
+    if snapshot["honua"]["settings"] != HONUA_SETTINGS or snapshot["geoserver"]["settings"] != geoserver_settings:
         errors.append("unexpected app settings")
     return errors
 
@@ -133,11 +138,11 @@ def audit(args, *, arm_servers=None, products=PRODUCTS):
     return proofs
 
 
-def get(conn, route, index, worker, phase, *, first_body_byte=False):
+def get(conn, route, index, worker, phase, *, first_body_byte=False, accept="image/tiff"):
     status, headers_at, first_body_at, error, body = 0, None, None, "", b""
     start = perf_counter_ns()
     try:
-        conn.request("GET", route, headers={"Accept-Encoding": "identity", "Accept": "image/tiff"})
+        conn.request("GET", route, headers={"Accept-Encoding": "identity", "Accept": accept})
         response = conn.getresponse()
         headers_at = perf_counter_ns()
         status = response.status
@@ -158,19 +163,26 @@ def get(conn, route, index, worker, phase, *, first_body_byte=False):
     return row
 
 
-def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False):
+def block(base, route, clients, attempts, warm, before_measure=None, *, first_body_byte=False, accept="image/tiff",
+          measured_routes=None):
+    if measured_routes is not None and len(measured_routes) != attempts:
+        raise ValueError("One route is required per measured request.")
     parsed = urlsplit(base)
     if parsed.scheme != "http":
-        raise ValueError("This loopback replay requires HTTP.")
+        raise ValueError("This replay requires HTTP.")
     barrier = threading.Barrier(clients, action=before_measure)
     options = {"first_body_byte": True} if first_body_byte else {}
+    if accept != "image/tiff":
+        options["accept"] = accept
 
     def worker(number):
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=20)
         try:
             rows = [get(conn, route, n + 1, number, "warm", **options) for n in range(warm)]
             barrier.wait()
-            rows.extend(get(conn, route, n + 1, number, "measure", **options) for n in range(number, attempts, clients))
+            for n in range(number, attempts, clients):
+                path = route if measured_routes is None else measured_routes[n]
+                rows.append(get(conn, path, n + 1, number, "measure", **options))
             return rows
         finally:
             conn.close()
@@ -215,10 +227,10 @@ def block_metrics(rows):
             "headers_p95_ms": percentile([row["headers_ns"] / 1e6 for row in passed])}
 
 
-def summarize(blocks, proofs, errors, repeats, attempts, *, products=PRODUCTS, arms=ARMS):
+def summarize(blocks, proofs, errors, repeats, attempts, *, products=PRODUCTS, arms=ARMS, levels=(1, 4)):
     output = []
     for product in products:
-        for clients in (1, 4):
+        for clients in levels:
             group = [b for b in blocks if (b["product"], b["clients"]) == (product, clients)]
             cell = {"product": product, "clients": clients, "arms": {}}
             reasons = list(errors)

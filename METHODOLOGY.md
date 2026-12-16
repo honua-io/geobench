@@ -104,7 +104,8 @@ roles answer different questions and must be published separately.
 
 - Every published row must declare its cache tier.
 - Cache tiers must not be mixed within the same comparison table.
-- `WMTS` belongs in a `Warm Tile Cache` row in the current harness.
+- Use `Warm Tile Cache` for WMTS only when both servers actually serve cached tiles.
+  Repeated requests with different native cache behavior belong in a separate diagnostic row.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
   `Baseline` / `Warm Service State` interpretation unless a dedicated cache layer is explicitly
   added and disclosed.
@@ -234,7 +235,7 @@ messier than the primary track. They should be published separately with explici
 | Feature | WFS `GetFeature` | Yes | Yes | Yes | Secondary | WFS version support differs across servers |
 | Feature | WFS filtered queries | Yes | Yes | Pending | Secondary | Current harness uses the shared Honua/GeoServer WFS 2.0 + FES 2.0 profile; QGIS needs a separate 1.1-equivalent row |
 | Feature | WMS GetMap with OGC `FILTER` | Yes | Yes | No | Secondary | Deterministic equality/range/like filter patterns on raster rendering |
-| Raster/Tiles | WMTS tile fetch | No | Yes | No | Secondary | Published only as an explicit warm-tile-cache row; cache-fill or uncached behavior belongs in a separate diagnostic track |
+| Raster/Tiles | WMTS tile fetch | Yes | Yes | No | Secondary | Honua renders on demand. GeoServer can serve repeated tiles through GeoWebCache. Report native behavior separately. |
 | Raster | WCS coverage access | Yes | Yes | No | Experimental | Honua WCS 1.0 and GeoServer WCS 2.0.1 serve the same checksummed GeoTIFF. Paired timings require matching decoded grids, samples and masks for the measured window. |
 
 ### Supplemental Native Track
@@ -246,7 +247,7 @@ must be reported in separate charts.
 |--------|-----------|-------|-----------|------|--------------|-------|
 | Feature | GeoServices REST `FeatureServer/query` | Yes | With GSR extension | No | Supplemental | GeoBench v1 limits this track to spatial bbox queries |
 | Feature | GeoServices REST query diagnostics | Yes | With GSR extension | No | Diagnostic | For optimization work only: concurrency and payload-shape isolates on medium/large bbox reads |
-| Raster | GeoServices REST `MapServer/export` | Yes | No | No | Supplemental | Honua-only supplemental raster track |
+| Raster | GeoServices REST `MapServer/export` | Yes | With GSR | No | Supplemental | Requires a compatible GeoServer GSR build and verified output. |
 | Raster/Identify | GeoServices REST `MapServer/identify` | Yes | With GSR extension | No | Supplemental | Added as a supplemental native benchmark row |
 
 ### Out of Cross-Server Scope
@@ -274,7 +275,7 @@ to belong in GeoBench's cross-server matrix.
   as a separate packaging tier.
 - **GeoServer GSR support is partial**:
   - `FeatureServer/query` is suitable for supplemental native benchmarking, but without non-geospatial filters or record-count pagination
-  - `MapServer/export` is not part of the current GeoServer GSR capability surface
+  - `MapServer/export` returned PNGs on the tested 3.0.3-SNAPSHOT GSR build. Verify it on each build.
 - **WMTS and tile-based benchmarks** require an explicit cache policy. Cache-on and cache-off
   results answer different questions and should not be conflated.
 - **Cache role equivalence matters more than cache brand**: Redis vs GeoWebCache vs MinIO is not

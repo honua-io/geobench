@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect paired observer-off/on evidence; never substitutes for isolated calibration."""
+"""Collect observer controls and, for complex OGC comparisons, rotate the isolated generator."""
 import argparse
 import contextlib
 import fcntl
@@ -10,12 +10,25 @@ import math
 import os
 import random
 import signal
-import statistics
 import sys
 import uuid
+from functools import partial
 from pathlib import Path
 
-from feature_evidence import calibration_sample_failures, summarize
+from feature_calibration import (
+    GROUPS,
+    ISOLATED,
+    balanced_order,
+    build_calibration_receipt,
+    control_statistics,
+    remote_host_identity,
+    verify_distinct_generator,
+)
+from feature_evidence import (
+    balanced_calibration,
+    calibration_sample_failures,
+    summarize,
+)
 from feature_runtime import Observer
 
 
@@ -68,7 +81,8 @@ def recover_interrupted(runner, directory, manifest):
 
 
 def local_report(directory, manifest, attempts, scenarios):
-    """Retain failures and raw evidence; show observer deltas only for complete pairs."""
+    """Retain failures and raw evidence, and report deltas for complete controls."""
+    balanced = balanced_calibration(manifest)
     failures = []
     expected = {(r, s) for r in range(1, 4) for s in manifest["servers"]}
     actual = [(a["repetition"], a["server"]) for a in attempts]
@@ -77,7 +91,7 @@ def local_report(directory, manifest, attempts, scenarios):
     rows = []
     for server in manifest["servers"]:
         for scenario in scenarios:
-            groups = {key: [] for key in ("observer_off", "observer_on")}
+            groups = {key: [] for key in (GROUPS if balanced else GROUPS[:2])}
             for attempt in attempts:
                 if attempt["server"] != server:
                     continue
@@ -89,7 +103,7 @@ def local_report(directory, manifest, attempts, scenarios):
                         samples.append(sample)
                         failures.extend(calibration_sample_failures(sample))
             if any(len(samples) != 3 for samples in groups.values()):
-                failures.append(f"{server}/{scenario}: missing three observer pairs")
+                failures.append(f"{server}/{scenario}: missing calibration samples")
                 continue
             # Preserve diagnostic deltas even when clock evidence disqualifies calibration.
             # No delta based on invalid evidence can pass the overall validity gate below.
@@ -97,13 +111,13 @@ def local_report(directory, manifest, attempts, scenarios):
                    for samples in groups.values() for sample in samples for metric in ("throughput", "p95")):
                 failures.append(f"{server}/{scenario}: invalid calibration statistics")
                 continue
-            summaries = {key: {metric: statistics.median(s[metric] for s in samples)
-                               for metric in ("throughput", "p95")} for key, samples in groups.items()}
+            stats = control_statistics(groups)
+            summaries = stats["medians"]
             deltas = {metric: summaries["observer_on"][metric] / summaries["observer_off"][metric] - 1
                       for metric in ("throughput", "p95")}
             rows.append({"server": server, "scenario": scenario, "samples": groups,
                          "medians": summaries, "relative_change": deltas,
-                         "within_five_percent": all(abs(value) <= .05 + 1e-9 for value in deltas.values())})
+                         "within_five_percent": not stats["failures"]})
     # Recheck every retained artifact, including runtime, oracle, warmup and telemetry.
     for attempt in attempts:
         if not attempt.get("artifact_sha256"):
@@ -112,8 +126,9 @@ def local_report(directory, manifest, attempts, scenarios):
             path = (directory / relative).resolve()
             if not path.is_relative_to(directory) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 failures.append(f"{attempt['id']}: missing or changed artifact {relative}")
-    publication_failures = ["isolated generator calibration is still required", *sorted(set(failures))]
-    publication_failures.extend(f"{row['server']}/{row['scenario']}: observer variation exceeds 5%"
+    reason = "calibration alone is not a comparison" if balanced else "isolated generator calibration is still required"
+    publication_failures = [reason, *sorted(set(failures))]
+    publication_failures.extend(f"{row['server']}/{row['scenario']}: control variation exceeds 5%"
                                 for row in rows if not row["within_five_percent"])
     if manifest["mode"] != "comparison":
         publication_failures.append("diagnostic phase durations are not comparison calibration")
@@ -128,7 +143,11 @@ def local_report(directory, manifest, attempts, scenarios):
 def collect_observer_samples(runner, manifest, scenarios, path, ids, db, config, attempt, save):
     observations = []
     attempt["calibration_rows"] = {}
-    attempt["observer_order"] = observer_order(manifest["seed"], attempt["repetition"])
+    balanced = balanced_calibration(manifest)
+    sampling = ({"validation_slots": manifest["corpus"]["mixed"], "window_requests": set(manifest["corpus"]["mixed"])}
+                if balanced else {})
+    attempt["observer_order"] = (balanced_order(attempt["repetition"]) if balanced
+                                 else observer_order(manifest["seed"], attempt["repetition"]))
     save()
     for scenario in scenarios:
         parts = scenario.split(":")
@@ -141,17 +160,24 @@ def collect_observer_samples(runner, manifest, scenarios, path, ids, db, config,
             with observer if observer else contextlib.nullcontext():
                 if observer:
                     observer.activity = scenario + ":calibration-warmup-and-drain"
-                name = scenario + "-" + treatment
+                if treatment == ISOLATED:
+                    name = scenario + "-isolated"
+                    run = partial(runner.run_remote_k6, manifest["isolated_generator"], manifest["images"]["k6"]["reference"],
+                                  manifest["generator_budget"], path.parent / "harness" / "src/tests", path,
+                                  verify_transfer=True)
+                else:
+                    name = scenario + "-" + treatment
+                    run = partial(runner.run_k6, ids, path)
                 config.update({"phase": "warmup", "duration": manifest["warmup"]})
-                warm_path, _ = runner.run_k6(ids, path, config, name + "-warmup")
-                warm = summarize(warm_path, manifest["warmup"], "warmup")
+                warm_path, _ = run(config, name + "-warmup")
+                warm = summarize(warm_path, manifest["warmup"], "warmup", **sampling)
                 if warm["failures"]:
                     raise ValueError(f"Calibration warmup failed: {warm['failures']}")
                 if observer:
                     observer.activity = scenario + ":calibration-measurement-and-drain"
                 config.update({"phase": "measurement", "duration": manifest["measurement"]})
-                raw, _ = runner.run_k6(ids, path, config, name + "-measurement")
-                result = summarize(raw, manifest["measurement"])
+                raw, _ = run(config, name + "-measurement")
+                result = summarize(raw, manifest["measurement"], **sampling)
                 if result["failures"]:
                     raise ValueError(f"Calibration measurement failed: {result['failures']}")
                 required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
@@ -195,6 +221,14 @@ def main():
     if not scenarios or len(scenarios) != len(set(scenarios)) or not set(scenarios) <= set(manifest["scenarios"]):
         parser.error("Calibration scenarios must be unique prepared scenarios")
     recover_interrupted(runner, directory, manifest)
+    balanced = balanced_calibration(manifest)
+    if balanced:
+        if scenarios != manifest["scenarios"][:1]:
+            parser.error("Rotating controls require only the scheduled mixed:vus:10 scenario")
+        if any(directory.glob("observer-*")) or any(directory.glob("isolated-*")) or any(directory.glob("calibration-*")):
+            parser.error("Rotating controls require a fresh campaign directory")
+        remote_identity = remote_host_identity(runner, manifest["isolated_generator"])
+        verify_distinct_generator(manifest["host_identity"], remote_identity)
     run_id = "observer-" + uuid.uuid4().hex[:10]
     attempts = []
     ledger = directory / (run_id + "-attempts.json")
@@ -216,9 +250,28 @@ def main():
                 runner.execute_attempt(directory, manifest, attempt, save, calibration_workload=workload)
     finally:
         result = local_report(directory, manifest, attempts, scenarios)
+        if balanced:
+            result["isolated_generator_identity"] = remote_identity
         output = directory / (run_id + "-report.json")
         runner.write(output, result)
-        print(f"Local observer evidence: {output}; valid={result['valid']}; isolated calibration still required", flush=True)
+        if not result["valid"]:
+            outcome = "incomplete or invalid"
+        elif not result["within_five_percent"]:
+            outcome = "rejected (variation exceeds 5%)"
+        else:
+            outcome = "awaiting raw replay" if balanced else "awaiting isolated controls"
+        print(f"Control evidence saved to {output}. Calibration {outcome}.", flush=True)
+    if balanced and result["valid"]:
+        if remote_host_identity(runner, manifest["isolated_generator"]) != remote_identity:
+            raise ValueError("Generator drift during calibration")
+        for row in result["scenarios"]:
+            server = row["server"]
+            receipt, reasons = build_calibration_receipt(
+                manifest, result, row["samples"][ISOLATED], remote_identity, row["scenario"], server, directory)
+            runner.write(directory / f"calibration-{server}.json", receipt)
+            if reasons:
+                print(f"{server} rejected: {reasons}", flush=True)
+    # paired_features replays both complete ledgers and applies the 5% gates before timing.
     return 0 if result["valid"] else 1
 
 

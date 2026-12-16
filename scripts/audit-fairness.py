@@ -49,9 +49,9 @@ def supports_test(server: str, test: str) -> bool:
         return server in {"honua", "geoserver", "qgis"}
     if test in {"wmts", "wcs", "mvt-tiles", "cog-export", "geoservices-pbf"}:
         return server in {"honua", "geoserver"}
-    if test in {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify"}:
+    if test in {"geoservices-query", "geoservices-query-diagnostics", "geoservices-identify", "geoservices-export"}:
         return server in {"honua", "geoserver"}
-    if test in {"geoservices-export", "mixed-read-write", "rbac-rls"}:
+    if test in {"mixed-read-write", "rbac-rls"}:
         return server == "honua"
     return False
 
@@ -104,6 +104,7 @@ def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
     family = entries[0].get("family")
     if family == "feature":
         for key in (
+            "point_records_sha256",
             "feature_count",
             "first_feature_geometry_type",
             "first_feature_property_keys",

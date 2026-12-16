@@ -10,9 +10,9 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { rasterSchedule } from "./raster-schedule.js";
+import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
-import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -62,6 +62,7 @@ export function buildCogExportRequest(serverName, params) {
     var gsReq = buildWcsGetCoverageRequest("geoserver", {
       coverage: __ENV.GEOSERVER_WCS_COVERAGE || __ENV.WCS_COVERAGE || "geobench:bench_raster",
       bbox: params.bbox,
+      scenarioId: params.scenarioId,
       width: width,
       height: height,
       format: format === "tiff" ? "GeoTIFF" : "image/png",
@@ -94,7 +95,7 @@ if (SCENARIOS.length === 0) {
 export var options = {
   scenarios: rasterSchedule(SCENARIOS, {
     vus: scenarioVus, duration: scenarioDuration, warmup: warmupDuration,
-    warmupExec: "warmupCog", suffix: "cog",
+    suffix: "cog",
     exec: function (scenario) { return scenario.exec; },
   }),
   thresholds: rasterThresholds(SCENARIOS),
@@ -108,20 +109,19 @@ function runCog(scenario) {
     format: exportFormat,
     scenarioId: scenario.id,
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "binary" });
+  var res = http.get(req.url, {
+    tags: { name: req.name },
+    responseType: "binary",
+    timeout: rasterTimeoutSeconds() + "s",
+    redirects: 0,
+  });
   var isTiff = req.format === "tiff" || req.format === "geotiff";
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var ok;
   var dimensions;
   if (isTiff) {
     dimensions = parseTiffDimensions(res.body);
-    ok = check(res, {
-      "status is 200": function () { return res.status === 200; },
-      "content-type is tiff": function () { return contentType.indexOf("tiff") !== -1; },
-      "TIFF has requested dimensions": function () {
-        return dimensions && dimensions.width === scenario.width && dimensions.height === scenario.height;
-      },
-    });
+    ok = check(res, tiffChecks(res, contentType, dimensions, scenario));
   } else {
     var validation = validateImageResponse(res, req.expectedSize);
     dimensions = validation.details.dimensions;
@@ -149,7 +149,3 @@ export function largeCog() { runCog(getScenario("large")); }
 export function hd512Cog() { runCog(getScenario("hd512")); }
 
 export function native256Cog() { runCog(getScenario("native256")); }
-
-export function warmupCog() {
-  runCog(SCENARIOS[(__VU - 1 + __ITER) % SCENARIOS.length]);
-}

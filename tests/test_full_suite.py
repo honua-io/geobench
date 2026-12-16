@@ -1,0 +1,1069 @@
+"""Publication matrix and its evidence gates."""
+
+import contextlib
+import io
+import json
+import math
+import runpy
+import shutil
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import full_suite as suite
+import raster_product_checks as raster
+
+
+class MatrixTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = suite.inventory()
+        self.jobs = {j["id"]: j for j in self.plan["jobs"]}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def save(self, name, data):
+        path = self.root / name
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_benchmark_requires_the_declared_pool_minimum_on_both_servers(self):
+        for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
+            tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
+                               "max_connection_pool_size": 6, "min_connection_pool_size": 3,
+                               "adaptive_admission_enabled": False, "response_caching_enabled": False},
+                      "geoserver": {"max_connections": 6, "min_connections": 3}}
+            tuning[server][field] = 1
+            self.save("benchmark-metadata.json", {"runs": 1, "audit_shapes": 1, "servers": suite.SERVERS,
+                                                 "server_tuning": tuning, "tests": ["pagination"]})
+            with self.subTest(server=server), self.assertRaisesRegex(ValueError, field):
+                suite.benchmark(self.root, self.jobs)
+
+    def test_patched_runs_require_the_recorded_base_and_exact_snapshot(self):
+        prefix = "example-v1"
+        archive = self.root / f"{prefix}-tools.tar.gz"
+        archive.write_bytes(b"captured files")
+        digest = suite.sha256(archive)
+        snapshot = {"base_commit": "a" * 40, "tools_sha256": digest}
+        receipt = {"geobench_commit": "a" * 40, "geobench_dirty": True}
+        with patch.dict(suite.PLAN["benchmark"]["harness_snapshots"], {prefix: snapshot}):
+            for label in ("calibration-4cpu-2", "benchmark-8cpu-5"):
+                directory = self.root / f"{prefix}-{label}"
+                self.assertEqual(suite.benchmark_snapshot(directory, receipt), digest)
+            for key, value in (("geobench_commit", "b" * 40), ("geobench_dirty", False)):
+                with self.assertRaisesRegex(ValueError, "patch state"):
+                    suite.benchmark_snapshot(directory, {**receipt, key: value})
+            with self.assertRaisesRegex(ValueError, "unrecorded"):
+                suite.benchmark_snapshot(self.root / "other-benchmark-8cpu-1", receipt)
+            archive.write_bytes(b"other files")
+            with self.assertRaisesRegex(ValueError, "snapshot"):
+                suite.benchmark_snapshot(directory, receipt)
+            archive.unlink()
+            with self.assertRaisesRegex(ValueError, "snapshot"):
+                suite.benchmark_snapshot(directory, receipt)
+
+    def test_standard_results_must_match_the_calibrated_deployment(self):
+        images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
+        metadata = {"tests": {"pagination": {}}, "server_images": images, "server_tuning": {},
+                    "load_generator": {"cpus": 4, "generator_boot_id": "original"}}
+        for server in suite.SERVERS:
+            services = {key: {"configured_image": images[kind], "image_id": images[kind]}
+                        for key, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6"))}
+            self.save(f"{server}-runtime.json", {"geobench_dirty": False, "geobench_commit": "a" * 40,
+                                               "dataset_sha256": "b" * 64, "services": services})
+        calibration = {"pagination": suite.benchmark_identity(self.root, metadata)}
+        metadata["load_generator"]["cpus"] = 8
+        self.save("benchmark-metadata.json", metadata)
+        suite.check_benchmark_deployments([self.root], calibration)
+        path = self.root / "geoserver-runtime.json"
+        original = suite.load(path)
+        for key, value in (("geobench_dirty", True), ("dataset_sha256", "1" * 64), ("geobench_commit", "2" * 40)):
+            self.save(path, {**original, key: value})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                suite.check_benchmark_deployments([self.root], calibration)
+        service = original["services"]["geoserver"]
+        service["image_id"] = "sha256:" + "3" * 64
+        self.save(path, original)
+        with self.assertRaisesRegex(ValueError, "runtime image"):
+            suite.check_benchmark_deployments([self.root], calibration)
+        images["geoserver"] = service["configured_image"] = service["image_id"]
+        self.save(path, original)
+        self.save("benchmark-metadata.json", metadata)
+        with self.assertRaisesRegex(ValueError, "deployment differs"):
+            suite.check_benchmark_deployments([self.root], calibration)
+
+    def test_filtered_wms_requires_matching_cql_audit_urls(self):
+        for key, job in self.jobs.items():
+            expected = "cql" if key == "benchmark-wms-filtered" else None
+            self.assertEqual(job["env"].get("WMS_FILTERED_ENCODING"), expected)
+        for server, route, layer in (("honua", "/ogc/services/default/wms", "default:bench_points"),
+                                     ("geoserver", "/geoserver/wms", "geobench:bench_points")):
+            rows = []
+            for scenario, (bbox, predicate) in suite.WMS_CQL.items():
+                query = urlencode({"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer,
+                                   "STYLES": "", "CRS": "CRS:84", "BBOX": bbox, "WIDTH": 256, "HEIGHT": 256,
+                                   "FORMAT": "image/png", "TRANSPARENT": "true", "CQL_FILTER": predicate})
+                rows.append({"suite": "wms-filtered", "request": scenario, "url": f"http://localhost{route}?{query}"})
+            name = f"{server}-response-shapes.json"
+            self.save(name, {"entries": rows})
+            meta = {"filter_encoding": "cql"}
+            suite.check_filtered_wms(self.root, server, meta)
+            with self.assertRaises(ValueError):
+                suite.check_filtered_wms(self.root, server, {"filter_encoding": "xml"})
+            for bad in (rows[:-1], rows + [rows[0]]):
+                self.save(name, {"entries": bad})
+                with self.assertRaisesRegex(ValueError, "WMS filter audit"):
+                    suite.check_filtered_wms(self.root, server, meta)
+            for old, new in (("CQL_FILTER", "FILTER"), ("park", "city"), ("24.9689", "23.9689"),
+                             ("548", "578"), ("&WIDTH=256", "&WIDTH=256&WIDTH=100"), ("bench_points", "parcels")):
+                bad = [r | {"url": r["url"].replace(old, new)} for r in rows]
+                self.save(name, {"entries": bad})
+                with self.subTest(old=old, server=server), self.assertRaisesRegex(ValueError, "filtered WMS"):
+                    suite.check_filtered_wms(self.root, server, meta)
+
+    def test_v2_ogc_requires_post_load_maintenance_evidence(self):
+        (self.root / "pair").mkdir()
+        data = {"statement": "VACUUM (ANALYZE) public.bench_admin_boundaries, public.bench_parcels, public.bench_roads",
+                "index": "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)",
+                "workers": [2, 0, 0, 0], "ready": True, "vacuum_seconds": 30.1, "wait_seconds": 3.1}
+        name = "pair/post-load.json"
+        receipt = self.save(name, data)
+        attempt = {"id": "pair", "artifact_sha256": {name: suite.sha256(receipt)}}
+        suite.check_v2_ogc_statistics(self.root, attempt)
+        for change in ({"ready": False}, {"statement": "ANALYZE public.bench_parcels"},
+                       {"index": None}, {"index": data["index"].replace("category, id", "id, category")},
+                       {"workers": [0, 1, 0]}, {"wait_seconds": 301}):
+            with self.subTest(change=change):
+                self.save(name, data | change)
+                attempt["artifact_sha256"][name] = suite.sha256(receipt)
+                with self.assertRaisesRegex(ValueError, "post-load"):
+                    suite.check_v2_ogc_statistics(self.root, attempt)
+        self.save(name, data)
+        with self.assertRaisesRegex(ValueError, "altered"):
+            suite.check_v2_ogc_statistics(self.root, attempt)
+
+    def test_v2_ogc_equal_shared_memory_under_original_database_limits(self):
+        manifest = {"effective_compose": {
+            server: {"services": {f"postgis-{server}": {
+                "shm_size": 1024 ** 3,
+                "deploy": {"resources": {"limits": {"cpus": "4", "memory": "4294967296"}}},
+            }}} for server in suite.SERVERS
+        }}
+        suite.check_v2_ogc_databases(manifest)
+        for server in suite.SERVERS:
+            service = manifest["effective_compose"][server]["services"][f"postgis-{server}"]
+            with patch.dict(service, shm_size=64 * 1024 ** 2), self.assertRaises(ValueError):
+                suite.check_v2_ogc_databases(manifest)
+            with patch.dict(service["deploy"]["resources"]["limits"], memory="8589934592"), self.assertRaises(ValueError):
+                suite.check_v2_ogc_databases(manifest)
+
+    def test_inventory_matches_all_known_tracks_and_counts(self):
+        self.assertEqual(self.plan["cells"], 188)
+        self.assertEqual(self.plan["measurements"], 1940)
+        self.assertEqual(len(self.jobs), len(self.plan["jobs"]))
+        for runner, expected in {"benchmark": 52, "feature": 73, "raster": 33, "wms_replay": 30}.items():
+            self.assertEqual(sum(len(j["scenarios"]) for j in self.jobs.values() if j["runner"] == runner),
+                             expected)
+        for key in ("feature-ogc", "feature-gsr", "feature-ogc-v2", "feature-gsr-v2", "feature-wms"):
+            job = self.jobs[key]
+            self.assertEqual(next(iter(job["scenarios"])), "mixed:vus:10")
+            self.assertEqual("--corpus" in job["argv"], key.endswith("-v2"))
+            self.assertEqual(set(job["scenarios"].values()), set(suite.CONCURRENCY))
+        for job in self.jobs.values():
+            self.assertTrue(job["argv"] and job["scenarios"])
+            self.assertIn("<generator-host>", list(job["env"].values()) + job["argv"])
+        for key in ("wms-moving", "wms-fixed", "raster"):
+            self.assertEqual(set(self.jobs[key]["scenarios"].values()), {1, 4, 16})
+        for source in ("wcs/source16/vu16", "wcs/source384/vu1", "cog-export/hd512/vu4"):
+            self.assertIn(source, self.jobs["raster"]["scenarios"])
+        with (patch.dict(suite.PLAN["benchmark"]["tracks"], {"wmts": ["z0"]}),
+              self.assertRaisesRegex(ValueError, "wmts")):
+            suite.inventory()
+
+    def test_rebuild_concurrent_requires_every_sub_workload(self):
+        scenarios = self.jobs["benchmark-concurrent"]["scenarios"]
+        mix = suite.PLAN["benchmark"]["mix"]
+        entry = {"cache_tier": "baseline", "scenario_duration_seconds": 120, "warmup_duration_seconds": 60,
+                 "concurrent_levels": list(scenarios), "concurrent_workloads": list(mix),
+                 "concurrent_workload_profile": "canonical_mixed", "concurrent_mix": mix}
+        rows = {s: {"rps": 30, "p95": 1} for s in scenarios}
+        with self.assertRaisesRegex(ValueError, "scenario set"):
+            suite.check_scenarios("concurrent", entry, rows, scenarios)
+        rows.update({f"workload:{vu}:{m}": {"rps": 1, "p95": 1} for vu in scenarios for m in mix})
+        suite.check_scenarios("concurrent", entry, rows, scenarios)
+        for bad in ({"rps": 0}, {"p95": float("nan")}, {"error_rate_pct": 0.01}):
+            with self.assertRaisesRegex(ValueError, "invalid metrics"):
+                suite.check_scenarios("concurrent", entry, {**rows, "1": {**rows["1"], **bad}}, scenarios)
+
+    def test_schedule_requires_graceful_stop_after_warmup_and_each_prior_scenario(self):
+        with patch.dict(suite.PLAN["benchmark"], {"warmup": 3, "measurement": 5}):
+            for seconds in (108.013, 137.25):
+                suite.check_schedule({"metrics": {"http_reqs": {"count": 100, "rate": 100 / seconds}}}, range(3))
+            for seconds in (18, 48, 78, 141):
+                with self.assertRaisesRegex(ValueError, "isolated schedule"):
+                    suite.check_schedule({"metrics": {"http_reqs": {"count": 100, "rate": 100 / seconds}}}, range(3))
+            with self.assertRaisesRegex(ValueError, "counter"):
+                suite.check_schedule({"metrics": {"http_reqs": {"count": 100, "rate": 0}}}, range(3))
+
+    def test_generator_peak_and_sampling_span_rebuilt(self):
+        samples = [{"elapsed_seconds": t, "cpu_percent": 10, "memory_percent": 11} for t in (2, 21, 40)]
+        usage = {"samples": samples, "peak_cpu_percent": 10, "peak_memory_percent": 11, "saturated": False}
+        suite.check_usage(usage, 42)
+        for edits in ({"samples": samples[::2]}, {"samples": samples[:1]}, {"peak_memory_percent": 8},
+                      {"samples": samples[::-1]}, {"saturated": True}):
+            with self.assertRaises(ValueError):
+                suite.check_usage({**usage, **edits}, 42)
+        samples[0]["cpu_percent"] = usage["peak_cpu_percent"] = 90
+        with self.assertRaises(ValueError):
+            suite.check_usage(usage, 42)
+
+    def test_repetition_and_server_order(self):
+        name = "benchmark-concurrent"
+        runs = [(order, {name: [f"{i}a", f"{i}b"]}) for i, order in enumerate(self.jobs[name]["orders"])]
+        with patch.object(suite, "benchmark", side_effect=runs):
+            self.assertEqual(suite.benchmark_series(range(5), self.jobs), {name})
+        for invalid in (runs[:4], [runs[1], runs[0], *runs[2:]], [*runs[:4], runs[0]]):
+            with patch.object(suite, "benchmark", side_effect=invalid), self.assertRaises(ValueError):
+                suite.benchmark_series(range(len(invalid)), self.jobs)
+
+    def test_calibration_rejects_partial_duplicate_unstable_and_false_positive(self):
+        rows = [{"id": k, "eligible": True, "rps_delta_pct": -5, "p95_delta_pct": 5} for k in suite.SERVERS]
+
+        def check(data):
+            suite.check_calibration({"eligible": True, "issues": [], "rows": data}, set(suite.SERVERS),
+                                    lambda r: r["id"])
+
+        check(rows)
+        for data in (rows[:1], rows * 2, [rows[0], rows[0]]):
+            with self.assertRaises(ValueError):
+                check(data)
+        for bad in ({"eligible": 1}, {"rps_delta_pct": -5.001}, {"p95_delta_pct": float("nan")}):
+            with self.assertRaises(ValueError):
+                check([rows[0], {**rows[1], **bad}])
+
+    def test_calibration_requires_exact_scope_and_verdict_for_paired_failures(self):
+        good = {"server": "honua", "eligible": True, "rps_delta_pct": 1, "p95_delta_pct": 5}
+        bad = {"server": "geoserver", "eligible": False, "rps_delta_pct": 2, "p95_delta_pct": -6}
+        report = {"eligible": False, "issues": ["geoserver p95 exceeds 5%"], "rows": [good, bad]}
+
+        def failures(actual):
+            return suite.classify_calibration(actual, set(suite.SERVERS), lambda row: row["server"])
+
+        self.assertEqual(failures(report), [bad])
+        for changes in ({"eligible": True}, {"issues": []}, {"rows": [bad]}, {"rows": [bad, bad]},
+                        {"rows": [dict(good, p95_delta_pct=6), bad]}):
+            with self.assertRaises(ValueError):
+                failures({**report, **changes})
+
+    def test_raster_rate_allows_only_adjacent_floats_for_fractional_counts(self):
+        def count(value, passes=1, fails=568):
+            metric = {"passes": passes, "fails": fails, "value": value}
+            return raster.raster_errors({"errors": metric}, 569, "errors")
+
+        # Observed k6 warmup rate for a single failed hd512 request.
+        self.assertEqual(count(0.001757469244288225), 1)
+        for direction in (0.0, 1.0):
+            adjacent = math.nextafter(1 / 569, direction)
+            self.assertEqual(count(adjacent), 1)
+            with self.assertRaises(ValueError):
+                count(math.nextafter(adjacent, direction))
+        for value, passes, fails in ((math.nextafter(0, 1), 0, 569), (math.nextafter(1, 0), 569, 0),
+                                     (1 / 569, 1, 567), (1 / 569, 2, 567), (None, 1, 568), (0, 1, 568)):
+            with self.subTest(value=value, passes=passes), self.assertRaises(ValueError):
+                count(value, passes, fails)
+
+    def test_raster_counters_distinguish_tiff_body_failure_from_missing_evidence(self):
+        def counter(passes, total):
+            return {"passes": passes, "fails": total - passes, "value": passes / total}
+
+        checks = {name: counter(4, 4) for name in (
+            "status is 200", "content-type is tiff", "TIFF has requested dimensions")}
+        checks[raster.TIFF_DIGEST_CHECK] = counter(3, 4)
+        tag = "{bbox_size:small}"
+        metrics = {"http_reqs": {"count": 4}, "iterations": {"count": 4}, "checks": counter(15, 16),
+                   "errors": counter(1, 4), "http_req_failed": counter(0, 4),
+                   "http_reqs" + tag: {"count": 3}, "errors" + tag: counter(1, 3),
+                   "http_req_failed" + tag: counter(0, 3)}
+        for metric in ("duration", "waiting", "receiving"):
+            metrics["http_req_" + metric + tag] = {"p(95)": 1.2}
+        raw = {"metrics": metrics, "root_group": {"checks": checks}}
+        row = {"scenario": "small", "requests": 3, "errors": 1, "http_failures": 0,
+               "delivered_body_bytes": 1000, "delivered_pixels": 128}
+        dimensions = {"small": {"width": 8, "height": 8}}
+
+        def review():
+            return raster.raster_delivery(raw, [row], ["small"], dimensions, digest_checked=True)
+
+        self.assertEqual(review(), ["1/4 TIFF digest checks failed including warmup",
+                                    "small 1/3 response checks failed (0 HTTP failures)"])
+        for key in ("requests", "errors", "delivered_pixels", "http_failures"):
+            with self.subTest(key=key), patch.dict(row, {key: row[key] + 1}), self.assertRaises(ValueError):
+                review()
+        metrics["errors" + tag] = counter(0, 3)
+        with self.assertRaises(ValueError):
+            review()
+        metrics["errors" + tag] = counter(1, 3)
+        checks.pop(raster.TIFF_DIGEST_CHECK)
+        with self.assertRaises(ValueError):
+            review()
+
+    def test_isolated_raster_warmup_withholds_only_the_incorrect_product(self):
+        def rate(passes, total):
+            return {"passes": passes, "fails": total - passes, "value": passes / total}
+
+        selected = ["small", "medium"]
+        settings = {"per_product_warmup": True, "window_mode": "aligned", "timeout_seconds": 10,
+                    "scenario_duration_seconds": 30, "warmup_duration_seconds": 15,
+                    "selected_scenarios": selected}
+        tests = {"wcs": settings}
+        self.save("benchmark-metadata.json", {"tests": tests})
+        (self.root / "generators").mkdir()
+        shapes = {}
+        rows = []
+        for server in suite.SERVERS:
+            errors = int(server == "geoserver")
+            checks = {name: rate(8, 8) for name in (
+                "status is 200", "content-type is tiff", "TIFF has requested dimensions")}
+            checks[raster.TIFF_DIGEST_CHECK] = rate(8 - errors, 8)
+            checks[raster.HTTP_COMPLETE_CHECK] = rate(8, 8)
+            metrics = {"http_reqs": {"count": 8, "rate": 8 / 120}, "iterations": {"count": 8},
+                       "checks": rate(40 - errors, 40), "errors": rate(errors, 8), "http_req_failed": rate(0, 8)}
+            shapes[server] = []
+            for name in selected:
+                shapes[server].append({"suite": "wcs", "request": name, "sha256": "f"*64,
+                                       "dimensions": {"width": 8, "height": 8}})
+                tag = "{bbox_size:" + name + "}"
+                warm = "{warmup_product:" + name + "}"
+                metrics.update({"http_reqs" + tag: {"count": 3}, "errors" + tag: rate(0, 3),
+                                "http_req_failed" + tag: rate(0, 3), "http_reqs" + warm: {"count": 1},
+                                "errors" + warm: rate(errors if name == "small" else 0, 1),
+                                "http_req_failed" + warm: rate(0, 1),
+                                "raster_output_pixels" + tag: {"count": 192},
+                                "raster_response_body_bytes" + tag: {"count": 1200}})
+                for metric in ("duration", "waiting", "receiving"):
+                    metrics["http_req_" + metric + tag] = {"med": 2, "p(95)": 3, "p(99)": 4}
+            file = self.save(f"{server}-wcs-run1.json", {"metrics": metrics, "root_group": {"checks": checks}})
+            self.save("generators/" + file.name, {"summary_sha256": suite.sha256(file), "k6_status": 99 * errors,
+                                                 "server": server, "suite": "wcs", "run": 1,
+                                                 "raster_body_sha256": dict.fromkeys(selected, "f"*64)})
+            rows.extend(raster.REPORT["raster_delivery_rows"](file, "wcs"))
+        filename = "geoserver-wcs-run1.json"
+        failures = {filename: suite.k6_results.file_failures(self.root / filename)}
+        report = {"valid": False, "invalid_runs": failures, "raster_delivery": sorted(rows, key=lambda r: r["run"])}
+
+        def isolate():
+            return raster.isolate(self.root, tests, report, shapes)
+
+        result, withheld, transport = isolate()
+        self.assertEqual(transport, [])
+        self.assertEqual(set(withheld), {"wcs/small"})
+        self.assertIn("warmup", withheld["wcs/small"][0])
+        self.assertEqual(set(result["results"]["geoserver"]["wcs"]), {"medium"})
+        self.assertEqual(result["results"]["geoserver"]["wcs"]["medium"]["p95"], 3)
+        self.assertFalse(report["valid"])
+        with patch.dict(settings, {"timeout_seconds": 1}), self.assertRaisesRegex(ValueError, "elapsed"):
+            isolate()
+        raw = suite.load(self.root / filename)
+        def replace_summary():
+            file = self.save(filename, raw)
+            receipt = suite.load(self.root / "generators" / filename)
+            self.save("generators/" + filename, dict(receipt, summary_sha256=suite.sha256(file)))
+            failures[filename] = suite.k6_results.file_failures(file)
+
+        checks = raw["root_group"]["checks"]
+        for name in ("status is 200", "content-type is tiff", "TIFF has requested dimensions"):
+            checks[name] = rate(7, 8)
+        raw["metrics"].update({"checks": rate(36, 40), "http_req_failed": rate(1, 8),
+                               "http_req_failed{warmup_product:small}": rate(1, 1)})
+        replace_summary()
+        _, withheld, transport = isolate()
+        self.assertEqual(transport, [])
+        self.assertEqual(set(withheld), {"wcs/small"})
+        self.assertIn("1 HTTP 500 XML", withheld["wcs/small"][0])
+        checks[raster.HTTP_COMPLETE_CHECK] = rate(7, 8)
+        raw["metrics"]["checks"] = rate(35, 40)
+        replace_summary()
+        self.assertTrue(isolate()[2])
+        raw["metrics"]["errors{warmup_product:medium}"] = rate(1, 1)
+        file = self.save(filename, raw)
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            isolate()
+        receipt = suite.load(self.root / "generators" / filename)
+        self.save("generators/" + filename, dict(receipt, summary_sha256=suite.sha256(file)))
+        with self.assertRaisesRegex(ValueError, "warmup totals"):
+            isolate()
+
+    def test_wms_png_product_routes_dimensions_and_pixel_bounds_are_mandatory(self):
+        renderer = runpy.run_path(str(suite.HERE / "replay-wms-raster.py"))
+
+        def chunk(label, data):
+            return len(data).to_bytes(4, "big") + label + data + zlib.crc32(label + data).to_bytes(4, "big")
+
+        proofs = {}
+        for product, (_, _, size) in renderer["WINDOWS"].items():
+            arms = {}
+            proofs[product] = {"arms": arms, "verdict": "Comparable", "reason": ""}
+            header = size.to_bytes(4, "big") * 2 + bytes([8, 0, 0, 0, 0])
+            rows = (b"\x00" + bytes(range(256)) * (size // 256)) * size
+            body = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+            for server in suite.SERVERS:
+                path = self.root / f"{product}-{server}.png"
+                path.write_bytes(body)
+                arms[server] = {"route": renderer["route"](server, product), "status": 200, "bytes": len(body),
+                                "sha256": suite.sha256(path), "nonopaque_pixels": 0, "min_gray": 0, "max_gray": 255,
+                                "mean_error": 0.25, "max_error": 1}
+        suite.check_wms_proofs(self.root, proofs)
+        arm = proofs["native256"]["arms"]["honua"]
+        for field, value in (("max_error", 3), ("mean_error", -1), ("nonopaque_pixels", 1),
+                             ("max_gray", 0), ("route", "/wrong"), ("status", 500), ("bytes", 0)):
+            with self.subTest(field=field), patch.dict(arm, {field: value}), self.assertRaises(ValueError):
+                suite.check_wms_proofs(self.root, proofs)
+        wrong_size = self.root / "native512-honua.png"
+        shutil.copyfile(wrong_size, self.root / "native256-honua.png")
+        arm.update(sha256=suite.sha256(wrong_size), bytes=wrong_size.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            suite.check_wms_proofs(self.root, proofs)
+
+    def test_wms_failed_responses_must_be_retained_with_matching_size_and_digest(self):
+        bodies = self.root / "failed-bodies"
+        bodies.mkdir()
+        source = bodies / "error"
+        source.write_bytes(b"<error/>")
+        row = {"sha256": suite.sha256(source), "bytes": source.stat().st_size}
+        path = source.rename(bodies / (row["sha256"] + ".body"))
+        suite.check_failed_wms_body(self.root, row)
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, dict(row, sha256="../outside"))
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, dict(row, bytes=0))
+        path.write_bytes(b"<other/>")
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, row)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            suite.check_failed_wms_body(self.root, row)
+        for mode in ("fixed", "moving"):
+            self.assertIn("--retain-failed-bodies", suite.wms_job(mode)["argv"])
+
+    def test_geotiff_calibration_withholds_both_arms_of_failed_product_only(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        four, eight = (fixtures["raster"](cpus) for cpus in (4, 8))
+        for summary in (four, eight):
+            summary["manifest"].update(source_sha256=suite.PLAN["raster_source_sha256"], window_mode="aligned")
+        pair = four["groups"][0]["pairs"][0]
+        pair["failed_products"] = {"wcs/small": ["warmup digest mismatch"]}
+        pair["scenarios"]["wcs/small"]["issues"] = ["invalid pair"]
+        hashes = [suite.sha256(self.save(group[name], summary)) for name, summary in (("four", four), ("eight", eight))]
+        self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+        withheld = {"raster/wcs/small/vu16": ["warmup digest mismatch"]}
+
+        def verify(control_vu=None):
+            def replay(path, cpus, levels, *, counts):
+                if cpus == 8:
+                    return eight, None, {}
+                raw = {"metrics": {}, "root_group": {"checks": {suite.HTTP_COMPLETE_CHECK: {"fails": 0}}}}
+                for tag, failed, http in (("warmup_product", 1, 0), ("bbox_size", 3, 2)):
+                    key = "{" + tag + ":small}"
+                    raw["metrics"]["errors" + key] = {"passes": failed}
+                    raw["metrics"]["http_req_failed" + key] = {"passes": http}
+                suite.count_tiff_failures(counts, raw, "geoserver", "wcs", {"small"})
+                return four, None, withheld
+
+            with patch.object(suite, "replay_raster", side_effect=replay):
+                return suite.raster_calibration(self.root, group, control_vu=control_vu)
+
+        with self.assertRaisesRegex(ValueError, "calibration coverage mismatch"):
+            verify(control_vu=4)
+        _, products, failures = verify()
+        self.assertEqual(products, {"wcs/small", "wcs/large"})
+        self.assertEqual([(r["scenario"], r["server"]) for r in failures],
+                         [("wcs/small", arm) for arm in suite.SERVERS])
+        for row in failures:
+            self.assertEqual(row["details"], ["GeoServer had 2 HTTP 500 XML responses on the 4-CPU generator",
+                                              "GeoServer had 2 invalid HTTP 200 TIFF responses on the 4-CPU generator"])
+        withheld["raster/wcs/large/vu16"] = ["missing digest"]
+        with self.assertRaisesRegex(ValueError, "unverified TIFF"):
+            verify()
+
+    def test_calibration_reports_only_the_arms_with_verified_wms_failures(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        four, eight = (fixtures["wms"](cpus) for cpus in (4, 8))
+        first, second, *rest = suite.PLAN["wms_replay"]["products"]
+        for summary, server, key in ((four, "honua", "warm_passed"), (eight, "geoserver", "passed")):
+            summary["cells"] = [dict(summary["cells"][0], product=p) for p in (first, second, *rest)]
+            cell = summary["cells"][0]
+            cell.update(qualified=False, withheld_reasons=["private details"])
+            for arm in cell["arms"].values():
+                arm.update(attempted=100, passed=100, warm_attempted=5, warm_passed=5)
+            cell["arms"][server][key] -= 1
+        hashes = [suite.sha256(self.save(group[k], data)) for k, data in (("four", four), ("eight", eight))]
+        self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+        with patch.object(suite, "replay_wms", side_effect=[four, eight]):
+            _, _, failed = suite.raster_calibration(self.root, group, True)
+        self.assertEqual([r["scenario"] for r in failed], [first, first])
+        for row in failed:
+            self.assertEqual(row["details"], ["Honua had 1 failed WMS image request on the 4-CPU generator",
+                                              "GeoServer had 1 failed WMS image request on the 8-CPU generator"])
+
+    def test_supplemental_calibration_matches_only_its_selected_load(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four.json", "eight": "eight.json", "result": "report.json"}
+        for name, wms, vu in (("wms", True, 1), ("raster", False, 4)):
+            four, eight = (fixtures[name](cpus) for cpus in (4, 8))
+            if wms:
+                for summary in (four, eight):
+                    summary["clients"] = [vu]
+                    summary["cells"] = [dict(summary["cells"][0], product=p, clients=vu)
+                                        for p in suite.PLAN["wms_replay"]["products"]]
+                replay = [four, eight]
+            else:
+                for summary in (four, eight):
+                    summary["groups"][0]["vus"] = vu
+                    summary["manifest"].update(source_sha256=suite.PLAN["raster_source_sha256"], window_mode="aligned")
+                replay = [(four, None, {}), (eight, None, {})]
+            hashes = [suite.sha256(self.save(group[k], data)) for k, data in (("four", four), ("eight", eight))]
+            self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
+            with patch.object(suite, f"replay_{name}", side_effect=replay) as check_raw:
+                job, _, rejected = suite.raster_calibration(self.root, group, wms, control_vu=vu)
+                self.assertFalse(rejected)
+                self.assertEqual(job, "wms-fixed" if wms else "raster")
+                calls = check_raw.call_args_list
+                self.assertEqual([c.args[1] for c in calls], [4, 8])
+                self.assertEqual([c.kwargs["control_vu"] if wms else c.args[2][0] for c in calls], [vu] * 2)
+            with patch.object(suite, f"replay_{name}", side_effect=replay), self.assertRaisesRegex(
+                    ValueError, "calibration coverage mismatch"):
+                suite.raster_calibration(self.root, group, wms)
+
+    def test_wms_calibration_needs_extended_trials_and_raw_receipts(self):
+        fixtures = runpy.run_path(str(Path(__file__).with_name("test_raster_calibration.py")))
+        group = {"four": "four/summary.json", "eight": "eight/summary.json", "result": "report.json"}
+        inputs = {}
+        spec = suite.PLAN["wms_replay"]
+        for key, cpus in (("four", 4), ("eight", 8)):
+            (self.root / key).mkdir()
+            summary = fixtures["wms"](cpus)
+            summary["source_sha256"] = suite.PLAN["raster_source_sha256"]
+            summary["cells"] = [dict(summary["cells"][0], product=p) for p in spec["products"]]
+            self.save(key + "/generator.json", summary["generator"])
+            inputs[key] = summary
+
+        def write_summary_and_report():
+            hashes = [suite.sha256(self.save(group[k], data)) for k, data in inputs.items()]
+            report = fixtures["compare"](*inputs.values())
+            self.assertTrue(report["eligible"])
+            self.save(group["result"], {**report, "inputs": hashes})
+
+        write_summary_and_report()
+        with self.assertRaisesRegex(ValueError, "attempts_per_block"):
+            suite.raster_calibration(self.root, group, True)
+        for summary in inputs.values():
+            summary["attempts_per_block"] = spec["calibration_attempts"]
+        write_summary_and_report()
+        with self.assertRaisesRegex(ValueError, "clients"):
+            suite.raster_calibration(self.root, group, True, control_vu=1)
+        (self.root / "four/generator.json").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "generator.json"):
+            suite.raster_calibration(self.root, group, True)
+
+    def test_invalid_raster_requires_two_decoded_images_of_same_aligned_window(self):
+        digest = suite.PLAN["raster_source_sha256"]
+        pair = {"profile": suite.PLAN["raster"]["profile"], "pair": 1,
+                "servers": suite.SERVERS, "vus": 1, "results_dir": "preflight"}
+        manifest = self.save("raster.json", {
+            "window_mode": "aligned", "source_sha256": digest, "scenarios": {"wcs": ["large"]}, "pairs": [pair],
+        })
+        (self.root / "preflight").mkdir()
+        source = {"mask_sha256": "a" * 64, "sample_sha256": "b" * 64}
+        dimensions = {"width": 256, "height": 256}
+
+        def save(server, samples="b", bbox="same", status=200):
+            window = {"status": "aligned", "output_size": 256, "bbox": bbox, "band": source}
+            entry = {"suite": "wcs", "request": "large", "status": status, "image_format": "tiff",
+                     "window_mode": "aligned", "raster_header_valid": True, "bytes": 2000,
+                     "dimensions": dimensions, "expected_dimensions": dimensions,
+                     "decoded_pixels": {"status": "decoded", "bands": [dict(source, sample_sha256=samples * 64)]}}
+            self.save(f"preflight/{server}-response-shapes.json", {
+                "server": server, "entries": [entry],
+                "raster_source": {"status": "verified", "source_sha256": digest, "aligned_windows": {"large": window}},
+            })
+
+        save("honua")
+        save("geoserver", "c")
+        self.assertEqual(suite.invalid_raster(manifest)["failed"], {"wcs/large": ["geoserver"]})
+        for args in (("b",), ("c", "other"), ("c", "same", 500), ("x",)):
+            save("geoserver", *args)
+            with self.assertRaises(ValueError):
+                suite.invalid_raster(manifest)
+
+    def pbf_gap(self):
+        probes = {}
+        query = ("f=pbf&where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&resultRecordCount=100"
+                 "&geometry=139.5650,35.5650,139.8150,35.8150&geometryType=esriGeometryEnvelope"
+                 "&inSR=4326&spatialRel=esriSpatialRelIntersects")
+        page = b"\x12\x10\x0a\x0e\x6a\x04\x0a\x02id\x7a\x06\x0a\x01a\x12\x01b"
+        for server, body, media in (("honua", page, "application/x-protobuf"),
+                                    ("geoserver", b'{"features":[]}', "application/json")):
+            path = self.root / f"{server}.bin"
+            path.write_bytes(body)
+            prefix = "/rest/services/default" if server == "honua" else "/geoserver/gsr/services/geobench"
+            probes[server] = {"url": f"http://{server}{prefix}/FeatureServer/0/query?{query}", "status": 200,
+                              "image_id": "sha256:" + str(len(probes))*64,
+                              "content_type": media, "body": path.name, "sha256": suite.sha256(path)}
+        return {"job": "benchmark-geoservices-pbf", "scenarios": ["small"],
+                "reason": "Returned JSON for f=pbf", "responses": probes}
+
+    def test_pbf_gap_requires_direct_response_evidence(self):
+        receipt = self.pbf_gap()
+        path = self.save("gap.json", receipt)
+        self.assertEqual(suite.support_gap(path, self.jobs)["server"], "geoserver")
+        (self.root / "geoserver.bin").write_text("new body")
+        with self.assertRaisesRegex(ValueError, "modified"):
+            suite.support_gap(path, self.jobs)
+        for invalid in ({"status": 500}, {"status": 404}, {"url": "http://example.com/query"},
+                        {"content_type": "application/octet-stream"}):
+            receipt = self.pbf_gap()
+            receipt["responses"]["geoserver"].update(invalid)
+            with self.assertRaises(ValueError):
+                suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_pbf_requires_matching_inputs_and_an_actual_protobuf_page(self):
+        receipt = self.pbf_gap()
+        server = receipt["responses"]["honua"]
+        server["url"] = server["url"].replace("resultRecordCount=100", "resultRecordCount=10")
+        with self.assertRaisesRegex(ValueError, "window or page"):
+            suite.support_gap(self.save("gap.json", receipt), self.jobs)
+        receipt = self.pbf_gap()
+        body = self.root / "honua.bin"
+        body.write_bytes(b"plain text, no protobuf data")
+        receipt["responses"]["honua"]["sha256"] = suite.sha256(body)
+        with self.assertRaisesRegex(ValueError, "invalid PBF"):
+            suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_pbf_json_error_requires_requested_format_and_explicit_rejection(self):
+        receipt = self.pbf_gap()
+        server = receipt["responses"]["geoserver"]
+        path = self.save(server["body"], {"error": {"code": 400, "message": "Output format not supported",
+                                                   "details": ["Format pbf is not supported"]}})
+        server.update(content_type="", sha256=suite.sha256(path))
+        self.assertEqual(suite.support_gap(self.save("gap.json", receipt), self.jobs)["server"], "geoserver")
+        server["url"] = server["url"].replace("f=pbf", "f=json")
+        with self.assertRaisesRegex(ValueError, "f=pbf"):
+            suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_shared_raster_requests_require_identical_urls_and_load(self):
+        pairs, cells = [], set()
+        expected = []
+        for vu in (1, 4):
+            expected.append([f"raster/{track}/small/vu{vu}" for track in ("cog-export", "wcs")])
+            for rep in (1, 2):
+                folder = f"trial-{vu}-{rep}"
+                (self.root / folder).mkdir()
+                pairs.append({"results_dir": folder, "vus": vu})
+                entries = []
+                for track, product in (("wcs", "small"), ("wcs", "medium"), ("cog-export", "small")):
+                    cells.add(f"raster/{track}/{product}/vu{vu}")
+                    entries.append({"suite": track, "request": product,
+                                    "url": f"http://host/wcs?size={product}"})
+                shapes = f"{folder}/geoserver-response-shapes.json"
+                self.save(shapes, {"entries": entries})
+        manifest = self.save("manifest.json", {"pairs": pairs})
+        urls = suite.raster_request_urls(manifest, cells)
+        self.assertEqual(suite.shared_raster_requests(urls), expected)
+        for malformed in (entries[:-1], entries + entries[:1], entries[:-1] + [dict(entries[-1], url="wrong")],
+                          entries[:-1] + [dict(entries[-1], url="http://host/wcs?size=medium")]):
+            self.save(shapes, {"entries": malformed})
+            with self.assertRaises(ValueError):
+                suite.raster_request_urls(manifest, cells)
+
+    def test_archive_index_requires_full_unique_coverage_and_all_calibrations(self):
+        groups = {k: [name for name, job in self.jobs.items() if job["runner"] == k]
+                  for k in ("feature", "benchmark", "wms_replay", "raster")}
+        index = {**groups, "benchmark_calibration": [], "raster_calibration": {},
+                 "wms_calibration": ["wms-moving", "wms-fixed"]}
+
+        def verify(**overrides):
+            return suite.verify(self.save("index.json", {**index, **overrides}))
+
+        products = {s.rsplit("/", 1)[0] for s in self.jobs["raster"]["scenarios"]}
+        levels = suite.PLAN["raster"]["vus"]
+
+        def calibration(root, group, wms=False, *, control_vu=None):
+            if control_vu is not None:
+                rejected = []
+                if not wms and control_vu == 4:
+                    rejected.append({"scenario": "wcs/large", "server": "geoserver", "vus": 4, "eligible": False})
+                return group["job"], suite.PLAN["wms_replay"]["products"] if wms else products, rejected
+            return (group, suite.PLAN["wms_replay"]["products"], []) if wms else (
+                "raster", set(group.get("products", products)), group.get("failed", []))
+
+        with contextlib.ExitStack() as stack:
+            feature_errors = {}
+
+            def feature(path, jobs, *, invalid_measurements, replay_workers):
+                if path.name == "feature-ogc-v2":
+                    invalid_measurements.update(feature_errors)
+                return path.name
+
+            stack.enter_context(patch.object(suite, "feature", side_effect=feature))
+            raster = stack.enter_context(patch.object(suite, "raster", return_value=("raster", {})))
+            stack.enter_context(patch.object(suite, "wms_replay", side_effect=lambda p, jobs: (p.name, {})))
+            stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
+                                             {p.name for p in dirs}))
+            stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
+            standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
+            self.assertTrue(verify()["complete"])
+
+            retry = ["first", "feature-ogc-v2"]
+            other_features = [job for job in groups["feature"] if job != retry[1]]
+            tuned = verify(v2_ogc_work_mem_mib=16)
+            self.assertTrue(tuned["complete"])
+            self.assertEqual(tuned["v2_ogc_work_mem_mib"], 16)
+            self.assertNotIn("v2_ogc_work_mem_mib", verify())
+            for value in (None, "16", 16.0, 32, True):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "work_mem"):
+                    verify(v2_ogc_work_mem_mib=value)
+            with self.assertRaisesRegex(ValueError, "legacy controls"):
+                verify(v2_ogc_work_mem_mib=16, feature_control=retry)
+            missing = verify(v2_ogc_work_mem_mib=16, feature=other_features)
+            self.assertTrue(any("work_mem" in issue for issue in missing["issues"]))
+            duplicate = verify(v2_ogc_work_mem_mib=16, feature=groups["feature"] + [retry[1]])
+            self.assertFalse(duplicate["accounted"])
+            controls = {"original": {"passed": False}, "repeat": {"passed": True}}
+            with patch("feature_control_review.review", return_value=controls):
+                self.assertTrue(verify(feature_control=retry)["complete"])
+                self.assertFalse(verify(feature_control=retry, feature=other_features)["accounted"])
+                self.assertFalse(verify(feature_control=retry[1:] * 2)["accounted"])
+                controls["original"]["passed"] = True
+                self.assertFalse(verify(feature_control=retry)["accounted"])
+                controls["original"]["passed"] = False
+                controls["repeat"]["passed"] = False
+                self.assertFalse(verify(feature_control=retry)["accounted"])
+                withheld = verify(feature_control=retry, feature=other_features)
+                self.assertTrue(withheld["accounted"])
+                self.assertFalse(withheld["complete"])
+                self.assertEqual(len(withheld["invalid_cells"]), 15)
+                self.assertEqual(withheld["feature_control"], controls)
+
+            aliases = ["raster/cog-export/small/vu1", "raster/wcs/small/vu1"]
+
+            def measured(path, jobs, *, requests):
+                requests.update(dict.fromkeys(aliases, (1, "http://host/wcs?size=small")))
+                return "raster", {}
+
+            raster.side_effect = measured
+            self.assertEqual(verify()["shared_raster_requests"], [aliases])
+            raster.side_effect = None
+            feature_errors["feature-ogc-v2/mixed:vus:100"] = ["pair1-geoserver measurement: 1 invalid response"]
+            failed_windows = verify()
+            self.assertFalse(failed_windows["complete"])
+            self.assertTrue(failed_windows["accounted"])
+            self.assertEqual(failed_windows["invalid_cells"], list(feature_errors))
+            self.assertEqual(failed_windows["invalid_measurements"], feature_errors)
+            feature_errors.clear()
+            failures = {"raster/wcs/small/vu16": ["pair 1 geoserver wcs/small 1/3 response checks failed"]}
+            raster.return_value = "raster", failures
+            with_errors = verify()
+            self.assertFalse(with_errors["complete"])
+            self.assertTrue(with_errors["accounted"])
+            self.assertEqual(with_errors["invalid_cells"], list(failures))
+            self.assertEqual(with_errors["invalid_measurements"], failures)
+            raster.return_value = "raster", {}
+            self.assertFalse(verify(feature=groups["feature"] * 2)["complete"])
+            self.assertFalse(verify(wms_calibration=["wms-moving"] * 2)["complete"])
+            partial = verify(raster=[])
+            self.assertEqual(len(partial["missing"]), 33)
+            self.assertFalse(partial["complete"])
+            self.save("gap.json", self.pbf_gap())
+            explained = verify(benchmark=[], unsupported=["gap.json"])
+            self.assertFalse(explained["complete"])
+            self.assertEqual(len(explained["unsupported"]), 1)
+            self.assertIn("benchmark-geoservices-pbf/small", explained["missing"])
+            self.assertTrue(verify(unsupported=["gap.json"])["issues"])
+            standard.return_value = [{"track": "spatial-bbox", "scenario": "small", "server": "honua"}]
+            withheld = verify()
+            self.assertEqual(len(withheld["invalid_cells"]), 9)
+            self.assertIn("benchmark-pagination/deep", withheld["invalid_cells"])
+            standard.return_value = []
+            receipt = self.pbf_gap()
+            receipt["scenarios"] = list(self.jobs[receipt["job"]]["scenarios"])
+            self.save("all-pbf.json", receipt)
+            measured = [name for name in groups["benchmark"] if name != receipt["job"]]
+            withheld = verify(benchmark=measured, unsupported=["all-pbf.json"])
+            self.assertTrue(withheld["accounted"])
+            self.assertEqual(len(withheld["unsupported_cells"]), 4)
+            self.assertFalse(withheld["complete"])
+            self.assertEqual(standard.call_args.args[2], {"geoservices-pbf"})
+            self.assertFalse(verify(benchmark=measured, unsupported=["gap.json"])["accounted"])
+            failed = {"scenario": "wcs/large", "server": "honua", "eligible": False}
+            bad = verify(raster_calibration={"failed": [failed]})
+            self.assertEqual(len(bad["invalid_cells"]), 3)
+            self.assertTrue(bad["accounted"])
+            self.assertFalse(bad["complete"])
+            self.assertFalse(verify(raster=[], raster_calibration={"failed": [failed]})["accounted"])
+            controls = [{"job": job, "vus": vu, "four": "4", "eight": "8", "result": "result"}
+                        for job in ("raster", "wms-fixed", "wms-moving") for vu in (1, 4)]
+            raster.return_value = "raster", {"raster/wcs/small/vu1": ["wrong TIFF"]}
+            supplemental = verify(supplemental_calibration=controls, raster_calibration={"failed": [failed]})
+            self.assertTrue(supplemental["accounted"])
+            self.assertEqual(len(supplemental["invalid_cells"]), 4)
+            self.assertIn("raster/wcs/large/vu1", supplemental["invalid_cells"])
+            self.assertEqual(len(supplemental["supplemental_qualified_cells"]), 40)
+            self.assertIn("raster/wcs/large/vu1", supplemental["supplemental_qualified_cells"])
+            self.assertEqual(supplemental["supplemental_withheld_cells"],
+                             ["raster/wcs/large/vu4", "raster/wcs/small/vu1"])
+            self.assertEqual(len(supplemental["invalid_supplemental_calibrations"]), 1)
+            for invalid_controls in (controls[:-1], controls * 2, [],
+                                     [dict(controls[0], vus=True)] + controls[1:],
+                                     [dict(controls[0], vus=16)] + controls[1:]):
+                rejected = verify(supplemental_calibration=invalid_controls)
+                self.assertFalse(rejected["accounted"])
+                self.assertFalse(rejected["supplemental_qualified_cells"])
+            raster.return_value = "raster", {}
+            stack.enter_context(patch.object(suite, "invalid_raster",
+                                             return_value={"job": "raster", "failed": {"wcs/large": ["geoserver"]}}))
+            remaining = products - {"wcs/large"}
+            raster.return_value = frozenset(f"raster/{s}/vu{v}" for s in remaining for v in levels), {}
+            products_a = sorted(remaining)
+            split = [{"products": products_a[:2]}, {"products": products_a[2:]}]
+            invalid = verify(invalid_raster=["raster.json"], raster_calibration=split)
+            self.assertFalse(invalid["complete"])
+            self.assertTrue(invalid["accounted"])
+            self.assertEqual(len(invalid["invalid_cells"]), 3)
+            for partial in (split * 2, split[:1], [{}]):
+                self.assertFalse(verify(invalid_raster=["raster.json"], raster_calibration=partial)["accounted"])
+            standard.side_effect = ValueError("bad calibration")
+            self.assertFalse(verify()["complete"])
+
+    def gsr_diagnostics(self):
+        key = "v2"
+        corpus = suite.protocol_corpus(suite.load(suite.ROOT / suite.CORPORA[key]), "gsr")
+        self.save("campaign.json", {"protocol": "gsr", "corpus_key": key, "servers": suite.SERVERS,
+                                    "corpus": corpus, "compression": "identity", "number_matched_policy": "Exact"})
+        attempts = []
+        for server in suite.SERVERS:
+            prefix = f"pair1-{server}"
+            (self.root / prefix).mkdir()
+            requests, rows = [], []
+            specs = corpus["requests"] + [{"id": "ordering-desc", "order": "desc"}]
+            for i, spec in enumerate(specs):
+                fields = corpus["tables"][spec.get("table", corpus["table"])]["fields"]
+                request = {**spec, "fields": fields, "expected_count": 1, "expected_index": i}
+                request["url"] = suite.request_url(server, "gsr", request, f"http://{server}", corpus["limit"], corpus)
+                requests.append(request)
+                fail = server == "geoserver" and i == 1
+                rows.append({"id": spec["id"], "expected": 1, "returned": 50 if fail else 1,
+                             "failure": "wrong feature count" if fail else None})
+            config = {"protocol": "gsr", "require_exact_count": False, "limit": corpus["limit"],
+                      "compression": "identity", "requests": requests[:-1], "preflight_requests": requests[-1:],
+                      "expected_file": "oracle-values.json"}
+            self.save(f"{prefix}/oracle-values.json", [{"features": [{}]} for r in rows])
+            self.save(f"{prefix}/preflight-input.json", config)
+            self.save(f"{prefix}/preflight-preflight.json", rows)
+            self.save(f"{prefix}/preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
+            hashes = {str(p.relative_to(self.root)): suite.sha256(p) for p in (self.root / prefix).iterdir()}
+            attempts.append({"id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
+                             "status": "passed" if server == "honua" else "failed"})
+        self.save("attempts.json", attempts)
+        return corpus, attempts, rows
+
+    def test_invalid_feature_discloses_separate_post_validation_failures(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        for error, text in [
+            ("SQL trace requires executed source feature projections", "feature projections"),
+            ("SQL trace requires executed source feature projections and source counts", "source counts"),
+            ("Missing executed Honua planner-profile evidence", "planner profile"),
+            ("private raw error", "subsequent campaign check"),
+        ]:
+            attempts[0].update(status="failed", error=error)
+            self.save("attempts.json", attempts)
+            result = suite.invalid_feature(self.root, self.jobs)
+            self.assertNotIn("honua", result["failures"])
+            self.assertIn(text, result["additional_failures"][0]["detail"])
+            self.assertNotIn("private", str(result))
+
+    def test_invalid_ordering_blocks_whole_track(self):
+        _, attempts, rows = self.gsr_diagnostics()
+        rows[-1].update(failure="wrong order")
+        for name, data in (("preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)}),
+                           ("preflight-preflight.json", rows)):
+            name = f"pair1-geoserver/{name}"
+            attempts[1]["artifact_sha256"][name] = suite.sha256(self.save(name, data))
+        self.save("attempts.json", attempts)
+        result = suite.invalid_feature(self.root, self.jobs)
+        self.assertTrue(result["mandatory_ordering_failure"])
+        self.assertCountEqual(result["scenarios"], self.jobs[result["job"]]["scenarios"])
+
+    def test_gsr_heap_error_requires_attributed_container_trace_and_timeout(self):
+        corpus, attempts, _ = self.gsr_diagnostics()
+        attempt = attempts[1]
+        attempt.update(rows={}, cleaned=True, error="Missing semantic preflight receipt")
+        image = "sha256:" + "a" * 64
+        manifest = {"corpus": corpus, "images": {"geoserver": {"id": image}}}
+        prefix = self.root / "pair1-geoserver"
+        (prefix / "preflight-preflight.json").unlink()
+
+        def replace(filename, data):
+            path = prefix / filename
+            path.write_text(data if isinstance(data, str) else json.dumps(data))
+            attempt["artifact_sha256"][str(path.relative_to(self.root))] = suite.sha256(path)
+
+        config = suite.load(prefix / "preflight-input.json")
+        config["requests"][0]["expected_count"] = 100
+        replace("preflight-input.json", {**config, "tables": corpus["tables"], "vus": 1})
+        oracle = suite.load(prefix / "oracle-values.json")
+        oracle[0] = {"features": [{}] * 100, "matched": 110}
+        replace("oracle-values.json", oracle)
+        replace("runtime.json", {"geoserver": {"image": image, "container": "1"*64,
+                                               "cpus": 4, "memory": 4 * 1024**3}})
+        timeout = {"msg": "Request Failed", "time": "2026-12-15T11:10:15Z",
+                   "error": f'Get "{config["requests"][0]["url"]}": request timeout'}
+        replace("preflight.log", timeout)
+        heap = "java.lang.OutOfMemoryError: Java heap space"
+        replace("geoserver-container.log", heap)
+        with self.assertRaisesRegex(ValueError, "heap failure"):
+            suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
+        replace("geoserver-container.log", heap + "\n\tat org.geoserver.gsr.api.map.QueryController.query(...)")
+        result = suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
+        self.assertEqual(result["matched"], 110)
+        replace("preflight.log", {**timeout, "error": "Connection refused"})
+        with self.assertRaisesRegex(ValueError, "parcel timeout"):
+            suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
+        with self.assertRaisesRegex(ValueError, "independent"):
+            suite.fatal_feature([self.root], self.jobs)
+
+    def test_gsr_fatal_pair_requires_independent_runs_and_consistent_preflight(self):
+        corpus, attempts, _ = self.gsr_diagnostics()
+        honua, geoserver = attempts
+        image = "sha256:" + "a" * 64
+        manifest = {**suite.load(self.root / "campaign.json"), "mode": "diagnostic", "smoke": True,
+                    "budget": suite.BUDGET, "reuse_fixture": False, "honua_compilation": "native-aot",
+                    "owner": "first", "dataset_sha256": "a" * 64, "repetitions": 1,
+                    "images": {"geoserver": {"id": image}}}
+
+        def put(attempt, filename, body):
+            name = f"{attempt['id']}/{filename}"
+            path = self.root / name
+            path.write_text(body if isinstance(body, str) else json.dumps(body))
+            attempt["artifact_sha256"][name] = suite.sha256(path)
+
+        for attempt in attempts:
+            attempt.update(cleaned=True, status="failed", rows={}, database_fingerprint="b" * 64)
+            config = suite.load(self.root / attempt["id"] / "preflight-input.json")
+            config["requests"][0]["expected_count"] = 100
+            put(attempt, "preflight-input.json", {**config, "tables": corpus["tables"], "vus": 1})
+            oracle = suite.load(self.root / attempt["id"] / "oracle-values.json")
+            oracle[0] = {"features": [{}] * 100, "matched": 110}
+            put(attempt, "oracle-values.json", oracle)
+        rows = suite.load(self.root / honua["id"] / "preflight-preflight.json")
+        rows[0].update(returned=100, expected=100)
+        put(honua, "preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
+        put(honua, "preflight-preflight.json", rows)
+        honua["status"] = "passed"
+        geoserver["error"] = "Missing semantic preflight receipt"
+        (self.root / geoserver["id"] / "preflight-preflight.json").unlink()
+        put(geoserver, "geoserver-container.log", "java.lang.OutOfMemoryError: Java heap space\n"
+            "\tat org.geoserver.gsr.api.map.QueryController.query(...)")
+
+        def run(num):
+            put(geoserver, "runtime.json", {"geoserver": {"image": image, "container": str(num) * 64,
+                                                         "cpus": 4, "memory": 4 * 1024**3}})
+            put(geoserver, "preflight.log", {"msg": "Request Failed", "time": f"2026-12-15T11:10:1{num}Z",
+                "error": f'Get "{config["requests"][0]["url"]}": request timeout'})
+            self.save("campaign.json", {**manifest, "owner": str(num)})
+            self.save("attempts.json", attempts)
+
+        run(1)
+        first = self.root / "first"
+        first.mkdir()
+        for path in ("campaign.json", "attempts.json", *[attempt["id"] for attempt in attempts]):
+            if (self.root / path).is_dir():
+                shutil.copytree(self.root / path, first / path)
+            else:
+                shutil.copy(self.root / path, first / path)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            suite.fatal_feature([first, self.root], self.jobs)
+        run(2)
+        receipt = suite.fatal_feature([first, self.root], self.jobs)
+        self.assertEqual(receipt["honua_failures"], [])
+        self.assertEqual(len(receipt["scenarios"]), 15)
+        self.assertEqual(len(receipt["honua_passed_requests"]), 12)
+        self.save("campaign.json", {**manifest, "owner": "2", "capture_gsr_page": True})
+        geoserver["error"] = "GSR page retained for offline validation before k6"
+        for count in (100, 101):
+            put(geoserver, "gsr-page.body", {"features": [{"attributes": {"id": j}, "geometry": {}}
+                                                          for j in range(count)]})
+            body = self.root / geoserver["id"] / "gsr-page.body"
+            put(geoserver, "gsr-page.json", {"url": config["requests"][0]["url"], "bytes": body.stat().st_size,
+                                              "time": "2026-12-15T11:45:00Z", "status": 200, "encoding": "identity"})
+            self.save("attempts.json", attempts)
+            if count == 100:
+                with self.assertRaisesRegex(ValueError, "oversized"):
+                    suite.fatal_feature([first, self.root], self.jobs)
+        result = suite.fatal_feature([first, self.root], self.jobs)
+        self.assertEqual(result["failures"][1]["returned"], 101)
+        original = body.read_bytes()
+        body.write_bytes(original + b" ")
+        with self.assertRaisesRegex(ValueError, "modified"):
+            suite.fatal_feature([first, self.root], self.jobs)
+        body.write_bytes(original)
+        next(row for row in rows if row["id"] == "buffer-distance").update(
+            failure="missing feature collection", returned=None)
+        put(honua, "preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
+        put(honua, "preflight-preflight.json", rows)
+        honua["status"] = "failed"
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "inconsistent Honua preflight checks"):
+            suite.fatal_feature([first, self.root], self.jobs)
+
+    def test_invalid_feature_replays_matched_preflight_and_uses_actual_oracle(self):
+        _, _, rows = self.gsr_diagnostics()
+        result = suite.invalid_feature(self.root, self.jobs)
+        self.assertEqual(result["failures"], {"geoserver": [rows[1]]})
+        self.assertFalse(result["mandatory_ordering_failure"])
+        self.assertCountEqual(result["scenarios"], [rows[1]["id"], *(f"mixed:vus:{v}" for v in suite.CONCURRENCY)])
+        self.save("diagnostic-limits.json", {"geoserver_max_features": 1000})
+        with self.assertRaisesRegex(ValueError, "cap"):
+            suite.invalid_feature(self.root, self.jobs)
+        self.save("diagnostic-limits.json", {"geoserver_max_features": 2000})
+        self.assertEqual(suite.invalid_feature(self.root, self.jobs)["limits"]["geoserver_max_features"], 2000)
+        self.save("pair1-honua/oracle-values.json", [])
+        with self.assertRaisesRegex(ValueError, "modified"):
+            suite.invalid_feature(self.root, self.jobs)
+
+    def test_malformed_or_empty_index_fails_closed(self):
+        path = self.save("index.json", {})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(suite.main(["--verify", str(path)]), 1)
+        self.assertFalse(json.loads(output.getvalue())["complete"])
+
+    def test_v2_geometry_oracle_shared_including_descending_probe(self):
+        runner = runpy.run_path(str(suite.HERE / "run-feature-campaign.py"))
+        requests = [{"expected": {"features": [i]}} for i in (1, 2, 3)]
+        config = {"requests": requests[:2], "preflight_requests": requests[2:]}
+        runner["share_expected_values"](self.root, config)
+        expected = suite.load(self.root / config["expected_file"])
+        for i, request in enumerate(config["requests"] + config["preflight_requests"], 1):
+            self.assertNotIn("expected", request)
+            self.assertEqual(expected[request["expected_index"]]["features"], [i])
+            self.assertEqual(request["expected_count"], 1)
+        corpus = suite.load(suite.ROOT / suite.CORPORA["v2"])
+        scoped = runner["diagnostic_subset"](corpus, ["road-bbox-medium"])
+        self.assertEqual([r["id"] for r in scoped["requests"]], ["road-bbox-medium"])
+        self.assertEqual(scoped["table"], "bench_roads")
+        self.assertFalse(scoped["mixed"])
+        mixed = runner["diagnostic_subset"](corpus, ["mixed:vus:10"])
+        self.assertEqual({r["id"] for r in mixed["requests"]}, set(corpus["mixed"]))
+        self.assertEqual(len(corpus["requests"]), 11)
+
+
+if __name__ == "__main__":
+    unittest.main()

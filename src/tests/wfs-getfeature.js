@@ -13,7 +13,7 @@
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
-import { durationToSeconds } from "./duration-helpers.js";
+import { isolatedSchedule } from "./duration-helpers.js";
 import {
   buildGetFeatureRequest,
   randomWfsBbox,
@@ -64,11 +64,9 @@ function buildScenarios() {
       duration: warmupDuration,
       exec: "warmupWfsGetFeature",
       tags: { phase: "warmup" },
-      startTime: "0s",
     },
   };
 
-  var offsetSeconds = durationToSeconds(warmupDuration);
   VARIANTS.forEach(function (variant) {
     var tags = {};
     tags[variant.tagName] = variant.tagValue;
@@ -78,12 +76,10 @@ function buildScenarios() {
       duration: scenarioDuration,
       exec: variant.exec,
       tags: tags,
-      startTime: String(offsetSeconds) + "s",
     };
-    offsetSeconds += durationToSeconds(scenarioDuration);
   });
 
-  return scenarios;
+  return isolatedSchedule(scenarios);
 }
 
 export var options = {

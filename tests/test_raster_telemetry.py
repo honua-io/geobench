@@ -60,6 +60,7 @@ class K6RasterTests(unittest.TestCase):
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import {createHash} from "node:crypto";
 
 const fixtures = JSON.parse(fs.readFileSync(0, "utf8"));
 function load(name, ctx) {
@@ -93,6 +94,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       __ENV: {SERVER: server, WCS_SCENARIOS: "small,large", COG_EXPORT_SCENARIOS: "small,large", COG_EXPORT_FORMAT: format,
               WCS_WARMUP: "8s", COG_EXPORT_WARMUP: "8s", WCS_DURATION: "15s", COG_EXPORT_DURATION: "15s"},
       ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
+      crypto: {sha256: (body, encoding) => createHash("sha256").update(Buffer.from(body)).digest(encoding)},
       execution, console: {warn: text => warnings.push(JSON.parse(text))},
       check: (res, checks) => Object.values(checks).every(check => check(res)),
       http: {get: (_url, config) => { options = config; return response; }},
@@ -103,10 +105,43 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     load("raster-helpers", ctx); load("raster-telemetry", ctx); load(track, ctx);
     const [measuredName, measured] = Object.entries(ctx.options.scenarios).find(([, s]) => s.tags.bbox_size === "small");
     execution.scenario.name = measuredName;
-    assert.ok(measured); assert.equal(ctx.options.scenarios.warmup.tags.bbox_size, undefined);
+    assert.ok(measured); assert.equal(ctx.options.scenarios.warmup_small.tags.bbox_size, undefined);
     const scheduled = Object.values(ctx.options.scenarios);
-    assert.deepEqual(scheduled.map(s => s.startTime), ["0s", "68s", "143s"]);
+    assert.deepEqual(scheduled.map(s => s.startTime), ["0s", "68s", "143s", "211s"]);
+    for (const i of [0, 2]) {
+      const warmup = scheduled[i];
+      const product = scheduled[i + 1].tags.bbox_size;
+      assert.equal(warmup.tags.phase, "warmup");
+      assert.equal(warmup.tags.warmup_product, product);
+      assert.equal(warmup.tags.bbox_size, undefined);
+      assert.equal(warmup.exec, scheduled[i + 1].exec);
+      assert.equal(warmup.vus, 5);
+      for (const metric of ["http_reqs", "errors", "http_req_failed"]) {
+        assert.ok(ctx.options.thresholds[metric + "{warmup_product:" + product + "}"]);
+      }
+    }
     assert.ok(scheduled.every(s => s.gracefulStop === "60s"));
+    for (const bad of ["0", "1.5", "61", "bogus"]) {
+      ctx.__ENV.RASTER_TIMEOUT_SECONDS = bad;
+      assert.throws(() => ctx.rasterTimeoutSeconds());
+    }
+    ctx.__ENV.RASTER_TIMEOUT_SECONDS = "10";
+    const short = Object.values(ctx.rasterSchedule(ctx.SCENARIOS,
+      {exec: () => measured.exec, vus: 1, duration: "15s", warmup: "8s"}));
+    assert.deepEqual(short.map(s => s.startTime), ["0s", "18s", "43s", "61s"]);
+    assert.ok(short.every(s => s.gracefulStop === "10s"));
+    ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE = "1";
+    const probe = ctx.rasterSchedule(ctx.SCENARIOS, {exec: () => measured.exec});
+    assert.deepEqual(Object.keys(probe), ["route_probe"]);
+    assert.equal(probe.route_probe.executor, "shared-iterations");
+    assert.equal(probe.route_probe.iterations, 1);
+    assert.equal(probe.route_probe.exec, measured.exec);
+    assert.equal(probe.route_probe.tags.bbox_size, "small");
+    const thresholds = ctx.rasterThresholds(ctx.SCENARIOS);
+    assert.equal(thresholds.http_reqs[0], "count==1");
+    assert.equal(thresholds.raster_output_pixels[0], "count>0");
+    assert.equal(thresholds.errors[0], "rate==0");
+    delete ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE;
     for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
@@ -124,6 +159,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
                   body: Uint8Array.from(body).buffer, timings: {duration: 2}};
       ctx[measured.exec]();
       assert.equal(options.responseType, "binary");
+      assert.equal(options.timeout, "10s");
+      assert.equal(options.redirects, 0);
       if (body === valid && status === 200) assert.equal(warnings.length, 0);
     }
     assert.deepEqual(samples.raster_response_body_bytes, [valid.length, 0, 0, 0]);
@@ -136,7 +173,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       body_bytes: wrongSize.length,
       observed_dimensions: format === "png" ? {width: 512, height: 256} : {width: 256, height: 512}};
     assert.deepEqual(warnings, [measuredFailure], "only the first failed check per VU and scenario is logged");
-    execution.scenario.name = "warmup";
+    execution.scenario.name = "warmup_small";
     const xml = Buffer.from("<Exception>private-body</Exception>");
     response = {status: 503, headers: {"content-type": "Application/XML; private-param=1"},
       url: "https://private-host/", error: "private-transport-description", error_code: 1503,
@@ -146,7 +183,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     ctx[scheduled[0].exec]();
     assert.equal(samples.errors.length, 6, "warmup issues one request per iteration");
     assert.deepEqual(warnings.slice(1), [{event: "raster_first_failure", suite: track, server, vu: 7,
-      scenario: "warmup", phase: "warmup", bbox_size: "small", expected, status: 503,
+      scenario: "warmup_small", phase: "warmup", bbox_size: "small", expected, status: 503,
       content_type: "application/xml", body_bytes: xml.length, observed_dimensions: null, k6_error_code: 1503}]);
     execution.scenario.name = Object.keys(ctx.options.scenarios).find(k => ctx.options.scenarios[k].tags.bbox_size === "large");
     response = {status: 0, headers: {"Content-Type": "invalid/https://private-host/"}, error_code: 1211,
@@ -158,6 +195,36 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     assert.equal(warnings[2].content_type, null);
     assert.equal(warnings[2].observed_dimensions, null);
     assert.equal(warnings[2].k6_error_code, 1211);
+    if (format !== "png") {
+      const digest = ctx.crypto.sha256(valid, "hex");
+      ctx.rasterDigests = {small: digest};
+      execution.scenario.name = "hash_check";
+      response = {status: 200, headers: {"Content-Type": "image/tiff"},
+        body: Uint8Array.from(valid).buffer, timings: {duration: 2}};
+      ctx[measured.exec]();
+      assert.equal(samples.errors.at(-1), false);
+      const altered = new Uint8Array(response.body);
+      altered[altered.length - 1] ^= 1;
+      ctx[measured.exec]();
+      assert.equal(samples.errors.at(-1), true);
+      assert.equal(samples.raster_output_pixels.at(-1), 0);
+      assert.deepEqual(warnings.at(-1).observed_dimensions, {width: 256, height: 256});
+      assert.equal(warnings.at(-1).expected.sha256, digest);
+      assert.equal(warnings.at(-1).observed_sha256, ctx.crypto.sha256(altered, "hex"));
+      assert.notEqual(warnings.at(-1).observed_sha256, digest);
+      const xml = {status: 500, error_code: 1500, body: Uint8Array.from([60, 47, 62]).buffer};
+      for (const [reply, media, completed] of [
+          [xml, "application/xml; charset=utf-8", true], [xml, "text/html", false],
+          [{...xml, body: null}, "application/xml", false],
+          [{...xml, body: new ArrayBuffer(0)}, "application/xml", false],
+          [{...xml, status: 503}, "application/xml", false],
+          [{...xml, error_code: 1211}, "application/xml", false]]) {
+        const checks = ctx.tiffChecks(reply, media, null, {id: "small"});
+        assert.equal(checks["status 200 or complete HTTP 500 XML"](), completed);
+        assert.equal(checks["status is 200"](), false);
+        assert.equal(checks["TIFF matches preflight SHA-256"](), false);
+      }
+    }
     if (track === "cog-export" && server === "geoserver") {
       assert.equal(requested.format, format === "png" ? "image/png" : "GeoTIFF");
     }

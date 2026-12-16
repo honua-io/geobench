@@ -1,0 +1,7 @@
+# WCS and ImageServer use a separate heavy-work gate in addition to per-tenant admission.
+# Preserve its default render concurrency while allowing a bounded wait for occupied slots.
+services:
+  honua:
+    environment:
+      Limits__HeavyWork__MaxQueuedOperations: "100"
+      Limits__HeavyWork__AcquireTimeoutMs: "30000"

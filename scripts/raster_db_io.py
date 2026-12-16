@@ -2,9 +2,13 @@
 
 import argparse
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
+
+LOCAL_WINDOW = "whole k6 process including warmup and drain"
+REMOTE_WINDOW = "isolated raster suite including the route probe, warmup and drain"
 
 SQL = """
 SELECT json_build_object(
@@ -75,7 +79,8 @@ def summarize(start, end):
 
 def capture(phase, server, path):
     if phase == "start":
-        data = {"window": "whole k6 process including warmup and drain", "start": snapshot(server),
+        window = REMOTE_WINDOW if os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST") else LOCAL_WINDOW
+        data = {"window": window, "start": snapshot(server),
                 "summary": {"status": "pending"}}
     else:
         # Idle backends may flush statistics up to a second after the last operation.

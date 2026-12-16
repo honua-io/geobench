@@ -202,6 +202,8 @@ def validate_evidence(directory, contents):
                 or report.get("failures") or report.get("publication_failures")
                 or campaign.get("mode") != "comparison"):
             raise ValueError("feature campaign publication gates have not passed")
+        if "v2_ogc_work_mem_mib" in campaign:
+            raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
     else:
         required |= {"benchmark-metadata.json", "fairness-audit.txt"}
         if not required <= contents.keys():
@@ -221,6 +223,8 @@ def validate_evidence(directory, contents):
         report = parse_json(contents["report.json"])
         if not isinstance(report, dict) or report.get("valid") is False or report.get("publishable") is False:
             raise ValueError("report contains a failed publication gate")
+    if "v2_ogc_work_mem_mib" in report:
+        raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
 
 
 def review_plan(root, run_id, names):

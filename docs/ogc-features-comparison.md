@@ -1,4 +1,7 @@
-# OGC API Features comparison on AWS
+# OGC API Features pilot on AWS
+
+This pilot covered four searches at one concurrency level. The results apply
+only to those searches and the setup described below.
 
 In December 2026, ten users repeatedly searched 100,000 points. Honua Server
 handled **559 mixed searches per second** and GeoServer handled **224**.

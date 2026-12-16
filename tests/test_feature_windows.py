@@ -1,0 +1,272 @@
+"""Tests for the opt-in, diagnostic retention of failed independent v2 OGC windows."""
+
+import contextlib
+import hashlib
+import io
+import json
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import feature_evidence as evidence
+import full_suite
+import paired_features
+from feature_contract import DRAIN_SECONDS, MODES, fingerprint
+
+RUNNER = runpy.run_path(str(ROOT / "scripts" / "run-feature-campaign.py"))
+
+
+def write(path, value):
+    path.write_text(json.dumps(value))
+
+
+def sample(request, phase, *, invalid=False, drain=False, validated=False):
+    tags = {"request": request, "phase": phase, "scenario": "feature"}
+    def emit(metric, value):
+        return json.dumps({"type": "Point", "metric": metric, "data": {"value": value, "tags": tags}}) + "\n"
+    body = emit("feature_started", 1)
+    tags.update(phase="drain" if drain else phase, valid="false" if invalid else "true")
+    body += emit("feature_completed", 1) + emit("feature_invalid", int(invalid))
+    if validated:
+        body += emit("feature_validated_full", 1)
+    if not drain:
+        body += emit("feature_latency", 5)
+    return body
+
+
+class RecordWindowTests(unittest.TestCase):
+    target = "mixed:vus:100"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.job = full_suite.feature_job("ogc", "v2")
+        corpus = json.loads((ROOT / "config" / "feature-corpus-v2.json").read_text())
+        self.plan = {
+            "mode": "comparison", **MODES["comparison"], "record_invalid_windows": True,
+            "isolated_generator": {"present": True}, "protocol": "ogc", "corpus_key": "v2",
+            "corpus": corpus, "servers": ["honua", "geoserver"], "reuse_fixture": False,
+            "compression": "identity", "number_matched_policy": "Exact", "validation_sample_rate": 100,
+            "profile": "test", "binding": "test", "scenarios": list(self.job["scenarios"]),
+            "effective_compose": {s: {"services": {f"postgis-{s}": {"command": ["postgres"]}}}
+                                  for s in paired_features.SERVERS},
+        }
+        self.base = {"drain": DRAIN_SECONDS, "compression": "identity", "protocol": "ogc",
+                     "require_exact_count": True, "mixed": corpus["mixed"], "requests": corpus["requests"],
+                     "preflight_requests": [{"id": "ordering-desc"}]}
+        self.contract = [
+            {"id": request["id"], "returned": 100, "expected": 100, "countMetadata": "number", "encoding": "identity"}
+            for request in self.base["requests"] + self.base["preflight_requests"]
+        ]
+        self.checks = [dict(row, failure=None) for row in self.contract]
+
+    def execute(self, server="geoserver", rep=1, *, bad=(), mutation=None):
+        name = f"pair{rep}-{server}"
+        folder = self.directory / name
+        folder.mkdir()
+        database = {"settings": {"work_mem": "4096"}}
+        write(folder / "database.json", database)
+        write(folder / "compose.json", self.plan["effective_compose"][server])
+        attempt = {"id": name, "server": server, "repetition": rep, "status": "passed",
+                   "database_fingerprint": fingerprint(database),
+                   "response_contract": self.contract, "rows": {}}
+        for filename in ("runtime.json", "oracle.json", "source-query.log", "source-query.json",
+                         "telemetry.jsonl", "plugins.json", "effective-store.json"):
+            write(folder / filename, {})
+        write(folder / "plugins.json", {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}})
+        for phase in ("preflight", "pressure-probe"):
+            write(folder / f"{phase}-input.json", self.base)
+            write(folder / f"{phase}-preflight.json", self.checks)
+        for phase in ("pressure-probe", "bottlenecks"):
+            write(folder / f"{phase}.json", {"samples": 2, "failures": [],
+                                            "max_database_pressure": {"source_sessions": 6, "source_active": 4}})
+        self.calls = []
+
+        def fake_k6(config, label):
+            self.calls.append(label)
+            write(folder / f"{label}-input.json", config)
+            write(folder / f"{label}-preflight.json", self.checks)
+            scenario, phase = config["scenario"], config["phase"]
+            requests = list(config["mixed"]) if scenario == "mixed" else [scenario]
+            records = "".join(sample(request, phase, invalid=label in bad and i == 0,
+                                     validated=i == 0 and evidence.balanced_calibration(self.plan))
+                              for i, request in enumerate(requests))
+            records += sample(requests[0], phase, drain=True)
+            raw = folder / f"{label}.jsonl"
+            raw.write_text(records)
+            status = folder / f"{label}-status.json"
+            write(status, {"k6_status": 99 if label in bad else 0,
+                           "points_sha256": hashlib.sha256(raw.read_bytes()).hexdigest()})
+            if mutation:
+                mutation(folder, label)
+                if mutation.__name__ in ("bad_clock", "cancellation"):
+                    write(status, dict(json.loads(status.read_text()), points_sha256=hashlib.sha256(raw.read_bytes()).hexdigest()))
+            return raw, self.checks
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            RUNNER["execute_windows"](folder, self.plan, attempt, self.base.copy(),
+                                      fake_k6, SimpleNamespace(), 100, lambda: None)
+        attempt["artifact_sha256"] = {f"{name}/{f.name}": hashlib.sha256(f.read_bytes()).hexdigest()
+                                      for f in folder.iterdir()}
+        if bad:
+            attempt["status"] = "invalid_measurements"
+        return attempt
+
+    def test_remote_windows_require_fresh_complete_point_transfer(self):
+        config = dict(self.base, record_invalid_windows=True, duration=180)
+        label = "mixed:vus:10-warmup"
+        raw = self.directory / f"{label}.jsonl"
+        receipt = self.directory / f"{label}-status.json"
+        transfer = "failed"
+        payload = b'{"point":1}\n{"point":2}\n'
+
+        def fake_run(command, **kwargs):
+            if command[0] == "scp" and command[-1] == str(raw):
+                self.assertIs(kwargs["check"], True)
+                raw.write_bytes(payload if transfer == "complete" else payload[:12])
+                if transfer == "failed":
+                    raise subprocess.CalledProcessError(1, command)
+            return SimpleNamespace(returncode=0)
+
+        def run():
+            RUNNER["run_remote_k6"]({"generator_host": "test"}, "image", {"cpus": 8, "memory_bytes": 4096},
+                                     self.directory, self.directory, config, label)
+
+        digest = hashlib.sha256(payload).hexdigest()
+        with patch.object(subprocess, "run", side_effect=fake_run), \
+                patch.object(subprocess, "check_output", return_value=digest + " file"), \
+                patch.dict(RUNNER["run_remote_k6"].__globals__, preflight_results=lambda _: self.checks):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run()
+            self.assertFalse(receipt.exists())
+            with self.assertRaisesRegex(ValueError, "existing point stream"):
+                run()
+            raw.unlink()
+            transfer = "truncated"
+            with self.assertRaisesRegex(ValueError, "transfer mismatch"):
+                run()
+            self.assertFalse(receipt.exists())
+            raw.unlink()
+            transfer = "complete"
+            run()
+            self.assertEqual(json.loads(receipt.read_text()), {"k6_status": 0, "points_sha256": digest})
+
+    @patch.object(evidence, "calibration_sample_failures", return_value=[])
+    def test_both_calibration_thresholds_apply_to_recording_mode(self, _sample):
+        controls = {"binding": "test", "local_generator_identity": "local", "isolated_generator_identity": "remote"}
+        for metric in ("p95", "throughput"):
+            for value, expected in ((95, True), (105, True), (94.9, False), (105.1, False)):
+                with self.subTest(metric=metric, value=value):
+                    for group in paired_features.GROUPS:
+                        controls[group] = [{"p95": 100, "throughput": 100, "sha256": f"{group}-{i}"} for i in range(3)]
+                    for sample in controls["observer_on"]:
+                        sample[metric] = value
+                    failures = evidence.calibration_failures(controls, self.plan["binding"])
+                    self.assertEqual(not failures, expected, failures)
+
+    def test_explicit_opt_in_only_for_complete_v2_ogc_comparison(self):
+        self.assertTrue(evidence.record_invalid_windows(self.plan))
+        self.assertIn("--record-invalid-windows", self.job["argv"])
+        for protocol, corpus in (("gsr", "v2"), ("ogc", "v1")):
+            self.assertNotIn("--record-invalid-windows", full_suite.feature_job(protocol, corpus)["argv"])
+        for field, value in {
+            "record_invalid_windows": False, "isolated_generator": None, "servers": ["honua"],
+            "corpus_key": "v1", "protocol": "gsr", "smoke": True, "reuse_fixture": True,
+            "scenarios": self.plan["scenarios"][:-1], "repetitions": 4, "measurement": 119,
+            "number_matched_policy": "Omit", "validation_sample_rate": 99, "mode": "diagnostic"
+        }.items():
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                evidence.record_invalid_windows({**self.plan, field: value})
+        del self.plan["record_invalid_windows"]
+        self.assertFalse(evidence.record_invalid_windows(self.plan))
+        self.assertFalse(evidence.completed_attempt({"status": "invalid_measurements"}, self.plan))
+        with self.assertRaisesRegex(ValueError, "Warmup failed"):
+            self.execute(bad=["mixed:vus:10-warmup"])
+        self.assertEqual(self.calls, ["mixed:vus:10-warmup"])
+
+    def test_shared_infrastructure_failures_stop_before_any_further_windows(self):
+        def missing_preflight(folder, label):
+            write(folder / f"{label}-preflight.json", self.checks[:-1])
+
+        def interrupted(folder, label):
+            write(folder / f"{label}-status.json", {"k6_status": 137})
+
+        def status_disagrees(folder, label):
+            write(folder / f"{label}-status.json", {"k6_status": 0})
+
+        def truncated(folder, label):
+            raw = folder / f"{label}.jsonl"
+            raw.write_text("".join(raw.read_text().splitlines(True)[:-3]))
+
+        def cancellation(folder, label):
+            raw = folder / f"{label}.jsonl"
+            raw.write_text("\n".join(raw.read_text().splitlines()[:-2]))
+
+        def bad_clock(folder, label):
+            with (folder / f"{label}.jsonl").open("a") as output:
+                output.write(json.dumps({"type": "Point", "metric": "http_req_duration", "data": {"value": -1}}))
+
+        for n, mutation in enumerate([missing_preflight, interrupted, status_disagrees, cancellation, bad_clock, truncated], 1):
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                self.execute(rep=n, bad=["mixed:vus:10-warmup"], mutation=mutation)
+            self.assertEqual(self.calls, ["mixed:vus:10-warmup"])
+
+    def test_shared_calibration_gate_before_window_execution(self):
+        with patch.object(paired_features, "verify_calibrations", side_effect=ValueError("stale calibration")) as check:
+            with self.assertRaisesRegex(ValueError, "stale calibration"):
+                RUNNER["gate_comparison"](self.directory, self.plan)
+            check.assert_called_once_with(self.directory, self.plan)
+        with self.assertRaises((FileNotFoundError, ValueError)):
+            RUNNER["gate_comparison"](self.directory, self.plan)
+
+    @patch.object(evidence, "validate_source_trace", return_value={})
+    @patch.object(evidence, "calibration_failures", return_value=[])
+    def test_complete_evidence_excludes_failed_scenarios_and_withholds_shared_failures(self, calibration, _trace):
+        attempts = []
+        for rep, order in enumerate(paired_features.ORDER, 1):
+            for server in order:
+                bad = [self.target + "-measurement", "empty-warmup"] if rep == 1 and server == "geoserver" else []
+                attempt = self.execute(server=server, rep=rep, bad=bad)
+                self.assertEqual(len(self.calls), 30)
+                attempts.append(attempt)
+
+        def report():
+            return evidence.report(self.directory, self.plan, attempts, write=False)
+
+        result = report()
+        self.assertTrue(result["accounted"], result["failures"])
+        self.assertFalse(result["valid"])
+        self.assertFalse(result["publishable"])
+        self.assertEqual(result["invalid_scenarios"], {
+            self.target: ["pair1-geoserver measurement: 1 invalid responses"],
+            "empty": ["pair1-geoserver warmup: 1 invalid responses"],
+        })
+        eligible = set(self.plan["scenarios"]) - {self.target, "empty"}
+        self.assertEqual(set(result["scenarios"]), eligible)
+        self.assertEqual({p["scenario"] for p in result["paired_ratios"]}, eligible)
+        self.assertEqual(len(result["paired_ratios"]), 5 * len(eligible))
+        with self.assertRaises(ValueError):
+            paired_features.verify_attempts(self.directory, result, paired_features.ORDER, "ogc")
+        paired_features.verify_attempts(self.directory, result, paired_features.ORDER, "ogc", allow_accounted=True)
+        calibration.return_value = ["calibration failed"]
+        failed = report()
+        self.assertFalse(failed["accounted"])
+        self.assertFalse(failed["paired_ratios"])
+        self.assertFalse(failed["scenarios"])
+        calibration.return_value = []
+        removed = attempts.pop()
+        self.assertFalse(report()["accounted"])
+        attempts.append(removed)
+        attempts[1]["status"] = "passed"
+        self.assertFalse(report()["accounted"])
+        attempts[1]["status"] = "invalid_measurements"
+        del attempts[1]["artifact_sha256"]["pair1-geoserver/empty-warmup-status.json"]
+        self.assertFalse(report()["accounted"])

@@ -1,32 +1,5 @@
 # GeoBench
 
-**Honua Server was faster than GeoServer in all four search tests.** In the
-mixed test, Honua handled about **2.5 times as many searches per second**
-as GeoServer (559 vs. 224).
-
-Ten simulated users searched the same 100,000 map points. Both servers had
-the same CPU, memory and database connection limits. The table shows the
-middle result from five runs on each server.
-
-| Search | Honua searches/sec | GeoServer searches/sec |
-| --- | ---: | ---: |
-| Mix of area, category, temperature and name searches | 559 | 224 |
-| Points in a small area | 1,998 | 1,696 |
-| Points in a larger area | 344 | 108 |
-| Points labeled as parks | 1,165 | 912 |
-
-In a typical mixed run, 95 out of 100 searches finished within about
-**24 milliseconds** on Honua and **80 milliseconds** on GeoServer.
-
-This December 2026 comparison covers repeated searches for point data
-through OGC API Features. Map rendering, raster imagery and edits were
-outside its scope.
-
-[Exact test setup, results for each run and limitations](docs/ogc-features-comparison.md)
-· [How GeoBench checks comparisons](docs/feature-campaigns.md)
-
-## About GeoBench
-
 [![CI](https://github.com/honua-io/geobench/actions/workflows/ci.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/ci.yml)
 [![Security](https://github.com/honua-io/geobench/actions/workflows/security.yml/badge.svg)](https://github.com/honua-io/geobench/actions/workflows/security.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/honua-io/geobench/badge)](https://scorecard.dev/viewer/?uri=github.com/honua-io/geobench)
@@ -35,6 +8,14 @@ outside its scope.
 GeoBench is an open benchmark suite for geospatial feature and map servers.
 It uses [k6](https://k6.io/) to send the same requests to each server, with a
 separate PostGIS database loaded from the same data for each one.
+
+The [full AWS comparison](docs/full-suite.md) accounts for all 188 planned
+cases, from point searches to maps and imagery. The results are under review.
+Some cases failed checks or required features the servers did not both support.
+
+The [earlier pilot](docs/ogc-features-comparison.md) covered four point
+searches with ten simultaneous users. Those timings are excluded from the
+full comparison.
 
 For new feature tests, use the [feature campaign guide](docs/feature-campaigns.md).
 Diagnostic mode helps investigate a single setup. Comparison mode checks
@@ -64,7 +45,7 @@ unrelated protocols or cache tiers into a single "fastest server" claim.
 |-------|----------|
 | Common feature APIs | OGC API Features reads, attribute filters, bbox filters, deep pagination, and mixed concurrent workloads |
 | Common raster APIs | WMS `GetMap`, WMS reprojection, and WMS `GetFeatureInfo` |
-| Secondary standards | WFS `GetFeature`, filtered WFS, filtered WMS `GetMap`, WMTS (warm-tile-cache row only), and experimental WCS |
+| Secondary standards | WFS `GetFeature`, filtered WFS, filtered WMS `GetMap`, WMTS (repeated tile delivery), and experimental WCS |
 | Supplemental native protocols | GeoServices REST `FeatureServer/query`, `MapServer/identify`, and `MapServer/export` |
 
 See [METHODOLOGY.md](METHODOLOGY.md) for the full protocol matrix and which
@@ -72,7 +53,7 @@ servers support which rows.
 
 ## Servers In The Harness
 
-These are the harness defaults. The [December test](docs/ogc-features-comparison.md)
+These are the harness defaults. The [December pilot](docs/ogc-features-comparison.md)
 used a native AOT build of Honua Server and GeoServer 3.0.2.
 
 | Server | Runtime | Default Image |
@@ -204,8 +185,8 @@ with 0.05° pixels, 256 × 256 tiles, DEFLATE compression and a NoData value of
 zero. To reuse a fixture across runs, set `GEOBENCH_RASTER_PATH` to an existing
 compatible GeoTIFF. The default grid has valid samples everywhere. For a
 separate NoData run, generate a fixture with
-`python3 data/small/generate_raster.py --nodata-stripes /tmp/bench-masked.tif`
-and set `GEOBENCH_RASTER_PATH=/tmp/bench-masked.tif`. Each 64 × 64 native
+`python3 data/small/generate_raster.py --nodata-stripes "$HOME/bench-masked.tif"`
+and set `GEOBENCH_RASTER_PATH="$HOME/bench-masked.tif"`. Each 64 × 64 native
 window then contains 512 invalid pixels. Install Rasterio in the Python
 environment running the harness to audit decoded samples, masks and georeferencing.
 

@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+from copy import deepcopy
+from decimal import Decimal
 from urllib.parse import urlencode
 
 MODES = {
@@ -11,6 +13,7 @@ MODES = {
 ARRIVAL_RATES = (10, 30, 60, 120, 240)
 CONCURRENCY = (1, 10, 50, 100)
 DRAIN_SECONDS = 35
+GSR_CAPTURE_MAX_BYTES = 1024**3
 BUDGET = {"cpus": 4, "memory_bytes": 4 * 1024**3, "source_connections": 6}
 DEFAULT_VALIDATION_SAMPLE_RATE = 100
 GEOSERVER_BASELINE_VERSION = "3.0.1"
@@ -19,6 +22,11 @@ GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS = 50
 NUMBER_MATCHED_POLICIES = ("Exact", "OmitWhenExpensive")
 COMPRESSION_POLICIES = ("identity", "gzip", "br", "gzip,br")
 SOURCE_TABLES = ("bench_points", "bench_parcels", "bench_roads", "bench_admin_boundaries")
+WMS_TARGETS = {
+    "honua": ("/ogc/services/default/wms", "default:bench_points"),
+    "geoserver": ("/geoserver/wms", "geobench:bench_points"),
+    "qgis": ("/ows/", "bench_points"),
+}
 CORPORA = {
     "v1": "config/feature-corpus-v1.json",
     "v2": "config/feature-corpus-v2.json",
@@ -137,6 +145,23 @@ def _wkt_polygon_to_esri_json(wkt):
     return json.dumps({"rings": [ring], "spatialReference": {"wkid": 4326}}, separators=(",", ":"))
 
 
+def protocol_corpus(corpus, protocol):
+    """Bind distance and units in the manifest before generating URLs or the oracle."""
+    if protocol != "gsr" or corpus.get("version") != 2:
+        return corpus
+    result = deepcopy(corpus)
+    for request in result["requests"]:
+        if request["id"] == "buffer-distance":
+            # FeatureServer accepts linear units. This separate GSR search is
+            # deliberately not a conversion of the OGC planar degree radius.
+            predicate = request["spatial_predicate"]
+            if predicate.get("type") != "dwithin" or predicate.get("distance_deg") != 0.25:
+                raise ValueError("Unexpected v2 distance predicate")
+            del predicate["distance_deg"]
+            predicate["distance_m"] = 25000
+    return result
+
+
 def oracle(corpus, sql):
     """sql executes against the isolated source database and returns JSON."""
     default_table = corpus.get("table", "bench_points")
@@ -168,10 +193,15 @@ def oracle(corpus, sql):
                 where += f" AND ST_Intersects(geom,ST_GeomFromText('{wkt}',4326))"
             elif pred_type == "dwithin":
                 lon, lat = (float(v) for v in predicate["point"])
-                dist = float(predicate["distance_deg"])
-                if dist <= 0:
-                    raise ValueError("dwithin distance_deg must be positive")
-                where += f" AND ST_DWithin(geom,ST_SetSRID(ST_MakePoint({lon},{lat}),4326),{dist})"
+                if ("distance_m" in predicate) == ("distance_deg" in predicate):
+                    raise ValueError("dwithin requires exactly one distance unit")
+                metres = "distance_m" in predicate
+                dist = float(predicate["distance_m" if metres else "distance_deg"])
+                if not 0 < dist < float("inf"):
+                    raise ValueError("dwithin distance must be finite and positive")
+                cast = "::geography" if metres else ""
+                point = f"ST_SetSRID(ST_MakePoint({lon},{lat}),4326)"
+                where += f" AND ST_DWithin(geom{cast},{point}{cast},{dist})"
             else:
                 raise ValueError(f"Unsupported spatial predicate: {pred_type}")
         req_fields = (tables_meta.get(table) or {}).get("fields") or corpus["fields"]
@@ -195,13 +225,22 @@ def oracle(corpus, sql):
     return {**corpus, "requests": requests}
 
 
+def requires_exact_count(manifest):
+    """Only OGC API Features promises numberMatched on a page of features.
+
+    GSR feature queries request a page, not a separate returnCountOnly query.
+    The oracle still checks page length, IDs, order, attributes and geometry.
+    """
+    return (manifest.get("protocol", "ogc") == "ogc"
+            and manifest.get("number_matched_policy", "Exact") == "Exact")
+
+
 def request_url(server, protocol, request, base, limit=100, corpus=None):
     if protocol == "wms":
         operation = request.get("operation", "GetMap")
         width = int(request.get("width", (corpus or {}).get("width", 256)))
         height = int(request.get("height", (corpus or {}).get("height", 256)))
-        layer = "bench_points" if server == "honua" else "geobench:bench_points"
-        path = "/ogc/services/default/wms" if server == "honua" else "/geoserver/wms"
+        path, layer = WMS_TARGETS[server]
         params = {
             "SERVICE": "WMS",
             "VERSION": "1.3.0",
@@ -250,7 +289,21 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
             elif pred_type == "dwithin":
                 lon, lat = (float(v) for v in predicate["point"])
                 dist = float(predicate["distance_deg"])
-                cql_parts.append(f"DWITHIN(geom,POINT({lon} {lat}),{dist},degrees)")
+                # The oracle uses planar EPSG:4326 degrees. Honua's S_DWITHIN
+                # measures metres on geography and GeoServer rejects it in CQL2.
+                # The two distance spellings below keep the same inclusive radius.
+                point = f"POINT({lon} {lat})"
+                if server == "honua":
+                    expr = f"ST_Distance(geom,CAST('SRID=4326;{point}','GEOMETRY'))"
+                else:
+                    expr = f"distance(geom,{point})"
+                cql_parts.append(f"{expr} <= {dist}")
+                # Both servers get the same candidate envelope. A matching
+                # road must intersect it. Keep the exact predicate above and
+                # the independent PostGIS oracle as the inclusion tests.
+                if "bbox" not in request:
+                    x, y, radius = (Decimal(str(v)) for v in (lon, lat, dist))
+                    params["bbox"] = ",".join(map(str, (x - radius, y - radius, x + radius, y + radius)))
             else:
                 raise ValueError(f"Unsupported spatial predicate: {pred_type}")
         if cql_parts:
@@ -262,7 +315,10 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
         if output_srid != 4326:
             params["crs"] = crs_ogc_uri(request["output_crs"])
     elif protocol == "gsr":
-        honua_col = table_meta.get("honua_collection", "1")
+        # Service layer IDs are zero-based. OGC collection IDs are one-based.
+        honua_col = table_meta.get("honua_gsr_layer")
+        if server == "honua" and honua_col is None:
+            honua_col = str(int(table_meta.get("honua_collection", "1")) - 1)
         if server == "geoserver":
             if table == "bench_points":
                 gs_layer_id = table_meta.get("geoserver_gsr_layer", "0")
@@ -291,13 +347,17 @@ def request_url(server, protocol, request, base, limit=100, corpus=None):
                 })
             elif pred_type == "dwithin":
                 lon, lat = (float(v) for v in predicate["point"])
-                dist = float(predicate["distance_deg"])
+                if "distance_m" not in predicate or "distance_deg" in predicate:
+                    raise ValueError("GeoServices REST requires a linear distance in metres")
+                dist = float(predicate["distance_m"])
+                if not 0 < dist < float("inf"):
+                    raise ValueError("dwithin distance must be finite and positive")
                 params.update({
                     "geometry": json.dumps({"x": lon, "y": lat, "spatialReference": {"wkid": 4326}}, separators=(",", ":")),
                     "inSR": 4326,
                     "geometryType": "esriGeometryPoint",
                     "distance": dist,
-                    "units": "esriSRUnit_DecimalDegree",
+                    "units": "esriSRUnit_Meter",
                     "spatialRel": "esriSpatialRelIntersects",
                 })
             else:

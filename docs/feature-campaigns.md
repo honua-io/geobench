@@ -94,9 +94,23 @@ the temporary environment file.
 For **separate community GSR evidence**, build with a compatible community
 GeoServer base digest and `--build-arg COMMUNITY=gsr`, then run with
 `--protocol gsr`. Both extension versions must match the core and pass the
-independent full-corpus preflight. An unsupported GSR request is a coverage gap;
-there is no fallback to OGC/WFS and no performance ratio for a missing row.
+independent full-corpus preflight. An unsupported GSR request leaves a coverage
+gap. Exclude the row from performance ratios and keep each protocol separate.
 Community modules are [distributed separately from official releases](https://docs.geoserver.org/main/en/user/community/).
+
+Before calibration, the paired runner saves a diagnostic under `gsr-smoke/`
+using the same builds, data, server configuration and isolated generator. Both
+servers must return the requested records in order, including the descending
+probe and the offsets in the corpus. The diagnostic runs one short load scenario
+after the full preflight and stops the campaign if either server fails. For
+the v2 corpus the runner also enables [first-page capture](full-suite.md#checking-a-server-that-ignores-page-limits).
+The capture sends the same Accept and encoding headers as k6 and refuses redirects.
+Keep those diagnostic responses separate from measured results.
+
+In the retained diagnostics the GeoServer `3.0.3-SNAPSHOT` community extension
+returned 100,000 records for each of the three 100-record point pages and
+the descending probe. Recheck a compatible build with `orderByFields`,
+`resultRecordCount` and `resultOffset` before attempting a timed comparison.
 
 ## Run
 
@@ -182,8 +196,12 @@ fresh private PostGIS storage, network and ephemeral loopback port. Both server
 and DB have 4 CPUs / 4 GiB; source pools target six connections. The load generator
 defaults to 4 CPUs / 4 GiB. Normal metadata caches remain enabled. Honua exact
 response caching, adaptive admission and anonymous pressure shedding are disabled. Honua uses exact
-`numberMatched` to match GeoServer's count behavior. Imported storage is not
-part of this source-backed profile.
+`numberMatched` to match GeoServer's count behavior. Both servers query the
+source tables. When the source and catalog share a database, Honua also
+materializes a snapshot when publishing each layer during setup. The
+adapter skips its separate import. To assess query spills, compare changes
+in PostgreSQL's temporary file counters during traffic. Cumulative totals
+can include setup activity.
 
 Current Honua images have no shell, so the harness probes readiness with the
 image's own `/app/honua-healthcheck --ready` and reads the server's `/proc` files
@@ -230,10 +248,19 @@ generator budget and retain every repetition. Do not change a running campaign's
 budget or combine rows across generator configurations.
 
 The default `--honua-profile baseline` explicitly disables Honua's serial-read
-and serial-count options, providing a database-planner control even when server
-defaults change. Each explicitly tuned profile pins the other serial option off
-unless that option is named in the profile. These controls preserve the earlier
-untuned/tuned behavior; they are not evidence of a newer server's shipping defaults.
+and serial-count options. Each explicitly tuned profile disables any serial
+option absent from its name. These settings control the serial options even
+when server defaults change.
+
+On every profile, including `baseline`, supporting Honua versions can request a
+custom plan for an ordered first page of line or polygon features inside a
+bounding box or its exact count. The SQL diagnostic pairs each
+`honua:custom-ordered-viewport` query with the immediately preceding statement
+on the same PostgreSQL backend. That statement requests transaction-local
+`force_custom_plan` only when `plan_cache_mode` is `auto`. Older versions can
+issue ordinary untagged queries. The `scoped_count_queries` and
+`scoped_feature_queries` totals include these pairs. The trace alone cannot
+establish whether the condition held or PostgreSQL used a custom plan.
 
 Use `--honua-profile automatic-bounded` for a server implementing automatic
 bounded planning ([server issue #5338](https://github.com/honua-io/honua-server/issues/5338)). It leaves all planner flags absent and
@@ -293,8 +320,9 @@ All nine profiles have distinct configuration fingerprints. Before timed traffic
 the SQL diagnostic must show the profile's settings actually executing on the
 same database backend immediately before their eligible source queries. Report
 generation independently checks this raw trace. An ignored or unsupported option,
-unexpected tuning in the baseline, or missing half of the combined profile fails
-validation. These profiles test planner choices; their names imply no speed benefit.
+an unpaired planner setting, or missing half of the combined profile fails
+validation. The optional line and polygon setting cannot satisfy required
+serial or JIT checks. Measure each profile before drawing performance conclusions.
 
 Each scenario runs warmup and measurement in separate k6 processes, with a
 35-second graceful drain after each. The HTTP timeout is 30 seconds. No process
@@ -329,12 +357,16 @@ tables. Earlier runs only matched `bench_points`. They could also miss active
 queries when a long projection placed the table name beyond the first 1 KiB.
 
 `source-query.json` summarizes executed geometry-encoding SELECTs and source
-counts from the SQL trace. For these pinned profiles, every observed feature
-projection must read only the qualified `public.bench_points` relation, including
-inside pagination subqueries. Counts alone, parse/bind messages, SQL literals,
-unqualified names, other schemas and additional feature-data joins cannot prove
-source-backed feature reads. The recognizer targets the SQL shapes of the pinned
-profiles; an unrecognized shape needs a separate diagnostic review. Reporting
+counts from the SQL trace. Feature projections must read only the corpus's
+qualified source tables, including inside pagination subqueries. For v1 this
+is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
+coordinates. The verifier checks the guarded conversion, filter, ordering
+and pagination SQL, including the deep-page seek. GSR page requests omit
+`returnCountOnly`. For the automatic point profile, the trace must still
+show transaction-local serial settings paired with spatial source reads on
+the same database connection. Counts alone, parse/bind messages and SQL
+literals cannot prove source-backed feature reads. An unrecognized query
+shape needs a separate diagnostic review. Reporting
 revalidates the raw trace against its receipt. Older artifacts without this
 receipt do not satisfy the new evidence gate.
 
@@ -377,6 +409,58 @@ It never computes an overall winner or an average of percentiles across scenario
 A selected-scenario campaign only supports claims about those selected rows.
 
 ## Calibration
+
+### Complex OGC API Features comparison
+
+On the prepared two-host deployment, run the entire 15-row job in a fresh
+results directory. Use a new name and the 40-character source revision from the
+Native AOT image.
+
+```bash
+python3 scripts/paired_features.py feature-ogc-v2 \
+  --name "$NEW_CAMPAIGN_NAME" --revision "$HONUA_REVISION"
+```
+
+To test a larger sort allowance, append `--v2-ogc-work-mem-mib 16` to
+that command and choose a fresh campaign name. The default is 4 MiB.
+The option sets PostgreSQL `work_mem` on both databases for calibration
+and measurement. Each sort in each worker can use this allowance. Both
+database containers still have a 4 GiB limit. Check memory pressure and
+temporary writes under load before interpreting a change in throughput.
+
+The paired runner enables `--record-invalid-windows` for this job. Direct
+comparison runs using `run-feature-campaign.py` with the larger allowance
+also require that flag. A campaign cannot change settings on resume.
+For review, follow the [suite index instructions](full-suite.md#complex-ogc-database-settings).
+
+This job uses the `within-fixture-rotation-v1` design. The two earlier controls
+ran local traffic first, then isolated traffic on fresh fixtures. That left
+changes over time and fixture differences mixed in with the generator effect.
+For each product, start three fresh fixtures and run all three treatments on
+each fixture in the fixed order below. Only the local observer-on treatment
+collects five-second telemetry.
+
+| Repetition | First | Second | Third |
+| --- | --- | --- | --- |
+| 1 | Local, observer off | Local, observer on | Isolated |
+| 2 | Local, observer on | Isolated | Local, observer off |
+| 3 | Isolated | Local, observer off | Local, observer on |
+
+Every treatment runs the same mixed workload with 10 clients, 180 seconds of
+warmup and 120 seconds of measurement, with separate drains. The generator
+fully validates one response per complete block of 100 starts, rotating through
+the ten weighted slots at iterations 0, 101, 202 and so on. Replay checks the
+request mix and validation counts, including requests completed during drain.
+
+The runner keeps one shared calibration ledger and separate product receipts.
+It verifies all 36 raw windows before comparison traffic. For **each** product,
+the median throughput and p95 of each local treatment must be within 5% of
+the isolated generator, and the observer-on medians must be within 5% of
+observer-off. Any rejection stops the job. Keep that evidence and use a new
+campaign name after correcting the cause. Earlier controls remain reviewable
+under their original settings and cannot qualify a new comparison.
+
+### Other feature controls
 
 Collect the local observer half automatically from a prepared campaign:
 
@@ -473,7 +557,10 @@ Beyond the 100K-point uncompressed `v1` baseline, GeoBench includes:
   then run `python3 scripts/run-feature-campaign.py --corpus v2 --limit 1000 --compression gzip,br`.
   The v2 corpus exercises WKB decoding, ring-winding normalization, on-the-fly CRS
   reprojection (`EPSG:4326 <-> EPSG:3857`), and non-bbox spatial predicates
-  (`polygon-intersects` and `buffer-distance`).
+  (`polygon-intersects` and `buffer-distance`). The v2 distance check uses
+  a planar radius of 0.25 degrees for OGC and a geodesic radius of 25 km
+  for GeoServices REST. The manifest records the protocol-specific units
+  used in both the request and the independent PostGIS check.
 - **Oracle-validated WMS raster campaigns** (`--protocol wms` with `config/raster-corpus-v1.json`):
   Brings `wms-getmap`, `wms-reprojection`, and `wms-getfeatureinfo` into the paired
   campaign runner with strict PNG IHDR dimension and JSON FeatureCollection preflight checks.
