@@ -669,6 +669,12 @@ class MatrixTest(unittest.TestCase):
                      {"error": {"code": 400, "message": "Geometry type not supported", "source": "pbf"}},
                      {"error": {"code": 400, "message": "Unsupported geometry", "details": ["Format pbf"]}},
                      {"error": {"code": 400, "message": "Format pbf is not supported for this geometry"}},
+                     {"error": {"code": 400, "message": "PBF not supported for envelopes",
+                                "details": ["PBF not supported"]}},
+                     {"error": {"code": 400, "message": "PBF not supported",
+                                "details": ["Only unsupported for envelope geometry."]}},
+                     {"error": {"code": 400, "message": "PBF not supported", "details": [None]}},
+                     {"error": {"code": 400, "message": "Output format not supported"}},
                      {"error": {"code": 400, "details": "Format pbf is not supported"}}):
             with self.subTest(body=body):
                 receipt = self.pbf_gap()
@@ -676,6 +682,18 @@ class MatrixTest(unittest.TestCase):
                 server = receipt["responses"]["geoserver"]
                 server["sha256"] = suite.sha256(self.save(server["body"], body))
                 with self.assertRaisesRegex(ValueError, "unverified PBF"):
+                    suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_pbf_gap_rejects_duplicate_json_keys(self):
+        for data in (b'{"error":{"code":400,"message":"Geometry error","message":"PBF not supported"}}',
+                     b'{"error":null,"error":{"code":400,"message":"PBF not supported"}}'):
+            with self.subTest(data=data):
+                receipt = self.pbf_gap()
+                server = receipt["responses"]["geoserver"]
+                path = self.root / server["body"]
+                path.write_bytes(data)
+                server["sha256"] = suite.sha256(path)
+                with self.assertRaisesRegex(ValueError, "duplicate PBF response key"):
                     suite.support_gap(self.save("gap.json", receipt), self.jobs)
 
     def test_pbf_json_error_requires_requested_format_and_explicit_rejection(self):

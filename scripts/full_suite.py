@@ -1066,22 +1066,40 @@ def fatal_feature(directories, jobs):
             "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
 
 
+def unique_json(text, label):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            require(key not in fields, f"duplicate {label} key {key!r}")
+            fields[key] = value
+        return fields
+
+    return json.loads(text, object_pairs_hook=unique_fields)
+
+
 def rejects_pbf_format(data):
     """Only an unqualified format rejection can cover pages beyond the probe."""
     error = data.get("error") if isinstance(data, dict) else None
     if not isinstance(error, dict) or type(error.get("code")) is not int or error["code"] not in (400, 406, 415, 501):
         return False
     details = error.get("details", [])
-    if not isinstance(details, list) or "features" in data:
+    if not isinstance(details, list) or data.keys() != {"error"} or error.keys() - {"code", "message", "details"}:
         return False
     rejection = r"(?:(?:output )?format ['\"]?pbf['\"]?|pbf(?: (?:output )?format)?) (?:is )?(?:not supported|unsupported)\.?"
-    return any(isinstance(text, str) and re.fullmatch(rejection, text.strip(), re.IGNORECASE)
-               for text in [error.get("message"), *details])
+    explicit = False
+    for text in [error.get("message", ""), *details]:
+        if not isinstance(text, str):
+            return False
+        if re.fullmatch(rejection, text.strip(), re.IGNORECASE):
+            explicit = True
+        elif text.strip().casefold() not in ("", "output format not supported"):
+            return False
+    return explicit
 
 
 def support_gap(path, jobs):
     """Support receipts explain a missing comparison. They never count as timings."""
-    receipt = load(path)
+    receipt = unique_json(path.read_bytes(), "support receipt")
     job = jobs[receipt["job"]]
     require(job["id"] == "benchmark-geoservices-pbf", "unverified support gap family")
     scenarios = receipt["scenarios"]
@@ -1112,7 +1130,7 @@ def support_gap(path, jobs):
         media = probe["content_type"].partition(";")[0].lower().strip()
         body = response.read_bytes()
         if body.lstrip().startswith(b"{"):
-            data = json.loads(body)
+            data = unique_json(body, "PBF response")
             require(media in ("", "application/json", "application/geo+json") and rejects_pbf_format(data),
                     "unverified PBF format rejection")
             failed.append(server)
@@ -1321,14 +1339,7 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
 
 
 def verify(index_path, *, replay_workers=1):
-    def unique_fields(pairs):
-        fields = {}
-        for key, value in pairs:
-            require(key not in fields, f"duplicate index key {key!r}")
-            fields[key] = value
-        return fields
-
-    index = json.loads(index_path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    index = unique_json(index_path.read_bytes(), "index")
     require(isinstance(index, dict), "expected an index object")
     root = index_path.parent
     jobs = {j["id"]: j for j in inventory()["jobs"]}
