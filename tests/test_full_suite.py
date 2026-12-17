@@ -610,8 +610,9 @@ class MatrixTest(unittest.TestCase):
                  "&geometry=139.5650,35.5650,139.8150,35.8150&geometryType=esriGeometryEnvelope"
                  "&inSR=4326&spatialRel=esriSpatialRelIntersects")
         page = b"\x12\x10\x0a\x0e\x6a\x04\x0a\x02id\x7a\x06\x0a\x01a\x12\x01b"
+        unsupported = b'{"error":{"code":400,"message":"Format pbf is not supported"}}'
         for server, body, media in (("honua", page, "application/x-protobuf"),
-                                    ("geoserver", b'{"features":[]}', "application/json")):
+                                    ("geoserver", unsupported, "application/json")):
             path = self.root / f"{server}.bin"
             path.write_bytes(body)
             prefix = "/rest/services/default" if server == "honua" else "/geoserver/gsr/services/geobench"
@@ -619,7 +620,7 @@ class MatrixTest(unittest.TestCase):
                               "image_id": "sha256:" + str(len(probes))*64,
                               "content_type": media, "body": path.name, "sha256": suite.sha256(path)}
         return {"job": "benchmark-geoservices-pbf", "scenarios": ["small"],
-                "reason": "Returned JSON for f=pbf", "responses": probes}
+                "reason": "Format pbf is not supported", "responses": probes}
 
     def test_pbf_gap_requires_direct_response_evidence(self):
         receipt = self.pbf_gap()
@@ -662,6 +663,20 @@ class MatrixTest(unittest.TestCase):
         receipt["responses"]["honua"]["sha256"] = suite.sha256(body)
         with self.assertRaisesRegex(ValueError, "invalid PBF"):
             suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_pbf_gap_requires_an_explicit_format_rejection_before_excluding_any_case(self):
+        for body in ({"features": []}, {"features": [{"id": 1}]},
+                     {"error": {"code": 400, "message": "Geometry type not supported", "source": "pbf"}},
+                     {"error": {"code": 400, "message": "Unsupported geometry", "details": ["Format pbf"]}},
+                     {"error": {"code": 400, "message": "Format pbf is not supported for this geometry"}},
+                     {"error": {"code": 400, "details": "Format pbf is not supported"}}):
+            with self.subTest(body=body):
+                receipt = self.pbf_gap()
+                receipt["scenarios"] = ["page1000"]
+                server = receipt["responses"]["geoserver"]
+                server["sha256"] = suite.sha256(self.save(server["body"], body))
+                with self.assertRaisesRegex(ValueError, "unverified PBF"):
+                    suite.support_gap(self.save("gap.json", receipt), self.jobs)
 
     def test_pbf_json_error_requires_requested_format_and_explicit_rejection(self):
         receipt = self.pbf_gap()

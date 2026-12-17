@@ -502,7 +502,9 @@ Each planned case appears once with its client count and primary status.
 
 - `timed` requires verified measurements and all expected pairs.
 - `unsupported` identifies the server and the verified paired probe receipt
-  in the index. A failed request alone cannot establish a support gap.
+  in the index. For GeoServices PBF, the server must explicitly reject the
+  requested format. A JSON feature page, an unrelated error, or a rejection
+  specific to one geometry leaves format support unresolved.
 - `invalid` gives a reason for a rejected measurement, preflight or calibration.
   An unresolved archive issue also withholds all candidate timings because
   it can affect several cases. Check `issues` before attributing a failure

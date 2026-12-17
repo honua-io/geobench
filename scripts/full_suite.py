@@ -1065,6 +1065,19 @@ def fatal_feature(directories, jobs):
             "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
 
 
+def rejects_pbf_format(data):
+    """Only an unqualified format rejection can cover pages beyond the probe."""
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict) or type(error.get("code")) is not int or error["code"] not in (400, 406, 415, 501):
+        return False
+    details = error.get("details", [])
+    if not isinstance(details, list) or "features" in data:
+        return False
+    rejection = r"(?:(?:output )?format ['\"]?pbf['\"]?|pbf(?: (?:output )?format)?) (?:is )?(?:not supported|unsupported)\.?"
+    return any(isinstance(text, str) and re.fullmatch(rejection, text.strip(), re.IGNORECASE)
+               for text in [error.get("message"), *details])
+
+
 def support_gap(path, jobs):
     """Support receipts explain a missing comparison. They never count as timings."""
     receipt = load(path)
@@ -1099,14 +1112,8 @@ def support_gap(path, jobs):
         body = response.read_bytes()
         if body.lstrip().startswith(b"{"):
             data = json.loads(body)
-            if "error" in data:
-                error = data["error"]
-                message = json.dumps(error).lower()
-                require(error["code"] in (400, 406, 415, 501) and "pbf" in message
-                        and ("not supported" in message or "unsupported" in message), "unverified PBF error")
-            else:
-                require(status == 200 and media in ("application/json", "application/geo+json")
-                        and isinstance(data.get("features"), list), "unverified PBF response mismatch")
+            require(media in ("", "application/json", "application/geo+json") and rejects_pbf_format(data),
+                    "unverified PBF format rejection")
             failed.append(server)
             continue
         require(status == 200 and media in ("application/x-protobuf", "application/protobuf",
