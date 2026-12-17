@@ -19,6 +19,11 @@ SETTING = ("SELECT CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'au
 TAG = 'SELECT ALL /* honua:custom-ordered-viewport */'
 COUNT = (f'{TAG} COUNT(*)::bigint FROM "public"."bench_parcels" '
          'WHERE (ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))')
+SERIAL_WORKERS = ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
+JIT_OFF = ", pg_catalog.set_config('jit', 'off', true)"
+SERIAL_SETTING = SETTING + SERIAL_WORKERS + JIT_OFF
+SERIAL_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-count */'
+SERIAL_COUNT = COUNT.replace(TAG, SERIAL_TAG)
 # Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
 # type checks and the two Web Mercator point cases without copying whole logs.
 NATIVE = one_line('''
@@ -68,10 +73,12 @@ class OrderedViewportTests(unittest.TestCase):
     def test_counts_and_pages_can_be_scoped_independently_on_interleaved_backends(self):
         pair = execution(SETTING, 42) + execution(SETTING, 99) + execution('SELECT 1', 73)
         pair += execution(PAGE, 99) + execution(COUNT, 42)
+        mixed = execution(SERIAL_SETTING, 74) + pair + execution(SERIAL_COUNT, 74)
         for source, first, second in (('bench_parcels', 'area_sqm', 'assessed_value'),
                                       ('bench_roads', 'length_m', 'speed_limit_kph'),
                                       ('bench_admin_boundaries', 'area_sqkm', 'population')):
             for trace, counts in [(LEGACY, (0, 0)), (LEGACY + pair, (1, 1)),
+                                  (mixed, (2, 1)),
                                   (LEGACY + execution(SETTING) + execution(COUNT), (1, 0)),
                                   (LEGACY + execution(SETTING) + execution(PAGE), (0, 1))]:
                 with self.subTest(source=source, counts=counts):
@@ -84,6 +91,8 @@ class OrderedViewportTests(unittest.TestCase):
         transformed = transformed.replace('ST_MakeEnvelope(', 'ST_Transform(ST_MakeEnvelope(')
         transformed = transformed.replace('4326)', '3857), 4326)')
         self.assertEqual(1, planner(transformed, profile='baseline')['scoped_count_queries'])
+        serial = transformed.replace(SETTING, SERIAL_SETTING, 1).replace(TAG, SERIAL_TAG, 1)
+        self.assertEqual(1, planner(serial)['scoped_count_queries'])
         page = PAGE.replace(NATIVE, MERCATOR)
         self.assertEqual(1, planner(execution(SETTING) + execution(page),
                                     gsr=True, require_counts=False)['scoped_feature_queries'])
@@ -106,7 +115,8 @@ class OrderedViewportTests(unittest.TestCase):
                 planner(LEGACY + execution(SETTING) + execution(statement.replace(TAG, 'SELECT ALL')))
 
     def test_unpaired_or_nonlocal_plan_mode_changes_are_rejected_without_a_tag(self):
-        for sql in (SETTING, SETTING.replace('true', 'false'), 'SET LOCAL plan_cache_mode = force_custom_plan',
+        for sql in (SETTING, SERIAL_SETTING, SETTING.replace('true', 'false'),
+                    'SET LOCAL plan_cache_mode = force_custom_plan',
                     "SELECT set_config('plan_cache_mode', 'force_custom_plan', false)",
                     "SET SESSION plan_cache_mode = force_custom_plan", 'RESET plan_cache_mode'):
             with self.subTest(sql=sql), self.assertRaises(ValueError):
@@ -115,10 +125,44 @@ class OrderedViewportTests(unittest.TestCase):
         planner(LEGACY + execution("SELECT 1 /* SET LOCAL plan_cache_mode = force_custom_plan */"))
 
     def test_tagged_count_starting_on_a_continuation_line_requires_the_selected_corpus(self):
-        before = LEGACY + execution(SETTING)
-        self.assertEqual(1, planner(before + execution('\n\t' + COUNT))['scoped_count_queries'])
+        for setting, count in ((SETTING, COUNT), (SERIAL_SETTING, SERIAL_COUNT)):
+            before = LEGACY + execution(setting)
+            self.assertEqual(1, planner(before + execution('\n\t' + count))['scoped_count_queries'])
+            with self.assertRaises(ValueError):
+                planner(before + execution('\n\t' + count.replace('bench_parcels', 'bench_roads')))
+
+    def test_serial_count_requires_exact_local_settings_on_the_same_backend(self):
+        for before in ('', execution(SETTING), execution(SERIAL_SETTING, 99),
+                       execution(SERIAL_SETTING, phase='bind _auto0'), execution(SERIAL_SETTING) * 2,
+                       execution(SERIAL_SETTING) + execution('COMMIT'),
+                       execution(SERIAL_SETTING) + execution('SELECT 1'),
+                       execution(SERIAL_SETTING.replace("'off', true", "'off', false")),
+                       execution(SERIAL_SETTING.replace("'0', true", "'0', false")),
+                       execution(SERIAL_SETTING.replace("'0'", "'1'")),
+                       execution(SETTING + SERIAL_WORKERS), execution(SETTING + JIT_OFF),
+                       execution(SETTING + JIT_OFF + SERIAL_WORKERS)):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                planner(LEGACY + before + execution(SERIAL_COUNT))
+
+    def test_serial_setting_requires_its_own_exact_count_and_never_a_page(self):
+        for sql in (COUNT, PAGE, PAGE.replace(TAG, SERIAL_TAG), SERIAL_COUNT.replace(SERIAL_TAG, 'SELECT'),
+                    SERIAL_COUNT.replace('COUNT(*)', 'COUNT(id)'), SERIAL_COUNT.replace('$4', '$1'),
+                    SERIAL_COUNT.replace('ST_Intersects', 'ST_Touches'), SERIAL_COUNT + ' AND TRUE'):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
+                planner(LEGACY + execution(SERIAL_SETTING) + execution(sql))
+
+    def test_serial_ordered_counts_respect_count_opt_out_and_other_profile_requirements(self):
+        trace = LEGACY + execution(SERIAL_SETTING) + execution(SERIAL_COUNT)
+        for profile in ('automatic-bounded', 'serial-counts', 'count-jit-off-serial-counts'):
+            with self.subTest(profile=profile):
+                self.assertEqual(1, planner(trace, profile=profile)['scoped_count_queries'])
+        for profile in ('baseline', 'count-jit-off', 'serial-reads', 'serial-reads-counts'):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                planner(trace, profile=profile)
         with self.assertRaises(ValueError):
-            planner(before + execution('\n\t' + COUNT.replace('bench_parcels', 'bench_roads')))
+            planner(LEGACY + execution(SETTING) + execution(COUNT), profile='serial-counts')
+        with self.assertRaises(ValueError):
+            planner(trace.replace('bench_parcels', 'bench_points'), 'bench_points')
 
     def test_outer_projection_must_preserve_ids_geometry_and_attribute_binds(self):
         for original, altered in (('"id"::bigint', '0 * "id"::bigint'),

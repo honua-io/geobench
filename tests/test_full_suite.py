@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import full_suite_readiness as readiness
 import raster_product_checks as raster
 
 
@@ -633,6 +634,21 @@ class MatrixTest(unittest.TestCase):
             receipt["responses"]["geoserver"].update(invalid)
             with self.assertRaises(ValueError):
                 suite.support_gap(self.save("gap.json", receipt), self.jobs)
+
+    def test_readiness_only_excludes_the_exact_verified_support_scope(self):
+        self.save("gap.json", self.pbf_gap())
+        index = self.save("index.json", {"benchmark": [], "feature": [], "wms_replay": [], "raster": [],
+                                         "benchmark_calibration": [], "raster_calibration": [], "wms_calibration": [],
+                                         "unsupported": ["gap.json"]})
+        result = readiness.build(index)
+        self.assertEqual(result["counts"], {"timed": 0, "unsupported": 1, "invalid": 0, "missing": 187})
+        self.assertEqual(result["cells"]["benchmark-geoservices-pbf/small"],
+                         {"status": "unsupported", "server": "geoserver", "receipt": "gap.json", "clients": 10})
+        self.assertEqual(result["cells"]["benchmark-geoservices-pbf/medium"]["status"], "missing")
+        (self.root / "geoserver.bin").write_text("changed")
+        result = readiness.build(index)
+        self.assertEqual(result["counts"]["missing"], 188)
+        self.assertTrue(any("modified support probe" in issue for issue in result["issues"]))
 
     def test_pbf_requires_matching_inputs_and_an_actual_protobuf_page(self):
         receipt = self.pbf_gap()

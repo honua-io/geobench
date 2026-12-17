@@ -1356,7 +1356,8 @@ def verify(index_path, *, replay_workers=1):
                 "invalid or overlapping diagnostic evidence")
         target.update(cells)
 
-    def diagnostic(path, field):
+    def diagnostic(source, field):
+        path = root / source
         if field == "invalid_raster":
             receipt = invalid_raster(path)
             scenarios = [f"{name}/vu{v}" for name in receipt["failed"] for v in PLAN["raster"]["vus"]]
@@ -1366,7 +1367,7 @@ def verify(index_path, *, replay_workers=1):
         cells = {f"{receipt['job']}/{s}" for s in scenarios}
         if field == "unsupported":
             claim(cells, unsupported_cells)
-            gaps.append(receipt)
+            gaps.append({**receipt, "receipt": source})
         else:
             claim(cells, invalid_cells)
             invalid[field].append(receipt)
@@ -1444,7 +1445,7 @@ def verify(index_path, *, replay_workers=1):
         check("feature_control", repeated_controls)
     for field in sorted(optional - {"fatal_feature", "supplemental_calibration", "feature_control"}):
         for path in index.get(field, []):
-            check(f"{field} {path}", lambda path=path, field=field: diagnostic(root / path, field))
+            check(f"{field} {path}", lambda path=path, field=field: diagnostic(path, field))
     check("benchmark_calibration", standard_calibrations)
     for field in ("raster_calibration", "wms_calibration"):
         check(field, lambda field=field: raster_calibrations(field))

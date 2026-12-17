@@ -490,9 +490,28 @@ a machine with enough memory. The default is one. This only changes
 how the archived evidence is read. The verifier still checks every
 file and compares the reconstructed report with the original.
 
-To diagnose an incomplete run, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
-It prints the coverage check and returns a nonzero status for any exclusion
-or gap.
+For a private progress check, run the following command on the same raw
+archive index. It prints JSON to standard output and exits nonzero until
+every planned comparison qualifies.
+
+```bash
+python3 -B scripts/full_suite_readiness.py "$INDEX"
+```
+
+Each planned case appears once with its client count and primary status.
+
+- `timed` requires verified measurements and all expected pairs.
+- `unsupported` identifies the server and the verified paired probe receipt
+  in the index. A failed request alone cannot establish a support gap.
+- `invalid` gives a reason for a rejected measurement, preflight or calibration.
+  An unresolved archive issue also withholds all candidate timings because
+  it can affect several cases. Check `issues` before attributing a failure
+  to a server.
+- `missing` means no verified evidence accounts for the case.
+
+Supplemental trials cannot replace primary measurements. This diagnostic
+does not generate comparison tables or approve publication. For the
+underlying verifier details, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
 
 `accounted` requires evidence for every planned row. `complete` additionally
 requires every row to qualify for a comparison. Review the per-pair range,
