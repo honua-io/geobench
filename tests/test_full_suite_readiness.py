@@ -1,6 +1,7 @@
 """Only valid, complete primary pairs can count as timed in an incomplete archive."""
 
 import contextlib
+import gzip
 import io
 import json
 import sys
@@ -74,6 +75,24 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("missing generator calibration", result["issues"][0])
         self.assertEqual(result["counts"]["timed"], 0)
         self.assertEqual(result["counts"]["invalid"], 15)
+
+    def test_corrupt_wms_deflate_stream_preserves_matrix_and_blocks_timings(self):
+        index = suite.load(self.index)
+        index["wms_replay"] = ["."]
+        self.index.write_text(json.dumps(index))
+        # Valid gzip header followed by the reserved DEFLATE block type.
+        self.index.with_name("attempts.csv.gz").write_bytes(bytes.fromhex("1f8b080000000000000307"))
+
+        def read_attempts(directory, cpus):
+            with gzip.open(directory / "attempts.csv.gz", "rt") as stream:
+                stream.read()
+
+        with patch.object(suite, "replay_wms", side_effect=read_attempts):
+            result = self.check_archive()
+        self.assertEqual(len(result["issues"]), 1)
+        self.assertTrue(result["issues"][0].startswith("wms_replay .: "))
+        self.assertEqual(len(result["cells"]), 188)
+        self.assertEqual(result["counts"], {"timed": 0, "invalid": 15, "unsupported": 0, "missing": 173})
 
     def test_only_a_complete_primary_matrix_can_return_success(self):
         rows = {f"{job['id']}/{scenario}": {"pairs": job.get("repetitions", suite.REPETITIONS)}

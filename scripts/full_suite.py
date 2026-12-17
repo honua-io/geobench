@@ -40,6 +40,7 @@ import re
 import runpy
 import subprocess
 import sys
+import zlib
 from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -1342,7 +1343,7 @@ def verify(index_path, *, replay_workers=1):
         try:
             action()
         except (KeyError, ValueError, TypeError, IndexError, OSError, AttributeError, ArithmeticError,
-                EOFError, RuntimeError, ImportError, subprocess.SubprocessError, csv.Error) as exc:
+                EOFError, RuntimeError, ImportError, subprocess.SubprocessError, csv.Error, zlib.error) as exc:
             issues.append(f"{label}: {exc}")
 
     def series():
