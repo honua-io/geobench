@@ -1321,7 +1321,15 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
 
 
 def verify(index_path, *, replay_workers=1):
-    index = load(index_path)
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            require(key not in fields, f"duplicate index key {key!r}")
+            fields[key] = value
+        return fields
+
+    index = json.loads(index_path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    require(isinstance(index, dict), "expected an index object")
     root = index_path.parent
     jobs = {j["id"]: j for j in inventory()["jobs"]}
     planned = {f"{j}/{s}" for j, job in jobs.items() for s in job["scenarios"]}

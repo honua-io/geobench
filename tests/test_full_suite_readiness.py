@@ -76,6 +76,15 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(result["counts"]["timed"], 0)
         self.assertEqual(result["counts"]["invalid"], 15)
 
+    def test_duplicate_index_keys_cannot_hide_an_unsupported_receipt(self):
+        original = self.index.read_text()
+        self.index.write_text(original[:-1] + ',"unsupported":["unread.json"],"unsupported":[]}')
+        with self.assertRaisesRegex(ValueError, "duplicate index key.*unsupported"):
+            suite.verify(self.index)
+        result = self.check_archive()
+        self.assertEqual(result["counts"]["missing"], 188)
+        self.assertIn("duplicate index key", result["issues"][0])
+
     def test_corrupt_wms_deflate_stream_preserves_matrix_and_blocks_timings(self):
         index = suite.load(self.index)
         index["wms_replay"] = ["."]
