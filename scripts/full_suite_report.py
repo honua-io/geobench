@@ -130,14 +130,28 @@ NOTES = {
                             "The encoders can include different features beyond the tile edge. "
                             "Compression also differs."),
     "benchmark-wms-getfeatureinfo": "Hit testing near a symbol edge can select different features.",
-    "benchmark-wms-filtered": ("Both servers received CQL_FILTER. Timings exclude the earlier XML FILTER "
-                               "attempt. In a repeat of that test, GeoServer ran out of Java heap space "
-                               "and returned XML errors with HTTP 200."),
+    "benchmark-wms-filtered": "Both servers received CQL_FILTER. These timings do not cover XML FILTER.",
     "feature-wms": ("Feature lookup uses each server’s native hit test. Selection and returned "
                     "geometry can differ even at the same map position."),
     "cog-export": ("Both responses must have the same georeferenced pixels. The test does "
                    "not require cloud-optimized file layout."),
 }
+
+
+def feature_reason(server, scenario, failures, passed):
+    """Separate observations on a request from a failure of its shared preflight."""
+    label = {"honua": "Honua", "geoserver": "GeoServer"}[server]
+    if scenario in passed:
+        return f"{label} passed this request but failed the shared feature checks"
+    for failure in failures:
+        if failure.get("id") != scenario:
+            continue
+        if failure["failure"] == "wrong feature count" and {"expected", "returned"} <= failure.keys():
+            return (f"{label} returned {failure['returned']:,} features "
+                    f"when the request called for {failure['expected']:,}")
+        return f"{label} failed this request ({failure['failure']})"
+    details = ", ".join(sorted({r["failure"] for r in failures}))
+    return f"{label} failed the shared feature checks ({details})"
 
 
 def reason(cell, coverage, *, supplemental=False):
@@ -153,12 +167,15 @@ def reason(cell, coverage, *, supplemental=False):
     for entry in coverage.get("invalid_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             for server, failures in entry["failures"].items():
-                details = ", ".join(sorted({r["failure"] for r in failures}))
-                reasons.append(f"{server} failed the feature checks ({details})")
+                passed = entry.get("passed_requests", {}).get(server, [])
+                reasons.append(feature_reason(server, scenario, failures, passed))
     for entry in coverage.get("fatal_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             for failure in entry.get("honua_failures", []):
                 reasons.append(f"Honua failed {failure['id']} ({failure['failure']})")
+            requests = {r.get("request") for r in entry["failures"]}
+            if len(requests) == 1 and None not in requests and scenario not in requests:
+                reasons.append(f"The shared GeoServer preflight stopped at {requests.pop()}")
             pages = [r for r in entry["failures"] if "returned" in r]
             heaps = len(entry["failures"]) - len(pages)
             if heaps:
@@ -268,6 +285,8 @@ def flag_endpoint_differences(primary):
             row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
         elif name.startswith("benchmark-wmts/"):
             row["diagnostic_reason"] = "Honua renders each request and GeoServer can reuse tiles"
+        elif name.startswith("benchmark-mvt-tiles/"):
+            row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
 
 
 def flag_conflicts(primary, additional, shared):
@@ -358,7 +377,8 @@ def markdown(report):
     if native:
         lines.extend([(f"**{native} rows measure different server behavior.** Map lookups can return "
                        "different features, including in mixed WMS requests. WMTS uses different cache "
-                       "policies. Keep these timings separate from comparisons of equivalent work."), ""])
+                       "policies. Vector tiles can differ in edge features and compression. Keep these "
+                       "timings separate from comparisons of equivalent work."), ""])
     if controls := report.get("feature_control"):
         lines.extend(control_lines(controls))
     lines.extend(table_lines(report["cells"]))
