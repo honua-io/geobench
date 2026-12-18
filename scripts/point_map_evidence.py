@@ -8,12 +8,15 @@ import re
 import runpy
 import tempfile
 from contextlib import redirect_stderr
+from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACKS = {"wms-getmap": "map", "wms-reprojection": "map", "wms-filtered": "filter",
           "geoservices-export": "export"}
+# Keep in sync with HOTSPOTS and randomBbox in src/tests/helpers.js.
+HOTSPOTS = ((-73.98, 40.75), (2.35, 48.86), (139.69, 35.69), (-46.63, -23.55), (151.21, -33.87))
 SAMPLE = re.compile(r"POINT_MAP (\S+) ([a-f0-9]{64}) ([A-Za-z0-9+/=]+)")
 
 
@@ -88,6 +91,8 @@ def check_pixels(png, x, y):
     import numpy as np
     from PIL import Image
 
+    # Pillow can decode a truncated response without checking the IEND CRC.
+    require(png.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), "incomplete or invalid point map PNG")
     with Image.open(io.BytesIO(png)) as image:
         require(image.format == "PNG" and image.size == (256, 256) and not image.is_animated,
                 "expected a 256 by 256 PNG")
@@ -117,6 +122,39 @@ def verify_png(row, bounds, crs, predicate, cache):
     return cache[key]
 
 
+def check_window(bounds, crs, size):
+    require(all(map(math.isfinite, bounds)), "invalid point map bounds")
+    west, south, east, north = bounds
+    if crs == "EPSG:3857":
+        require(all(abs(v) <= 20037508.343 for v in bounds), "invalid projected point map bounds")
+        west, east = (math.degrees(v / 6378137) for v in (west, east))
+        south, north = (math.degrees(math.atan(math.sinh(v / 6378137))) for v in (south, north))
+
+    # randomBbox rounds degrees before projecting to millimetres. Inverting
+    # that projection introduces less than 5e-9 degrees of error per coordinate.
+    observed = (west, south, east, north)
+    tolerance = 5e-9
+    half = size / 2
+    for lon, lat in HOTSPOTS:
+        if not (lon - size - tolerance <= west <= lon + tolerance
+                and lat - size - tolerance <= south <= lat + tolerance):
+            continue
+        # Both axes use the same jitter from deterministicUnit's 32-bit grid.
+        # Reconstruct the middle of the rounded west bin and both boundaries.
+        # At an exact tie, JS toFixed(4) can round the two axes differently.
+        for offset in (0, -0.00005, 0.00005):
+            unit = (round(west, 4) + offset - lon + size) / size
+            seed = min(max(round(unit * 2**32), 0), 2**32 - 1)
+            jitter = -half + seed / 2**32 * size
+            x, y = lon - half + jitter, lat - half + jitter
+            expected = (x, y, min(180.0, x + size), y + size)  # Sydney may clip east.
+            rounded = (float(Decimal.from_float(v).quantize(Decimal("0.0001"), ROUND_HALF_UP))
+                       for v in expected)
+            if all(abs(a - b) <= tolerance for a, b in zip(observed, rounded)):
+                return
+    raise ValueError("wrong point map scale or hotspot jitter")
+
+
 def sample_parameters(track, scenario, params):
     bounds = list(map(float, params["BBOX"].split(",")))
     require(len(bounds) == 4, "invalid point map bounds")
@@ -130,14 +168,8 @@ def sample_parameters(track, scenario, params):
         require(predicate.startswith({"equality": "category ", "range": "temperature ",
                                       "like": "feature_name "}[scenario]), "wrong filter")
     require(params == {**expected, "BBOX": params["BBOX"]}, "unexpected point map parameters")
-    width = bounds[2] - bounds[0]
-    if crs == "EPSG:3857":
-        width = math.degrees(width / 6378137)
     size = 5 if track == "wms-filtered" else {"small": 0.1, "medium": 5, "large": 30}[scenario]
-    # Sydney windows can be clipped at the antimeridian.
-    require(math.isclose(width, size, abs_tol=1e-6) or
-            (0 < width < size and math.isclose(bounds[2], 180 if crs == "CRS:84" else 20037508.343)),
-            "wrong point map scale")
+    check_window(bounds, crs, size)
     return bounds, crs, predicate
 
 

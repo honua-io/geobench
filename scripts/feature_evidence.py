@@ -1,4 +1,5 @@
 """Nonoverlapping measured samples and fail-closed paired campaign reports."""
+import base64
 import gzip
 import hashlib
 import json
@@ -10,14 +11,18 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from feature_contract import (
+    ARRIVAL_RATES,
     BUDGET,
     CONCURRENCY,
     DRAIN_SECONDS,
     MODES,
     fingerprint,
     generator_budget,
+    request_url,
+    validation_sample_rate,
 )
 from feature_managed_kms import require_managed_source
 from feature_runtime import validate_ogc_work_mem
@@ -61,7 +66,8 @@ def point_records(path):
                 yield json.loads(line)
 
 
-def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None):
+def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None,
+              wms_sample_rate=None):
     counts = Counter()
     latencies = []
     http_durations = []
@@ -69,6 +75,7 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     seen = set()
     starts, ends, outcomes, samples = (Counter() for _ in range(4))
     validations = Counter()
+    http_samples = Counter()
     for entry in point_records(path):
         if entry.get("type") != "Point":
             continue
@@ -81,6 +88,11 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
             continue
         if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError("Invalid sample")
+        if wms_sample_rate is not None and metric.startswith("feature_"):
+            if type(value) is bool or tags.get("scenario") != "feature":
+                raise ValueError("Invalid WMS metric")
+            if metric == "feature_http_req_duration":
+                http_samples[(tags["request"], tags["phase"], tags["valid"])] += 1
         if window_requests is not None and metric in {"feature_started", "feature_completed", "feature_invalid", "feature_latency"}:
             request, when, valid = tags["request"], tags["phase"], tags.get("valid")
             if (request not in window_requests or when not in (phase, "drain")
@@ -128,6 +140,8 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
         if (starts != completed or ends != outcomes
                 or samples != {k: v for k, v in ends.items() if k[1] == phase}):
             raise ValueError("Inconsistent or undrained window evidence")
+        if wms_sample_rate is not None and http_samples != samples:
+            raise ValueError("Missing or mismatched WMS HTTP durations")
     if validation_slots is not None:
         # Include drain completions. Sampling uses the iteration at request start.
         n = len(validation_slots)
@@ -135,7 +149,14 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
         cycles, tail = divmod(total, n)
         expected = Counter({key: cycles * count for key, count in Counter(validation_slots).items()})
         expected.update(validation_slots[:tail])
-        selected = Counter(validation_slots[b % n] for b in range((total + 99) // 100) if b * 100 + b % n < total)
+        if wms_sample_rate is None:
+            selected = Counter(validation_slots[b % n] for b in range((total + 99) // 100) if b * 100 + b % n < total)
+        else:
+            # raster-campaign.js selects (cycle + slot) % sample_rate == 0.
+            selected = Counter()
+            for slot, request in enumerate(validation_slots):
+                count = cycles + int(slot < tail)
+                selected[request] += len(range((-slot) % wms_sample_rate, count, wms_sample_rate))
         actual = Counter()
         for (request, _, _), count in validations.items():
             actual[request] += count
@@ -257,6 +278,91 @@ def summarize_window(path, manifest, contract, scenario, phase):
             or bool(row["failures"]) != bool(expected_status)):
         raise ValueError(f"{name}: incomplete, inconsistent or unsafe window")
     return row
+
+
+def replay_wms_attempt(directory, manifest, attempt):
+    """Check each isolated WMS invocation against the plan and its generator receipt."""
+    prefix = attempt["id"]
+    path = Path(directory) / prefix
+    hashes = attempt["artifact_sha256"]
+    corpus = manifest["corpus"]
+    rate = validation_sample_rate(manifest["validation_sample_rate"])
+    oracle = _load_json(path / "oracle.json")
+    # Docker assigns a fresh port per fixture. The target host, path and query
+    # must still be those specified by the plan, even if every input was changed.
+    port = urlsplit(oracle["requests"][0]["url"]).port
+    if not port or not manifest.get("isolated_generator"):
+        raise ValueError("Missing isolated WMS target")
+    base = f"http://{manifest['isolated_generator']['sut_host']}:{port}"
+    expected = {**corpus, "preflight_requests": [], "requests": [
+        {**request, "width": int(request.get("width", corpus.get("width", 256))),
+         "height": int(request.get("height", corpus.get("height", 256))),
+         "url": request_url(attempt["server"], "wms", request, base, corpus=corpus)}
+        for request in corpus["requests"]
+    ]}
+    if f"{prefix}/oracle.json" not in hashes or fingerprint(oracle) != fingerprint(expected):
+        raise ValueError("WMS oracle differs from the scheduled corpus or endpoint")
+    contract = attempt["response_contract"]
+    if (len(contract) != len(corpus["requests"])
+            or any(any(check[key] != request[key] for key in ("id", "operation", "crs"))
+                   for check, request in zip(contract, corpus["requests"]))):
+        raise ValueError("WMS response contract differs from corpus")
+
+    def check_run(name, config):
+        # _check_attempt verifies each indexed hash against the retained bytes,
+        # including uncompressed bytes of archived JSONL streams.
+        if any(f"{prefix}/{name}{suffix}" not in hashes for suffix in
+               ("-input.json", "-preflight.json", ".log", "-status.json", ".jsonl")):
+            raise ValueError(f"{name}: missing WMS artifact hash")
+        if fingerprint(_load_json(path / f"{name}-input.json")) != fingerprint(config):
+            raise ValueError(f"{name}: WMS input differs from schedule")
+        status = _load_json(path / f"{name}-status.json")
+        if (type(status["k6_status"]) is not int or status["k6_status"] != 0
+                or status["points_sha256"] != hashes[f"{prefix}/{name}.jsonl"]):
+            raise ValueError(f"{name}: failed WMS run or inconsistent generator digest")
+        checks = _load_json(path / f"{name}-preflight.json")
+        for check in checks:
+            if check["operation"] == "GetMap":
+                # The suite independently verifies each renderer's pixels. Only
+                # these two fields can vary between successful map preflights.
+                png = base64.b64decode(check.pop("png"), validate=True)
+                if not png or hashlib.sha256(png).hexdigest() != check.pop("sha256"):
+                    raise ValueError(f"{name}: invalid WMS map digest")
+        if checks != [{**row, "failure": None} for row in contract]:
+            raise ValueError(f"{name}: invalid WMS preflight")
+
+    config = {**expected, "protocol": "wms", "duration": 1, "drain": DRAIN_SECONDS,
+              "phase": "warmup", "scenario": corpus["requests"][0]["id"], "vus": 1,
+              "validation_sample_rate": 1, "compression": manifest["compression"], "require_exact_count": False}
+    check_run("preflight", config)
+    config.update(duration=6, vus=10, validation_sample_rate=rate)
+    check_run("pressure-probe", config)
+    fixed = {r["id"] for r in corpus["requests"]}
+    mixed = {f"mixed:vus:{v}" for v in CONCURRENCY} | {f"mixed:rate:{r}" for r in ARRIVAL_RATES}
+    for scenario in manifest["scenarios"]:
+        if scenario not in fixed | mixed:
+            raise ValueError(f"{scenario}: unknown WMS scenario")
+        slots = corpus["mixed"] if scenario in mixed else [scenario]
+        vus = int(scenario.split(":")[2]) if scenario.startswith("mixed:vus:") else 10
+        offered = int(scenario.split(":")[2]) if scenario.startswith("mixed:rate:") else None
+        row = {}
+        for phase in ("warmup", "measurement"):
+            name = f"{scenario}-{phase}"
+            check_run(name, dict(config, scenario=scenario.split(":")[0], phase=phase,
+                                 duration=manifest[phase], vus=vus, rate=offered))
+            raw = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=set(slots),
+                            validation_slots=slots, wms_sample_rate=rate)
+            counts = raw["counts"]
+            if (raw["failures"] or not counts.get("started") or counts.get("dropped")
+                    or counts.get("clock_anomalies") or not set(slots) <= set(raw["requests"])):
+                raise ValueError(f"{name}: incomplete or invalid WMS window")
+            if phase == "warmup":
+                row["warmup"] = raw
+            else:
+                row.update(raw, vus=vus, offered_rate=offered,
+                           offered_iterations=offered * manifest[phase] if offered else None)
+        if fingerprint(attempt["rows"][scenario]) != fingerprint(row):
+            raise ValueError(f"{scenario}: mismatched raw WMS scenario")
 
 
 def replay_recorded_attempt(directory, manifest, attempt):
@@ -436,11 +542,15 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
         except (OSError, ValueError, KeyError, TypeError):
             failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
-        if replay_windows:
+        replay_wms = manifest.get("protocol") == "wms" and manifest.get("mode") == "comparison"
+        if replay_windows or replay_wms:
             try:
-                for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
-                    invalid_scenarios[scenario].extend(reasons)
-            except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error) as exc:
+                if replay_wms:
+                    replay_wms_attempt(directory, manifest, attempt)
+                else:
+                    for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
+                        invalid_scenarios[scenario].extend(reasons)
+            except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError, zlib.error) as exc:
                 failures.append(f"attempt {attempt['id']}: invalid window evidence: {exc}")
         else:
             for scenario, row in attempt.get("rows", {}).items():
