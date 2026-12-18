@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Capture lightweight response-shape samples alongside GeoBench runs.
 
-This is intentionally small and publication-safe. It records only headers,
-sizes, hashes, and compact structural notes, never the raw body content.
+The JSON records headers, sizes, hashes, and compact structural notes.
+GEOBENCH_RETAIN_RASTER_PREFLIGHT=1 also saves private, bounded, decoded
+aligned GeoTIFF responses alongside the audit for offline verification.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import Any
 
 from feature_contract import WMS_TARGETS
 from raster_evidence import decoded_raster_pixels, raster_shape
+from raster_preflight import MAX_TIFF_BYTES, retain
 from raster_source_evidence import (
     aligned_bbox,
     aligned_difference,
@@ -57,13 +59,24 @@ def sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def http_get(url: str) -> tuple[int, str, bytes]:
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def http_get(url: str, *, retained: bool = False) -> tuple[int, str, bytes]:
     request = urllib.request.Request(url)
+    opener = urllib.request.build_opener(NoRedirect).open if retained else urllib.request.urlopen
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.status, response.headers.get("Content-Type", ""), response.read()
+        with opener(request, timeout=60) as response:
+            body = response.read(MAX_TIFF_BYTES + 1) if retained else response.read()
+            if retained and len(body) > MAX_TIFF_BYTES:
+                raise ValueError("oversized raster preflight response")
+            return response.status, response.headers.get("Content-Type", ""), body
     except urllib.error.HTTPError as exc:
-        return exc.code, (exc.headers.get("Content-Type", "") if exc.headers else ""), exc.read() if exc.fp else b""
+        with exc:
+            body = exc.read() if exc.fp and not retained else b""
+            return exc.code, (exc.headers.get("Content-Type", "") if exc.headers else ""), body
 
 
 def http_get_json(url: str) -> tuple[int, str, bytes, Any]:
@@ -1081,6 +1094,20 @@ def main() -> int:
         requests.extend(geoservices_identify_requests(server))
 
     raster_source = os.environ.get("GEOBENCH_RASTER_PATH")
+    coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
+    save_tiffs = bool(coverage_specs) and os.environ.get("GEOBENCH_RETAIN_RASTER_PREFLIGHT") == "1"
+    if save_tiffs and (not raster_source or len(requests) != len(coverage_specs)
+                       or any(spec["window_mode"] != "aligned" or spec["expected_format"] != "tiff"
+                              for spec in coverage_specs)):
+        raise ValueError("private preflight retention requires only aligned GeoTIFFs and a staged source")
+    controls = {}
+
+    def fetch_control(url):
+        reply = http_get(url, retained=True)
+        if reply[0] == 200:
+            controls[url] = reply[2]
+        return reply
+
     aligned_samples = []
     entries = []
     for spec in requests:
@@ -1094,7 +1121,7 @@ def main() -> int:
                 }
                 entries.append(summarize_entry(entry, body, payload))
             else:
-                status, content_type, body = http_get(spec["url"])
+                status, content_type, body = http_get(spec["url"], retained=True) if save_tiffs else http_get(spec["url"])
                 entry = {
                     **spec,
                     "status": status,
@@ -1114,9 +1141,10 @@ def main() -> int:
         "entries": entries,
     }
 
-    coverage_specs = [spec for spec in requests if spec.get("suite") in ("wcs", "cog-export")]
     if raster_source and coverage_specs:
-        output["raster_source"] = verify_source_window(Path(raster_source), coverage_specs, server.name, http_get)
+        output["raster_source"] = verify_source_window(
+            Path(raster_source), coverage_specs, server.name, fetch_control if save_tiffs else http_get
+        )
         windows = output["raster_source"].get("aligned_windows", {})
         for entry, body in aligned_samples:
             if difference := aligned_difference(Path(raster_source), windows.get(entry["request"], {}), entry, body):
@@ -1124,6 +1152,8 @@ def main() -> int:
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    if save_tiffs:
+        retain(output_path.parent, output, aligned_samples, controls)
     output_path.write_text(json.dumps(output, indent=2))
     print(f"Wrote {output_path} with {len(entries)} response-shape samples", file=sys.stderr)
     return 0
