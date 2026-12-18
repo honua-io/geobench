@@ -148,6 +148,17 @@ and `COUNT=100` without a sort order. The checks cover result counts and
 geographic bounds. The servers can return different point IDs within a
 window, so these measurements describe the cost of a bounded search.
 
+For random OGC point windows in the spatial and mixed workloads, both
+servers use the same deterministic draw. With the pinned 100,000-point
+fixture and exact counts, we move the west and east edges outward by
+0.0000000001° after four-decimal rounding, clipped to ±180°. This avoids
+longitude normalization moving a closed edge inward in GeoServer 3.0.3.
+Every fixture point is on a six-decimal grid, so this adjustment cannot
+include another point. Counts must still match exactly. Explicit boundary
+requests, WFS and the two fixed OGC corpora are unchanged. Report unadjusted
+edge failures separately and repeat all base calibrations after this change.
+Do not pool results across the two sampling rules.
+
 Pagination uses offsets of 100, 10,000 and 90,000 records. The mixed
 workload varies the search width from 0.5° to 10.5°.
 

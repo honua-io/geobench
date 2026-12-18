@@ -56,6 +56,20 @@ class StandardFeatureValidationTests(unittest.TestCase):
     def run_js(self, script):
         subprocess.run(["node", "--input-type=module", "-e", HARNESS + script], cwd=ROOT, check=True)
 
+    def test_first_invalid_success_logs_replay_coordinates_only(self):
+        self.run_js(r"""
+const warnings = [];
+env.LOG_FAILURES = "1";
+const ctx = load("helpers", {__VU: 33, __ITER: 128, console: {warn: msg => warnings.push(msg)}});
+const checks = ctx.ogcChecks({validate: () => false});
+for (const status of [200, 200, 503]) {
+  const r = {status, body: "private response"};
+  assert.equal(checks["status is 200"](r), status === 200);
+  assert.equal(checks["response matches request"](r), false);
+}
+assert.deepEqual(warnings, ["First invalid feature response: status=200 vu=33 iteration=128"]);
+""")
+
     def test_both_protocols_require_valid_payload_and_consistent_metadata(self):
         self.run_js(r"""
 for (const server of ["honua", "geoserver"]) {

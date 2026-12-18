@@ -16,7 +16,7 @@ import {
 import {
   buildItemsUrl,
   ogcChecks,
-  randomBbox,
+  randomPointBbox,
   CATEGORIES,
 } from "./helpers.js";
 
@@ -132,7 +132,7 @@ export function mixedWorkload() {
   if (selectedWorkload === "bbox") {
     // Spatial bbox query (varying sizes)
     var size = deterministicRange(0.5, 10.5, 0x502);
-    req = buildItemsUrl({ bbox: randomBbox(size, 0x503) });
+    req = buildItemsUrl({ bbox: randomPointBbox(size, 0x503) });
     workload = "bbox";
   } else if (selectedWorkload === "equality") {
     // Equality filter query

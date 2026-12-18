@@ -35,7 +35,7 @@ for (const workload of workloads) {
     Rate: Metric, Trend: Metric,
     deterministicInt: () => 0, deterministicRange: () => 1,
     deterministicChoice: () => "A", deterministicUnit: () => 0,
-    CATEGORIES: ["A"], randomBbox: () => [0, 0, 1, 1],
+    CATEGORIES: ["A"], randomPointBbox: () => [0, 0, 1, 1],
     buildItemsUrl: () => ({ url: "http://fixture/items", name: "items" }),
     ogcChecks: () => ({ status: res => res.status === 200, body: res => res.valid }),
     check: (res, checks) => Object.values(checks).map(fn => fn(res)).every(Boolean),

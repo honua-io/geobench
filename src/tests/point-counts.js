@@ -66,7 +66,8 @@ export function pointIndex(data) {
   return function (bounds, filter, categories) {
     if (bounds && !filter && bounds.length === 4 && bounds.every(Number.isFinite) &&
         bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
-      // Requests have at most five decimal places. The SQL stores six.
+      // Generated edges have 4 or 5 decimals, with at most 1e-10 degrees
+      // of outward padding. Rounding recovers the same closed microdegree grid.
       var left = lowerBound(xStart, Math.round(bounds[0] * 1e6));
       var right = lowerBound(xStart, Math.round(bounds[2] * 1e6) + 1);
       var bottom = lowerBound(yStart, Math.round(bounds[1] * 1e6));

@@ -427,12 +427,17 @@ export function ogcChecks(request) {
     "status is 200": function (r) {
       if (r.status !== 200 && __ENV.LOG_FAILURES === "1" && !loggedFailure) {
         loggedFailure = true;
-        console.warn("First failed feature request: status=" + r.status + " body=" + String(r.body).slice(0, 500));
+        console.warn("First failed feature request: status=" + r.status + " vu=" + __VU + " iteration=" + __ITER);
       }
       return r.status === 200;
     },
     "response matches request": function (r) {
-      return !!request && typeof request.validate === "function" && request.validate(r);
+      var valid = !!request && typeof request.validate === "function" && request.validate(r);
+      if (!valid && r && r.status === 200 && __ENV.LOG_FAILURES === "1" && !loggedFailure) {
+        loggedFailure = true;
+        console.warn("First invalid feature response: status=200 vu=" + __VU + " iteration=" + __ITER);
+      }
+      return valid;
     },
   };
 }
@@ -469,4 +474,21 @@ export function randomBbox(sizeDeg, salt) {
     minLon.toFixed(4) + "," + minLat.toFixed(4) + "," +
     maxLon.toFixed(4) + "," + maxLat.toFixed(4)
   );
+}
+
+// Only for generated standard OGC point searches. GeoServer 3.0.3 rolls
+// longitude even inside [-180, 180], which can move a closed edge inward.
+// Four-decimal edges and six-decimal points make a 1e-10 degree outward
+// shift membership-preserving. Keep explicit requests and other data intact.
+export function randomPointBbox(sizeDeg, salt) {
+  var raw = randomBbox(sizeDeg, salt);
+  if (COLLECTION !== "bench_points" || __ENV.HONUA_NUMBER_MATCHED_POLICY !== "Exact" ||
+      __ENV.GEOBENCH_POINT_FIXTURE_SHA256 !== FIXTURE_SHA256 ||
+      (__ENV.SERVER && __ENV.SERVER !== "honua" && __ENV.SERVER !== "geoserver")) {
+    return raw;
+  }
+  var edges = raw.split(",");
+  edges[0] = Math.max(-180, Number(edges[0]) - 1e-10).toFixed(10);
+  edges[2] = Math.min(180, Number(edges[2]) + 1e-10).toFixed(10);
+  return edges.join(",");
 }

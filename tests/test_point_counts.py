@@ -44,6 +44,40 @@ def run_counts(fixtures, script):
 
 
 class PointCountTests(unittest.TestCase):
+    def test_random_longitude_guard_preserves_closed_point_sets(self):
+        west, east, south, north = 150_627_100, 151_996_000, -34_452_900, -33_084_000
+        rows = [(x, y, "road", 0) for x in (west - 1, west, east, east + 1)
+                for y in (south - 1, south, north, north + 1)]
+        run_counts([rows], r"""
+const [{checkBounds}] = fixtures;
+const original = "150.6271,-34.4529,151.9960,-33.0840";
+ogc.randomBbox = () => original;
+ogc.expectedPointCount = checkBounds;
+assert.equal(ogc.randomPointBbox(1, 1), original);
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+for (env.SERVER of ["honua", "geoserver"]) {
+  const padded = ogc.randomPointBbox(1, 1);
+  assert.equal(padded, "150.6270999999,-34.4529,151.9960000001,-33.0840");
+  assert.equal(checkBounds(original.split(",").map(Number)), 4);
+  assert.equal(checkBounds(padded.split(",").map(Number)), 4);
+  const rolled = padded.split(",").map(Number);
+  for (const i of [0, 2]) rolled[i] = (rolled[i] + 180) % 360 - 180;
+  assert.equal(checkBounds(rolled), 4);
+  assert.ok(decodeURIComponent(ogc.buildItemsUrl({bbox: original}).url).includes(original));
+}
+env.SERVER = "qgis";
+assert.equal(ogc.randomPointBbox(1, 1), original);
+env.SERVER = "honua";
+ogc.COLLECTION = "custom";
+assert.equal(ogc.randomPointBbox(1, 1), original);
+ogc.COLLECTION = "bench_points";
+env.HONUA_NUMBER_MATCHED_POLICY = "Unknown";
+assert.equal(ogc.randomPointBbox(1, 1), original);
+env.HONUA_NUMBER_MATCHED_POLICY = "Exact";
+ogc.randomBbox = () => "-180.0000,-90.0000,180.0000,90.0000";
+assert.equal(ogc.randomPointBbox(1, 1), "-180.0000000000,-90.0000,180.0000000000,90.0000");
+""")
+
     def test_closed_tokyo_edges_and_rounded_wfs_anchor_windows(self):
         # Four corners on the query and one point a microdegree beyond each edge.
         outside = [
@@ -82,13 +116,21 @@ for (const {checkBounds} of fixtures) {
         rows.append((13_000_000, 90_000_000, "water", 1000))
         run_counts([rows], r"""
 const [{points, count, checkBounds}] = fixtures;
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+function comparePointWindows(size, salt) {
+  const raw = ogc.randomBbox(size, salt).split(",").map(Number);
+  const adjusted = ogc.randomPointBbox(size, salt).split(",").map(Number);
+  assert.ok(adjusted[0] <= raw[0] && adjusted[2] >= raw[2]);
+  assert.deepEqual(adjusted.map(n => Math.round(n * 1e6)), raw.map(n => Math.round(n * 1e6)));
+  assert.equal(checkBounds(adjusted), checkBounds(raw));
+}
 for (let salt = 0; salt < 120; salt++) {
   for (const size of [0.1, 5, 30]) {
-    checkBounds(ogc.randomBbox(size, salt).split(",").map(Number));
+    comparePointWindows(size, salt);
     checkBounds(wfs.randomWfsBbox(size, salt).split(",").map(Number));
   }
   const mixedSize = random.deterministicRange(0.5, 10.5, salt);
-  checkBounds(ogc.randomBbox(mixedSize, salt).split(",").map(Number));
+  comparePointWindows(mixedSize, salt);
 }
 checkBounds([-3, 62, 27, 90]);
 checkBounds([-180, -90, 180, 90]);
