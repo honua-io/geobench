@@ -25,6 +25,19 @@ class StandardCampaignTests(unittest.TestCase):
             self.assertNotIn("GEOBENCH_GENERATOR_HOST", env)
             self.assertEqual(env["RUNS"], "1")
 
+    def test_combined_maps_and_tiles_use_native_delivery_throughout(self):
+        tracks = ["wms-getmap", "wms-reprojection", "wms-getfeatureinfo", "wms-filtered", "wmts", "mvt-tiles"]
+        for phase, size in (("smoke", 1), ("calibration", 6), ("benchmark", 5)):
+            runs = list(LAUNCHER["plan"](phase, "test", tracks))
+            self.assertEqual(len(runs), size)
+            for run in runs:
+                env = run["env"]
+                self.assertEqual(env["WMTS_CACHE_TIER"], "native_tile_delivery")
+                self.assertEqual(env["WMTS_CACHE_POLICY"], "warm")
+                self.assertEqual(env["CACHE_TIER_DEFAULT"], "baseline")
+                self.assertIn("wmts", env["TESTS"].split())
+                self.assertIn("mvt-tiles", env["TESTS"].split())
+
     def test_calibration_pairing_and_workload_selection(self):
         tracks = ["attribute-filter", "concurrent", "wfs-getfeature"]
         runs = list(LAUNCHER["plan"]("calibration", "test", tracks))

@@ -110,13 +110,13 @@ def benchmark_job(track, scenarios):
         "HONUA_GSR_LAYER_ID": "0", "HONUA_STORAGE_PROFILE": "source", "HONUA_WFS_NUMBER_MATCHED_POLICY": "Exact",
         "GEOSERVER_GSR_ENABLED": str(int(gsr)), "AUDIT_SHAPES": "1",
         "STRICT_EQUAL_DB_BUDGET": "1", "STRICT_PAYLOAD_COMPARABLE": "1",
-        "CACHE_TIER_DEFAULT": "baseline", "WMTS_CACHE_TIER": "warm_tile_cache",
-        "WMTS_CACHE_POLICY": "warm", "RESULT_TIMESTAMP": "<campaign>",
+        "CACHE_TIER_DEFAULT": "baseline",
+        "RESULT_TIMESTAMP": "<campaign>",
         f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
     }
     if track in tile_evidence.TRACKS:
         env.update(tile_evidence.REQUEST_ENV[track])
-        env.update(HONUA_PORT="8081", GEOSERVER_PORT="8082", WMTS_CACHE_TIER="native_tile_delivery")
+        env.update(HONUA_PORT="8081", GEOSERVER_PORT="8082", WMTS_CACHE_POLICY="warm", WMTS_CACHE_TIER="native_tile_delivery")
     if track == "wms-filtered":
         env["WMS_FILTERED_ENCODING"] = "cql"
     if track == "concurrent":
