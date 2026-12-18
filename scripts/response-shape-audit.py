@@ -19,10 +19,13 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
+import point_counts
 from feature_contract import WMS_TARGETS
+from point_query_evidence import SMALL
 from raster_evidence import decoded_raster_pixels, raster_shape
 from raster_preflight import MAX_TIFF_BYTES, retain
 from raster_source_evidence import (
@@ -557,6 +560,35 @@ def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> in
     return identifier
 
 
+@cache
+def point_fixture_coordinates(pin: str) -> tuple[tuple[int, int], ...]:
+    """Verify and index the source once per pinned capture, outside timed requests."""
+    if pin != SMALL:
+        raise ValueError("Unknown point fixture")
+    source = Path(__file__).resolve().parents[1] / "data/small/init.sql"
+    return tuple((x, y) for x, y, _, _ in point_counts.fixture(source.read_bytes()))
+
+
+def point_record_digest(feature: dict[str, Any], expected: tuple[int, int] | None) -> str | None:
+    """Hash source fields, ignoring protocol-specific IDs, metadata and serialization."""
+    # The fixture stores coordinates at six decimal places and timestamps in UTC.
+    coordinates = tuple(round(c * 1_000_000) for c in feature["geometry"]["coordinates"])
+    if expected is not None and coordinates != expected:
+        return None
+    props = feature["properties"].copy()
+    props["temperature"] = float(props["temperature"]) or 0.0
+    for field in ("created_at", "updated_at"):
+        try:
+            stamp = datetime.fromisoformat(props[field])
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=UTC)
+            props[field] = stamp.astimezone(UTC).isoformat()
+        except (ValueError, OverflowError):
+            return None
+    record = json.dumps([coordinates, props], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256_bytes(record.encode())
+
+
 def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
     if (not isinstance(payload, dict) or payload.get("type") != "FeatureCollection"
             or "error" in payload or "exceptions" in payload):
@@ -566,11 +598,19 @@ def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
         return {}
     bbox = point_bbox(suite, scenario) or "-180,-90,180,90"
     bounds = tuple(map(float, bbox.split(",")))
+    pin = env("GEOBENCH_POINT_FIXTURE_SHA256", "")
+    source = point_fixture_coordinates(pin) if pin else None
+    ids = [valid_point_id(feature, scenario, bounds) for feature in features]
     return {
         "number_matched": payload.get("numberMatched"),
         "number_returned": payload.get("numberReturned"),
         **({"total_features": payload["totalFeatures"]} if "totalFeatures" in payload else {}),
-        "point_ids": [valid_point_id(feature, scenario, bounds) for feature in features],
+        "point_ids": ids,
+        **({"point_fixture_sha256": pin} if pin else {}),
+        "point_record_sha256_by_id": {
+            str(i): point_record_digest(feature, source[i - 1] if source is not None else None)
+            for i, feature in zip(ids, features, strict=True) if i is not None
+        },
     }
 
 

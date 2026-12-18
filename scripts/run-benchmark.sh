@@ -108,6 +108,7 @@ if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" ]]; then
     echo "Point fixture differs from the pinned campaign data" >&2
     exit 1
   fi
+  python3 -B scripts/point_counts.py data/small/init.sql src/tests/point-counts.bin
 fi
 
 case " ${TESTS[*]} " in

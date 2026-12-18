@@ -10,8 +10,8 @@ HARNESS = r"""
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+const fixtureHash = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276";
 const env = {
-  GEOBENCH_POINT_FIXTURE_SHA256: "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276",
   HONUA_NUMBER_MATCHED_POLICY: "Exact",
   HONUA_WFS_NUMBER_MATCHED_POLICY: "Exact",
 };
@@ -223,35 +223,52 @@ for (const server of ["honua", "geoserver"]) {
 }
 """)
 
-    def test_pinned_fixture_minimums_for_default_filters_only(self):
+    def test_pinned_filter_totals_must_match_the_normalized_request_exactly(self):
         self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+ogc.expectedPointCount = (bounds, filter, categories) => {
+  assert.equal(bounds, null);
+  assert.equal(categories, ogc.CATEGORIES);
+  if (filter.type === "eq") {
+    assert.equal(filter.field, "category");
+    assert.equal(filter.value, "park");
+    return 9977;
+  }
+  assert.equal(filter.type, "between");
+  assert.equal(filter.field, "temperature");
+  assert.equal(filter.low, 25);
+  assert.equal(filter.high, 35);
+  return 15632;
+};
 for (const server of ["honua", "geoserver"]) {
   env.SERVER = server;
   for (const [protocol, build] of [["ogc", ogc.buildItemsUrl], ["wfs", wfs.buildFilteredGetFeatureRequest]]) {
     const item = point(10, protocol);
-    function checkMinimum(filterSpec, minimum) {
+    item.properties.category = "park";
+    item.properties.temperature = 30;
+    for (const [filterSpec, exact] of [
+      [{type: "eq", field: "category", value: "park"}, 9977],
+      [{type: "between", field: "temperature", low: 24.96, high: 34.96}, 15632],
+    ]) {
       const req = build({ filterSpec, limit: 1 });
       assert.equal(req.validate(response(body([]))), false);
-      assert.equal(req.validate(response(body([item], minimum - 1))), false);
-      assert.equal(req.validate(response(body([item], minimum))), true);
-      assert.equal(build({ filterSpec }).validate(response(body([item], minimum))), false);
+      for (const wrong of [exact - 1, exact + 1, 100000]) {
+        assert.equal(req.validate(response(body([item], wrong))), false);
+      }
+      assert.equal(req.validate(response(body([item], exact))), true);
+      assert.equal(build({ filterSpec }).validate(response(body([item], exact))), false);
     }
-    for (const value of ogc.CATEGORIES) {
-      item.properties.category = value;
-      checkMinimum({type: "eq", field: "category", value}, 9819);
-    }
-    for (const low of [-20, -9.2, 0, 25.3, 40]) {
-      item.properties.temperature = low + 5;
-      checkMinimum({type: "between", field: "temperature", low, high: low + 10}, 1620);
-    }
-    for (const filterSpec of [
-      {type: "eq", field: "category", value: "custom"},
-      {type: "eq", field: "status", value: "road"},
-      {type: "between", field: "temperature", low: 0, high: 1},
-      {type: "between", field: "temperature", low: 40.1, high: 50.1},
-    ]) assert.equal(build({ filterSpec }).validate(response(body([]))), true);
+    const prefix = build({ filterSpec: {type: "prefix", field: "feature_name", prefix: "feature_1"}, limit: 1 });
+    assert.equal(prefix.validate(response(body([item], 11112))), true);
+    assert.equal(prefix.validate(response(body([item], 11111))), false);
   }
 }
+""")
+
+    def test_fixture_index_is_only_used_on_pinned_exact_requests(self):
+        self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+ogc.expectedPointCount = () => assert.fail("unexpected fixture lookup");
 const filterSpec = {type: "eq", field: "category", value: "road"};
 const acceptsEmpty = () => ogc.buildItemsUrl({ filterSpec }).validate(response(body([])));
 env.SERVER = "qgis";
@@ -263,35 +280,53 @@ assert.equal(custom.buildItemsUrl({ filterSpec }).validate(response(body([]))), 
 delete env.COLLECTION;
 env.HONUA_NUMBER_MATCHED_POLICY = "Unknown";
 assert.equal(acceptsEmpty(), true);
+env.HONUA_WFS_NUMBER_MATCHED_POLICY = "Unknown";
+assert.equal(wfs.buildFilteredGetFeatureRequest({filterSpec}).validate(response(body([]))), true);
 env.HONUA_NUMBER_MATCHED_POLICY = "Exact";
+assert.equal(ogc.buildItemsUrl({ offset: 100 }).validate(response(body(rows(100), 100000))), true);
 env.GEOBENCH_POINT_FIXTURE_SHA256 = "0".repeat(64);
 assert.equal(acceptsEmpty(), true);
 delete env.GEOBENCH_POINT_FIXTURE_SHA256;
 assert.equal(acceptsEmpty(), true);
 """)
 
-    def test_pinned_fixture_windows_must_contain_an_entire_verified_quadrant(self):
+    def test_pinned_bbox_totals_reject_short_ogc_and_anchor_only_wfs_responses(self):
         self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+const tokyo = "139.64,35.64,139.74,35.74";
+const empty = "139.69,35.69,139.79,35.79";
+const small = "72.42699,-5.51242,72.52699,-5.41242";
+const medium = "69.97699,-7.96242,74.97699,-2.96242";
+const large = "57.47699,-20.46242,87.47699,9.53758";
+const counts = new Map([[tokyo, 4], [empty, 0], [small, 1], [medium, 22], [large, 752]]);
+ogc.expectedPointCount = (bounds, filter) => {
+  assert.equal(filter, null);
+  assert.ok(counts.has(bounds.join(",")), "expected longitude-latitude bounds for both protocols");
+  return counts.get(bounds.join(","));
+};
 for (const server of ["honua", "geoserver"]) {
   env.SERVER = server;
-  for (const {lon, lat} of ogc.HOTSPOTS) {
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-      const x = lon + sx * 2.5, y = lat + sy * 2.5;
-      const bbox = [Math.min(lon, x), Math.min(lat, y), Math.max(lon, x), Math.max(lat, y)].join(",");
-      const req = ogc.buildItemsUrl({bbox, limit: 1});
-      const item = point(10, "ogc", [lon + sx, lat + sy]);
-      assert.equal(req.validate(response(body([]))), false);
-      assert.equal(req.validate(response(body([item], 1822))), false);
-      assert.equal(req.validate(response(body([item], 1823))), true);
-    }
-    for (const coords of [
-      [lon - 0.05, lat - 0.05, lon + 0.05, lat + 0.05],
-      [lon, lat, lon + 5, lat + 2.498],
-      [lon + 0.001, lat, lon + 5, lat + 5],
-    ]) assert.equal(ogc.buildItemsUrl({bbox: coords.join(",")}).validate(response(body([]))), true);
-    const bbox = [lon - 2.5, lat - 2.5, lon + 2.5, lat + 2.5].join(",");
-    const filterSpec = {type: "eq", field: "category", value: "road"};
-    assert.equal(ogc.buildItemsUrl({bbox, filterSpec}).validate(response(body([]))), true);
+  const valid = bbox => ogc.buildItemsUrl({bbox}).validate;
+  const four = [33236, 33308, 39615, 63777].map(id => point(id, "ogc", [139.7, 35.7]));
+  assert.equal(valid(tokyo)(response(body(four))), true);
+  assert.equal(valid(tokyo)(response(body([]))), false);
+  assert.equal(valid(tokyo)(response(body(four.slice(1)))), false);
+  assert.equal(valid(empty)(response(body([]))), true);
+  assert.equal(valid(empty)(response(body(four))), false);
+
+  const wfsValid = bbox => wfs.buildGetFeatureRequest({bbox}).validate;
+  const anchor = point(1, "wfs", [72.47699, -5.462423]);
+  const other = Array.from({length: 100}, (_, i) => point(i + 100, "wfs", [72.47, -5.46]));
+  assert.equal(wfsValid(small)(response(body([anchor]))), true);
+  for (const bbox of [medium, large]) {
+    assert.equal(wfsValid(bbox)(response(body([anchor]))), false);
   }
+  assert.equal(wfsValid(medium)(response(body([anchor, ...other.slice(0, 21)]))), true);
+  assert.equal(wfsValid(medium)(response(body(other.slice(0, 22)))), false);
+  // Both unsorted, truncated pages are valid even if the anchor isn't selected.
+  assert.equal(wfsValid(large)(response(body(other, 752))), true);
+  assert.equal(wfsValid(large)(response(body([anchor, ...other.slice(1)], 752))), true);
+  assert.equal(wfsValid(large)(response(body(other, 751))), false);
+  assert.equal(wfsValid(large)(response(body(other, 753))), false);
 }
 """)

@@ -75,6 +75,7 @@ def selected(suite, *names):
     return {suite: {key: list(names)}}
 
 
+@patch.dict(os.environ, GEOBENCH_POINT_FIXTURE_SHA256="")
 class PointShapeTests(unittest.TestCase):
     @patch.dict(os.environ, {}, clear=True)
     def test_probe_urls_match_selected_timed_variants_and_axis_order(self):
@@ -117,6 +118,75 @@ class PointShapeTests(unittest.TestCase):
         with patch.dict(os.environ, PAGINATION_DEEP_OFFSET="3", WFS_FILTERED_SCENARIOS="like"):
             self.assertEqual(findings(samples, tests), [])
 
+    def test_equivalent_timestamp_number_and_coordinate_spellings_match(self):
+        def honua(payload):
+            payload["features"][0]["properties"].update(temperature=26)
+
+        def geoserver(payload):
+            feature = payload["features"][0]
+            feature["properties"].update(temperature=26.0, created_at="2023-12-31T19:00:00.000-05:00",
+                                         updated_at="2024-01-02T00:00:00Z")
+            feature["geometry"]["coordinates"][0] += 1e-12
+            feature["properties"] = dict(reversed(feature["properties"].items()))
+
+        samples = {"honua": [sample("honua", "wfs-getfeature", "small", honua)],
+                   "geoserver": [sample("geoserver", "wfs-getfeature", "small", geoserver)]}
+        self.assertEqual(findings(samples, selected("wfs-getfeature", "small")), [])
+
+    def test_page_of_zero_coordinates_fails_despite_valid_ids(self):
+        def zero_page(payload):
+            for feature in payload["features"]:
+                feature["geometry"]["coordinates"] = [0, 0]
+
+        tests = selected("pagination", "shallow")
+        bad = sample("honua", "pagination", "shallow", zero_page)
+        self.assertEqual(bad["point_ids"], list(range(101, 201)))
+        samples = {"honua": [bad], "geoserver": [sample("geoserver", "pagination", "shallow")]}
+        self.assertTrue(any(severity == "FAIL" and "ID 101" in note for severity, note in findings(samples, tests)))
+        self.assertEqual({s for s, _ in findings(samples, tests, strict=False)}, {"WARN"})
+
+        # A pinned run also catches identical corruption on both servers.
+        tests["pagination"]["point_query_env"] = {"GEOBENCH_POINT_FIXTURE_SHA256": shapes.SMALL}
+        rows = [(0, 0, "park", 2650)] * 100 + [(139690000, 35690000, "park", 2650)] * 100
+        self.addCleanup(shapes.point_fixture_coordinates.cache_clear)
+        with (patch.dict(os.environ, GEOBENCH_POINT_FIXTURE_SHA256=shapes.SMALL),
+              patch.object(Path, "read_bytes", return_value=b"sql"),
+              patch.object(shapes.point_counts, "fixture", return_value=rows) as fixture):
+            good = {server: [sample(server, "pagination", "shallow")] for server in SERVERS}
+            both = {server: [sample(server, "pagination", "shallow", zero_page)] for server in SERVERS}
+            fixture.assert_called_once_with(b"sql")
+        self.assertEqual(findings(good, tests), [])
+        self.assertTrue(findings(both, tests))
+        del good["honua"][0]["point_fixture_sha256"]
+        self.assertTrue(findings(good, tests))
+
+    def test_changed_record_on_an_ordered_page_or_complete_set_fails(self):
+        for suite, scenario, change in (
+            ("pagination", "deep", lambda r: r["properties"].update(description="changed")),
+            ("spatial-bbox", "small", lambda r: r["geometry"].update(coordinates=[139.7, 35.7])),
+            ("wfs-getfeature", "medium", lambda r: r["geometry"].update(coordinates=[72.47, -5.46])),
+            ("wfs-getfeature", "small", lambda r: r["properties"].update(updated_at="2024-01-02T00:00:01Z")),
+        ):
+            with self.subTest(suite=suite, scenario=scenario):
+                bad = sample("honua", suite, scenario, lambda p, change=change: change(p["features"][-1]))
+                samples = {"honua": [bad], "geoserver": [sample("geoserver", suite, scenario)]}
+                result = findings(samples, selected(suite, scenario))
+                self.assertTrue(any(f"attributes differ for ID {bad['point_ids'][-1]}" in note for _, note in result))
+
+    def test_truncated_unordered_results_compare_only_shared_ids(self):
+        for suite in ("attribute-filter", "wfs-filtered"):
+            with self.subTest(suite=suite):
+                def replace_first(payload, suite=suite):
+                    payload["features"][0] = row(250, "geoserver", suite)
+
+                tests = selected(suite, "equality")
+                samples = {"honua": [sample("honua", suite, "equality")],
+                           "geoserver": [sample("geoserver", suite, "equality", replace_first)]}
+                self.assertEqual(findings(samples, tests), [])
+                samples["honua"] = [sample("honua", suite, "equality",
+                                           lambda p: p["features"][0]["properties"].update(population=999))]
+                self.assertTrue(findings(samples, tests))
+
     def test_missing_duplicate_or_failed_probes_never_pass_strict_replay(self):
         tests = selected("concurrent", "equality")
         good = {server: [sample(server, "concurrent", "equality")] for server in SERVERS}
@@ -133,7 +203,10 @@ class PointShapeTests(unittest.TestCase):
         for key, value in (("number_matched", 7), ("number_returned", True), ("total_features", 2),
                            ("total_features", "unknown"), ("feature_id_sample", ["bench_points.2"]),
                            ("feature_count", 0), ("first_feature_geometry_type", None),
-                           ("first_feature_property_keys", []), ("point_ids", [2]), ("point_ids", None)):
+                           ("first_feature_property_keys", []), ("point_ids", [2]), ("point_ids", None),
+                           ("point_record_sha256_by_id", None), ("point_record_sha256_by_id", {}),
+                           ("point_record_sha256_by_id", {"1": "x" * 64}),
+                           ("point_record_sha256_by_id", {"2": "0" * 64})):
             with self.subTest(key=key):
                 samples = {server: [{**sample(server, "wfs-getfeature", "small"), key: value}] for server in SERVERS}
                 self.assertTrue(findings(samples, tests))

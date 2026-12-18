@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -136,16 +137,28 @@ def point_sample_error(entry: dict[str, Any]) -> str | None:
     short = shapes.SHORT_POINT_IDS.get((suite, scenario))
     if short and sorted(ids) != short:
         return "Point IDs differ from the complete bbox result"
+    records = entry.get("point_record_sha256_by_id")
+    if not isinstance(records, dict) or records.keys() != {str(i) for i in ids}:
+        return "Missing or unexpected point record digests"
+    for identifier, digest in records.items():
+        if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+            return f"Invalid point record or fixture coordinates for ID {identifier}"
     return None
 
 
 def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
+    point_records: dict[str, str] = {}
     for entry in entries:
         if entry.get("suite") in shapes.POINT_COUNTS and entry.get("server") in POINT_SERVERS:
             if entry.get("status") != 200:
                 return "Blocked", "Point sample did not return HTTP 200"
             if error := point_sample_error(entry):
                 return "Not comparable", f"{entry['server']}: {error}"
+            # Pages and complete results already have exact fixture IDs. Unordered,
+            # truncated responses may legitimately overlap on only some IDs.
+            for identifier, digest in entry["point_record_sha256_by_id"].items():
+                if point_records.setdefault(identifier, digest) != digest:
+                    return "Not comparable", f"Point coordinates or attributes differ for ID {identifier}"
     if len(entries) < 2:
         if entries and entries[0].get("suite") in ("wcs", "cog-export"):
             if entries[0].get("status") != 200:
@@ -425,6 +438,10 @@ def audit_payload_shapes(
                     continue
                 if (suite, name) in point_samples[server]:
                     add(findings, coverage_severity, f"duplicate response-shape sample for {server}/{suite}/{name}")
+                controls = tests[suite].get("point_query_env") if isinstance(tests.get(suite), dict) else None
+                pin = controls.get("GEOBENCH_POINT_FIXTURE_SHA256") if isinstance(controls, dict) else None
+                if pin and (pin != shapes.SMALL or entry.get("point_fixture_sha256") != pin):
+                    add(findings, coverage_severity, f"missing or invalid point fixture check for {server}/{suite}/{name}")
                 point_samples[server].add((suite, name))
                 expected_points.add((suite, name))
                 entry = {**entry, "server": server}

@@ -128,6 +128,8 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
     try:
         subprocess.run([*ssh, f"mkdir {stage}/tests {stage}/results"], check=True, timeout=30)
         sources = [str(TESTS / (script + ".js")) for script in (suite, *support_scripts)]
+        if env.get("GEOBENCH_POINT_FIXTURE_SHA256"):
+            sources.append(str(TESTS / "point-counts.bin"))
         subprocess.run([*scp, *sources, f"{host}:{stage}/tests/"], check=True, timeout=60)
         if route_probe:
             route_check = [*container, "--max-redirects", "0", "--env", "GEOBENCH_RASTER_ROUTE_PROBE=1", *workload]

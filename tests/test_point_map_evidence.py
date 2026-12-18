@@ -182,7 +182,7 @@ import {createHash} from 'node:crypto';
 const mocks = {
   'k6': 'export const check = (r, checks) => observe(Object.values(checks).every(f => f(r)));',
   'k6/execution': 'export default {scenario};',
-  'k6/crypto': 'export default {sha256};',
+  'k6/crypto': 'export const sha256 = globalThis.sha256; export default {sha256};',
   'k6/encoding': 'export default {b64encode};',
   'k6/http': 'export default {get};',
   'k6/metrics': 'export class Rate { add() {} } export class Trend extends Rate {}',

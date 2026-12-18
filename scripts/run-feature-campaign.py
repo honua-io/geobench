@@ -394,7 +394,7 @@ def scp_base_args(remote):
 
 def k6_script_files(protocol):
     if protocol == "wms":
-        return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "deterministic.js"]
+        return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
     return ["feature-campaign.js", "feature-validation.js"]
 
 
