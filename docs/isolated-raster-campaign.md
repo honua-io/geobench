@@ -127,7 +127,7 @@ Keep every probe, including its request manifest, event log, response bodies and
 
 ## WCS and GeoTIFF export
 
-The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. Honua imports the cells into PostGIS raster blocks. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
+The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. During setup the adapter verifies the pinned file and calls Honua's PostGIS function `honua.insert_raster_data` to write the original cells into native blocks. The file exceeds the admin upload limit. The function also builds its standard lower-resolution blocks at factors 2, 4, 8, 16 and 32. The adapter creates no display tiles. The measured requests exclude loading time. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
 
 Each aligned product repeats one fixed window. The two tracks send identical GeoServer requests for `small`, `medium` and `native256`. Honua serves them through two different endpoints. Keep the track labels and inspect both sets of checks at the same load. Count a shared window only once when describing workload coverage.
 
