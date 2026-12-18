@@ -3,6 +3,8 @@
 // feature_evidence.py summarizes and validates raster campaigns identically.
 
 import http from 'k6/http';
+import crypto from 'k6/crypto';
+import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { parsePngDimensions, toBytes } from './raster-helpers.js';
@@ -79,7 +81,7 @@ function validateRasterResponse(response, request, fullValidate) {
   return null;
 }
 
-function query(request, fullValidate) {
+function query(request, fullValidate, digests) {
   const isJson = request.operation === 'GetFeatureInfo';
   const response = http.get(request.url, {
     headers: {Accept: isJson ? 'application/json, application/geo+json' : 'image/png',
@@ -88,14 +90,26 @@ function query(request, fullValidate) {
     responseType: isJson && fullValidate ? 'text' : 'binary',
     redirects: 0,
   });
-  const failure = validateRasterResponse(response, request, fullValidate);
+  let failure = validateRasterResponse(response, request, fullValidate);
+  if (!failure && !isJson && digests && crypto.sha256(response.body, 'hex') !== digests[request.id]) {
+    failure = 'PNG differs from preflight';
+  }
   return {response, failure};
 }
 
 export function setup() {
+  const digests = {};
   const results = config.requests.map(request => {
     const result = query(request, true);
+    const evidence = {};
+    if (request.operation === 'GetMap' && !result.failure) {
+      const body = result.response.body;
+      evidence.sha256 = crypto.sha256(body, 'hex');
+      evidence.png = encoding.b64encode(body);
+      digests[request.id] = evidence.sha256;
+    }
     return {
+      ...evidence,
       id: request.id,
       operation: request.operation,
       crs: request.crs,
@@ -106,15 +120,16 @@ export function setup() {
   });
   console.log('PREFLIGHT ' + JSON.stringify(results));
   if (results.some(r => r.failure)) throw new Error('Raster corpus validation failed');
+  return digests;
 }
 
-export default function () {
+export default function (digests) {
   const iteration = exec.scenario.iterationInTest;
   const request = requests[selected[iteration % selected.length]];
   const fullValidate = shouldFullValidate(iteration);
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate);
+  const result = query(request, fullValidate, digests || {});
   const finish = exec.scenario.progress;
   const phase = finish < 1 ? config.phase : 'drain';
   const tags = {phase, request: request.id, valid: String(!result.failure)};

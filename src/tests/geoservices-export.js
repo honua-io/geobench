@@ -3,6 +3,7 @@
 // Usage: k6 run --env SERVER=honua geoservices-export.js
 //        k6 run --env SERVER=geoserver --env GEOSERVER_GSR_ENABLED=1 geoservices-export.js
 
+import { samplePointMap } from "./map-samples.js";
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
@@ -98,6 +99,7 @@ function runExport(sizeDeg, salt) {
     responseType: "binary",
   });
   var validation = validateImageResponse(res, req.expectedSize);
+  if (validation.ok) samplePointMap(req, res);
   var ok = check(res, {
     "status is 200": function (r) {
       return r.status === 200;
