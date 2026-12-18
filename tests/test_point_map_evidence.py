@@ -4,10 +4,12 @@ import io
 import json
 import math
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +29,16 @@ def replay(headers, counts, track="wms-getmap", server="honua"):
         records = [base64.b64encode(json.dumps(h).encode()).decode() for h in headers]
         path.write_text("".join(f'level=info msg="POINT_MAP {h} {"a"*64} AQ=="\n' for h in records))
         maps.standard(path, track, counts, server)
+
+
+def transparent_png():
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    header = struct.pack(">IIBBBBB", 256, 256, 8, 6, 0, 0, 0)
+    scanlines = bytes((1 + 4 * 256) * 256)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
 
 
 class SampleTests(unittest.TestCase):
@@ -67,6 +79,69 @@ class SampleTests(unittest.TestCase):
         for invalid in [[], [0, 1, 2], [0, 1, 2, 3], [0, 0, 1, 2, 256], [0, 1, 2, 256, 257]]:
             with self.assertRaises(ValueError):
                 run(invalid)
+
+    @patch.object(maps, "verify_png")
+    def test_strict_sample_header_and_json_log_envelope(self, check):
+        header = json.dumps(maps.planned_sample("honua", "wms-getmap", "small", 0))
+
+        def record(raw):
+            encoded = base64.b64encode(raw.encode()).decode()
+            return json.dumps({"msg": f'POINT_MAP {encoded} {"a"*64} AQ=='})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run.log"
+            path.write_text(record(header))
+            maps.standard(path, "wms-getmap", {"small": 1}, "honua")
+            for bad, reason in [
+                (record(header).replace('"msg":', '"msg": "other", "msg":'), "duplicate k6 log"),
+                (record(header.replace('"BBOX":', '"BBOX": "other", "BBOX":')), "duplicate point map header"),
+                (record(header.replace('"iteration": 0', '"iteration": 1e999')), "non-finite point map header"),
+            ]:
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    path.write_text(bad)
+                    maps.standard(path, "wms-getmap", {"small": 1}, "honua")
+            check.assert_called_once()
+
+    @patch.object(maps, "verify_png", return_value=True)
+    def test_strict_renderer_and_preflight_receipts(self, verify):
+        corpus = json.loads((maps.ROOT / "config/raster-corpus-v1.json").read_text())
+        manifest = {"corpus": corpus, "scenarios": []}
+        receipts = [{"id": r["id"], "variants": [{"sha256": "a", "count": 256}]}
+                    for r in corpus["requests"] if r["operation"] == "GetMap"]
+        renderer = "RENDERER_PREPARATION " + json.dumps(receipts)
+        rows = json.dumps([{"id": r["id"], "operation": r["operation"], "crs": r["crs"], "failure": None}
+                           for r in corpus["requests"]])
+        preflight = "PREFLIGHT " + rows
+        with tempfile.TemporaryDirectory() as tmp:
+            attempt = Path(tmp) / "pair"
+            attempt.mkdir()
+            pressure_log = attempt / "pressure-probe.log"
+            preflight_log = attempt / "preflight.log"
+            preflight_file = attempt / "preflight-preflight.json"
+            pressure_log.write_text(json.dumps({"msg": renderer}) + "\n" + json.dumps({"msg": preflight}))
+            preflight_log.write_text(json.dumps({"msg": preflight}))
+            preflight_file.write_text(rows)
+            (attempt / "pressure-probe-preflight.json").write_text(rows)
+
+            def replay_pair():
+                maps.sustained(Path(tmp), manifest, [{"id": "pair"}])
+
+            replay_pair()
+            self.assertEqual(verify.call_count, len(receipts) * 3)
+            duplicate = preflight.replace('"failure":', '"failure": "invalid", "failure":', 1)
+            for path, bad, reason in [
+                (pressure_log, json.dumps({"msg": renderer.replace('"count":', '"count": 1, "count":', 1)}),
+                 "duplicate RENDERER_PREPARATION"),
+                (pressure_log, json.dumps({"msg": renderer, "extra": math.nan}), "non-finite k6 log"),
+                (preflight_log, json.dumps({"msg": duplicate}), "duplicate PREFLIGHT"),
+                (preflight_log, json.dumps({"msg": preflight.replace("null", "Infinity", 1)}), "non-finite PREFLIGHT"),
+                (preflight_file, duplicate.removeprefix("PREFLIGHT "), "duplicate .*preflight.json"),
+            ]:
+                original = path.read_text()
+                path.write_text(bad)
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    replay_pair()
+                path.write_text(original)
 
     @patch.object(maps, "verify_png")
     def test_reject_swapped_and_relabelled_requests_before_pixel_checks(self, check):
@@ -115,27 +190,27 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
 const mocks = {
-  'k6': 'export const check = (r, checks) => Object.values(checks).every(f => f(r));',
+  'k6': 'export const check = (r, checks) => observe(Object.values(checks).every(f => f(r)));',
   'k6/execution': 'export default {scenario};',
   'k6/crypto': 'export default {sha256};',
   'k6/encoding': 'export default {b64encode};',
   'k6/http': 'export default {get};',
   'k6/metrics': 'export class Rate { add() {} } export class Trend extends Rate {}',
 };
-const body = Buffer.alloc(40);
-body.set([137,80,78,71,13,10,26,10]);
-body.write('IHDR', 12);
-body.writeUInt32BE(256, 16);
-body.writeUInt32BE(256, 20);
+const png = Buffer.from(process.argv[1], 'base64');
+const corrupt = Buffer.from(png);
+corrupt[corrupt.length - 1] ^= 1;
 const sha256 = (v, format) => createHash('sha256').update(v).digest(format);
 const rows = [];
 for (const server of ['honua', 'geoserver']) {
   for (const track of ['wms-getmap', 'wms-reprojection', 'geoservices-export', 'wms-filtered']) {
-    const requests = [], headers = [], scenario = {name: 'warmup', iterationInTest: 0};
+    const requests = [], headers = [], checks = [], scenario = {name: 'warmup', iterationInTest: 0};
+    let body = png;
     const context = vm.createContext({
       __ENV: {SERVER: server, WMS_FILTERED_ENCODING: 'cql', GEOSERVER_GSR_ENABLED: '1'},
       __VU: server === 'honua' ? 1 : 9, __ITER: server === 'honua' ? 210 : 8,
       scenario, sha256, b64encode: v => Buffer.from(v).toString('base64'),
+      observe(ok) { checks.push(ok); return ok; },
       get(url, options) {
         assert.equal(options.redirects, 0);
         requests.push(url);
@@ -162,6 +237,7 @@ for (const server of ['honua', 'geoserver']) {
     const suite = mod.namespace, scenarios = suite.options.scenarios;
     suite[scenarios.warmup.exec]();
     assert.equal(headers.length, 0);
+    assert.deepEqual(checks.splice(0), [true, true, true]);
     const warmup = requests.splice(0), first = [];
     for (const [name, spec] of Object.entries(scenarios)) {
       if (name === 'warmup') continue;
@@ -169,17 +245,27 @@ for (const server of ['honua', 'geoserver']) {
       for (const i of [0, 1, 2, 3, 256, 65536]) {
         scenario.iterationInTest = i;
         suite[spec.exec]();
+        assert.deepEqual(checks.splice(0), [true]);
         if (i === 0) first.push(requests.at(-1));
         assert.equal(headers.length, i === 3 ? 0 : 1);
         if (headers.length) rows.push([server, track, name, i, headers.pop()]);
       }
+      // Iteration 3 is unsampled. Its live checks must still catch truncation.
+      scenario.iterationInTest = 3;
+      for (const invalid of [png.subarray(0, 33), png.subarray(0, -12), corrupt, Buffer.concat([png, Buffer.alloc(1)])]) {
+        body = invalid;
+        suite[spec.exec]();
+        assert.deepEqual(checks.splice(0), [false]);
+        assert.equal(headers.length, 0);
+      }
+      body = png;
     }
     assert.equal(warmup.length, 3);
     assert.notDeepEqual(warmup, first);
   }
 }
 console.log(JSON.stringify(rows));
-"""], cwd=maps.ROOT, capture_output=True, text=True, check=True)
+""", base64.b64encode(transparent_png()).decode()], cwd=maps.ROOT, capture_output=True, text=True, check=True)
         rows = json.loads(result.stdout)
         self.assertEqual(len(rows), 2 * 4 * 3 * 5)
         for server, track, name, iteration, header in rows:
@@ -207,6 +293,36 @@ class SymbolTests(unittest.TestCase):
         for wrong in [[], points[1:], points + [(83, 152)]]:
             with self.assertRaises(ValueError):
                 maps.check_pixels(self.png(wrong), x, y)
+
+    def test_clipped_symbols_still_need_area_and_color(self):
+        # Supersample a five-pixel disc, placing its center on the outer
+        # pixel boundary to exercise antialiasing and maximum clipping.
+        disc = Image.new("RGBA", (48, 48))
+        ImageDraw.Draw(disc).ellipse((4, 4, 43, 43), fill=(45, 105, 165, 255))
+        disc = disc.resize((6, 6), Image.Resampling.BOX)
+
+        def check(image, x, y):
+            data = io.BytesIO()
+            image.save(data, "PNG")
+            return maps.check_pixels(data.getvalue(), np.array([x]), np.array([y]))
+
+        for x, y in ((0, 0), (255, 255), (0, 255), (255, 0), (128, 0), (128, 255), (1, 128), (254, 128)):
+            with self.subTest(center=(x, y)):
+                image = Image.new("RGBA", (256, 256))
+                image.paste(disc, (x - 3 + int(x >= 254), y - 3 + int(y >= 254)))
+                self.assertTrue(check(image, x, y))
+                for dot in ((45, 105, 165, 255), (255, 0, 0, 128)):
+                    image = Image.new("RGBA", (256, 256))
+                    image.putpixel((x, y), dot)
+                    with self.assertRaisesRegex(ValueError, "insufficient point symbol area"):
+                        check(image, x, y)
+
+        # Outside centers can leave a fringe of ink or be clipped entirely.
+        for x in (-1, 256):
+            image = Image.new("RGBA", (256, 256))
+            self.assertFalse(check(image, x, 128))
+            image.paste(disc, (x - 3, 125))
+            self.assertFalse(check(image, x, 128))
 
     def test_single_pixel_or_wrong_color_is_not_a_point_symbol(self):
         point = np.array([127])

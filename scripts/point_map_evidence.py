@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import io
-import json
 import math
 import re
 import runpy
@@ -12,6 +11,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
+
+from evidence_json import unique_json
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACKS = {"wms-getmap": "map", "wms-reprojection": "map", "wms-filtered": "filter",
@@ -114,13 +115,17 @@ def check_pixels(png, x, y):
     interior = opacity >= 225
     require(np.all(np.abs(rgba[interior, :3].astype(int) - [45, 105, 165]) <= 8),
             "incorrect point symbol color")
-    # A correctly positioned, isolated dot cannot stand in for a disk. Count
-    # near-opaque pixels around every center with an unclipped 5x5 neighborhood.
-    inside = (x >= 2) & (x < 254) & (y >= 2) & (y < 254)
-    xx, yy = x[inside], y[inside]
-    covered = sum(interior[yy + j, xx + i].astype(np.uint8)
-                  for i in range(-2, 3) for j in range(-2, 3))
-    require(np.all(covered >= 7), "insufficient point symbol area")
+    # Check each visible center once. Zero padding keeps the 5x5 window on
+    # its own edge. Allow for half or quarter discs and antialiasing, but a
+    # single pixel cannot stand in for a symbol even in a corner.
+    yy, xx = np.nonzero(visible)
+    padded = np.pad(interior, 2)
+    covered = sum(padded[yy + j, xx + i].astype(np.uint8)
+                  for i in range(5) for j in range(5))
+    clip_x = (xx < 2) | (xx >= 254)
+    clip_y = (yy < 2) | (yy >= 254)
+    minimum = np.where(clip_x & clip_y, 2, np.where(clip_x | clip_y, 3, 7))
+    require(np.all(covered >= minimum), "insufficient point symbol area")
     return bool(visible.any())
 
 
@@ -204,6 +209,17 @@ def planned_sample(server, track, scenario, iteration):
             "iteration": iteration, "params": params, "request_sha256": hashlib.sha256(target.encode()).hexdigest()}
 
 
+def log_message(line, marker):
+    record = unique_json(line, "k6 log")
+    require(isinstance(record, dict) and isinstance(record.get("msg"), str)
+            and record["msg"].startswith(marker), f"invalid {marker.strip()} log message")
+    return record["msg"]
+
+
+def log_payload(line, marker):
+    return unique_json(log_message(line, marker)[len(marker):], marker.strip())
+
+
 def standard(log, track, counts, server):
     suffix = TRACKS[track]
     require(counts, f"{log}: missing map request counts")
@@ -217,9 +233,13 @@ def standard(log, track, counts, server):
         for line in stream:
             if "POINT_MAP " not in line:
                 continue
-            match = SAMPLE.search(line)
+            if line.lstrip().startswith("{"):
+                line = log_message(line, "POINT_MAP ")
+                match = SAMPLE.fullmatch(line)
+            else:
+                match = SAMPLE.search(line)
             require(match and line.count("POINT_MAP ") == 1, f"{log}: malformed map sample")
-            header = json.loads(base64.b64decode(match[1], validate=True))
+            header = unique_json(base64.b64decode(match[1], validate=True), "point map header")
             scenario, iteration = header["scenario"], header["iteration"]
             require(type(iteration) is int and iteration in expected.get(scenario, ()),
                     f"{log}: unexpected or duplicate point map sample")
@@ -241,8 +261,7 @@ def renderer_preparation(log, requests, cache):
     with log.open() as stream:
         for line in stream:
             if "RENDERER_PREPARATION " in line:
-                msg = json.loads(line)["msg"]
-                receipts.append(json.loads(msg.removeprefix("RENDERER_PREPARATION ")))
+                receipts.append(log_payload(line, "RENDERER_PREPARATION "))
     maps = [request for request in requests.values() if request["operation"] == "GetMap"]
     require(len(receipts) == 1 and [r["id"] for r in receipts[0]] == [r["id"] for r in maps],
             f"{log}: incomplete renderer preparation")
@@ -257,7 +276,7 @@ def renderer_preparation(log, requests, cache):
 
 
 def sustained(directory, manifest, attempts):
-    corpus = json.loads((ROOT / "config/raster-corpus-v1.json").read_text())
+    corpus = unique_json((ROOT / "config/raster-corpus-v1.json").read_text(), "map corpus")
     require(manifest["corpus"] == corpus, "unexpected sustained map corpus")
     requests = {q["id"]: q for q in corpus["requests"]}
     cache = {}
@@ -269,13 +288,12 @@ def sustained(directory, manifest, attempts):
         for name in names:
             prefix = directory / attempt["id"] / name
             path = Path(f"{prefix}-preflight.json")
-            rows = json.loads(path.read_text())
+            rows = unique_json(path.read_text(), str(path))
             with Path(f"{prefix}.log").open() as stream:
                 logged = []
                 for line in stream:
                     if "PREFLIGHT " in line:
-                        message = json.loads(line)["msg"]
-                        logged.append(json.loads(message.removeprefix("PREFLIGHT ")))
+                        logged.append(log_payload(line, "PREFLIGHT "))
             require(logged == [rows], f"{path}: map preflight log mismatch")
             require([row["id"] for row in rows] == list(requests), f"{path}: missing point map preflight")
             for row in rows:
