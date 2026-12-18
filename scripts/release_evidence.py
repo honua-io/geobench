@@ -1,7 +1,7 @@
 """Verify one pinned deployment across every arm of an AWS release campaign.
 
 The local k6 container in a paired receipt is a four-CPU fixture. The
-remote generator is checked separately by each runner's evidence replay.
+remote generator receipts must independently match the release.
 """
 
 import hashlib
@@ -13,6 +13,10 @@ from feature_contract import fingerprint
 from geoserver_runtime import release_inventory
 
 SERVERS = ("honua", "geoserver")
+# SHA-256 of seed-42 small SQL, and the v2 fingerprint of small + complex
+# SQL produced by run-feature-campaign.py with the default dataset sizes.
+SMALL = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276"
+COMPLEX = "c34c967687eb95e11440dd70f427dbeeb0eb4a021ad97ee03efb84061a242d26"
 ROLES = {*SERVERS, "postgis", "k6"}
 PLACEMENT = {"honua": "4-5,12-13", "geoserver": "4-5,12-13", "postgis": "6-7,14-15", "k6": "0-3,8-11"}
 
@@ -80,8 +84,29 @@ def _paired(directory, release):
     for server in SERVERS:
         receipt = _read(directory / f"{server}-runtime.json")
         _harness(receipt, release)
+        _require(receipt["dataset_sha256"] == SMALL, "unexpected small fixture")
         for name, role in _services(server):
             _runtime(role, receipt["services"][name], release)
+
+
+def _generator(directory, release, tracks):
+    _require(tracks, "expected timed generator tracks")
+    for track in tracks:
+        _require(re.fullmatch("[a-zA-Z0-9_-]+", track), "invalid track name")
+        for server, port in (("honua", 8081), ("geoserver", 8082)):
+            receipt = _read(directory / "generators" / f"{server}-{track}-run1.json")
+            _require(receipt["image_id"] == release["images"]["k6"], "remote k6 image differs from release")
+            _require(receipt["server"] == server and receipt["suite"] == track and receipt["run"] == 1
+                     and receipt["endpoint"] == f"http://{receipt['sut_host']}:{port}",
+                     f"{server}/{track} generator target differs from release")
+
+
+def _benchmark(directory, release):
+    _paired(directory, release)
+    metadata = _read(directory / "benchmark-metadata.json")
+    _require(metadata["load_generator"]["image_id"] == release["images"]["k6"],
+             "benchmark k6 image differs from release")
+    _generator(directory, release, metadata["tests"])
 
 
 def _imagery(path, release):
@@ -125,6 +150,8 @@ def _attempt(directory, attempt, manifest, release, containers):
 
 def _feature(directory, release, containers):
     manifest = _read(directory / "campaign.json")
+    dataset = {"v1": SMALL, "v2": COMPLEX, "raster": SMALL}[manifest["corpus_key"]]
+    _require(manifest["dataset_sha256"] == dataset, "unexpected feature fixture")
     harness = manifest["harness"]
     _require(harness["commit"] == release["geobench_commit"] and harness["dirty"] is False,
              "feature harness differs from release")
@@ -151,6 +178,7 @@ def _raster(path, release, source, *, invalid=False):
     for pair in manifest["pairs"]:
         directory = _child(path.parent, pair["results_dir"])
         _paired(directory, release)
+        _generator(directory, release, manifest["scenarios"])
         failures = raster_preflight.verify(directory, scenarios, source)
         _require(bool(failures) == invalid, f"unexpected GeoTIFF preflight verdict in {directory}")
     return failures
@@ -166,10 +194,10 @@ def verify(root, index, source, invalid_raster):
         for name in index.get(field, []):
             _feature(_child(root, name), release, containers)
     for name in index["benchmark"]:
-        _paired(_child(root, name), release)
+        _benchmark(_child(root, name), release)
     for group in index["benchmark_calibration"]:
         for name in group["four"] + group["eight"]:
-            _paired(_child(root, name), release)
+            _benchmark(_child(root, name), release)
     for name in index.get("unsupported", []):
         path = _child(root, name)
         _paired(path.parent, release)

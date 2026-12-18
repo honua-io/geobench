@@ -48,12 +48,44 @@ class TestRelease(unittest.TestCase):
 
     def paired(self, name):
         results = {}
+        image = self.pins["images"]["k6"]
+        self.write(f"{name}/benchmark-metadata.json", {"load_generator": {"image_id": image}, "tests": {"wcs": {}}})
         for server in evidence.SERVERS:
+            self.generator(name, server, image)
             services = {key: self.service(role) for key, role in evidence._services(server)}
-            receipt = {**self.harness, "services": services}
+            receipt = {**self.harness, "services": services, "dataset_sha256": evidence.SMALL}
             self.write(f"{name}/{server}-runtime.json", receipt)
             results[server] = receipt
         return results
+
+    def generator(self, name, server, image, port=None):
+        port = port or {"honua": 8081, "geoserver": 8082}[server]
+        self.write(f"{name}/generators/{server}-wcs-run1.json",
+                   {"image_id": image, "sut_host": "sut", "endpoint": f"http://sut:{port}",
+                    "server": server, "suite": "wcs", "run": 1})
+
+    def test_rejects_wrong_remote_image_port_and_data(self):
+        self.index["benchmark_calibration"] = [{"four": ["four"], "eight": ["eight"]}]
+        self.paired("four")
+        self.paired("eight")
+        self.generator("four", "geoserver", "sha256:" + "f" * 64)
+        with self.assertRaisesRegex(ValueError, "remote k6"):
+            self.verify()
+        self.generator("four", "geoserver", self.pins["images"]["k6"], 8081)
+        with self.assertRaisesRegex(ValueError, "target"):
+            self.verify()
+        receipt = self.paired("four")["honua"]
+        self.write("four/honua-runtime.json", {**receipt, "dataset_sha256": "2" * 64})
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            self.verify()
+
+    def test_rejects_wrong_generator_on_raster_pair(self):
+        self.index["raster"] = ["case.json"]
+        self.write("case.json", {"scenarios": {"wcs": ["large"]}, "pairs": [{"results_dir": "pair"}]})
+        self.paired("pair")
+        self.generator("pair", "honua", "sha256:" + "f" * 64)
+        with self.assertRaisesRegex(ValueError, "remote k6"):
+            self.verify()
 
     def verify(self):
         return evidence.verify(self.root, self.index, "source", lambda path: {"failed": {"wcs/large": ["geoserver"]}})
@@ -150,7 +182,8 @@ class TestRelease(unittest.TestCase):
         self.index["feature"] = ["feature"]
         images = {role: {"id": image} for role, image in self.pins["images"].items()}
         images["honua"]["labels"] = self.labels
-        manifest = {"images": images, "harness": {"commit": "d" * 40, "dirty": False},
+        manifest = {"images": images, "corpus_key": "v2", "dataset_sha256": evidence.COMPLEX,
+                    "harness": {"commit": "d" * 40, "dirty": False},
                     "host_identity": {"docker_engine": "engine"}, "effective_compose": {},
                     "generator_budget": {"cpus": 8, "memory_bytes": 4 * 1024**3}}
 
@@ -179,6 +212,9 @@ class TestRelease(unittest.TestCase):
         self.write("feature/attempts.json", [attempt(server, "pair1") for server in evidence.SERVERS])
         observer = attempt("honua", "observer-ab-pair1")
         self.write("feature/observer-ab-report.json", {"attempts": [observer]})
+        self.write("feature/campaign.json", {**manifest, "dataset_sha256": evidence.SMALL})
+        with self.assertRaisesRegex(ValueError, "feature fixture"):
+            self.verify()
         self.write("feature/campaign.json", manifest)
         self.verify()
         self.write("feature/observer-ab-report.json", {"attempts": [observer, observer]})

@@ -80,6 +80,7 @@ from feature_runtime import (
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
 from geoserver_runtime import runtime_jars
+from honua_runtime import coreclr_mapped
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -323,11 +324,8 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
                     dict(planner_entries) != HONUA_PROFILES[honua_profile]):
                 raise ValueError(f"Honua planner configuration drift: {honua_profile}")
             helper = images.get("postgis", {}).get("id")
-            maps = read_process_file(identity, "/proc/1/maps", helper)
-            result[name]["coreclr_mapped"] = "libcoreclr" in maps or "libclrjit" in maps
+            result[name]["coreclr_mapped"] = coreclr_mapped(identity, helper, images[role]["labels"])
             result[name]["command"] = read_process_file(identity, "/proc/1/cmdline", helper).replace("\x00", " ").strip()
-            if images[role]["labels"].get("honua.runtime.compilation") == "native-aot" and result[name]["coreclr_mapped"]:
-                raise ValueError("Honua runtime contradicts its Native AOT image label")
         budget = load_budget if name == "k6" else BUDGET
         if info["Image"] != images[role]["id"] or result[name]["cpus"] != budget["cpus"] or result[name]["memory"] != budget["memory_bytes"]:
             raise ValueError(f"Runtime image/resource drift: {name}")
