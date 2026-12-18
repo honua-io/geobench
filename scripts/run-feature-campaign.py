@@ -615,8 +615,8 @@ def validate_database(database, corpus_key):
 
 
 def gate_comparison(directory, manifest):
-    """Do not collect diagnostic windows when either shared control failed."""
-    if record_invalid_windows(manifest):
+    """Require replayed controls before collecting a comparison with rotation."""
+    if balanced_calibration(manifest) or record_invalid_windows(manifest):
         from paired_features import verify_calibrations
         verify_calibrations(directory, manifest)
 
@@ -945,10 +945,14 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup and 3s measurement (60s each for v2 OGC)")
     parser.add_argument("--record-invalid-windows", action="store_true",
                         help="Retain fully drained failed windows for a complete isolated v2 OGC comparison")
+    parser.add_argument("--rotate-v1-controls", action="store_true",
+                        help="Rotate all three controls on each fixture for a complete isolated v1 OGC comparison")
     parser.add_argument("--calibration", type=Path)
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
     args = parser.parse_args()
+    if args.rotate_v1_controls and (args.protocol != "ogc" or args.corpus != "v1" or args.record_invalid_windows):
+        parser.error("--rotate-v1-controls requires v1 OGC with strict window validation")
     if args.v2_ogc_work_mem_mib is not None and (args.protocol != "ogc" or args.corpus != "v2"):
         parser.error("--v2-ogc-work-mem-mib requires --protocol ogc --corpus v2")
     tuned_comparison = args.v2_ogc_work_mem_mib is not None and args.mode == "comparison"
@@ -1084,6 +1088,7 @@ def main():
         manifest.update(smoke_schedule(corpus_key, args.protocol))
     if args.record_invalid_windows:
         manifest["record_invalid_windows"] = True
+    if args.record_invalid_windows or args.rotate_v1_controls:
         manifest["calibration_design"] = BALANCED_DESIGN
         balanced_calibration(manifest)
     manifest["binding"] = fingerprint(manifest)
@@ -1100,8 +1105,8 @@ def main():
                     or existing.get("v2_ogc_work_mem_mib") != args.v2_ogc_work_mem_mib):
                 raise ValueError("Resume refused before writing artifacts: configuration/harness fingerprint differs, or --resume missing")
             validate_ogc_work_mem(existing)
-            if tuned_comparison and not balanced_calibration(existing):
-                raise ValueError("Resume refused: tuned comparisons require balanced calibration")
+            if (tuned_comparison or args.rotate_v1_controls) and not balanced_calibration(existing):
+                raise ValueError("Resume refused: expected balanced calibration")
         if args.calibration:
             calibration = json.loads(args.calibration.read_text())
             archive = directory / "calibration"

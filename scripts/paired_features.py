@@ -217,9 +217,12 @@ def observer_report(directory, plan):
     return observer_path, observer
 
 
-def require_design(plan):
-    required = plan["protocol"] == "ogc" and plan.get("corpus_key") == "v2"
-    require(balanced_calibration(plan) == required, "Complex OGC comparisons require within-fixture rotation")
+def require_design(plan, *, allow_legacy_v1=False):
+    # Only offline replay can read pre-rotation v1 receipts.
+    if allow_legacy_v1 and plan.get("corpus_key") == "v1" and "calibration_design" not in plan:
+        return False
+    required = plan["protocol"] == "ogc" and plan.get("corpus_key") in ("v1", "v2")
+    require(balanced_calibration(plan) == required, "Paired OGC comparisons require within-fixture rotation")
     return required
 
 
@@ -248,7 +251,7 @@ def verify_calibration_archive(directory, plan):
 def verify_calibrations(directory, plan):
     directory = directory.resolve()
     generator = read(directory / "generator-probe.json")
-    if require_design(plan):
+    if require_design(plan, allow_legacy_v1=True):
         summary = verify_balanced(directory, plan, generator)
         verify_calibration_archive(directory, plan)
     else:
@@ -292,6 +295,8 @@ def campaign(directory, step, job, revision):
     args = [*common, "--mode", "comparison", "--scenarios", ",".join(scenarios), "--output", directory]
     if job["corpus"] == "v2" and job["protocol"] == "ogc":
         args.append("--record-invalid-windows")
+    elif job["corpus"] == "v1" and job["protocol"] == "ogc":
+        args.append("--rotate-v1-controls")
     if "v2_ogc_work_mem_mib" in job:
         args.extend(["--v2-ogc-work-mem-mib", str(job["v2_ogc_work_mem_mib"])])
     step("prepare")
@@ -328,7 +333,7 @@ def campaign(directory, step, job, revision):
     try:
         run(directory, FEATURE, *args, "--resume", "--calibration", directory / "calibration-honua.json")
     finally:
-        if plan.get("record_invalid_windows"):
+        if balanced_calibration(plan):
             write(directory / "generator-probe-after.json", probe(remote, plan["images"]["k6"]))
     step("verify-comparison")
     require(probe(remote, plan["images"]["k6"]) == generator, "Generator drift after comparison")

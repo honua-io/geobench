@@ -157,6 +157,8 @@ def feature_job(protocol, corpus):
         argv.extend(["--corpus", corpus])
         if protocol == "ogc":
             argv.append("--record-invalid-windows")
+    elif corpus == "v1" and protocol == "ogc":
+        argv.append("--rotate-v1-controls")
     return {"id": feature_id(protocol, corpus), "runner": "feature", "protocol": protocol, "corpus": corpus,
             "scenarios": rows, "env": {}, "argv": argv}
 
@@ -358,9 +360,10 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
                                      verify_v1_ogc=job["id"] == "feature-ogc")
     require(report == load(directory / "report.json"), "feature report differs from raw evidence")
     recording = feature_evidence.record_invalid_windows(manifest)
-    if recording:
+    if recording or feature_evidence.balanced_calibration(manifest):
         require(load(directory / "generator-probe-after.json") == load(directory / "generator-probe.json"),
                 "generator identity changed during feature measurements")
+    if recording:
         require(report.get("accounted") is True, f"feature evidence incomplete: {report['publication_failures']}")
     require(report["publishable"] is True or (recording and invalid_measurements is not None and report["invalid_scenarios"]),
             f"feature evidence failed: {report['publication_failures']}")
@@ -1157,6 +1160,12 @@ def _checked_ogc_preflight(directory, manifest, attempt):
     require(not failed, f"{attempt['id']}: failed measurement preflight")
     path = preflight_hashes(directory, attempt, ["oracle.json"])
     config = load(path / "preflight-input.json")
+    check_ogc_preflight_input(manifest, attempt, config)
+    return path, config, load(path / "oracle.json")
+
+
+def check_ogc_preflight_input(manifest, attempt, config):
+    corpus = manifest["corpus"]
     metadata = {k: v for k, v in corpus.items() if k != "requests"}
     check_fields(config, {**metadata, "phase": "warmup", "duration": 1, "drain": DRAIN_SECONDS,
                           "scenario": corpus["requests"][0]["id"], "vus": 1, "validation_sample_rate": 1})
@@ -1165,7 +1174,6 @@ def _checked_ogc_preflight(directory, manifest, attempt):
     urls = [urlparse(request["url"]) for request in requests]
     require(urls[0].port and all(url.netloc == f"{host}:{urls[0].port}" for url in urls),
             f"{attempt['id']}: incorrect measurement endpoint")
-    return path, config, load(path / "oracle.json")
 
 
 def query_oracle_fingerprint(source):
@@ -1177,8 +1185,12 @@ def query_oracle_fingerprint(source):
 
 
 def check_v1_ogc_preflight(directory, manifest, attempt):
-    # v1 embeds each expected page in every k6 input, without a separate values file.
     _, config, source = _checked_ogc_preflight(directory, manifest, attempt)
+    return check_inline_oracle(manifest, attempt, config, source)
+
+
+def check_inline_oracle(manifest, attempt, config, source):
+    # v1 embeds each expected page in every k6 input, without a separate values file.
     settings = {"protocol", "duration", "drain", "phase", "scenario", "vus",
                 "validation_sample_rate", "require_exact_count"}
     inline = {key: value for key, value in config.items() if key not in settings}

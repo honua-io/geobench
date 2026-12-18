@@ -185,20 +185,23 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
 
 
 
+def _complete_ogc_comparison(manifest, corpus_key):
+    fixed = {r["id"] for r in manifest["corpus"]["requests"]}
+    scenarios = fixed | {f"mixed:vus:{n}" for n in CONCURRENCY}
+    expected = {"mode": "comparison", "protocol": "ogc", "corpus_key": corpus_key, "reuse_fixture": False,
+                "servers": ["honua", "geoserver"], "validation_sample_rate": 100,
+                "number_matched_policy": "Exact", "compression": "identity", **MODES["comparison"]}
+    return (not manifest.get("smoke") and bool(manifest.get("isolated_generator"))
+            and len(fixed) == 11 and set(manifest["corpus"]["mixed"]) <= fixed
+            and len(manifest["scenarios"]) == len(scenarios) and set(manifest["scenarios"]) == scenarios
+            and all(manifest.get(k) == v for k, v in expected.items()))
+
+
 def record_invalid_windows(manifest):
     """Only a closed-loop, complete, isolated v2 OGC comparison may retain failed windows."""
     if "record_invalid_windows" not in manifest:
         return False
-    fixed = {r["id"] for r in manifest["corpus"]["requests"]}
-    scenarios = fixed | {f"mixed:vus:{n}" for n in CONCURRENCY}
-    expected = {"mode": "comparison", "protocol": "ogc", "corpus_key": "v2", "reuse_fixture": False,
-                "servers": ["honua", "geoserver"], "validation_sample_rate": 100,
-                "number_matched_policy": "Exact", "compression": "identity", **MODES["comparison"]}
-    if (manifest["record_invalid_windows"] is not True or manifest.get("smoke")
-            or not manifest.get("isolated_generator") or len(fixed) != 11
-            or not set(manifest["corpus"]["mixed"]) <= fixed
-            or len(manifest["scenarios"]) != len(scenarios) or set(manifest["scenarios"]) != scenarios
-            or any(manifest.get(k) != v for k, v in expected.items())):
+    if manifest["record_invalid_windows"] is not True or not _complete_ogc_comparison(manifest, "v2"):
         raise ValueError("Recording invalid windows requires the complete isolated v2 OGC comparison")
     return True
 
@@ -210,7 +213,10 @@ def balanced_calibration(manifest):
     """Older archived campaigns used independent local and remote fixtures."""
     if "calibration_design" not in manifest:
         return False
-    if (manifest["calibration_design"] != BALANCED_DESIGN or not record_invalid_windows(manifest)
+    recording = record_invalid_windows(manifest)
+    v1 = (manifest.get("corpus_key") == "v1" and manifest["corpus"].get("version") == 1
+          and "v2_ogc_work_mem_mib" not in manifest and _complete_ogc_comparison(manifest, "v1"))
+    if (manifest["calibration_design"] != BALANCED_DESIGN or not (recording or v1)
             or manifest["scenarios"][0] != "mixed:vus:10" or len(manifest["corpus"]["mixed"]) != 10):
         raise ValueError("Unexpected calibration design or workload")
     return True

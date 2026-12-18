@@ -38,7 +38,7 @@ class ControlReviewTest(unittest.TestCase):
 
     def test_raw_replay_checks_both_phases_and_rejects_reuse(self):
         hashes = {}
-        plan = {"corpus": {"mixed": ["parcel"]}, "warmup": 180, "measurement": 120}
+        plan = {"corpus_key": "v2", "corpus": {"mixed": ["parcel"]}, "warmup": 180, "measurement": 120}
         attempt = {"repetition": 1, "id": "attempt", "artifact_sha256": hashes}
         row = {"repetition": 1, "measurement_seconds": 120}
         for phase in ("warmup", "measurement"):
