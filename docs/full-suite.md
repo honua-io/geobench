@@ -493,6 +493,26 @@ harness snapshots, runtime settings and original output together. The
 [verifier](../scripts/full_suite.py) documents the private index format in
 `--help`. Paths in it are relative to the index file.
 
+For a new GeoServer 3.0.3 campaign, freeze a `release` object in the index
+before running. Set `geoserver_version` to `3.0.3`, `geobench_commit` and
+`honua_revision` to the full 40-character Git revisions, and `images` to an
+object containing the actual Docker image IDs for `honua`, `geoserver`,
+`postgis` and `k6`. Each ID includes `sha256:` and 64 hex digits. Set
+`GEOBENCH_RETAIN_RASTER_PREFLIGHT=1` for the GeoTIFF runs. Keep the source
+TIFF, its checksum, publication metadata and preflight TIFFs in the private
+archive for pixel replay.
+
+Run `python3 -B scripts/full_suite.py --verify "$INDEX" --require-release`
+on the review host. This option rejects missing pins. Every index with
+pins triggers the same deployment checks, including the controls and
+excluded results. Older indexes without pins can still be reviewed but
+cannot qualify as a verified release. Check `release_verified` in
+`review.json` and compare the pins against the independently retained
+deployment records. A true value means the deployment checks passed and
+all planned cases are accounted for. Some may be invalid or unsupported.
+The command exits with a nonzero status unless every case has valid
+measurements.
+
 The reviewer rejects duplicate JSON keys and non-finite values in the
 index and metadata. For raster downloads it compares the calibration and
 measurement records for the same product, request, server configuration

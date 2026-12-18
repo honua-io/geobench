@@ -1,6 +1,9 @@
 """Expand the AWS comparison into runner inputs or verify an archived campaign.
 
 Pass --verify index.json to check an archive. Paths are relative to that file.
+Add --require-release to reject historical campaigns without release pins.
+The optional "release" object binds geoserver_version, honua_revision,
+geobench_commit and images (honua, geoserver, postgis, k6) to every run.
 "benchmark", "feature" and "wms_replay" list result directories. "raster"
 lists manifest files. "raster_calibration" is a {four, eight, result}
 mapping to 4-CPU summary, 8-CPU summary and comparison report paths,
@@ -55,6 +58,7 @@ import k6_results
 import paired_features
 import point_map_evidence
 import raster_identity
+import release_evidence
 import tile_evidence
 from evidence_json import unique_json
 from feature_contract import (
@@ -1787,7 +1791,7 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
             "supplemental_withheld_cells": sorted(withheld), "invalid_supplemental_calibrations": failures}
 
 
-def verify(index_path, *, replay_workers=1):
+def verify(index_path, *, replay_workers=1, require_release=False):
     index = unique_json(index_path.read_bytes(), "index")
     require(isinstance(index, dict), "expected an index object")
     root = index_path.parent
@@ -1882,11 +1886,17 @@ def verify(index_path, *, replay_workers=1):
         require("feature_control" not in index, "tuned OGC cannot reuse legacy controls")
         profile["v2_ogc_work_mem_mib"] = mib
         jobs["feature-ogc-v2"] = {**jobs["feature-ogc-v2"], **profile}
-    require(required <= index.keys() <= required | optional | profile.keys(), "invalid or incomplete index keys")
+    require(required <= index.keys() <= required | optional | profile.keys() | {"release"}, "invalid or incomplete index keys")
     for field in required | optional:
         require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
                 f"malformed {field} index")
     benchmark_dirs = [root / name for name in index["benchmark"]]
+    checked_release = {}
+    if "release" in index:
+        check("release", lambda: checked_release.update(
+            release_evidence.verify(root, index, PLAN["raster_source_sha256"], invalid_raster)))
+    elif require_release:
+        issues.append("release pins required")
     check("benchmark", series)
     for path in index["feature"]:
         check(f"feature {path}", lambda path=path: add(
@@ -1948,6 +1958,7 @@ def verify(index_path, *, replay_workers=1):
     covered.difference_update(invalid_cells)
     unaccounted = planned - covered - unsupported_cells - invalid_cells
     return {"complete": covered == planned and not issues, "accounted": not unaccounted and not issues,
+            "release": checked_release or None, "release_verified": bool(checked_release) and not unaccounted and not issues,
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
             **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
@@ -1958,12 +1969,15 @@ def verify(index_path, *, replay_workers=1):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="INDEX")
+    parser.add_argument("--require-release", action="store_true", help="reject campaigns without release pins")
     args = parser.parse_args(argv)
+    if args.require_release and not args.verify:
+        parser.error("--require-release needs --verify INDEX")
     if not args.verify:
         print(json.dumps(inventory(), indent=2))
         return 0
     try:
-        result = verify(args.verify)
+        result = verify(args.verify, require_release=args.require_release)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         result = {"complete": False, "accounted": False, "issues": [f"invalid index: {exc}"]}
     print(json.dumps(result, indent=2))

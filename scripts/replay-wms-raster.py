@@ -298,6 +298,10 @@ def main():
     if before != after:
         errors.append("container lifecycle, identity, resources or configuration changed")
     summary = {"schema": 1, "started_utc": start, "finished_utc": datetime.now(UTC).isoformat(),
+               "geobench_commit": subprocess.check_output(
+                   ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, text=True).strip(),
+               "geobench_dirty": bool(subprocess.check_output(
+                   ["git", "status", "--porcelain", "--untracked-files=no"], cwd=Path(__file__).parent)),
                "source_sha256": SOURCE_SHA256, "bases": bases, "moving": args.moving,
                "generator": metadata, "clients": args.clients, "edge_control": proofs["edge_control"]["verdict"],
                "shared_replay_sha256": hashlib.sha256(Path(replay.__file__).read_bytes()).hexdigest(),

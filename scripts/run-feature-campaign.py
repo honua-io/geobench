@@ -1042,7 +1042,8 @@ def main():
                 "budget": BUDGET, "generator_budget": load_budget,
                 "seed": args.seed, "images": images, "corpus": corpus,
                 "host_identity": host_identity(),
-                "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
+                "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint(),
+                            "dirty": bool(command("git", "status", "--porcelain", "--untracked-files=no"))},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
                 "effective_compose": {s: make_compose(
