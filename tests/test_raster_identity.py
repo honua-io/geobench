@@ -155,11 +155,30 @@ class RasterIdentityTests(unittest.TestCase):
         for rep in range(1, suite.REPETITIONS + 1):
             for port, arm in enumerate(suite.SERVERS, 8080):
                 pair = Path(directory) / f"pair-{rep}"
+                self.save(pair / f"{arm}-wcs-run1.json", {"metrics": {
+                    **{"http_reqs{bbox_size:" + name + "}": {"count": 300} for name in names},
+                    **{"http_req_duration{bbox_size:" + name + "}": {"p(95)": 20} for name in names}}})
                 base = f"http://sut:{port}"
                 self.save(pair / "generators" / f"{arm}-wcs-run1.json", {"endpoint": base})
                 self.save(pair / f"{arm}-response-shapes.json", {
                     "entries": [{"suite": "wcs", "request": name, "url": f"{base}/wcs?size={name}",
                                  "sha256": "c" * 64} for name in names]})
+
+    def test_tiff_near_boundary_requires_unrounded_calibration(self):
+        for path in ("4", "8"):
+            self.products(path)
+        trials = [geotiff(cpus, 1) for cpus in (4, 8)]
+        trials[1]["groups"][0]["scenarios"]["wcs/small"]["arms"]["honua"]["p95"]["median"] = 21
+        for i in range(1, 6):
+            path = self.root / "8" / f"pair-{i}" / "honua-wcs-run1.json"
+            data = json.loads(path.read_text())
+            data["metrics"]["http_req_duration{bbox_size:small}"]["p(95)"] = 21.04
+            path.write_text(json.dumps(data))
+        with patch.object(suite, "replay_raster", side_effect=[(t, {}, {}) for t in trials]):
+            _, _, failures = suite.raster_calibration(self.root, self.controls(trials), control_vu=1)
+        self.assertEqual(len(failures), 1)
+        self.assertAlmostEqual(failures[0]["p95_delta_pct"], 5.2)
+        self.assertEqual(failures[0]["display_p95_delta_pct"], 5)
 
     def test_tiff_calibration_binds_lower_load_and_shares_raw_hashes(self):
         for path in ("measured", "4", "8"):

@@ -86,6 +86,11 @@ def measurements(index, root, eligible):
                 if cell in eligible:
                     rows[cell] = {"pairs": result["eligible_pairs"], **result["arms"],
                                   "honua_over_geoserver": result["honua_over_geoserver"]}
+                    samples = {s: suite.raster_latencies(path.parent, group, name, s) for s in suite.SERVERS}
+                    samples["honua_over_geoserver"] = [
+                        a / b for a, b in zip(samples["honua"], samples["geoserver"], strict=True)]
+                    for key, values in samples.items():
+                        rows[cell][key] = {**rows[cell][key], "p95": {"blocks": len(values), **distribution(values)}}
     suite.require(rows.keys() == eligible, "verified evidence does not cover the expected result rows")
     return rows
 

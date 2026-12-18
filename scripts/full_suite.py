@@ -43,6 +43,7 @@ import sys
 import zlib
 from collections import Counter
 from pathlib import Path
+from statistics import median
 from urllib.parse import parse_qs, urlparse
 
 import benchmark_config
@@ -448,10 +449,19 @@ def benchmark_metrics(directory, track, scenario, server):
     duration = REPORT["metric_for_tags"](raw, "http_req_duration", tags)
     requests = REPORT["metric_for_tags"](raw, "http_reqs", tags)
     require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
-    rps = requests["count"] / PLAN["benchmark"]["measurement"]
+    family = "raster" if track in PLAN["raster"]["tracks"] else "benchmark"
+    rps = requests["count"] / PLAN[family]["measurement"]
     p95 = duration["p(95)"]
     require(all(math.isfinite(x) and x > 0 for x in (rps, p95)), "invalid k6 metrics")
     return {"rps": rps, "p95": p95}
+
+
+def raster_latencies(directory, group, name, server):
+    """Read full-precision latencies from the paired k6 files already checked by replay."""
+    track, scenario = name.split("/", 1)
+    require(len(group["pairs"]) == REPETITIONS, "missing GeoTIFF pairs")
+    return [benchmark_metrics(directory / pair["results_dir"], track, scenario, server)["p95"]
+            for pair in group["pairs"]]
 
 
 def benchmark(directory, jobs, cpus=None):
@@ -1382,11 +1392,11 @@ def calibration_failure_details(details, counts, cpus):
 
 
 def raster_calibration(root, group, wms=False, *, control_vu=None, measurements=None):
-    compare = runpy.run_path(str(HERE / "compare-raster-calibration.py"))["compare"]
+    comparison = runpy.run_path(str(HERE / "compare-raster-calibration.py"))
     paths = [root / group[k] for k in ("four", "eight")]
     four, eight = map(load, paths)
     result = load(root / group["result"])
-    report = compare(four, eight)
+    report = comparison["compare"](four, eight)
     check_fields(result, {**report, "inputs": [sha256(p) for p in paths]})
     details = {}
     if wms:
@@ -1427,6 +1437,17 @@ def raster_calibration(root, group, wms=False, *, control_vu=None, measurements=
             calibration_failure_details(details, counts, cpus)
     expected = {(scenario, vu, server) for scenario in scenarios for server in SERVERS}
     failures = classify_calibration(report, expected, lambda r: (r["scenario"], r["vus"], r["server"]))
+    if not wms:
+        # Preserve every original veto. Also reject a pass that depends on display rounding.
+        for row in report["rows"]:
+            if not row["eligible"]:
+                continue
+            latencies = [median(raster_latencies(path.parent, trial["groups"][0], row["scenario"], row["server"]))
+                         for path, trial in zip(paths, (four, eight), strict=True)]
+            delta = comparison["delta"](*latencies)
+            if abs(delta) > report["threshold_pct"]:
+                failures.append({**row, "eligible": False, "p95_delta_pct": delta,
+                                 "display_p95_delta_pct": row["p95_delta_pct"]})
     for row in failures:
         if row["scenario"] in details:
             row["details"] = list(details[row["scenario"]])

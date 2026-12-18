@@ -206,10 +206,17 @@ class ReviewTables(unittest.TestCase):
             save("summary.json", {"moving": True})
             save("blocks.json", blocks)
             save("raster.json", {})
+            pairs = [{"results_dir": str(rep)} for rep in range(1, 6)]
+            for pair in pairs:
+                (root / pair["results_dir"]).mkdir(exist_ok=True)
+                for arm in servers:
+                    save(f"{pair['results_dir']}/{arm}-wcs-run1.json", {"metrics": {
+                        "http_reqs{bbox_size:small}": {"count": 60},
+                        "http_req_duration{bbox_size:small}": {"p(95)": 3.012 if arm == "honua" else 3.035}}})
             metrics = {"rps": report.distribution([2]), "p95": report.distribution([3])}
             result = {"arms": dict.fromkeys(report.suite.SERVERS, metrics), "eligible_pairs": 5,
                       "honua_over_geoserver": {"rps": report.distribution([1])}}
-            groups = [{"vus": 16, "scenarios": {"wcs/small": result}}]
+            groups = [{"vus": 16, "pairs": pairs, "scenarios": {"wcs/small": result}}]
             all_cells = {f"{j['id']}/{s}" for j in report.suite.inventory()["jobs"] for s in j["scenarios"]}
             compared = {"benchmark-concurrent/1", "feature-ogc/mixed:vus:50",
                         "wms-moving/zoom256/vu4", "raster/wcs/small/vu16"}
@@ -239,6 +246,9 @@ class ReviewTables(unittest.TestCase):
             self.assertEqual(rows["wms-moving/zoom256/vu4"]["honua"]["rps"]["median"], 3.5)
             self.assertEqual(rows["feature-ogc/mixed:vus:50"]["clients"], 50)
             self.assertEqual(rows["raster/wcs/small/vu16"]["pairs"], 5)
+            self.assertAlmostEqual(rows["raster/wcs/small/vu16"]["honua_over_geoserver"]["p95"]["median"],
+                                   3.012 / 3.035)
+            self.assertEqual(report.suite.benchmark_metrics(root / "1", "wcs", "small", "honua")["rps"], 2)
             text = report.markdown(output)
             self.assertIn("| mixed | 1 | 5 | 3.01 | 3.00 |", text)
             ratios = rows["benchmark-concurrent/1"]["honua_over_geoserver"]

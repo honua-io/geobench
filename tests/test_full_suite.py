@@ -491,7 +491,8 @@ class MatrixTest(unittest.TestCase):
                 suite.count_tiff_failures(counts, raw, "geoserver", "wcs", {"small"})
                 return four, None, withheld
 
-            with patch.object(suite, "replay_raster", side_effect=replay):
+            with patch.object(suite, "replay_raster", side_effect=replay), \
+                    patch.object(suite, "raster_latencies", return_value=[20] * 5):
                 return suite.raster_calibration(self.root, group, control_vu=control_vu)
 
         with self.assertRaisesRegex(ValueError, "calibration coverage mismatch"):
@@ -546,7 +547,8 @@ class MatrixTest(unittest.TestCase):
                 replay = [(four, None, {}), (eight, None, {})]
             hashes = [suite.sha256(self.save(group[k], data)) for k, data in (("four", four), ("eight", eight))]
             self.save(group["result"], {**fixtures["compare"](four, eight), "inputs": hashes})
-            with patch.object(suite, f"replay_{name}", side_effect=replay) as check_raw:
+            with patch.object(suite, f"replay_{name}", side_effect=replay) as check_raw, \
+                    patch.object(suite, "raster_latencies", return_value=[20] * 5):
                 job, _, rejected = suite.raster_calibration(self.root, group, wms, control_vu=vu)
                 self.assertFalse(rejected)
                 self.assertEqual(job, "wms-fixed" if wms else "raster")

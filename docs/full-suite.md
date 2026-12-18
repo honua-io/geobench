@@ -505,6 +505,10 @@ Add `--replay-workers 5` to check five feature attempts at a time on
 a machine with enough memory. The default is one. This only changes
 how the archived evidence is read. The verifier still checks every
 file and compares the reconstructed report with the original.
+For GeoTIFF, the review also checks calibration using the original k6 p95
+measurements. Both the submitted comparison and this unrounded comparison
+must pass. The draft computes latency ratios within each pair before rounding
+for display.
 
 For a private progress check, run the following command on the same raw
 archive index. It prints JSON to standard output and exits nonzero until
