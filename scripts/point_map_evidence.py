@@ -11,11 +11,12 @@ from contextlib import redirect_stderr
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACKS = {"wms-getmap": "map", "wms-reprojection": "map", "wms-filtered": "filter",
           "geoservices-export": "export"}
-# Keep in sync with HOTSPOTS and randomBbox in src/tests/helpers.js.
+# Keep in sync with HOTSPOTS in src/tests/helpers.js and pointMapBbox in map-samples.js.
 HOTSPOTS = ((-73.98, 40.75), (2.35, 48.86), (139.69, 35.69), (-46.63, -23.55), (151.21, -33.87))
 SAMPLE = re.compile(r"POINT_MAP (\S+) ([a-f0-9]{64}) ([A-Za-z0-9+/=]+)")
 
@@ -109,6 +110,17 @@ def check_pixels(png, x, y):
     unexpected = (opacity >= 16) & ~expand(points, 4)[12:-12, 12:-12]
     require(not missing.any(), f"missing point symbols at {missing.sum()} pixels")
     require(not unexpected.any(), f"unexpected ink at {unexpected.sum()} pixels")
+    # Source style is #2d69a5. Compositing antialiased edges can round channels.
+    interior = opacity >= 225
+    require(np.all(np.abs(rgba[interior, :3].astype(int) - [45, 105, 165]) <= 8),
+            "incorrect point symbol color")
+    # A correctly positioned, isolated dot cannot stand in for a disk. Count
+    # near-opaque pixels around every center with an unclipped 5x5 neighborhood.
+    inside = (x >= 2) & (x < 254) & (y >= 2) & (y < 254)
+    xx, yy = x[inside], y[inside]
+    covered = sum(interior[yy + j, xx + i].astype(np.uint8)
+                  for i in range(-2, 3) for j in range(-2, 3))
+    require(np.all(covered >= 7), "insufficient point symbol area")
     return bool(visible.any())
 
 
@@ -122,59 +134,79 @@ def verify_png(row, bounds, crs, predicate, cache):
     return cache[key]
 
 
-def check_window(bounds, crs, size):
-    require(all(map(math.isfinite, bounds)), "invalid point map bounds")
-    west, south, east, north = bounds
-    if crs == "EPSG:3857":
-        require(all(abs(v) <= 20037508.343 for v in bounds), "invalid projected point map bounds")
-        west, east = (math.degrees(v / 6378137) for v in (west, east))
-        south, north = (math.degrees(math.atan(math.sinh(v / 6378137))) for v in (south, north))
-
-    # randomBbox rounds degrees before projecting to millimetres. Inverting
-    # that projection introduces less than 5e-9 degrees of error per coordinate.
-    observed = (west, south, east, north)
-    tolerance = 5e-9
-    half = size / 2
-    for lon, lat in HOTSPOTS:
-        if not (lon - size - tolerance <= west <= lon + tolerance
-                and lat - size - tolerance <= south <= lat + tolerance):
-            continue
-        # Both axes use the same jitter from deterministicUnit's 32-bit grid.
-        # Reconstruct the middle of the rounded west bin and both boundaries.
-        # At an exact tie, JS toFixed(4) can round the two axes differently.
-        for offset in (0, -0.00005, 0.00005):
-            unit = (round(west, 4) + offset - lon + size) / size
-            seed = min(max(round(unit * 2**32), 0), 2**32 - 1)
-            jitter = -half + seed / 2**32 * size
-            x, y = lon - half + jitter, lat - half + jitter
-            expected = (x, y, min(180.0, x + size), y + size)  # Sydney may clip east.
-            rounded = (float(Decimal.from_float(v).quantize(Decimal("0.0001"), ROUND_HALF_UP))
-                       for v in expected)
-            if all(abs(a - b) <= tolerance for a, b in zip(observed, rounded)):
-                return
-    raise ValueError("wrong point map scale or hotspot jitter")
+def map_unit(iteration, salt):
+    """Mirror the measured phase of map-samples.js (warmup has a separate seed)."""
+    mask = 0xFFFFFFFF
+    x = ((iteration + 1) * 19349663 ^ 42 ^ salt) & mask
+    x = (x ^ (x >> 16)) * 0x85EBCA6B & mask
+    x = (x ^ (x >> 13)) * 0xC2B2AE35 & mask
+    return (x ^ (x >> 16)) / 2**32
 
 
-def sample_parameters(track, scenario, params):
-    bounds = list(map(float, params["BBOX"].split(",")))
-    require(len(bounds) == 4, "invalid point map bounds")
-    crs = "EPSG:3857" if track == "wms-reprojection" else "CRS:84"
-    expected = ({"BBOXSR": "4326", "IMAGESR": "4326", "SIZE": "256,256"} if track == "geoservices-export"
-                else {"CRS": crs, "WIDTH": "256", "HEIGHT": "256"})
-    predicate = ""
+def map_bbox(iteration, salt, width, projected):
+    lon, lat = HOTSPOTS[math.floor(map_unit(iteration, salt) * len(HOTSPOTS))]
+    # Integer units of 0.0001 degree. JS Math.round breaks ties towards +infinity.
+    shift = math.floor(map_unit(iteration, salt ^ 0x9E3779B9) * width + 0.5) - width
+    west, south = round(lon * 10000) + shift, round(lat * 10000) + shift
+    bounds = (west, south, min(1800000, west + width), south + width)
+    if not projected:
+        return ",".join(f"{v / 10000:.4f}" for v in bounds)
+
+    # Match raster-helpers.js's operation order and toFixed(3) on the wire.
+    origin = 20037508.342789244
+    result = []
+    for i, value in enumerate(bounds):
+        degrees = value / 10000
+        if i % 2:
+            degrees = math.log(math.tan((90 + degrees) * math.pi / 360)) / (math.pi / 180)
+        meters = degrees * origin / 180
+        result.append(str(Decimal.from_float(meters).quantize(Decimal("0.001"), ROUND_HALF_UP)))
+    return ",".join(result)
+
+
+def map_predicate(iteration, salt, scenario):
+    if scenario == "equality":
+        return "category = 'park'"
+    unit = map_unit(iteration, salt ^ 0x243F6A88)
+    if scenario == "range":
+        low = math.floor(unit * 6000) * 10 - 19995
+        return f"temperature BETWEEN {low / 1000:.3f} AND {(low + 10000) / 1000:.3f}"
+    return f"feature_name LIKE 'feature_{math.floor(unit * 1000)}%'"
+
+
+def planned_sample(server, track, scenario, iteration):
+    """Reconstruct the entire synthetic request independently of the captured log."""
+    require(server in ("honua", "geoserver") and track in TRACKS, "unknown point map server or track")
     if track == "wms-filtered":
-        predicate = params["CQL_FILTER"]
-        expected["CQL_FILTER"] = predicate
-        require(predicate.startswith({"equality": "category ", "range": "temperature ",
-                                      "like": "feature_name "}[scenario]), "wrong filter")
-    require(params == {**expected, "BBOX": params["BBOX"]}, "unexpected point map parameters")
-    size = 5 if track == "wms-filtered" else {"small": 0.1, "medium": 5, "large": 30}[scenario]
-    check_window(bounds, crs, size)
-    return bounds, crs, predicate
+        salt = {"equality": 0xA11, "range": 0xA12, "like": 0xA13}[scenario]
+        width = 50000
+    else:
+        index, width = {"small": (1, 1000), "medium": (2, 50000), "large": (3, 300000)}[scenario]
+        salt = (0x800 if track == "geoservices-export" else 0x700) + index
+    bbox = map_bbox(iteration, salt, width, track == "wms-reprojection")
+    if track == "geoservices-export":
+        route = "/rest/services/default" if server == "honua" else "/geoserver/gsr/services/geobench"
+        params = {"BBOX": bbox, "BBOXSR": "4326", "IMAGESR": "4326", "SIZE": "256,256"}
+        target = (f"{route}/MapServer/export?bbox={bbox}&bboxSR=4326&imageSR=4326"
+                  "&size=256,256&format=png&transparent=true&f=image")
+    else:
+        route, workspace = (("/ogc/services/default/wms", "default") if server == "honua"
+                            else ("/geoserver/wms", "geobench"))
+        crs = "EPSG:3857" if track == "wms-reprojection" else "CRS:84"
+        params = {"BBOX": bbox, "CRS": crs, "WIDTH": "256", "HEIGHT": "256"}
+        target = (f"{route}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={workspace}%3Abench_points"
+                  f"&STYLES=&CRS={quote(crs)}&BBOX={bbox}&WIDTH=256&HEIGHT=256&FORMAT=image/png&TRANSPARENT=true")
+        if track == "wms-filtered":
+            params["CQL_FILTER"] = map_predicate(iteration, salt, scenario)
+            # encodeURIComponent preserves quotes around CQL string literals.
+            target += "&CQL_FILTER=" + quote(params["CQL_FILTER"], safe="'")
+    return {"server": server, "track": track, "scenario": f"{scenario}_{TRACKS[track]}",
+            "iteration": iteration, "params": params, "request_sha256": hashlib.sha256(target.encode()).hexdigest()}
 
 
-def standard(log, track, counts):
+def standard(log, track, counts, server):
     suffix = TRACKS[track]
+    require(counts, f"{log}: missing map request counts")
     expected = {}
     for name, count in counts.items():
         require(type(count) in (float, int) and int(count) == count and count > 0, "invalid map request count")
@@ -186,18 +218,42 @@ def standard(log, track, counts):
             if "POINT_MAP " not in line:
                 continue
             match = SAMPLE.search(line)
-            require(match, f"{log}: malformed map sample")
+            require(match and line.count("POINT_MAP ") == 1, f"{log}: malformed map sample")
             header = json.loads(base64.b64decode(match[1], validate=True))
             scenario, iteration = header["scenario"], header["iteration"]
             require(type(iteration) is int and iteration in expected.get(scenario, ()),
                     f"{log}: unexpected or duplicate point map sample")
             expected[scenario].remove(iteration)
-            params = sample_parameters(track, scenario.removesuffix("_" + suffix), header["params"])
+            plan = planned_sample(server, track, scenario.removesuffix("_" + suffix), iteration)
+            require(header == plan, f"{log}: {scenario} sample {iteration}: point map request differs from plan")
+            params = plan["params"]
+            bounds = list(map(float, params["BBOX"].split(",")))
             try:
-                verify_png({"sha256": match[2], "png": match[3]}, *params, cache)
+                verify_png({"sha256": match[2], "png": match[3]}, bounds, params.get("CRS", "CRS:84"),
+                           params.get("CQL_FILTER", ""), cache)
             except ValueError as exc:
                 raise ValueError(f"{log}: {scenario} sample {iteration}: {exc}") from exc
     require(not any(expected.values()), f"{log}: missing timed point map samples")
+
+
+def renderer_preparation(log, requests, cache):
+    receipts = []
+    with log.open() as stream:
+        for line in stream:
+            if "RENDERER_PREPARATION " in line:
+                msg = json.loads(line)["msg"]
+                receipts.append(json.loads(msg.removeprefix("RENDERER_PREPARATION ")))
+    maps = [request for request in requests.values() if request["operation"] == "GetMap"]
+    require(len(receipts) == 1 and [r["id"] for r in receipts[0]] == [r["id"] for r in maps],
+            f"{log}: incomplete renderer preparation")
+    for entry, request in zip(receipts[0], maps):
+        variants = entry["variants"]
+        require(1 <= len(variants) <= 4 and len({v["sha256"] for v in variants}) == len(variants)
+                and all(type(v["count"]) is int and v["count"] > 0 for v in variants)
+                and sum(v["count"] for v in variants) == 256, f"{log}: invalid renderer warmup counts")
+        for variant in variants:
+            require(verify_png(variant, request["bbox"], request["crs"], "", cache),
+                    f"{log}: unexpectedly empty renderer warmup map")
 
 
 def sustained(directory, manifest, attempts):
@@ -206,24 +262,27 @@ def sustained(directory, manifest, attempts):
     requests = {q["id"]: q for q in corpus["requests"]}
     cache = {}
     for attempt in attempts:
-        for scenario in manifest["scenarios"]:
-            for phase in ("warmup", "measurement"):
-                prefix = directory / attempt["id"] / f"{scenario}-{phase}"
-                path = Path(f"{prefix}-preflight.json")
-                rows = json.loads(path.read_text())
-                with Path(f"{prefix}.log").open() as stream:
-                    logged = []
-                    for line in stream:
-                        if "PREFLIGHT " in line:
-                            message = json.loads(line)["msg"]
-                            logged.append(json.loads(message.removeprefix("PREFLIGHT ")))
-                require(logged == [rows], f"{path}: map preflight log mismatch")
-                require([row["id"] for row in rows] == list(requests), f"{path}: missing point map preflight")
-                for row in rows:
-                    request = requests[row["id"]]
-                    require(row["failure"] is None and row["operation"] == request["operation"]
-                            and row["crs"] == request["crs"], f"{path}: invalid map preflight")
-                    if row["operation"] == "GetMap":
-                        require(verify_png(row, request["bbox"], request["crs"], "", cache),
-                                f"{path}: unexpectedly empty map")
+        renderer_preparation(directory / attempt["id"] / "pressure-probe.log", requests, cache)
+        names = ["preflight", "pressure-probe"]
+        names.extend(f"{scenario}-{phase}" for scenario in manifest["scenarios"]
+                     for phase in ("warmup", "measurement"))
+        for name in names:
+            prefix = directory / attempt["id"] / name
+            path = Path(f"{prefix}-preflight.json")
+            rows = json.loads(path.read_text())
+            with Path(f"{prefix}.log").open() as stream:
+                logged = []
+                for line in stream:
+                    if "PREFLIGHT " in line:
+                        message = json.loads(line)["msg"]
+                        logged.append(json.loads(message.removeprefix("PREFLIGHT ")))
+            require(logged == [rows], f"{path}: map preflight log mismatch")
+            require([row["id"] for row in rows] == list(requests), f"{path}: missing point map preflight")
+            for row in rows:
+                request = requests[row["id"]]
+                require(row["failure"] is None and row["operation"] == request["operation"]
+                        and row["crs"] == request["crs"], f"{path}: invalid map preflight")
+                if row["operation"] == "GetMap":
+                    require(verify_png(row, request["bbox"], request["crs"], "", cache),
+                            f"{path}: unexpectedly empty map")
 

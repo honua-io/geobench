@@ -6,14 +6,14 @@
 //
 // Usage: k6 run --env SERVER=geoserver wms-reprojection.js
 
-import { samplePointMap } from "./map-samples.js";
+import { pointMapBbox, samplePointMap } from "./map-samples.js";
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import {
   buildMapRequest,
-  buildProjectedBbox,
+  reprojectBbox,
   RASTER_SIZES,
   validateImageResponse,
 } from "./raster-helpers.js";
@@ -45,9 +45,9 @@ function supportedServerName() {
 
 var SERVER_NAME = supportedServerName();
 var BBOX_VARIANTS = [
-  { id: "small", exec: "smallMap", size: RASTER_SIZES.small, salt: 0x711 },
-  { id: "medium", exec: "mediumMap", size: RASTER_SIZES.medium, salt: 0x712 },
-  { id: "large", exec: "largeMap", size: RASTER_SIZES.large, salt: 0x713 },
+  { id: "small", exec: "smallMap" },
+  { id: "medium", exec: "mediumMap" },
+  { id: "large", exec: "largeMap" },
 ].filter(function (variant) {
   return selectedBboxSizes.indexOf(variant.id) !== -1;
 });
@@ -96,18 +96,19 @@ export var options = {
 
 function runMap(sizeDeg, salt) {
   var req = buildMapRequest(SERVER_NAME, {
-    bbox: buildProjectedBbox(sizeDeg, salt, "EPSG:3857"),
+    bbox: reprojectBbox(pointMapBbox(sizeDeg, salt), "EPSG:3857"),
     crs: "EPSG:3857",
     width: 256,
     height: 256,
   });
 
   var res = http.get(req.url, {
+    redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
   });
   var validation = validateImageResponse(res, req.expectedSize);
-  if (validation.ok) samplePointMap(req, res);
+  if (validation.ok) samplePointMap("wms-reprojection", req, res);
   var ok = check(res, {
     "status is 200": function (r) {
       return r.status === 200;
@@ -125,15 +126,15 @@ function runMap(sizeDeg, salt) {
 }
 
 export function smallMap() {
-  runMap(RASTER_SIZES.small, 0x711);
+  runMap(RASTER_SIZES.small, 0x701);
 }
 
 export function mediumMap() {
-  runMap(RASTER_SIZES.medium, 0x712);
+  runMap(RASTER_SIZES.medium, 0x702);
 }
 
 export function largeMap() {
-  runMap(RASTER_SIZES.large, 0x713);
+  runMap(RASTER_SIZES.large, 0x703);
 }
 
 export function warmupWmsReprojection() {

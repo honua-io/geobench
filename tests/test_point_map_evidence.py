@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 import math
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,83 +21,171 @@ except ImportError:
     Image = None
 
 
-def sample_header(index):
-    header = {"scenario": "small_map", "iteration": index, "params": {
-        "CRS": "CRS:84", "BBOX": "139.64,35.64,139.74,35.74", "WIDTH": "256", "HEIGHT": "256"}}
-    return base64.b64encode(json.dumps(header).encode()).decode()
-
-
-def map_parameters(bounds, projected):
-    if projected:
-        # Match the forward projection and millimetre precision in raster-helpers.js.
-        bounds = [round(6378137 * (math.log(math.tan(math.radians(90 + v) / 2))
-                                  if i % 2 else math.radians(v)), 3) for i, v in enumerate(bounds)]
-    return {"CRS": "EPSG:3857" if projected else "CRS:84", "WIDTH": "256", "HEIGHT": "256",
-            "BBOX": ",".join(map(str, bounds))}
+def replay(headers, counts, track="wms-getmap", server="honua"):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "run.log"
+        records = [base64.b64encode(json.dumps(h).encode()).decode() for h in headers]
+        path.write_text("".join(f'level=info msg="POINT_MAP {h} {"a"*64} AQ=="\n' for h in records))
+        maps.standard(path, track, counts, server)
 
 
 class SampleTests(unittest.TestCase):
-    def test_generated_windows_keep_original_pixel_coordinates(self):
-        for scenario, bounds in [
-            ("medium", (-74.98, 39.75, -69.98, 44.75)),
-            # Moving NYC southwest by 0.15625 gives a JS toFixed(4) tie.
-            ("medium", (-74.1363, 40.5938, -69.1363, 45.5938)),
-            ("medium", (1.35, 47.86, 6.35, 52.86)),
-            ("small", (139.6123, 35.6123, 139.7123, 35.7123)),
-            ("medium", (-51.63, -28.55, -46.63, -23.55)),
-            ("large", (151, -34.08, 180, -4.08)),  # Sydney clipped at 180 degrees
-        ]:
-            for track in ("wms-getmap", "wms-reprojection"):
-                with self.subTest(track=track, bounds=bounds):
-                    params = map_parameters(bounds, track == "wms-reprojection")
-                    self.assertEqual(maps.sample_parameters(track, scenario, params),
-                                     (list(map(float, params["BBOX"].split(","))), params["CRS"], ""))
+    def test_projected_and_geographic_windows_cover_same_hotspots(self):
+        clipped = False
+        for scenario, width in (("small", 0.1), ("medium", 5), ("large", 30)):
+            locations = set()
+            for index in range(1024):
+                def bounds(track):
+                    params = maps.planned_sample("honua", track, scenario, index)["params"]
+                    return list(map(float, params["BBOX"].split(",")))
 
-    def test_wrong_location_jitter_dimensions_and_clipping(self):
-        for scenario, bounds in [
-            ("medium", (100, 80, 105, 85)),  # correct dimensions but no hotspot
-            ("medium", (-74.98, 39.55, -69.98, 44.55)),  # independent axis offsets
-            ("medium", (-74.98, 39.7501, -69.98, 44.7501)),  # one grid step off, no tie
-            ("medium", (-79.98, 34.75, -74.98, 39.75)),  # diagonal, outside jitter range
-            ("medium", (-74.98, 39.75, -69.98, 44.74)),
-            ("medium", (-74.98, 39.75, -69.97, 44.75)),
-            ("large", (149, -36.08, 180, -6.08)),  # false clipping
-            ("large", (151, -34.08, 179, -4.08)),
-            ("large", (151, -34.08, 181, -4.08)),
-        ]:
-            for track in ("wms-getmap", "wms-reprojection"):
-                with self.subTest(track=track, bounds=bounds), self.assertRaises(ValueError):
-                    maps.sample_parameters(track, scenario, map_parameters(bounds, track == "wms-reprojection"))
-
-    def test_filtered_and_export_windows_use_same_hotspots(self):
-        for bbox, valid in [("-74.98,39.75,-69.98,44.75", True), ("100,80,105,85", False)]:
-            for track, scenario, params in [
-                ("wms-filtered", "equality", {"CRS": "CRS:84", "HEIGHT": "256", "WIDTH": "256",
-                                              "CQL_FILTER": "category = 'park'"}),
-                ("geoservices-export", "medium", {"BBOXSR": "4326", "IMAGESR": "4326", "SIZE": "256,256"}),
-            ]:
-                with self.subTest(track=track, bbox=bbox):
-                    if valid:
-                        maps.sample_parameters(track, scenario, dict(params, BBOX=bbox))
-                    else:
-                        with self.assertRaises(ValueError):
-                            maps.sample_parameters(track, scenario, dict(params, BBOX=bbox))
+                west, south, east, north = bounds("wms-getmap")
+                self.assertAlmostEqual(east, min(west + width, 180))
+                self.assertAlmostEqual(north, south + width)
+                clipped |= east == 180
+                for lon, lat in maps.HOTSPOTS:
+                    if 0 <= round(lon - west, 4) <= width and abs(lon - west - (lat - south)) < 1e-8:
+                        locations.add((lon, lat))
+                        break
+                else:
+                    self.fail("wrong hotspot or diagonal jitter")
+                for i, v in enumerate(bounds("wms-reprojection")):
+                    angle = v / 6378137
+                    actual = math.degrees(math.atan(math.sinh(angle)) if i % 2 else angle)
+                    self.assertAlmostEqual(actual, (west, south, east, north)[i], delta=5e-9)
+            self.assertEqual(locations, set(maps.HOTSPOTS))
+        self.assertTrue(clipped)
 
     @patch.object(maps, "verify_png")
     def test_every_selected_timed_sample_once(self, check):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "run.log"
+        def run(indices):
+            headers = [maps.planned_sample("honua", "wms-getmap", "small", i) for i in indices]
+            replay(headers, {"small": 257})
 
-            def replay(indices):
-                path.write_text("".join(f'level=info msg="POINT_MAP {sample_header(i)} {"a"*64} AQ=="\n'
-                                        for i in indices))
-                maps.standard(path, "wms-getmap", {"small": 257})
+        run([1, 2, 0, 256])
+        self.assertEqual(check.call_count, 4)
+        for invalid in [[], [0, 1, 2], [0, 1, 2, 3], [0, 0, 1, 2, 256], [0, 1, 2, 256, 257]]:
+            with self.assertRaises(ValueError):
+                run(invalid)
 
-            replay([1, 2, 0, 256])
-            self.assertEqual(check.call_count, 4)
-            for invalid in [[], [0, 1, 2], [0, 1, 2, 3], [0, 0, 1, 2, 256], [0, 1, 2, 256, 257]]:
-                with self.assertRaises(ValueError):
-                    replay(invalid)
+    @patch.object(maps, "verify_png")
+    def test_reject_swapped_and_relabelled_requests_before_pixel_checks(self, check):
+        for track in maps.TRACKS:
+            scenario, other = ("range", "like") if track == "wms-filtered" else ("small", "medium")
+            sample = maps.planned_sample("honua", track, scenario, 0)
+            other_server = maps.planned_sample("geoserver", track, scenario, 0)
+            other_scenario = maps.planned_sample("honua", track, other, 0)
+            next_request = maps.planned_sample("honua", track, scenario, 1)
+            params = sample["params"]
+            for bad in [
+                other_server, dict(other_server, server="honua"),
+                other_scenario, dict(other_scenario, scenario=sample["scenario"]),
+                next_request, dict(next_request, iteration=0),
+                dict(sample, track="wms-getmap" if track != "wms-getmap" else "wms-reprojection"),
+                dict(sample, iteration=False), dict(sample, scenario="warmup"),
+                dict(sample, params=dict(params, BBOX=next_request["params"]["BBOX"])),
+                dict(sample, params=dict(params, WIDTH="255")),
+                dict(sample, params=dict(params, EXTRA="unexpected")),
+                dict(sample, request_sha256="0" * 64),
+            ]:
+                with self.subTest(track=track, bad=bad), self.assertRaises(ValueError):
+                    replay([bad], {scenario: 1}, track)
+        check.assert_not_called()
+
+    @patch.object(maps, "verify_png")
+    def test_substituting_another_valid_filter_is_rejected(self, check):
+        for scenario in ["range", "like"]:
+            samples = [maps.planned_sample("geoserver", "wms-filtered", scenario, i) for i in range(20)]
+            filters = {sample["params"]["CQL_FILTER"] for sample in samples}
+            self.assertGreater(len(filters), 1)
+            sample = samples[0]
+            filters.remove(sample["params"]["CQL_FILTER"])
+            sample["params"]["CQL_FILTER"] = filters.pop()
+            with self.assertRaisesRegex(ValueError, "differs from plan"):
+                replay([sample], {scenario: 1}, "wms-filtered", "geoserver")
+        check.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "JS request parity requires Node")
+    def test_real_track_requests_match_replay_with_different_vu_and_warmup(self):
+        # Import the actual track modules and their dependencies. Only k6 is stubbed.
+        result = subprocess.run(["node", "--experimental-vm-modules", "--input-type=module", "-e", r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+
+const mocks = {
+  'k6': 'export const check = (r, checks) => Object.values(checks).every(f => f(r));',
+  'k6/execution': 'export default {scenario};',
+  'k6/crypto': 'export default {sha256};',
+  'k6/encoding': 'export default {b64encode};',
+  'k6/http': 'export default {get};',
+  'k6/metrics': 'export class Rate { add() {} } export class Trend extends Rate {}',
+};
+const body = Buffer.alloc(40);
+body.set([137,80,78,71,13,10,26,10]);
+body.write('IHDR', 12);
+body.writeUInt32BE(256, 16);
+body.writeUInt32BE(256, 20);
+const sha256 = (v, format) => createHash('sha256').update(v).digest(format);
+const rows = [];
+for (const server of ['honua', 'geoserver']) {
+  for (const track of ['wms-getmap', 'wms-reprojection', 'geoservices-export', 'wms-filtered']) {
+    const requests = [], headers = [], scenario = {name: 'warmup', iterationInTest: 0};
+    const context = vm.createContext({
+      __ENV: {SERVER: server, WMS_FILTERED_ENCODING: 'cql', GEOSERVER_GSR_ENABLED: '1'},
+      __VU: server === 'honua' ? 1 : 9, __ITER: server === 'honua' ? 210 : 8,
+      scenario, sha256, b64encode: v => Buffer.from(v).toString('base64'),
+      get(url, options) {
+        assert.equal(options.redirects, 0);
+        requests.push(url);
+        return {status: 200, body, headers: {'Content-Type': 'image/png'}, timings: {duration: 1}};
+      },
+      console: {log(line) {
+        const header = JSON.parse(Buffer.from(line.split(' ')[1], 'base64').toString());
+        const target = requests.at(-1).replace(/^https?:\/\/[^/]+/, '');
+        assert.equal(header.request_sha256, sha256(target, 'hex'));
+        headers.push(header);
+      }},
+    });
+    const modules = new Map();
+    function load(name) {
+      if (!modules.has(name)) {
+        const src = mocks[name] || fs.readFileSync('src/tests/' + name, 'utf8');
+        modules.set(name, new vm.SourceTextModule(src, {context, identifier: name}));
+      }
+      return modules.get(name);
+    }
+    const mod = load(track + '.js');
+    await mod.link(load);
+    await mod.evaluate();
+    const suite = mod.namespace, scenarios = suite.options.scenarios;
+    suite[scenarios.warmup.exec]();
+    assert.equal(headers.length, 0);
+    const warmup = requests.splice(0), first = [];
+    for (const [name, spec] of Object.entries(scenarios)) {
+      if (name === 'warmup') continue;
+      scenario.name = name;
+      for (const i of [0, 1, 2, 3, 256, 65536]) {
+        scenario.iterationInTest = i;
+        suite[spec.exec]();
+        if (i === 0) first.push(requests.at(-1));
+        assert.equal(headers.length, i === 3 ? 0 : 1);
+        if (headers.length) rows.push([server, track, name, i, headers.pop()]);
+      }
+    }
+    assert.equal(warmup.length, 3);
+    assert.notDeepEqual(warmup, first);
+  }
+}
+console.log(JSON.stringify(rows));
+"""], cwd=maps.ROOT, capture_output=True, text=True, check=True)
+        rows = json.loads(result.stdout)
+        self.assertEqual(len(rows), 2 * 4 * 3 * 5)
+        for server, track, name, iteration, header in rows:
+            with self.subTest(server=server, track=track, name=name, iteration=iteration):
+                expected = maps.planned_sample(server, track, name.split("_")[0], iteration)
+                self.assertEqual(header, expected)
 
 
 @unittest.skipIf(Image is None, "Pixel replay requires NumPy and Pillow")
@@ -117,6 +207,36 @@ class SymbolTests(unittest.TestCase):
         for wrong in [[], points[1:], points + [(83, 152)]]:
             with self.assertRaises(ValueError):
                 maps.check_pixels(self.png(wrong), x, y)
+
+    def test_single_pixel_or_wrong_color_is_not_a_point_symbol(self):
+        point = np.array([127])
+        for size, rgb in [(0, (45, 105, 165)), (2, (45, 150, 165))]:
+            image = Image.new("RGBA", (256, 256))
+            ImageDraw.Draw(image).rectangle((127 - size, 127 - size, 127 + size, 127 + size), fill=(*rgb, 255))
+            data = io.BytesIO()
+            image.save(data, "PNG")
+            with self.assertRaisesRegex(ValueError, "point symbol"):
+                maps.check_pixels(data.getvalue(), point, point)
+
+    @patch.object(maps, "verify_png", return_value=True)
+    def test_renderer_preparation_checks_each_distinct_image_and_exact_count(self, verify):
+        requests = {"map": {"id": "map", "operation": "GetMap", "bbox": [], "crs": "CRS:84"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "pressure-probe.log"
+
+            def write(variants):
+                message = "RENDERER_PREPARATION " + json.dumps([{"id": "map", "variants": variants}])
+                log.write_text(json.dumps({"msg": message}) + "\n")
+
+            first = {"sha256": "a", "count": 128}
+            second = {"sha256": "b", "count": 128}
+            write([first, second])
+            maps.renderer_preparation(log, requests, {})
+            self.assertEqual([c.args[0] for c in verify.call_args_list], [first, second])
+            for wrong in ([first], [first, first], [first, {**second, "count": 128.0}]):
+                write(wrong)
+                with self.assertRaisesRegex(ValueError, "warmup counts"):
+                    maps.renderer_preparation(log, requests, {})
 
     def test_empty_sample_requires_complete_png(self):
         raw = self.png([])

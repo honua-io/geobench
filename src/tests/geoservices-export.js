@@ -3,12 +3,12 @@
 // Usage: k6 run --env SERVER=honua geoservices-export.js
 //        k6 run --env SERVER=geoserver --env GEOSERVER_GSR_ENABLED=1 geoservices-export.js
 
-import { samplePointMap } from "./map-samples.js";
+import { pointMapBbox, samplePointMap } from "./map-samples.js";
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
-import { buildBbox, buildMapRequest, RASTER_SIZES, validateImageResponse } from "./raster-helpers.js";
+import { buildMapRequest, RASTER_SIZES, validateImageResponse } from "./raster-helpers.js";
 
 var errorRate = new Rate("errors");
 var responseTime = new Trend("raster_response_time", true);
@@ -89,17 +89,18 @@ export var options = {
 
 function runExport(sizeDeg, salt) {
   var req = buildMapRequest(SERVER_NAME, {
-    bbox: buildBbox(sizeDeg, salt),
+    bbox: pointMapBbox(sizeDeg, salt),
     width: 256,
     height: 256,
   });
 
   var res = http.get(req.url, {
+    redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
   });
   var validation = validateImageResponse(res, req.expectedSize);
-  if (validation.ok) samplePointMap(req, res);
+  if (validation.ok) samplePointMap("geoservices-export", req, res);
   var ok = check(res, {
     "status is 200": function (r) {
       return r.status === 200;

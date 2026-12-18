@@ -511,11 +511,13 @@ def benchmark(directory, jobs, cpus=None):
                         observed = REPORT["metric_for_tags"](summary["metrics"], "http_reqs", tags)
                         require(observed, f"missing {track} request count for {tags}")
                         counts[definition["id"]] = observed["count"]
-                point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts)
+                point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts, server)
             digest = sha256(directory / name)
             receipt = load(directory / "generators" / name)
             check_fields(receipt, {**generator, "server": server, "suite": track, "run": 1,
                                    "k6_status": 0, "summary_sha256": digest})
+            if track in point_map_evidence.TRACKS:
+                check_fields(receipt, {"log_sha256": sha256((directory / name).with_suffix(".log"))})
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),

@@ -7,13 +7,12 @@
 //
 // Usage: k6 run --env SERVER=geoserver wms-filtered.js
 
-import { samplePointMap } from "./map-samples.js";
+import { pointMapBbox, pointMapFilter, samplePointMap } from "./map-samples.js";
 import http from "k6/http";
 import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
-import { deterministicInt, deterministicRange } from "./deterministic.js";
-import { buildBbox, validateImageResponse } from "./raster-helpers.js";
+import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmsFilteredMapRequest } from "./wms-helpers.js";
 
 var errorRate = new Rate("errors");
@@ -51,7 +50,6 @@ var FILTER_VARIANTS = [
     height: 256,
     bboxSize: 5.0,
     salt: 0xA11,
-    spec: { type: "eq", field: "category", value: "park" },
   },
   {
     id: "range",
@@ -60,12 +58,6 @@ var FILTER_VARIANTS = [
     height: 256,
     bboxSize: 5.0,
     salt: 0xA12,
-    spec: {
-      type: "between",
-      field: "temperature",
-      low: deterministicRange(-20, 40, 0xA12),
-      high: deterministicRange(-20, 40, 0xA12) + 10,
-    },
   },
   {
     id: "like",
@@ -74,7 +66,6 @@ var FILTER_VARIANTS = [
     height: 256,
     bboxSize: 5.0,
     salt: 0xA13,
-    spec: { type: "prefix", field: "feature_name", prefix: "feature_" + deterministicInt(1000, 0xA13) },
   },
 ];
 
@@ -134,20 +125,21 @@ function getVariant(id) {
 
 function runFilter(variant) {
   var req = buildWmsFilteredMapRequest(SERVER_NAME, {
-    bbox: buildBbox(variant.bboxSize, variant.salt),
+    bbox: pointMapBbox(variant.bboxSize, variant.salt),
     width: variant.width,
     height: variant.height,
-    filterSpec: variant.spec,
+    filterSpec: pointMapFilter(variant.id, variant.salt),
     filterType: variant.filterType,
   });
 
   var res = http.get(req.url, {
+    redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
   });
 
   var validation = validateImageResponse(res, req.expectedSize);
-  if (validation.ok) samplePointMap(req, res);
+  if (validation.ok) samplePointMap("wms-filtered", req, res);
   var ok = check(res, {
     "status is 200": function () {
       return res.status === 200;
