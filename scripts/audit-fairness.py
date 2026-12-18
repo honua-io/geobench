@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import re
 import sys
 from collections import defaultdict
@@ -13,11 +12,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from evidence_json import unique_json
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 # Replay the same fixture contract without consulting the replay host's scenario overrides.
 shapes = importlib.import_module("response-shape-audit")
-POINT_SERVERS = {"honua", "geoserver"}
+# Shape probes run on the SUT, even when the timed generator connects via SSH.
+POINT_ORIGINS = {"honua": "http://localhost:8081", "geoserver": "http://localhost:8082"}
+POINT_SERVERS = set(POINT_ORIGINS)
 
 SPATIAL_CACHE_SENSITIVE_TESTS = {
     "spatial-bbox",
@@ -76,8 +78,7 @@ def parse_args() -> argparse.Namespace:
 
 def load_json(path: Path) -> dict[str, Any]:
     try:
-        with path.open() as f:
-            data = json.load(f)
+        data = unique_json(path.read_text(encoding="utf-8"), path.name)
     except FileNotFoundError:
         return {}
     if not isinstance(data, dict):
@@ -94,33 +95,62 @@ def comparable_value(entry: dict[str, Any], key: str) -> Any:
     return value
 
 
-def point_sample_error(entry: dict[str, Any]) -> str | None:
+def point_sample_error(
+    entry: dict[str, Any], *, strict: bool = False, controls: dict[str, Any] | None = None,
+) -> str | None:
     suite, scenario = entry["suite"], entry.get("request")
     matched = shapes.POINT_COUNTS[suite].get(scenario)
     if matched is None:
         return "Unknown point scenario"
     server = entry["server"]
-    spec = shapes.point_request(shapes.ServerConfig(server, ""), suite, scenario)
+    if controls is None:
+        controls = {}
+    if not isinstance(controls, dict):
+        return "Invalid point query settings"
+    pin = controls.get("GEOBENCH_POINT_FIXTURE_SHA256")
+    if pin not in (None, "") and (pin != shapes.SMALL or entry.get("point_fixture_sha256") != pin):
+        return "Missing or invalid point fixture check"
+    try:
+        offset = shapes.page_offset(scenario, controls) if suite == "pagination" else 0
+    except ValueError as exc:
+        return str(exc)
+    spec = shapes.point_request(shapes.ServerConfig(server, POINT_ORIGINS[server]), suite, scenario, offset)
     if entry.get("family") != "feature" or entry.get("protocol") != spec["protocol"]:
         return "Unexpected point protocol"
+    content_type = entry.get("content_type")
+    if (not isinstance(content_type, str)
+            or content_type.partition(";")[0].strip().lower() not in ("application/json", "application/geo+json")):
+        return "Unexpected point response content type"
+    if type(entry.get("bytes")) is not int or entry["bytes"] <= 0:
+        return "Invalid point response byte count"
+    digest = entry.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest) or digest == shapes.sha256_bytes(b""):
+        return "Invalid point response SHA-256"
     try:
-        url = urlsplit(entry.get("url", ""))
+        raw = entry.get("url")
+        if not isinstance(raw, str) or any(ord(char) <= 32 for char in raw):
+            return "Invalid point request URL"
+        url = urlsplit(raw)
         target = urlsplit(spec["url"])
-        if (url.scheme not in ("http", "https") or not url.hostname or url.fragment or url.path != target.path
+        if (strict or "point_fixture_sha256" in entry) and (url.scheme, url.netloc) != (target.scheme, target.netloc):
+            return "Point request differs from the standard server endpoint"
+        if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+                or url.fragment or url.path != target.path
                 or parse_qs(url.query, strict_parsing=True, keep_blank_values=True) != parse_qs(target.query)):
             return "Point request differs from the scenario fixture"
     except (AttributeError, TypeError, ValueError):
         return "Invalid point request URL"
-    returned = min(matched, 100)
+    returned = min(max(matched - offset, 0), 100)
     counts = {"number_matched": matched, "number_returned": returned, "feature_count": returned}
     if "total_features" in entry:
         counts["total_features"] = matched
     for key, expected in counts.items():
         if type(entry.get(key)) is not int or entry[key] != expected:
             return f"Expected {key}={expected}"
-    if (entry.get("first_feature_geometry_type") != "Point"
-            or entry.get("first_feature_property_keys") != sorted(shapes.POINT_TYPES)
-            or entry.get("first_feature_property_types") != shapes.POINT_TYPES):
+    expected_types = shapes.POINT_TYPES if returned else {}
+    if (entry.get("first_feature_geometry_type") != ("Point" if returned else None)
+            or entry.get("first_feature_property_keys") != sorted(expected_types)
+            or entry.get("first_feature_property_types") != expected_types):
         return "Point geometry or properties differ from the fixture"
     ids = entry.get("point_ids")
     if (not isinstance(ids, list) or len(ids) != returned
@@ -131,7 +161,7 @@ def point_sample_error(entry: dict[str, Any]) -> str | None:
             or any(not shapes.matches_point_id(value, ids[i]) for i, value in enumerate(sample))):
         return "Point ID sample differs from the validated rows"
     if suite == "pagination":
-        first = shapes.PAGE_OFFSETS[scenario] + 1
+        first = offset + 1
         if ids != list(range(first, first + returned)):
             return "Ordered page IDs differ from the fixture"
     short = shapes.SHORT_POINT_IDS.get((suite, scenario))
@@ -142,20 +172,37 @@ def point_sample_error(entry: dict[str, Any]) -> str | None:
         return "Missing or unexpected point record digests"
     for identifier, digest in records.items():
         if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
-            return f"Invalid point record or fixture coordinates for ID {identifier}"
+            return f"Invalid point record or fixture mismatch for ID {identifier}"
+    if "point_fixture_sha256" in entry:
+        pin = entry["point_fixture_sha256"]
+        if pin != shapes.SMALL:
+            return "Unknown point fixture"
+        try:
+            rows = shapes.point_fixture_rows(pin, replay=True)
+            for identifier in ids:
+                if records[str(identifier)] != shapes.point_fixture_digest(rows, identifier):
+                    return f"Point coordinates or attributes differ from the fixture for ID {identifier}"
+        except (OSError, ValueError) as exc:
+            return f"Cannot verify pinned point fixture: {exc}"
     return None
 
 
-def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
+def compare_shape_group(
+    entries: list[dict[str, Any]], *, strict: bool = False, controls: dict[str, Any] | None = None,
+) -> tuple[str, str]:
     point_records: dict[str, str] = {}
+    point_pins = set()
     for entry in entries:
         if entry.get("suite") in shapes.POINT_COUNTS and entry.get("server") in POINT_SERVERS:
-            if entry.get("status") != 200:
+            if type(entry.get("status")) is not int or entry["status"] != 200:
                 return "Blocked", "Point sample did not return HTTP 200"
-            if error := point_sample_error(entry):
+            if error := point_sample_error(entry, strict=strict, controls=controls):
                 return "Not comparable", f"{entry['server']}: {error}"
-            # Pages and complete results already have exact fixture IDs. Unordered,
-            # truncated responses may legitimately overlap on only some IDs.
+            point_pins.add(entry.get("point_fixture_sha256"))
+            if len(point_pins) > 1:
+                return "Not comparable", "Point samples disagree on fixture verification"
+            # Pinned samples have already been checked against SQL, including IDs
+            # unique to one server. Also compare shared IDs for unpinned diagnostics.
             for identifier, digest in entry["point_record_sha256_by_id"].items():
                 if point_records.setdefault(identifier, digest) != digest:
                     return "Not comparable", f"Point coordinates or attributes differ for ID {identifier}"
@@ -429,7 +476,11 @@ def audit_payload_shapes(
         if audit_shapes and not path.exists():
             add(findings, "WARN", f"missing response-shape audit for {server}")
             continue
-        data = load_json(path)
+        try:
+            data = load_json(path)
+        except ValueError as exc:
+            add(findings, coverage_severity, f"invalid response-shape audit for {server}: {exc}")
+            continue
         for entry in audited_shape_entries(data, server):
             if server in point_samples and entry.get("suite") in shapes.POINT_COUNTS:
                 suite, name = entry["suite"], entry.get("request")
@@ -438,10 +489,6 @@ def audit_payload_shapes(
                     continue
                 if (suite, name) in point_samples[server]:
                     add(findings, coverage_severity, f"duplicate response-shape sample for {server}/{suite}/{name}")
-                controls = tests[suite].get("point_query_env") if isinstance(tests.get(suite), dict) else None
-                pin = controls.get("GEOBENCH_POINT_FIXTURE_SHA256") if isinstance(controls, dict) else None
-                if pin and (pin != shapes.SMALL or entry.get("point_fixture_sha256") != pin):
-                    add(findings, coverage_severity, f"missing or invalid point fixture check for {server}/{suite}/{name}")
                 point_samples[server].add((suite, name))
                 expected_points.add((suite, name))
                 entry = {**entry, "server": server}
@@ -470,7 +517,8 @@ def audit_payload_shapes(
                 add(findings, coverage_severity, f"missing response-shape sample for {server}/{suite}/{request}")
 
     for (_family, suite, request), entries in sorted(groups.items(), key=lambda item: str(item[0])):
-        verdict, note = compare_shape_group(entries)
+        controls = tests[suite].get("point_query_env") if isinstance(tests.get(suite), dict) else None
+        verdict, note = compare_shape_group(entries, strict=args.strict_payload_comparable, controls=controls)
         if verdict in ("Not comparable", "Partial") or (
             verdict == "Blocked" and (suite in coverage_suites or suite in shapes.POINT_COUNTS)
         ):
@@ -504,4 +552,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except ValueError as exc:
+        sys.exit(f"FAIL: {exc}")

@@ -11,6 +11,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from point_query_evidence import generator_env, query_env
+
 K6_IMAGE = "grafana/k6@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755"
 TESTS = Path(__file__).resolve().parents[1] / "src/tests"
 
@@ -113,6 +115,8 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
     workload.extend(["--tag", f"server={server}", "--tag", f"test={suite}", "--tag", f"run={run}",
                      "--quiet", f"/tests/{suite}.js"])
     receipt.update(server=server, suite=suite, run=run, endpoint=endpoint)
+    if query_env(suite):
+        receipt["point_query_env"] = generator_env(suite, env)
     if suite in ("wmts", "mvt-tiles"):
         from tile_evidence import tile_env
 

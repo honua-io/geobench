@@ -10,13 +10,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
+import runpy
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
+from contextlib import redirect_stderr
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
@@ -24,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import point_counts
+from evidence_json import unique_json
 from feature_contract import WMS_TARGETS
 from point_query_evidence import SMALL
 from raster_evidence import decoded_raster_pixels, raster_shape
@@ -89,7 +95,7 @@ def http_get_json(url: str, *, point: bool = False) -> tuple[int, str, bytes, An
     payload = None
     if body:
         try:
-            payload = json.loads(body.decode("utf-8"))
+            payload = unique_json(body.decode("utf-8"), "response")
         except (UnicodeDecodeError, json.JSONDecodeError):
             payload = None
     return status, content_type, body, payload
@@ -397,6 +403,7 @@ def server_config(server: str) -> ServerConfig:
 # Zero-jitter samples at the Tokyo OGC anchor and first WFS hotspot.
 # Counts and complete short result sets come from data/small/generate.py,
 # SQL SHA-256 152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276.
+POINT_SQL = Path(__file__).resolve().parents[1] / "data/small/init.sql"
 OGC_BBOXES = {
     "small": "139.6400,35.6400,139.7400,35.7400",
     "medium": "137.1900,33.1900,142.1900,38.1900",
@@ -503,6 +510,17 @@ def point_request(server: ServerConfig, suite: str, scenario: str, offset: int |
     return {"family": "feature", "protocol": protocol, "suite": suite, "request": scenario, "url": url}
 
 
+def page_offset(scenario: str, controls: Mapping[str, Any]) -> int:
+    """Match pagination.js, including an explicit zero and the safe-integer bound."""
+    key = f"PAGINATION_{scenario.upper()}_OFFSET"
+    raw = controls.get(key)
+    if raw is None or raw == "":
+        return PAGE_OFFSETS[scenario]
+    if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or int(raw) > 2**53 - 1:
+        raise ValueError(f"Invalid {key}")
+    return int(raw)
+
+
 def point_requests(server: ServerConfig, suite: str) -> list[dict[str, str]]:
     scenarios = POINT_COUNTS[suite]
     key = "CONCURRENT_WORKLOADS" if suite == "concurrent" else suite.upper().replace("-", "_") + "_SCENARIOS"
@@ -510,9 +528,7 @@ def point_requests(server: ServerConfig, suite: str) -> list[dict[str, str]]:
     requests = []
     for scenario in scenarios:
         if scenario in selected:
-            offset = None
-            if suite == "pagination":
-                offset = int(env(f"PAGINATION_{scenario.upper()}_OFFSET", "") or PAGE_OFFSETS[scenario])
+            offset = page_offset(scenario, os.environ) if suite == "pagination" else None
             requests.append(point_request(server, suite, scenario, offset))
     return requests
 
@@ -561,21 +577,31 @@ def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> in
 
 
 @cache
-def point_fixture_coordinates(pin: str) -> tuple[tuple[int, int], ...]:
-    """Verify and index the source once per pinned capture, outside timed requests."""
+def point_fixture_rows(pin: str, *, replay: bool = False) -> tuple[bytes, ...]:
+    """Index the pinned COPY rows by SERIAL order. Only replay may regenerate missing SQL."""
     if pin != SMALL:
         raise ValueError("Unknown point fixture")
-    source = Path(__file__).resolve().parents[1] / "data/small/init.sql"
-    return tuple((x, y) for x, y, _, _ in point_counts.fixture(source.read_bytes()))
+    try:
+        data = POINT_SQL.read_bytes()
+    except FileNotFoundError:
+        if not replay:
+            raise
+        with tempfile.TemporaryDirectory() as tmp:
+            sql = Path(tmp) / "init.sql"
+            with redirect_stderr(io.StringIO()):
+                runpy.run_path(str(POINT_SQL.with_name("generate.py")))["generate"](sql, 100_000)
+            data = sql.read_bytes()
+    if sha256_bytes(data) != pin:
+        raise ValueError("Point fixture differs from the pinned campaign data")
+    # Decode only the sampled rows, outside timed requests.
+    return tuple(line for line in data.splitlines() if line.startswith(b"feature_"))
 
 
-def point_record_digest(feature: dict[str, Any], expected: tuple[int, int] | None) -> str | None:
+def point_record_digest(xy: list[float], properties: dict[str, Any]) -> str | None:
     """Hash source fields, ignoring protocol-specific IDs, metadata and serialization."""
     # The fixture stores coordinates at six decimal places and timestamps in UTC.
-    coordinates = tuple(round(c * 1_000_000) for c in feature["geometry"]["coordinates"])
-    if expected is not None and coordinates != expected:
-        return None
-    props = feature["properties"].copy()
+    coordinates = tuple(round(c * 1_000_000) for c in xy)
+    props = properties.copy()
     props["temperature"] = float(props["temperature"]) or 0.0
     for field in ("created_at", "updated_at"):
         try:
@@ -589,6 +615,33 @@ def point_record_digest(feature: dict[str, Any], expected: tuple[int, int] | Non
     return sha256_bytes(record.encode())
 
 
+def point_fixture_digest(rows: tuple[bytes, ...], identifier: int) -> str:
+    """Read one row in the COPY column order emitted by data/small/generate.py."""
+    if not 1 <= identifier <= len(rows):
+        raise ValueError("Point ID outside pinned SQL")
+    (name, category, status, priority, temperature, population, created, updated,
+     country, description, geom) = rows[identifier - 1].decode().split("\t")
+    coords = point_counts.POINT.fullmatch(geom)
+    if not coords or name != f"feature_{identifier}":
+        raise ValueError("Unexpected point row in pinned SQL")
+    digest = point_record_digest(list(map(float, coords.groups())), {
+        "id": identifier, "feature_name": name, "category": category, "status": status,
+        "priority": int(priority), "temperature": float(temperature), "population": int(population),
+        "created_at": created, "updated_at": updated, "country_code": country, "description": description,
+    })
+    if digest is None:
+        raise ValueError("Invalid timestamp in pinned SQL")
+    return digest
+
+
+def checked_point_digest(feature: dict[str, Any], rows: tuple[bytes, ...] | None) -> str | None:
+    props = feature["properties"]
+    digest = point_record_digest(feature["geometry"]["coordinates"], props)
+    if rows is not None and digest != point_fixture_digest(rows, props["id"]):
+        return None
+    return digest
+
+
 def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
     if (not isinstance(payload, dict) or payload.get("type") != "FeatureCollection"
             or "error" in payload or "exceptions" in payload):
@@ -599,7 +652,7 @@ def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
     bbox = point_bbox(suite, scenario) or "-180,-90,180,90"
     bounds = tuple(map(float, bbox.split(",")))
     pin = env("GEOBENCH_POINT_FIXTURE_SHA256", "")
-    source = point_fixture_coordinates(pin) if pin else None
+    source = point_fixture_rows(pin) if pin else None
     ids = [valid_point_id(feature, scenario, bounds) for feature in features]
     return {
         "number_matched": payload.get("numberMatched"),
@@ -608,7 +661,7 @@ def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
         "point_ids": ids,
         **({"point_fixture_sha256": pin} if pin else {}),
         "point_record_sha256_by_id": {
-            str(i): point_record_digest(feature, source[i - 1] if source is not None else None)
+            str(i): checked_point_digest(feature, source)
             for i, feature in zip(ids, features, strict=True) if i is not None
         },
     }

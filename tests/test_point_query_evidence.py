@@ -26,10 +26,26 @@ class PointQueryTests(unittest.TestCase):
             args = subprocess.check_output(["bash", "-c", function + '\nbuild_k6_env_flags "$1"', "_", track],
                                            env=env, text=True).splitlines()
             actual = benchmark_remote_k6.workload_env(args)
+            receipt = {"point_query_env": points.generator_env(track, {**actual, "HONUA_API_KEY": "secret"})}
+            self.assertNotIn("secret", json.dumps(receipt))
+            points.verify_generator(track, receipt)
             for name, value in points.query_env(track).items():
                 self.assertEqual(actual[name], value)
             for name in points.POLICIES.keys() - points.query_env(track).keys():
                 self.assertNotIn(name, actual)
+
+    def test_receipts_prove_the_timed_validators_received_their_settings(self):
+        for track in ("wfs-getfeature", "wfs-filtered", "pagination", "spatial-bbox", "attribute-filter", "concurrent"):
+            controls = points.query_env(track)
+            with self.assertRaisesRegex(ValueError, "generator"):
+                points.verify_generator(track, {})
+            for key in controls:
+                missing = {k: v for k, v in controls.items() if k != key}
+                for env in (missing, {**controls, key: "drift"}):
+                    receipt = {"point_query_env": points.generator_env(track, env)}
+                    with self.assertRaisesRegex(ValueError, "generator"):
+                        points.verify_generator(track, receipt)
+        points.verify_generator("wms-getmap", {})
 
     def test_replay_requires_runtime_policy_and_unchanged_request_settings(self):
         env = ["ApiKey=unrelated", "OGCFEATURES__NUMBERMATCHEDPOLICY=Exact", "Wfs20__NumberMatchedPolicy=Exact"]

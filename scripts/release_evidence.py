@@ -11,7 +11,7 @@ from pathlib import Path
 from evidence_json import unique_json
 from feature_contract import fingerprint
 from geoserver_runtime import release_inventory
-from point_query_evidence import SMALL
+from point_query_evidence import SMALL, verify_generator
 
 SERVERS = ("honua", "geoserver")
 # SHA-256 of seed-42 small SQL, and the v2 fingerprint of small + complex
@@ -99,6 +99,7 @@ def _generator(directory, release, tracks):
             _require(receipt["server"] == server and receipt["suite"] == track and receipt["run"] == 1
                      and receipt["endpoint"] == f"http://{receipt['sut_host']}:{port}",
                      f"{server}/{track} generator target differs from release")
+            verify_generator(track, receipt)
 
 
 def _benchmark(directory, release):

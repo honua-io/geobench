@@ -558,8 +558,11 @@ def benchmark(directory, jobs, cpus=None):
                 point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts, server)
             digest = sha256(directory / name)
             receipt = load(directory / "generators" / name)
+            port = 8081 if server == "honua" else 8082
             check_fields(receipt, {**generator, "server": server, "suite": track, "run": 1,
+                                   "endpoint": f"http://{generator['sut_host']}:{port}",
                                    "k6_status": 0, "summary_sha256": digest})
+            point_query_evidence.verify_generator(track, receipt)
             check_benchmark_log(directory, server, track, name, receipt)
             if track in tile_evidence.TRACKS:
                 tile_evidence.verify((directory / name).with_suffix(".log"), server, track, job, receipt, summary)

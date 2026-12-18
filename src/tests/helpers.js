@@ -286,7 +286,9 @@ export function pointCollectionValidator(options) {
       return false;
     }
     var features = payload.features;
-    if (!bounds && !filter && (features.length === 0 ||
+    // Only a known fixture boundary can certify an empty unfiltered page.
+    var pastEnd = page && expected !== undefined && offset >= expected;
+    if (!bounds && !filter && ((!pastEnd && features.length === 0) ||
         (page && expected === undefined && features.length !== limit))) {
       return false;
     }

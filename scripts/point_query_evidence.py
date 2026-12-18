@@ -20,6 +20,17 @@ def query_env(track):
     return controls
 
 
+def generator_env(track, environment):
+    """Record only the validation inputs passed to this k6 process."""
+    return {key: environment[key] for key in query_env(track) if key in environment}
+
+
+def verify_generator(track, receipt):
+    expected = query_env(track)
+    if expected and receipt.get("point_query_env") != expected:
+        raise ValueError(f"{track} generator did not use the pinned point query settings")
+
+
 def count_policies(environment):
     """Allowlist the two Compose settings. Reject ambiguous .NET configuration keys."""
     keys = {name.lower(): name for name in POLICIES.values()}

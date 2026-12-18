@@ -119,7 +119,13 @@ for (const server of ["honua", "geoserver"]) {
     const short = full.slice(0, -1);
     assert.equal(request.validate(response(body(short, offset + short.length))), false);
   }
-  assert.equal(ogc.buildItemsUrl({offset: 100000}).validate(response(body([], 100000))), false);
+  for (const offset of [100000, 100100]) {
+    const pastEnd = ogc.buildItemsUrl({offset});
+    assert.equal(pastEnd.validate(response(body([], 100000))), true);
+    assert.equal(pastEnd.validate(response(body([], 0))), false);
+    assert.equal(pastEnd.validate(response(body(rows(0, 1), 100000))), false);
+  }
+  assert.equal(ogc.buildItemsUrl({offset: 99999}).validate(response(body([], 100000))), false);
 }
 delete env.HONUA_NUMBER_MATCHED_POLICY;
 const page = ogc.buildItemsUrl({offset: 10, limit: 7});
