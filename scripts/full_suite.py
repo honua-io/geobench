@@ -50,6 +50,7 @@ import feature_evidence
 import k6_results
 import paired_features
 import raster_identity
+from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
     BUDGET,
@@ -71,7 +72,7 @@ ROOT = HERE.parent
 
 
 def load(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return unique_json(path.read_text(encoding="utf-8"), "evidence")
 
 
 def require(ok, message):
@@ -1083,7 +1084,7 @@ def gsr_page_failure(directory, manifest, attempt, corpus):
 def gsr_heap_failure(directory, manifest, attempt, corpus):
     """A failed setup, timeout by itself, or unrelated JVM error is inconclusive."""
     path, runtime, first, matched = gsr_failed_preflight(directory, manifest, attempt, corpus)
-    logs = [json.loads(line) for line in (path / "preflight.log").read_text().splitlines() if line.strip()]
+    logs = [unique_json(line, "preflight") for line in (path / "preflight.log").read_text().splitlines() if line.strip()]
     timeout = [entry for entry in logs if entry.get("msg") == "Request Failed"
                and entry.get("error") == f'Get "{first["url"]}": request timeout']
     require(len(timeout) == 1, "missing parcel timeout from k6")
@@ -1134,17 +1135,6 @@ def fatal_feature(directories, jobs, *, benchmarks=None):
             and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
     return {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
             "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
-
-
-def unique_json(text, label):
-    def unique_fields(pairs):
-        fields = {}
-        for key, value in pairs:
-            require(key not in fields, f"duplicate {label} key {key!r}")
-            fields[key] = value
-        return fields
-
-    return json.loads(text, object_pairs_hook=unique_fields)
 
 
 def rejects_pbf_format(data):

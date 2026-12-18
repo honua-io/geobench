@@ -6,6 +6,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from evidence_json import unique_json
+
 SERVERS = ("honua", "geoserver")
 
 
@@ -35,11 +37,11 @@ def register_wms_block(rows, seen):
 
 def tiff_products(directory, pair, server):
     """Keep both the preflight URL and the remote generator's actual origin."""
-    shapes = json.loads((directory / f"{server}-response-shapes.json").read_bytes())
+    shapes = unique_json((directory / f"{server}-response-shapes.json").read_bytes(), "TIFF shapes")
     endpoints = {}
     for track in pair["workload"]:
         receipt = directory / "generators" / f"{server}-{track}-run1.json"
-        endpoints[track] = json.loads(receipt.read_bytes())["endpoint"]
+        endpoints[track] = unique_json(receipt.read_bytes(), "generator receipt")["endpoint"]
     products = {}
     for entry in shapes["entries"]:
         track = entry["suite"]

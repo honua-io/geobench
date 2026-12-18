@@ -33,6 +33,15 @@ class MatrixTest(unittest.TestCase):
         path.write_text(json.dumps(data))
         return path
 
+    def test_replayed_metadata_rejects_ambiguous_or_nonfinite_values(self):
+        path = self.root / "benchmark-metadata.json"
+        for raw in ('{"runtime":{"image":"a","image":"b"}}', '[NaN]', '[-Infinity]', '[Infinity]', '[1e500]'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                path.write_text(raw)
+                suite.load(path)
+        path.write_text('{"honua":1.25,"geoserver":1.25e-3}')
+        self.assertEqual(suite.load(path), {"honua": 1.25, "geoserver": 0.00125})
+
     def test_benchmark_requires_the_declared_pool_minimum_on_both_servers(self):
         for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
             tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,

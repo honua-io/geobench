@@ -184,6 +184,14 @@ class RasterIdentityTests(unittest.TestCase):
                 ValueError, "calibration differs from measured server tuning"):
             suite.raster_calibration(self.root, self.controls(trials), control_vu=1, measurements=self.measured)
 
+    def test_tiff_rejects_ambiguous_generator_endpoint(self):
+        self.products("measured")
+        directory = self.root / "measured"
+        receipt = directory / "pair-1/generators/honua-wcs-run1.json"
+        receipt.write_text('{"endpoint":"http://other","endpoint":"http://sut:8080"}')
+        with self.assertRaisesRegex(ValueError, "duplicate generator receipt key"):
+            self.measured.geotiff(geotiff(8), directory, calibration=False)
+
     def test_tiff_split_products_and_drift_across_trials(self):
         self.products("measured")
         self.measured.geotiff(geotiff(8), self.root / "measured", calibration=False)

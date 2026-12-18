@@ -423,7 +423,7 @@ preflight, SQL, calibration and runtime records with each campaign.
 
 ### Complex OGC database settings
 
-The December runs used PostgreSQL `work_mem` of 4 MiB. A
+The December 15–16 runs used PostgreSQL `work_mem` of 4 MiB. A
 [fresh comparison](feature-campaigns.md#complex-ogc-api-features-comparison)
 can use 16 MiB for both databases. This choice applies only to the 15
 complex OGC API Features rows. It leaves the 4 GiB database limits and
@@ -468,6 +468,14 @@ verifier, we checked the recorded hashes and replayed the point trace and
 all four complex traces. All five passed the applicable SQL checks.
 A valid trace cannot compensate for incorrect results from either server.
 
+Check both implementations against the same loaded data and ordered
+answers. For complex features the two independent attempts must also
+agree on the reference answers. Check that both image IDs match the
+images used for the standard GeoServices query. A failed ordering check
+excludes the associated campaign, even if a subset of filters returned
+the requested page. Report the failed requests separately from the cases
+that never ran.
+
 ## Reviewing the evidence
 
 Archive the raw results privately, including failures and retries. Verify
@@ -475,6 +483,14 @@ the transfer hashes before releasing the hosts. Keep the plan, deployed
 harness snapshots, runtime settings and original output together. The
 [verifier](../scripts/full_suite.py) documents the private index format in
 `--help`. Paths in it are relative to the index file.
+
+The reviewer rejects duplicate JSON keys and non-finite values in the
+index and metadata. For raster downloads it compares the calibration and
+measurement records for the same product, request, server configuration
+and generator. For imagery it checks the runtime images, source and
+reference PNGs. The four- and eight-CPU controls intentionally use
+different generator CPU allocations. Reusing a raw load-test file or a
+block of measured imagery request times invalidates the evidence.
 
 To check all the raw evidence once, choose a new private directory outside
 the checkout. This writes the coverage check (`review.json`), per-row results
@@ -503,13 +519,22 @@ Each planned case appears once with its client count and primary status.
 - `timed` requires verified measurements and all expected pairs.
 - `unsupported` identifies the server and the verified paired probe receipt
   in the index. For GeoServices PBF, the server must explicitly reject the
-  requested format. A JSON feature page, an unrelated error, or a rejection
-  specific to one geometry leaves format support unresolved.
+  requested format. The other server must return a decodable point page
+  with unique IDs. Both images must match the standard GeoServices query.
+  A JSON feature page, an unrelated error, or a rejection specific to one
+  geometry leaves format support unresolved.
 - `invalid` gives a reason for a rejected measurement, preflight or calibration.
   An unresolved archive issue also withholds all candidate timings because
   it can affect several cases. Check `issues` before attributing a failure
   to a server.
 - `missing` means no verified evidence accounts for the case.
+
+Use `equal_work` to count the timed rows that support a direct comparison.
+Rows with a `diagnostic_reason` include map lookups where the servers can
+select different features and tiles where the cache policies differ.
+Rows with `cautions` have conflicting evidence from an extra check or
+another test that used the same GeoServer request. These rows remain in
+`counts.timed` for traceability. Omit both groups from speed claims.
 
 Supplemental trials cannot replace primary measurements. This diagnostic
 does not generate comparison tables or approve publication. For the
