@@ -433,9 +433,17 @@ class MatrixTest(unittest.TestCase):
                 arms[server] = {"route": renderer["route"](server, product), "status": 200, "bytes": len(body),
                                 "sha256": suite.sha256(path), "nonopaque_pixels": 0, "min_gray": 0, "max_gray": 255,
                                 "mean_error": 0.25, "max_error": 1}
+        # Structural fixture only. test_wms_raster_replay covers the real pixel decoder.
+        renderer["audit_png"] = lambda *args: {"nonopaque_pixels": 0, "min_gray": 0, "max_gray": 255,
+                                               "mean_error": 0.25, "max_error": 1}
+        decoder = patch.object(suite.runpy, "run_path", return_value=renderer)
+        decoder.start()
+        self.addCleanup(decoder.stop)
         suite.check_wms_proofs(self.root, proofs)
+        with self.assertRaisesRegex(ValueError, "pixel replay is required"):
+            suite.check_wms_proofs(self.root, proofs, pixels=False)
         arm = proofs["native256"]["arms"]["honua"]
-        for field, value in (("max_error", 3), ("mean_error", -1), ("nonopaque_pixels", 1),
+        for field, value in (("max_error", 3), ("mean_error", -1), ("mean_error", 0.2), ("nonopaque_pixels", 1),
                              ("max_gray", 0), ("route", "/wrong"), ("status", 500), ("bytes", 0)):
             with self.subTest(field=field), patch.dict(arm, {field: value}), self.assertRaises(ValueError):
                 suite.check_wms_proofs(self.root, proofs)
@@ -444,6 +452,23 @@ class MatrixTest(unittest.TestCase):
         arm.update(sha256=suite.sha256(wrong_size), bytes=wrong_size.stat().st_size)
         with self.assertRaisesRegex(ValueError, "dimensions"):
             suite.check_wms_proofs(self.root, proofs)
+
+    def test_wms_moving_archive_required_only_for_moving_and_rejects_symlinks(self):
+        archive = self.root / "moving-bodies.bin"
+        with suite.wms_body_archive(self.root, False) as stream:
+            self.assertIsNone(stream)
+        with self.assertRaisesRegex(ValueError, "diagnostic only"):
+            suite.wms_body_archive(self.root, True)
+        archive.touch()
+        with self.assertRaisesRegex(ValueError, "unexpected WMS moving archive"):
+            suite.wms_body_archive(self.root, False)
+        with suite.wms_body_archive(self.root, True) as stream:
+            self.assertEqual(stream.read(), b"")
+        target = archive.rename(self.root / "elsewhere.bin")
+        archive.symlink_to(target)
+        for moving in (False, True):
+            with self.subTest(moving=moving), self.assertRaisesRegex(ValueError, "invalid WMS moving archive"):
+                suite.wms_body_archive(self.root, moving)
 
     def test_wms_failed_responses_must_be_retained_with_matching_size_and_digest(self):
         bodies = self.root / "failed-bodies"

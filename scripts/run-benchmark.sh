@@ -690,6 +690,7 @@ for test in tests:
         entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
         entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
         entry["per_product_warmup"] = True
+        entry["separate_drain"] = True
         entry["timeout_seconds"] = int(os.environ.get("RASTER_TIMEOUT_SECONDS") or "60")
     if test == "wms-filtered":
         entry["filter_encoding"] = os.environ.get("WMS_FILTERED_ENCODING", "xml")

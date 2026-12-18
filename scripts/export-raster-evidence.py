@@ -8,12 +8,12 @@ import re
 from pathlib import Path
 
 from raster_db_io import LOCAL_WINDOW, REMOTE_WINDOW
+from raster_window import COUNTS, DRAIN_COUNTS, window_counts
 
 SERVERS = ("honua", "geoserver")
 TRACKS = ("wcs", "cog-export")
 SCENARIOS = ("small", "medium", "large", "hd512", "native256", "source16", "source384")
 METRICS = ("p95", "waiting_p95_ms", "receiving_p95_ms", "rps")
-COUNTS = ("requests", "errors", "http_failures", "delivered_body_bytes", "delivered_pixels")
 DB_COUNTS = ("blocks_hit", "blocks_read", "temp_files", "temp_bytes")
 RELATION_COUNTS = ("heap_read", "heap_hit", "index_read", "index_hit", "toast_read", "toast_hit",
                    "toast_index_read", "toast_index_hit")
@@ -80,6 +80,8 @@ def configuration(pair):
             continue
         data = pair["workload"][track]
         workload = numbers(data, ("vus", "scenario_duration_seconds", "warmup_duration_seconds", "timeout_seconds"))
+        if data.get("separate_drain") is True:
+            workload["separate_drain"] = True
         workload["window_mode"] = data.get("window_mode", "moving")
         if workload["window_mode"] not in ("aligned", "moving"):
             raise ValueError("unknown window mode")
@@ -141,7 +143,8 @@ def pair_record(pair):
             record["server_state"][server] = selected
     for name, source in pair["scenarios"].items():
         track, _ = scenario_name(name).split("/")
-        duration = pair["workload"][track]["scenario_duration_seconds"]
+        workload = pair["workload"][track]
+        duration = workload["scenario_duration_seconds"]
         row = {"issue_count": len(source["issues"]), **digest(source, "product_sha256"), "arms": {}}
         if source.get("audit_scope") in ("fixed timed window", "off-load sample"):
             row["audit_scope"] = source["audit_scope"]
@@ -150,15 +153,16 @@ def pair_record(pair):
         for server in SERVERS:
             arm = source["arms"][server]
             metrics = numbers(arm["metrics"], METRICS)
-            counts = numbers(arm["delivery"], COUNTS)
-            if "requests" in counts and (duration <= 0 or metrics.get("rps") != counts["requests"] / duration):
+            counts = numbers(arm["delivery"], COUNTS + DRAIN_COUNTS)
+            window = window_counts(counts, separate_drain=workload.get("separate_drain", False), vus=workload["vus"])
+            if "requests" in window and (duration <= 0 or metrics.get("rps") != window["requests"] / duration):
                 raise ValueError("regenerate the paired summary using exact completion rates")
-            attempts, errors = counts.get("requests"), counts.get("errors")
+            attempts, errors = window.get("requests"), window.get("errors")
             if type(attempts) is int and type(errors) is int and 0 <= errors <= attempts:
                 metrics["checked_rasters_per_second"] = (attempts - errors) / duration
-            if duration > 0 and "delivered_body_bytes" in counts and "delivered_pixels" in counts:
-                metrics["body_bytes_per_second"] = counts["delivered_body_bytes"] / duration
-                metrics["output_mpix_per_second"] = counts["delivered_pixels"] / duration / 1_000_000
+            if duration > 0 and "delivered_body_bytes" in window and "delivered_pixels" in window:
+                metrics["body_bytes_per_second"] = window["delivered_body_bytes"] / duration
+                metrics["output_mpix_per_second"] = window["delivered_pixels"] / duration / 1_000_000
             row["arms"][server] = {**metrics, **counts, "issue_count": len(arm["issues"])}
             if "attempt_timing_ms" in arm:
                 row["arms"][server]["attempt_timing_ms"] = numbers(
@@ -179,10 +183,12 @@ def pair_record(pair):
 
 def export(summary):
     output = {"schema_version": 1, "configurations": {}, "groups": [],
-              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts all "
+              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts "
                        "completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. "
                        "Checked rasters/s counts responses passing the timed HTTP and format checks. "
-                       "Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired "
+                       "All rates use configured scenario seconds. With separate_drain, rates exclude responses "
+                       "completed at or after the cutoff. Totals, latency and validation include them. "
+                       "Legacy rates include drained completions. Ratios are paired "
                        "Honua/GeoServer. Database counters span one suite, including the isolated route probe when enabled, warmup and drain. They "
                        "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. "
                        "Docker samples report peak observed memory and changes in rounded container device counters "
@@ -205,7 +211,7 @@ def export(summary):
             public["pairs"].append(record)
         for name, source in group["scenarios"].items():
             row = numbers(source, ("eligible_pairs", "planned_pairs"))
-            row["arms"] = {s: {k: numbers(a[k], DISTRIBUTION) for k in METRICS if k in a}
+            row["arms"] = {s: {k: numbers(a[k], DISTRIBUTION) for k in METRICS + DRAIN_COUNTS if k in a}
                            for s, a in source["arms"].items() if s in SERVERS}
             if "honua_over_geoserver" in source and "withheld" not in source:
                 row["honua_over_geoserver"] = {k: numbers(source["honua_over_geoserver"][k], DISTRIBUTION)

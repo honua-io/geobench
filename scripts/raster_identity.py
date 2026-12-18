@@ -61,6 +61,7 @@ class Measurements:
     def __init__(self):
         self.k6_hashes = set()
         self.wms_blocks = set()
+        self.wms_pixels = set()
         self._pins = {}
 
     def _match(self, name, pins, calibration):

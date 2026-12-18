@@ -203,9 +203,12 @@ def _load_json(path):
 
 
 def summarize_window(path, manifest, contract, scenario, phase):
-    """Only fully drained semantic/HTTP failures are local to an independent k6 window."""
-    if (not record_invalid_windows(manifest) or scenario not in manifest["scenarios"]
-            or phase not in ("warmup", "measurement")):
+    """Replay a scheduled OGC window. Only v2 records independently failed windows."""
+    recording = record_invalid_windows(manifest)
+    if not recording and (manifest.get("protocol") != "ogc" or manifest.get("corpus_key") != "v1"
+                          or manifest.get("validation_sample_rate") != 100 or len(manifest["corpus"]["mixed"]) != 10):
+        raise ValueError("Unexpected OGC window configuration")
+    if scenario not in manifest["scenarios"] or phase not in ("warmup", "measurement"):
         raise ValueError("Unscheduled window")
     name = f"{scenario}-{phase}"
     fixed = {r["id"] for r in manifest["corpus"]["requests"]}
@@ -221,19 +224,29 @@ def summarize_window(path, manifest, contract, scenario, phase):
     selected = set(manifest["corpus"]["mixed"]) if mixed else {scenario}
     expected = {**base, "scenario": scenario.split(":")[0], "phase": phase, "duration": manifest[phase],
                 "vus": int(scenario.split(":")[2]) if mixed else 10, "validation_sample_rate": 100,
-                "rate": None, "record_invalid_windows": True}
+                "rate": None}
+    if recording:
+        expected["record_invalid_windows"] = True
     if (base["drain"] != DRAIN_SECONDS or base["compression"] != "identity" or base["protocol"] != "ogc"
             or base["require_exact_count"] is not True or base["mixed"] != manifest["corpus"]["mixed"]
             or {r["id"] for r in base["requests"]} != fixed
             or [r["id"] for r in base["preflight_requests"]] != ["ordering-desc"]
-            or _load_json(path / f"{name}-input.json") != expected):
+            or fingerprint(_load_json(path / f"{name}-input.json")) != fingerprint(expected)):
         raise ValueError(f"{name}: input differs from preflight or schedule")
     slots = manifest["corpus"]["mixed"] if mixed else [scenario]
     row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected,
-                    validation_slots=slots if balanced_calibration(manifest) else None)
+                    validation_slots=slots if not recording or balanced_calibration(manifest) else None)
     counts = row["counts"]
     if phase == "measurement" and not selected <= set(row["requests"]):
         row["failures"].append("missing measured corpus requests")
+    if (not counts.get("started") or counts["cancelled"] or counts.get("dropped")
+            or counts.get("unknown") or counts.get("clock_anomalies")):
+        raise ValueError(f"{name}: incomplete, inconsistent or unsafe window")
+    if not recording:
+        # v1 never emits transfer/exit receipts and cannot retain an invalid window.
+        if row["failures"]:
+            raise ValueError(f"{name}: invalid OGC window: {row['failures']}")
+        return row
     status = _load_json(path / f"{name}-status.json")
     # k6 exit 99 is the feature_invalid count threshold, never a setup or process failure.
     expected_status = 99 if counts.get("invalid") else 0
@@ -241,9 +254,7 @@ def summarize_window(path, manifest, contract, scenario, phase):
                "completion/latency evidence mismatch", "missing measured corpus requests"}
     if (status.get("k6_status") != expected_status or set(row["failures"]) - allowed
             or not artifact_matches(path / f"{name}.jsonl", status.get("points_sha256"))
-            or bool(row["failures"]) != bool(expected_status)
-            or not counts.get("started") or counts["cancelled"] or counts.get("dropped")
-            or counts.get("unknown") or counts.get("clock_anomalies")):
+            or bool(row["failures"]) != bool(expected_status)):
         raise ValueError(f"{name}: incomplete, inconsistent or unsafe window")
     return row
 
@@ -253,6 +264,13 @@ def replay_recorded_attempt(directory, manifest, attempt):
     contract = attempt["response_contract"]
     checks = [{**r, "failure": None} for r in contract]
     required = {"preflight-input.json", "pressure-probe-input.json"}
+    suffixes = [".jsonl", "-input.json", "-preflight.json"]
+    if record_invalid_windows(manifest):
+        suffixes.append("-status.json")
+    else:
+        probe = dict(_load_json(path / "preflight-input.json"), duration=6, vus=10, validation_sample_rate=100)
+        if fingerprint(_load_json(path / "pressure-probe-input.json")) != fingerprint(probe):
+            raise ValueError("pressure-probe: input differs from preflight or schedule")
     for name in ("preflight", "pressure-probe"):
         required.add(f"{name}-preflight.json")
         if _load_json(path / f"{name}-preflight.json") != checks:
@@ -267,8 +285,7 @@ def replay_recorded_attempt(directory, manifest, attempt):
     for scenario in manifest["scenarios"]:
         row = {}
         for phase in ("warmup", "measurement"):
-            required.update(f"{scenario}-{phase}{suffix}" for suffix in
-                            (".jsonl", "-input.json", "-preflight.json", "-status.json"))
+            required.update(f"{scenario}-{phase}{suffix}" for suffix in suffixes)
             raw = summarize_window(path, manifest, contract, scenario, phase)
             if raw["failures"]:
                 invalid.setdefault(scenario, []).append(
@@ -366,7 +383,7 @@ def verify_ogc_database(directory, manifest, attempt):
     return database
 
 
-def _check_attempt(directory, manifest, recording, attempt):
+def _check_attempt(directory, manifest, replay_windows, attempt):
     """Replay one archived attempt without modifying the report or its inputs."""
     failures = []
     plan_shapes = []
@@ -419,11 +436,11 @@ def _check_attempt(directory, manifest, recording, attempt):
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
         except (OSError, ValueError, KeyError, TypeError):
             failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
-        if recording:
+        if replay_windows:
             try:
                 for scenario, reasons in replay_recorded_attempt(directory, manifest, attempt).items():
                     invalid_scenarios[scenario].extend(reasons)
-            except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
+            except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error) as exc:
                 failures.append(f"attempt {attempt['id']}: invalid window evidence: {exc}")
         else:
             for scenario, row in attempt.get("rows", {}).items():
@@ -441,7 +458,7 @@ def _check_attempt(directory, manifest, recording, attempt):
     return failures, plan_shapes, dict(invalid_scenarios)
 
 
-def report(directory, manifest, attempts, *, write=True, replay_workers=1):
+def report(directory, manifest, attempts, *, write=True, replay_workers=1, verify_v1_ogc=False):
     if not 1 <= replay_workers <= 10:
         raise ValueError("replay_workers must be between 1 and 10")
     failures = []
@@ -459,7 +476,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1):
     actual = {(a["repetition"], a["server"]) for a in attempts if completed_attempt(a, manifest)}
     if expected != actual:
         failures.append("missing or failed scheduled repetitions")
-    check = partial(_check_attempt, directory, manifest, recording)
+    check = partial(_check_attempt, directory, manifest, recording or verify_v1_ogc)
     if replay_workers == 1 or len(attempts) < 2:
         outcomes = map(check, attempts)
     else:

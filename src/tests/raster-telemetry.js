@@ -1,11 +1,15 @@
 // Per-scenario tags come from the k6 executor. Warmup has no bbox_size tag.
-import { Counter } from "k6/metrics";
+import { Counter, Rate } from "k6/metrics";
 import crypto from "k6/crypto";
 import execution from "k6/execution";
 import { parsePngDimensions, parseTiffDimensions } from "./raster-helpers.js";
 
 var responseBytes = new Counter("raster_response_body_bytes");
 var outputPixels = new Counter("raster_output_pixels");
+var drain = new Rate("raster_drain");
+var drainErrors = new Counter("raster_drain_errors");
+var drainBytes = new Counter("raster_drain_body_bytes");
+var drainPixels = new Counter("raster_drain_pixels");
 // k6 gives each VU its own module state.
 var reportedFailures = new Set();
 
@@ -67,9 +71,26 @@ export function logFirstRasterFailure(suite, server, shape, format, response, co
   console.warn(JSON.stringify(record));
 }
 
-export function recordRasterDelivery(ok, bytes, dimensions) {
+// Sample the constant-VU executor's monotonic progress immediately after http.get.
+// Parsing and checksum work must not move a completed request into gracefulStop.
+export function rasterInDrain() {
+  var scenario = execution.scenario;
+  if (scenario.name.startsWith("warmup_") || scenario.name === "route_probe") return null;
+  var progress = scenario.progress;
+  if (!Number.isFinite(progress) || progress < 0) {
+    throw new Error("Invalid raster measurement progress");
+  }
+  return progress >= 1;
+}
+
+export function recordRasterDelivery(ok, bytes, dimensions, drained) {
   responseBytes.add(ok ? bytes : 0);
   outputPixels.add(ok ? dimensions.width * dimensions.height : 0);
+  if (drained === null) return;
+  drain.add(drained);
+  drainErrors.add(drained && !ok ? 1 : 0);
+  drainBytes.add(drained && ok ? bytes : 0);
+  drainPixels.add(drained && ok ? dimensions.width * dimensions.height : 0);
 }
 
 export function rasterThresholds(scenarios) {
@@ -89,9 +110,11 @@ export function rasterThresholds(scenarios) {
     ["http_req_duration", "http_req_waiting", "http_req_receiving"].forEach(function (metric) {
       thresholds[metric + tag] = ["max>=0"];
     });
-    ["http_reqs", "raster_response_body_bytes", "raster_output_pixels"].forEach(function (metric) {
+    ["http_reqs", "raster_response_body_bytes", "raster_output_pixels",
+      "raster_drain_errors", "raster_drain_body_bytes", "raster_drain_pixels"].forEach(function (metric) {
       thresholds[metric + tag] = ["count>=0"];
     });
+    thresholds["raster_drain" + tag] = ["rate>=0"];
     thresholds["errors" + tag] = ["rate<=0"];
     thresholds["http_req_failed" + tag] = ["rate<=0"];
   });

@@ -92,7 +92,7 @@ class ReadinessTest(unittest.TestCase):
         # Valid gzip header followed by the reserved DEFLATE block type.
         self.index.with_name("attempts.csv.gz").write_bytes(bytes.fromhex("1f8b080000000000000307"))
 
-        def read_attempts(directory, cpus, *, block_hashes):
+        def read_attempts(directory, cpus, *, block_hashes, pixel_cache):
             with gzip.open(directory / "attempts.csv.gz", "rt") as stream:
                 stream.read()
 

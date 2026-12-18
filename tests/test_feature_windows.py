@@ -1,4 +1,4 @@
-"""Tests for the opt-in, diagnostic retention of failed independent v2 OGC windows."""
+"""Tests for OGC window evidence and opt-in retention of failed v2 windows."""
 
 import contextlib
 import hashlib
@@ -39,6 +39,139 @@ def sample(request, phase, *, invalid=False, drain=False, validated=False):
     if not drain:
         body += emit("feature_latency", 5)
     return body
+
+
+class V1ReplayTests(unittest.TestCase):
+    mixed = "mixed:vus:10"
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folder = self.directory / "pair1-honua"
+        self.folder.mkdir()
+        corpus = json.loads((ROOT / "config" / "feature-corpus-v1.json").read_text())
+        self.plan = {"mode": "comparison", **MODES["comparison"], "protocol": "ogc", "corpus_key": "v1",
+                     "isolated_generator": {"sut_host": "sut"}, "corpus": corpus,
+                     "validation_sample_rate": 100, "scenarios": [self.mixed, "equality"]}
+
+        def sql(statement):
+            if statement.startswith("SELECT json_build_array"):
+                return [139.5, 35.5]
+            return {"features": [{"id": 1}], "matched": 1}
+
+        config = RUNNER["oracle"](corpus, sql)
+        probe = dict(corpus, requests=[{"id": "ordering-desc", "order": "desc"}])
+        config["preflight_requests"] = RUNNER["oracle"](probe, sql)["requests"]
+        requests = config["requests"] + config["preflight_requests"]
+        for request in requests:
+            request["url"] = RUNNER["request_url"]("honua", "ogc", request, "http://sut:8080", corpus=corpus)
+        write(self.folder / "oracle.json", config)
+        config.update(protocol="ogc", duration=1, drain=DRAIN_SECONDS, phase="warmup", vus=1,
+                      scenario=requests[0]["id"], validation_sample_rate=1, require_exact_count=True)
+        contract = [{"id": r["id"], "returned": 1, "expected": 1, "countMetadata": "number",
+                     "encoding": "identity"} for r in requests]
+        self.attempt = {"id": self.folder.name, "server": "honua", "repetition": 1, "status": "passed",
+                        "response_contract": contract, "rows": {}}
+        checks = [dict(row, failure=None) for row in contract]
+        (self.folder / "preflight.log").write_text(json.dumps({"msg": "PREFLIGHT " + json.dumps(checks)}))
+
+        def inputs(config, label):
+            write(self.folder / f"{label}-input.json", config)
+            write(self.folder / f"{label}-preflight.json", checks)
+
+        inputs(config, "preflight")
+        config.update(duration=6, vus=10, validation_sample_rate=100)
+        inputs(config, "pressure-probe")
+        for label in ("pressure-probe", "bottlenecks"):
+            write(self.folder / f"{label}.json", {"samples": 2, "failures": [],
+                  "max_database_pressure": {"source_sessions": 6, "source_active": 4}})
+
+        def fake_k6(config, label):
+            inputs(config, label)
+            slots = config["mixed"] if config["scenario"] == "mixed" else [config["scenario"]]
+            raw = self.folder / f"{label}.jsonl"
+            # The second weighted sample starts at iteration 101 and completes in drain.
+            raw.write_text("".join(sample(slots[i % len(slots)], config["phase"], drain=i == 101,
+                                          validated=i in (0, 101 if len(slots) > 1 else 100))
+                                   for i in range(102)))
+            return raw, checks
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            RUNNER["execute_windows"](self.folder, self.plan, self.attempt, config,
+                                      fake_k6, SimpleNamespace(), 100, lambda: None)
+
+    def rehash(self):
+        self.attempt["artifact_sha256"] = {str(p.relative_to(self.directory)): paired_features.digest(p)
+                                           for p in self.folder.iterdir()}
+
+    def replay(self):
+        self.rehash()
+        full_suite.check_v1_ogc_preflight(self.directory, self.plan, self.attempt)
+        return evidence.replay_recorded_attempt(self.directory, self.plan, self.attempt)
+
+    def test_full_suite_checks_the_v1_endpoint_and_enables_window_replay(self):
+        job = full_suite.feature_job("ogc", "v1")
+        job["scenarios"] = {key: 10 for key in self.plan["scenarios"]}
+        self.plan.update(order=[["honua"]], calibration={group: [] for group in paired_features.GROUPS})
+        report = {"publishable": True, "publication_failures": []}
+        write(self.directory / "report.json", report)
+
+        def verify():
+            self.rehash()
+            write(self.directory / "attempts.json", [self.attempt])
+            with (patch.object(full_suite, "feature_plan", return_value=self.plan),
+                  patch.object(paired_features, "verify_calibrations"), patch.object(paired_features, "verify_attempts"),
+                  patch.object(evidence, "report", return_value=report) as audit):
+                self.assertEqual(full_suite.feature(self.directory, {job["id"]: job}), job["id"])
+                self.assertIs(audit.call_args.kwargs["verify_v1_ogc"], True)
+
+        verify()
+        path = self.folder / "preflight-input.json"
+        config = json.loads(path.read_text())
+        request = config["preflight_requests"][0]
+        request["url"] = request["url"].replace("sut:8080", "other:8080")
+        write(path, config)
+        with self.assertRaisesRegex(ValueError, "incorrect measurement endpoint"):
+            verify()
+
+    def test_replays_inline_oracle_and_drained_windows_without_v2_exit_receipts(self):
+        self.assertEqual(self.replay(), {})
+        oracle = self.folder / "oracle.json"
+        source = json.loads(oracle.read_text())
+        source["requests"][0]["expected"]["matched"] += 1
+        write(oracle, source)
+        with self.assertRaisesRegex(ValueError, "inline database oracle"):
+            self.replay()
+
+    def test_rejects_missing_or_wrong_drain_samples_even_when_summary_is_unchanged(self):
+        for phase in ("warmup", "measurement"):
+            with self.subTest(phase=phase):
+                raw = self.folder / f"{self.mixed}-{phase}.jsonl"
+                records = raw.read_text()
+                raw.write_text("".join(line for line in records.splitlines(keepends=True)
+                                       if not ("feature_validated_full" in line and "drain" in line)))
+                with self.assertRaisesRegex(ValueError, "full validation sample"):
+                    self.replay()
+                raw.write_text(records.replace(sample("bbox-medium", phase, drain=True, validated=True),
+                                               sample("equality", phase, drain=True, validated=True)))
+                with self.assertRaisesRegex(ValueError, "Request mix"):
+                    self.replay()
+                raw.write_text(records)
+
+    def test_rejects_rehashed_schedule_and_semantic_drift(self):
+        for name in ("pressure-probe", "equality-warmup", f"{self.mixed}-measurement"):
+            with self.subTest(name=name):
+                path = self.folder / f"{name}-input.json"
+                config = json.loads(path.read_text())
+                write(path, dict(config, validation_sample_rate=1000))
+                with self.assertRaisesRegex(ValueError, "input differs"):
+                    self.replay()
+                write(path, config)
+        path = self.folder / "equality-measurement-preflight.json"
+        checks = json.loads(path.read_text())
+        checks[-1]["failure"] = "ignored ordering"
+        write(path, checks)
+        with self.assertRaisesRegex(ValueError, "semantic preflight"):
+            self.replay()
 
 
 class RecordWindowTests(unittest.TestCase):

@@ -61,6 +61,66 @@ class RasterExportTests(unittest.TestCase):
         self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
         self.assertNotIn("honua_over_geoserver", group["scenarios"]["wcs/small"])
 
+    def test_only_completions_before_cutoff_contribute_to_rates(self):
+        plan = self.fixture.pair(1, vus=16, scenarios=("small",))
+        manifest = {"pairs": [plan], "separate_drain": True, "scenarios": {"wcs": ["small"]}}
+
+        def settings(meta):
+            meta["tests"]["wcs"].update(separate_drain=True, scenario_duration_seconds=30)
+
+        def deliveries(report):
+            settings(report["run_metadata"])
+            for arm in report["raster_delivery"]:
+                drain = 16 if arm["run"].startswith("honua-") else 0
+                arm.update(requests=46, errors=0, delivered_body_bytes=46 * 121, delivered_pixels=46 * 256**2,
+                           drained_requests=drain, drained_errors=0, drained_body_bytes=drain * 121,
+                           drained_pixels=drain * 256**2)
+
+        self.fixture.change(plan, "benchmark-metadata.json", settings)
+        self.fixture.change(plan, "report.json", deliveries)
+        summary = fixtures.pairs.summarize(manifest, self.fixture.root)
+        group, = exporter.export(summary)["groups"]
+        pair, = group["pairs"]
+        arms = pair["scenarios"]["wcs/small"]["arms"]
+        self.assertEqual(arms["honua"]["requests"], 46)
+        self.assertEqual(arms["honua"]["drained_requests"], 16)
+        self.assertEqual(arms["honua"]["rps"], 1)
+        self.assertEqual(arms["honua"]["checked_rasters_per_second"], 1)
+        self.assertEqual(arms["honua"]["body_bytes_per_second"], 121)
+        self.assertEqual(arms["honua"]["output_mpix_per_second"], .065536)
+        self.assertEqual(arms["geoserver"]["rps"], 46 / 30)
+        row = group["scenarios"]["wcs/small"]
+        self.assertEqual(row["arms"]["honua"]["drained_requests"]["median"], 16)
+        self.assertAlmostEqual(row["honua_over_geoserver"]["rps"]["median"], 30 / 46)
+        original = summary["groups"][0]["pairs"][0]["scenarios"]["wcs/small"]["arms"]["honua"]
+        original["metrics"]["rps"] = 46 / 30
+        with self.assertRaisesRegex(ValueError, "exact completion rates"):
+            exporter.export(summary)
+
+        unmarked = {k: v for k, v in manifest.items() if k != "separate_drain"}
+        group, = fixtures.pairs.summarize(unmarked, self.fixture.root)["groups"]
+        self.assertIn("drain accounting differs from manifest", group["pairs"][0]["issues"][0])
+        self.assertIn("withheld", group["scenarios"]["wcs/small"])
+
+        # An invalid response in drain disqualifies the pair even though
+        # all 30 responses within the measured window passed validation.
+        self.fixture.change(plan, "report.json", lambda r: r["raster_delivery"][0].update(
+            errors=1, drained_errors=1, delivered_body_bytes=45 * 121, delivered_pixels=45 * 256**2,
+            drained_body_bytes=15 * 121, drained_pixels=15 * 256**2))
+        group, = exporter.export(fixtures.pairs.summarize(manifest, self.fixture.root))["groups"]
+        self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+        arm = group["pairs"][0]["scenarios"]["wcs/small"]["arms"]["honua"]
+        self.assertEqual(arm["checked_rasters_per_second"], 1)
+        self.assertEqual(arm["drained_errors"], 1)
+
+        for bad in ({"drained_requests": 17}, {"drained_requests": None}, {"drained_requests": True},
+                    {"drained_errors": 2}, {"drained_pixels": 0}, {"drained_body_bytes": 99999}):
+            self.fixture.change(plan, "report.json", deliveries)
+            self.fixture.change(plan, "report.json", lambda r: r["raster_delivery"][0].update(bad))
+            group, = fixtures.pairs.summarize(manifest, self.fixture.root)["groups"]
+            self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+            self.assertIn("drain", group["pairs"][0]["issues"][0])
+
     def test_failed_product_counts_as_attempt_without_counting_as_checked_raster(self):
         plan = self.fixture.pair(1)
         self.fixture.change(plan, "report.json", lambda r: r["raster_delivery"][0].update(errors=2, http_failures=0))

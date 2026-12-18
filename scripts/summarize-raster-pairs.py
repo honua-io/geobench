@@ -20,12 +20,12 @@ from pathlib import Path
 from evidence_json import unique_json
 from raster_container_stats import sampled_resources
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
+from raster_window import COUNTS, DRAIN_COUNTS, window_counts
 
 SERVERS = ("honua", "geoserver")
 TRACKS = ("wcs", "cog-export")
 METRICS = ("p50", "p95", "p99", "rps", "waiting_p95_ms", "receiving_p95_ms",
            "body_bytes_per_request", "body_bytes_per_second", "output_pixels_per_request", "output_mpix_per_second")
-COUNTS = ("requests", "errors", "http_failures", "delivered_body_bytes", "delivered_pixels")
 IO_COUNTS = ("blocks_read", "blocks_hit", "temp_files", "temp_bytes")
 
 
@@ -136,7 +136,7 @@ def io_receipt(directory, server, track):
         return {"path": str(path), "status": "unavailable", "reason": str(exc)}
 
 
-def collect_scenario(report, shapes, track, scenario, window_mode, duration_seconds):
+def collect_scenario(report, shapes, track, scenario, window_mode, duration_seconds, *, separate_drain=False, vus=None):
     fixed_window = scenario == "native256" or window_mode == "aligned"
     block = {"issues": [], "arms": {}, "audit_scope": "fixed timed window" if fixed_window else "off-load sample"}
     if not fixed_window:
@@ -149,20 +149,23 @@ def collect_scenario(report, shapes, track, scenario, window_mode, duration_seco
                       and d.get("run") == f"{server}-{track}-run1.json"]
         metrics = report.get("results", {}).get(server, {}).get(track, {}).get(scenario, {})
         counts = {key: deliveries[0].get(key) for key in COUNTS} if len(deliveries) == 1 else {}
+        if len(deliveries) == 1:
+            counts.update({key: deliveries[0][key] for key in DRAIN_COUNTS if key in deliveries[0]})
+        window = window_counts(counts, separate_drain=separate_drain, vus=vus)
         measured = {key: metrics[key] for key in ("p50", "p95", "p99", "waiting_p95_ms", "receiving_p95_ms")
                     if type(metrics.get(key)) in (int, float) and math.isfinite(metrics[key]) and metrics[key] >= 0}
-        if type(counts.get("requests")) is int:
-            measured["rps"] = counts["requests"] / duration_seconds
+        if type(window.get("requests")) is int:
+            measured["rps"] = window["requests"] / duration_seconds
             # The display report rounds these rates. Derive the paired values from
             # exact counters so a small output can still register below 0.001 Mpix/s.
             for total, mean, rate, unit in (
                 ("delivered_body_bytes", "body_bytes_per_request", "body_bytes_per_second", 1),
                 ("delivered_pixels", "output_pixels_per_request", "output_mpix_per_second", 1_000_000),
             ):
-                if type(counts.get(total)) is int and counts[total] >= 0:
-                    measured[rate] = counts[total] / duration_seconds / unit
-                    if counts["requests"] > 0:
-                        measured[mean] = counts[total] / counts["requests"]
+                if type(window.get(total)) is int and window[total] >= 0:
+                    measured[rate] = window[total] / duration_seconds / unit
+                    if window["requests"] > 0:
+                        measured[mean] = window[total] / window["requests"]
         block["arms"][server] = {"metrics": measured, "delivery": counts, "issues": issues}
         if len(entries) != 1 or entries[0].get("status") != 200:
             issues.append("lacks exactly one HTTP 200 shape audit")
@@ -306,6 +309,9 @@ def read_pair(directory, plan, manifest):
         pair["configuration_sha256"] = fingerprint([pins, tests, tuning])
         for track, settings in tests.items():
             selected = settings["selected_scenarios"]
+            separate_drain = settings.get("separate_drain", False)
+            if separate_drain is not manifest.get("separate_drain", False):
+                raise ValueError(f"{track} drain accounting differs from manifest")
             if ("postgis_log_min_duration_statement" in manifest and
                     settings.get("postgis_log_min_duration_statement") != manifest["postgis_log_min_duration_statement"]):
                 pair["issues"].append(f"{track} database statement logging differs from manifest")
@@ -338,7 +344,8 @@ def read_pair(directory, plan, manifest):
             for scenario in selected:
                 key = f"{track}/{scenario}"
                 pair["scenarios"][key] = block = collect_scenario(
-                    report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"])
+                    report, shapes, track, scenario, window_mode, settings["scenario_duration_seconds"],
+                    separate_drain=separate_drain, vus=settings["vus"])
                 block["issues"].extend(pair.get("failed_products", {}).get(key, []))
             add_attempt_timings(pair, directory, track, selected)
     except (KeyError, OSError, TypeError, ValueError) as exc:
@@ -363,7 +370,7 @@ def summarize_group(profile, vus, pairs, planned):
                     if not p["issues"] and not group["issues"] and row and not row["arms"][server]["issues"]]
             result["arms"][server] = {
                 key: distribution([a[section][key] for a in arms])
-                for section, keys in (("metrics", METRICS), ("delivery", COUNTS)) for key in keys
+                for section, keys in (("metrics", METRICS), ("delivery", COUNTS + DRAIN_COUNTS)) for key in keys
                 if arms and all(type(a[section].get(key)) in (float, int) and math.isfinite(a[section][key])
                                 for a in arms)
             }
@@ -414,7 +421,8 @@ def summarize(manifest, root):
               for (profile, vus), pairs in sorted(grouped.items())]
     return {"groups": groups, "manifest": {k: v for k, v in manifest.items() if k != "pairs"},
             "scope": "Ranges and medians describe independent blocks. Ratios are paired Honua/GeoServer. "
-                     "Requests/s divides exact tagged completions by the configured scenario duration in seconds. "
+                     "Rates divide completions by configured scenario seconds. With separate_drain, rates exclude "
+                     "drained completions. Delivery totals, latency and validation include them. "
                      "PostGIS I/O covers the route probe when enabled, warmup, measured workload and drain. File-backed reader I/O is outside those counters."}
 
 

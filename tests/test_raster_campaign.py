@@ -38,6 +38,7 @@ class RasterCampaignTests(unittest.TestCase):
             self.assertNotIn("generator", manifest)
             self.assertEqual(manifest["window_mode"], "moving")
             self.assertEqual(manifest["timeout_seconds"], 60)
+            self.assertIs(manifest["separate_drain"], True)
             pairs = manifest["pairs"]
             self.assertEqual([(p["pair"], p["vus"], p["servers"][0]) for p in pairs],
                              [(1, 1, "honua"), (1, 4, "geoserver"), (2, 4, "honua"), (2, 1, "geoserver")])

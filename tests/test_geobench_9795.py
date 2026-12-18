@@ -322,7 +322,7 @@ assert.equal(gc.get('FORMAT'), 'image/tiff');
 
 // 2. wcs.js and wmts.js accept SERVER=honua without throwing
 class FakeMetric { add() {} }
-const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric});
+const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric, Rate: FakeMetric});
 const rasterHelpers = evalModule("src/tests/raster-helpers.js");
 const timing = evalModule('src/tests/duration-helpers.js');
 const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});

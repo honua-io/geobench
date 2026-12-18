@@ -244,10 +244,16 @@ included point geometry. No sort order was specified. Treat all map
 lookups and the four mixed WMS rows as diagnostics. The mix cycles through
 three map extents, two reprojections and two lookups.
 
-For this test the client checks status, encoding, content type and response
-size on every request. Preflight and sampled checks also inspect PNG
-dimensions or the JSON feature array. Map rendering times do not establish
-pixel equality. Imagery from a raster source has separate pixel checks.
+For new sustained runs, the client compares each map with that server's
+preflight PNG using SHA-256. The verifier regenerates the seeded points
+and projects them into the requested view. It checks for missing points
+and unexpected marks, allowing for symbol size and antialiasing. This
+checks coverage without requiring identical styles. The standard map
+tracks use the same coverage check on the first three measured responses
+and then every 256th iteration starting at index 256. The filtered track
+also checks the requested subset. A missing or invalid sample disqualifies
+the run. Feature lookups have separate checks on the JSON feature array.
+Imagery from a raster source has separate pixel checks.
 
 Both servers logged individual requests during the sustained WMS test.
 In the third pair, both recorded map and lookup requests at the INFO
@@ -259,34 +265,37 @@ how much reached disk or how logging affected the timings.
 
 ## Checking WMS imagery
 
-The verifier checks both servers’ request paths, HTTP status, PNG
-dimensions, size and hash, and grayscale and opacity statistics for
-each of the five products and the untimed edge control. It reconstructs
-each timed block from the compressed request log and checks each failed
-response against its retained body. The harness checks moving images
-against the expected pixels after each timed block. Only failed bodies and the
-original control images are retained.
+The verifier uses Pillow and NumPy to decode the PNGs again during
+review. Each server supplies a reference image for each of the five
+products and the untimed edge control. The verifier checks the request
+path, HTTP status, size, SHA-256 and dimensions, then recomputes the
+pixel statistics from each image. It calculates the expected grayscale
+values from the source raster at the output pixel centers. A valid map
+is opaque and nonconstant, with every pixel within two grayscale levels
+of its expected value.
 
-To decode and compare all 72 control PNGs independently, set `WMS_ROOT`
-to the directory containing the two measured runs and their four
-calibration runs. For each of the two additional client counts, the four
-extra calibration runs provide another 48 PNGs, bringing the total to 168.
-From the repository root, run
+For each measured run and each calibration, the verifier reconstructs
+the blocks from `attempts.csv.gz`. Fixed responses and warmups must match
+the size and hash of that server’s reference PNG. For a moving request,
+the verifier derives the window from the repetition, client count and
+request number. It checks the retained image against the pixels for that
+window. It can reuse a successful pixel check in the same review only
+when the product, window offset and image hash all match. It checks the
+bytes in each archive even on a cache hit.
+
+Retain `moving-bodies.bin` for every timed moving run. It contains one
+copy of each distinct successful measured PNG, in order of first appearance
+in the request log. The log records each length and SHA-256. Missing,
+altered or extra bytes invalidate the evidence. Failed bodies are stored
+separately in `failed-bodies/` and matched to the failed requests. Earlier
+moving runs without a PNG archive are useful for diagnostics only and
+cannot qualify for a published comparison.
+
+To check the full private index, including both measurements and all
+primary and lower-load controls, run
 
 ```bash
-uv run --no-project --with numpy --with pillow python - "$WMS_ROOT" <<'PY'
-import sys
-from pathlib import Path
-sys.path.insert(0, "scripts")
-import full_suite
-
-for mode in ("fixed", "moving"):
-    for suffix in ("-cal-4", "-cal-8", ""):
-        directory = Path(sys.argv[1]) / (mode + suffix)
-        proofs = full_suite.load(directory / "oracles.json")
-        full_suite.check_wms_proofs(directory, proofs, pixels=True)
-        print(directory, "passed")
-PY
+uv run --no-project --with numpy --with pillow python -B scripts/full_suite.py --verify "$INDEX"
 ```
 
 ## Qualifying numeric raster downloads
@@ -487,8 +496,9 @@ harness snapshots, runtime settings and original output together. The
 The reviewer rejects duplicate JSON keys and non-finite values in the
 index and metadata. For raster downloads it compares the calibration and
 measurement records for the same product, request, server configuration
-and generator. For imagery it checks the runtime images, source and
-reference PNGs. The four- and eight-CPU controls intentionally use
+and generator. Imagery review requires Pillow and NumPy to check the
+reference PNGs and moving images against the source. The four- and
+eight-CPU controls intentionally use
 different generator CPU allocations. Reusing a raw load-test file or a
 block of measured imagery request times invalidates the evidence.
 

@@ -51,6 +51,7 @@ import benchmark_config
 import feature_evidence
 import k6_results
 import paired_features
+import point_map_evidence
 import raster_identity
 from evidence_json import unique_json
 from feature_contract import (
@@ -314,6 +315,11 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
     if manifest["protocol"] == "gsr":
         gsr_inputs(directory, manifest, attempts, benchmarks=benchmarks)
     paired_features.verify_calibrations(directory, manifest)
+    if job["id"] == "feature-wms":
+        point_map_evidence.sustained(directory, manifest, attempts)
+    if job["id"] == "feature-ogc":
+        for attempt in attempts:
+            check_v1_ogc_preflight(directory, manifest, attempt)
     if job["id"] == "feature-ogc-v2":
         for attempt in attempts:
             check_v2_ogc_statistics(directory, attempt)
@@ -326,7 +332,8 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
     for treatment in ("observer_off", "observer_on", "isolated_generator"):
         for i, row in enumerate(manifest["calibration"][treatment]):
             row["raw_points"] = str(directory / "calibration" / f"{treatment}-{i}-{row['sha256']}.jsonl")
-    report = feature_evidence.report(directory, manifest, attempts, write=False, replay_workers=replay_workers)
+    report = feature_evidence.report(directory, manifest, attempts, write=False, replay_workers=replay_workers,
+                                     verify_v1_ogc=job["id"] == "feature-ogc")
     require(report == load(directory / "report.json"), "feature report differs from raw evidence")
     recording = feature_evidence.record_invalid_windows(manifest)
     if recording:
@@ -451,7 +458,10 @@ def benchmark_metrics(directory, track, scenario, server):
     requests = REPORT["metric_for_tags"](raw, "http_reqs", tags)
     require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
     family = "raster" if track in PLAN["raster"]["tracks"] else "benchmark"
-    rps = requests["count"] / PLAN[family]["measurement"]
+    completed = requests["count"]
+    if family == "raster" and "raster_drain" in raw:
+        completed -= REPORT["raster_true_count"](raw, tags, "raster_drain", completed)
+    rps = completed / PLAN[family]["measurement"]
     p95 = duration["p(95)"]
     require(all(math.isfinite(x) and x > 0 for x in (rps, p95)), "invalid k6 metrics")
     return {"rps": rps, "p95": p95}
@@ -491,7 +501,17 @@ def benchmark(directory, jobs, cpus=None):
                 check_filtered_wms(directory, server, entry)
             check_scenarios(track, entry, results[server][track], job["scenarios"])
             name = f"{server}-{track}-run1.json"
-            elapsed = check_schedule(load(directory / name), job["scenarios"])
+            summary = load(directory / name)
+            elapsed = check_schedule(summary, job["scenarios"])
+            if track in point_map_evidence.TRACKS:
+                counts = {}
+                for definition in REPORT["TEST_DEFINITIONS"][track]["scenarios"]:
+                    if definition["id"] in job["scenarios"]:
+                        tags = {definition["tag_key"]: definition["tag_value"]}
+                        observed = REPORT["metric_for_tags"](summary["metrics"], "http_reqs", tags)
+                        require(observed, f"missing {track} request count for {tags}")
+                        counts[definition["id"]] = observed["count"]
+                point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts)
             digest = sha256(directory / name)
             receipt = load(directory / "generators" / name)
             check_fields(receipt, {**generator, "server": server, "suite": track, "run": 1,
@@ -618,7 +638,7 @@ def replay_raster(path, cpus, levels, *, counts=None, hashes=None):
     manifest = load(path)
     scenarios = raster_scenarios(manifest)
     check_fields(manifest, {"scenario_seconds": spec["measurement"], "warmup_seconds": spec["warmup"],
-                            "timeout_seconds": spec["timeout"]})
+                            "timeout_seconds": spec["timeout"], "separate_drain": True})
     check_fields(manifest["generator"], {"mode": "ssh", "cpus": cpus})
     check_isolation(manifest["generator"])
     expected = [(rep, vus, order(rep + levels.index(vus)))
@@ -711,41 +731,101 @@ def raster(path, jobs, *, requests=None, measurements=None):
     return cells, withheld
 
 
-def check_wms_proofs(directory, proofs, *, pixels=False):
-    """Check the retained WMS controls. Pixel replay also needs Pillow and NumPy."""
+def check_wms_png(renderer, body, product, offset=0):
+    size = renderer["WINDOWS"][product][2]
+    require(body.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + size.to_bytes(4, "big") * 2)
+            and body.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), "invalid WMS PNG or dimensions")
+    metrics = renderer["audit_png"](body, product, offset)
+    renderer["check_pixels"](metrics)
+    return metrics
+
+
+def check_wms_proofs(directory, proofs, *, pixels=True):
+    """Recompute the controls from the PNGs. Replay requires Pillow and NumPy."""
+    require(pixels is True, "WMS pixel replay is required")
     renderer = runpy.run_path(str(HERE / "replay-wms-raster.py"))
     require(proofs.keys() == set(PLAN["wms_replay"]["products"]) | {"edge_control"}, "missing or extra WMS oracle")
+    names = {f"{product}-{arm}.png" for product in proofs for arm in SERVERS}
+    require({p.name for p in directory.glob("*.png")} == names, "missing or extra WMS control image")
     for product, proof in proofs.items():
         check_fields(proof, {"verdict": "Comparable", "reason": ""})
         require(proof["arms"].keys() == set(SERVERS), "missing or extra WMS server")
-        size = renderer["WINDOWS"][product][2]
         for arm, metrics in proof["arms"].items():
-            body = (directory / f"{product}-{arm}.png").read_bytes()
-            require(body.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + size.to_bytes(4, "big") * 2)
-                    and body.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), "invalid WMS PNG or dimensions")
+            path = directory / f"{product}-{arm}.png"
+            require(path.is_file() and not path.is_symlink(), "invalid WMS control image")
+            body = path.read_bytes()
             check_fields(metrics, {"route": renderer["route"](arm, product), "status": 200, "bytes": len(body),
                                    "sha256": hashlib.sha256(body).hexdigest(), "nonopaque_pixels": 0})
             require(0 <= metrics["min_gray"] < metrics["max_gray"] <= 255
                     and 0 <= metrics["mean_error"] <= metrics["max_error"], "invalid WMS pixel statistics")
-            renderer["check_pixels"](metrics)
-            if pixels:
-                check_fields(metrics, renderer["audit_png"](body, product))
+            check_fields(metrics, check_wms_png(renderer, body, product))
 
 
 def check_failed_wms_body(directory, row):
     digest = row["sha256"]
     require(re.fullmatch("[0-9a-f]{64}", digest), "invalid failed WMS response digest")
     body = directory / "failed-bodies" / (digest + ".body")
-    require(body.is_file() and body.stat().st_size == row["bytes"] and sha256(body) == digest,
+    require(not body.parent.is_symlink() and not body.is_symlink() and body.is_file()
+            and body.stat().st_size == row["bytes"] and sha256(body) == digest,
             "missing or modified failed WMS response body")
 
 
-def check_wms_attempts(path, blocks, proofs, moving, replay, spec, *, block_hashes=None):
+class WmsMovingReplay:
+    """Read successful moving PNGs using only lengths and hashes from the raw ledger."""
+
+    def __init__(self, archive, pixel_cache):
+        self.archive = archive
+        self.size = archive.seek(0, 2)
+        self.next_byte = 0
+        self.positions = {}
+        self.renderer = runpy.run_path(str(HERE / "replay-wms-raster.py"))
+        self.checked = pixel_cache if pixel_cache is not None else set()
+        plan = PLAN["wms_replay"]
+        self.limit = len(plan["products"]) * len(SERVERS) * plan["repetitions"] * plan["calibration_attempts"]
+
+    def check(self, row, product, offset):
+        digest, length = row["sha256"], row["bytes"]
+        if digest not in self.positions:
+            self.positions[digest] = (self.next_byte, length)
+            self.next_byte += length
+        start, stored = self.positions[digest]
+        require(self.next_byte <= self.size and length == stored, "truncated or inconsistent WMS moving body")
+        self.archive.seek(start)
+        body = self.archive.read(length)
+        require(len(body) == length and hashlib.sha256(body).hexdigest() == digest,
+                "missing or modified WMS moving body")
+        # Cache only successful checks from this verification process. A digest
+        # alone is insufficient because a different pan needs its own oracle.
+        key = product, offset, digest
+        if key not in self.checked:
+            check_wms_png(self.renderer, body, product, offset)
+            if len(self.checked) < self.limit:
+                self.checked.add(key)
+
+
+def wms_body_archive(directory, moving):
+    from contextlib import nullcontext
+
+    path = directory / "moving-bodies.bin"
+    require(not path.is_symlink(), "invalid WMS moving archive")
+    if moving:
+        require(path.is_file(), "missing moving-bodies.bin; WMS moving evidence is diagnostic only")
+        return path.open("rb")
+    require(not path.exists(), "unexpected WMS moving archive for fixed windows")
+    return nullcontext()
+
+
+def check_wms_attempts(path, blocks, proofs, moving, replay, spec, *, block_hashes=None, pixel_cache=None):
     if block_hashes is None:
         block_hashes = set()
     expected = replay["order"](spec["repetitions"], products=spec["products"], levels=spec["clients"])
-    with gzip.open(path, "rt", newline="") as stream:
-        rows = csv.DictReader(stream)
+    failed = set()
+    with gzip.open(path, "rt", newline="") as stream, wms_body_archive(path.parent, moving) as archive:
+        images = WmsMovingReplay(archive, pixel_cache) if moving else None
+        rows = csv.DictReader(stream, strict=True)
+        columns = ("repeat clients product arm worker request phase status error start_ns end_ns "
+                   "headers_ns total_ns bytes sha256").split()
+        require(rows.fieldnames and sorted(rows.fieldnames) == sorted(columns), "invalid WMS attempt columns")
         for block, labels in zip(blocks, expected, strict=True):
             rep, clients, product, arm = labels
             first = (len(spec["clients"]) * (rep - 1) + spec["clients"].index(clients)) * spec["attempts"] + 1
@@ -757,27 +837,39 @@ def check_wms_attempts(path, blocks, proofs, moving, replay, spec, *, block_hash
             expected_requests = {("warm", i, n + 1) for i in range(clients) for n in range(spec["warm_per_client"])}
             expected_requests.update(("measure", n % clients, n + 1) for n in range(spec["attempts"]))
             for row in raw:
+                require(None not in row and None not in row.values(), "invalid WMS attempt columns")
                 require(all(row[k] == str(v) for k, v in zip(keys, labels)), "misordered WMS attempts")
                 for key in ("worker", "request", "start_ns", "end_ns", "total_ns", "bytes", "status"):
                     row[key] = int(row[key])
                 expected_requests.remove((row["phase"], row["worker"], row["request"]))
                 require(row["end_ns"] - row["start_ns"] == row["total_ns"] > 0
                         and row["bytes"] >= 0 and 0 <= row["status"] <= 599, "invalid WMS attempt")
-                if row["error"].strip():
+                if row["error"]:
+                    require(row["error"].strip(), "blank WMS failure")
                     check_failed_wms_body(path.parent, row)
+                    failed.add(row["sha256"] + ".body")
                     continue
                 row["headers_ns"] = int(row["headers_ns"])
                 require(row["status"] == 200 and row["bytes"] > 0 and 0 < row["headers_ns"] <= row["total_ns"]
                         and re.fullmatch("[0-9a-f]{64}", row["sha256"]), "invalid WMS success")
-                if not moving or row["phase"] == "warm":
-                    require(row["sha256"] == proofs[product]["arms"][arm]["sha256"], "fixed PNG differs from oracle")
+                if images is not None and row["phase"] == "measure":
+                    images.check(row, product, offsets[row["request"] - 1])
+                else:
+                    proof = proofs[product]["arms"][arm]
+                    require(row["sha256"] == proof["sha256"] and row["bytes"] == proof["bytes"],
+                            "fixed PNG differs from oracle")
             require(not expected_requests, "missing WMS attempts")
             check_fields(block, replay["block_metrics"](raw))
             raster_identity.register_wms_block(raw, block_hashes)
         require(next(rows, None) is None, "unexpected WMS attempts")
+        if images is not None:
+            require(images.next_byte == images.size, "extra WMS moving body data")
+    directory = path.parent / "failed-bodies"
+    require(not directory.is_symlink() and directory.exists() == bool(failed)
+            and (not failed or {p.name for p in directory.iterdir()} == failed), "unexpected WMS failed body inventory")
 
 
-def replay_wms(directory, cpus, *, calibration=False, control_vu=None, block_hashes=None):
+def replay_wms(directory, cpus, *, calibration=False, control_vu=None, block_hashes=None, pixel_cache=None):
     replay = runpy.run_path(str(HERE / "replay-raster-products.py"))
     spec = PLAN["wms_replay"]
     if calibration:
@@ -807,7 +899,7 @@ def replay_wms(directory, cpus, *, calibration=False, control_vu=None, block_has
     check_fields(summary, {"edge_control": proofs["edge_control"]["verdict"]})
     blocks = load(directory / "blocks.json")
     check_wms_attempts(directory / "attempts.csv.gz", blocks, proofs, summary["moving"], replay, spec,
-                       block_hashes=block_hashes)
+                       block_hashes=block_hashes, pixel_cache=pixel_cache)
     cells = replay["summarize"](blocks, proofs, [], spec["repetitions"], spec["attempts"],
                                 products=spec["products"], levels=spec["clients"])
     require(cells == summary["cells"], "invalid WMS cells")
@@ -816,6 +908,7 @@ def replay_wms(directory, cpus, *, calibration=False, control_vu=None, block_has
 
 def wms_replay(directory, jobs, *, measurements=None):
     summary = replay_wms(directory, PLAN["generator_cpus"],
+                         pixel_cache=measurements.wms_pixels if measurements is not None else None,
                          block_hashes=measurements.wms_blocks if measurements is not None else None)
     if measurements is not None:
         measurements.wms(summary, load(directory / "oracles.json"), calibration=False)
@@ -911,7 +1004,7 @@ def semantic_receipt(directory, attempt, corpus, protocol):
     return failed, passed
 
 
-def check_v2_ogc_preflight(directory, manifest, attempt):
+def _checked_ogc_preflight(directory, manifest, attempt):
     """Independently verify the baseline used to check this fixture's timed k6 inputs."""
     corpus = manifest["corpus"]
     failed, _ = semantic_receipt(directory, attempt, corpus, "ogc")
@@ -926,7 +1019,23 @@ def check_v2_ogc_preflight(directory, manifest, attempt):
     urls = [urlparse(request["url"]) for request in requests]
     require(urls[0].port and all(url.netloc == f"{host}:{urls[0].port}" for url in urls),
             f"{attempt['id']}: incorrect measurement endpoint")
-    source = load(path / "oracle.json")
+    return path, config, load(path / "oracle.json")
+
+
+def check_v1_ogc_preflight(directory, manifest, attempt):
+    # v1 embeds each expected page in every k6 input, without a separate values file.
+    _, config, source = _checked_ogc_preflight(directory, manifest, attempt)
+    settings = {"protocol", "duration", "drain", "phase", "scenario", "vus",
+                "validation_sample_rate", "require_exact_count"}
+    inline = {key: value for key, value in config.items() if key not in settings}
+    require(set(source) == set(manifest["corpus"]) | {"preflight_requests"}
+            and fingerprint(inline) == fingerprint(source),
+            f"{attempt['id']}: measurement input differs from the inline database oracle")
+
+
+def check_v2_ogc_preflight(directory, manifest, attempt):
+    path, config, source = _checked_ogc_preflight(directory, manifest, attempt)
+    requests = config["requests"] + config["preflight_requests"]
     values = load(path / "oracle-values.json")
     queries = source["requests"] + source["preflight_requests"]
     for request, value, query in zip(requests, values, queries, strict=True):
@@ -1406,8 +1515,10 @@ def raster_calibration(root, group, wms=False, *, control_vu=None, measurements=
         scenarios = spec["products"]
         vu = max(spec["clients"]) if control_vu is None else control_vu
         block_hashes = measurements.wms_blocks if measurements is not None else set()
+        pixel_cache = measurements.wms_pixels if measurements is not None else set()
         for path, cpus, submitted in zip(paths, (4, 8), (four, eight), strict=True):
-            regenerated = replay_wms(path.parent, cpus, calibration=True, control_vu=vu, block_hashes=block_hashes)
+            regenerated = replay_wms(path.parent, cpus, calibration=True, control_vu=vu, block_hashes=block_hashes,
+                                     pixel_cache=pixel_cache)
             require(submitted == regenerated, f"WMS calibration differs from raw evidence: {path}")
             if measurements is not None:
                 measurements.wms(regenerated, load(path.parent / "oracles.json"), calibration=True)

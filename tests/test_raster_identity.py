@@ -40,7 +40,7 @@ def wms(cpus, vu=16):
 
 
 def oracles():
-    return {name: {"arms": {arm: {"route": "/" + name, "sha256": "5" * 64} for arm in suite.SERVERS}}
+    return {name: {"arms": {arm: {"route": "/" + name, "sha256": "5" * 64, "bytes": 100} for arm in suite.SERVERS}}
             for name in [*WMS["products"], "edge_control"]}
 
 
@@ -93,6 +93,7 @@ class RasterIdentityTests(unittest.TestCase):
         with patch.object(suite, "replay_wms", return_value=measurement) as replay:
             suite.wms_replay(self.root / "measured", {"wms-fixed": {"id": "wms-fixed"}}, measurements=self.measured)
             self.assertIs(replay.call_args.kwargs["block_hashes"], self.measured.wms_blocks)
+            self.assertIs(replay.call_args.kwargs["pixel_cache"], self.measured.wms_pixels)
         for vu in (16, 4):
             trials = [wms(cpus, vu) for cpus in (4, 8)]
             with patch.object(suite, "replay_wms", side_effect=trials) as replay:
@@ -102,6 +103,7 @@ class RasterIdentityTests(unittest.TestCase):
                 self.assertEqual(replay.call_count, 2)
                 for call in replay.call_args_list:
                     self.assertIs(call.kwargs["block_hashes"], self.measured.wms_blocks)
+                    self.assertIs(call.kwargs["pixel_cache"], self.measured.wms_pixels)
             for trial in trials:
                 for snapshot in ("resources_before", "resources_after"):
                     trial[snapshot]["honua"]["image_id"] = "sha256:" + "f" * 64

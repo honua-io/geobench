@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import raster_db_io
+from raster_product_checks import audit_drain
 
 REPORT_SPEC = importlib.util.spec_from_file_location("raster_report", ROOT / "scripts/generate-report.py")
 REPORT = importlib.util.module_from_spec(REPORT_SPEC)
@@ -83,7 +84,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
   for (const server of ["honua", "geoserver"]) {
     let samples = {};
     const warnings = [];
-    const execution = {scenario: {name: ""}, vu: {idInTest: 7}};
+    const execution = {scenario: {name: "", progress: 0}, vu: {idInTest: 7}};
     let response;
     let options;
     let requested;
@@ -96,7 +97,10 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
       crypto: {sha256: (body, encoding) => createHash("sha256").update(Buffer.from(body)).digest(encoding)},
       execution, console: {warn: text => warnings.push(JSON.parse(text))},
-      check: (res, checks) => Object.values(checks).every(check => check(res)),
+      check: (res, checks) => {
+        execution.scenario.progress = 1; // validation can cross the cutoff
+        return Object.values(checks).every(check => check(res));
+      },
       http: {get: (_url, config) => { options = config; return response; }},
       __VU: 1, __ITER: 0, randomBbox: () => "1,2,3,4",
       buildWcsGetCoverageRequest: (_server, params) => { requested = params; return {url: "wcs", name: "wcs"}; },
@@ -142,7 +146,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     assert.equal(thresholds.raster_output_pixels[0], "count>0");
     assert.equal(thresholds.errors[0], "rate==0");
     delete ctx.__ENV.GEOBENCH_RASTER_ROUTE_PROBE;
-    for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes"]) {
+    for (const metric of ["http_req_waiting", "http_req_receiving", "raster_output_pixels", "raster_response_body_bytes",
+                          "raster_drain", "raster_drain_errors", "raster_drain_body_bytes", "raster_drain_pixels"]) {
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
     }
@@ -154,7 +159,9 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     const wrongSize = Buffer.from(valid);
     if (format === "png") wrongSize.writeUInt32BE(512, 16);
     else wrongSize.writeUInt32LE(512, 8 + 2 + 8);
-    for (const [body, status] of [[valid, 200], [wrongSize, 200], [Buffer.from("ServiceException"), 200], [valid, 503]]) {
+    for (const [body, status, finish] of [[valid, 200, .999], [valid, 200, 1], [wrongSize, 200, 1],
+                                          [Buffer.from("ServiceException"), 200, 1], [valid, 503, 1]]) {
+      execution.scenario.progress = finish;
       response = {status, headers: {"Content-Type": format === "png" ? "image/png" : "image/tiff"},
                   body: Uint8Array.from(body).buffer, timings: {duration: 2}};
       ctx[measured.exec]();
@@ -163,9 +170,13 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       assert.equal(options.redirects, 0);
       if (body === valid && status === 200) assert.equal(warnings.length, 0);
     }
-    assert.deepEqual(samples.raster_response_body_bytes, [valid.length, 0, 0, 0]);
-    assert.deepEqual(samples.raster_output_pixels, [256 * 256, 0, 0, 0]);
-    assert.deepEqual(samples.errors, [false, true, true, true]);
+    assert.deepEqual(samples.raster_response_body_bytes, [valid.length, valid.length, 0, 0, 0]);
+    assert.deepEqual(samples.raster_output_pixels, [256 * 256, 256 * 256, 0, 0, 0]);
+    assert.deepEqual(samples.errors, [false, false, true, true, true]);
+    assert.deepEqual(samples.raster_drain, [false, true, true, true, true]);
+    assert.deepEqual(samples.raster_drain_errors, [0, 0, 1, 1, 1]);
+    assert.deepEqual(samples.raster_drain_body_bytes, [0, valid.length, 0, 0, 0]);
+    assert.deepEqual(samples.raster_drain_pixels, [0, 256 * 256, 0, 0, 0]);
     const expectedFormat = format === "png" ? "png" : "tiff";
     const expected = {format: expectedFormat, width: 256, height: 256};
     const measuredFailure = {event: "raster_first_failure", suite: track, server, vu: 7, scenario: measuredName,
@@ -181,7 +192,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     ctx[scheduled[0].exec]();
     ctx.__ITER++;
     ctx[scheduled[0].exec]();
-    assert.equal(samples.errors.length, 6, "warmup issues one request per iteration");
+    assert.equal(samples.errors.length, 7, "warmup issues one request per iteration");
+    assert.equal(samples.raster_drain.length, 5, "warmup does not affect measured drain");
     assert.deepEqual(warnings.slice(1), [{event: "raster_first_failure", suite: track, server, vu: 7,
       scenario: "warmup_small", phase: "warmup", bbox_size: "small", expected, status: 503,
       content_type: "application/xml", body_bytes: xml.length, observed_dimensions: null, k6_error_code: 1503}]);
@@ -290,6 +302,56 @@ class RasterReportTests(unittest.TestCase):
                 text = "\n".join(report)
                 for label in ("waiting / TTFB p95 ms", "response body bytes/req", "output pixels/req", "output Mpix/s"):
                     self.assertIn(label, text)
+
+    def test_drain_excluded_from_rates_but_retained_in_latency_and_delivery(self):
+        settings = {"scenario_duration_seconds": 10, "separate_drain": True, "vus": 1}
+        metadata = {"tests": {"wcs": settings}}
+        summary = self.summary()
+        metrics = summary["metrics"]
+        tag = "{bbox_size:small}"
+        for name in ("errors", "http_req_failed"):
+            metrics[name + tag] = {"passes": 0, "fails": 2, "value": 0}
+        points = self.points()
+        for name, count in (("raster_drain", 1), ("raster_drain_errors", 0),
+                            ("raster_drain_body_bytes", 40), ("raster_drain_pixels", 1_000_000)):
+            for suffix in ("", tag):
+                metrics[name + suffix] = ({"passes": 1, "fails": 1, "value": .5}
+                                          if name == "raster_drain" else {"count": count})
+            for value in (0, count):
+                points.append({"type": "Point", "metric": name, "data": {"tags": {"bbox_size": "small"}, "value": value}})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "honua-wcs-run1.json"
+            path.write_text(json.dumps(summary))
+            rows = REPORT.raster_delivery_rows(path, "wcs")
+            audit_drain(metrics, rows, settings)
+            self.assertEqual(rows, [{"run": path.name, "scenario": "small", "requests": 2,
+                                     "errors": 0, "http_failures": 0, "delivered_body_bytes": 60,
+                                     "delivered_pixels": 2_000_000, "drained_requests": 1,
+                                     "drained_errors": 0, "drained_body_bytes": 40, "drained_pixels": 1_000_000}])
+            results, _ = REPORT.parse_result_file(path, "wcs", metadata)
+            self.assertEqual(results["small"]["p95"], 29)
+            path.write_text("\n".join(json.dumps(point) for point in points))
+            streamed, _ = REPORT.parse_result_file(path, "wcs", metadata)
+            for view in (results, streamed):
+                row = view["small"]
+                self.assertEqual(row["rps"], .1)
+                self.assertEqual(row["body_bytes_per_second"], 2)
+                self.assertEqual(row["output_mpix_per_second"], .1)
+                self.assertEqual(row["body_bytes_per_request"], 20)
+                self.assertEqual(row["waiting_p95_ms"], 19.5)
+
+        for change in (lambda m: m.pop("raster_drain" + tag),
+                       lambda m: m["raster_drain" + tag].update(fails=2),
+                       lambda m: m["raster_drain"].update(value=0),
+                       lambda m: m["raster_drain_pixels"].update(count=1)):
+            altered = copy.deepcopy(metrics)
+            change(altered)
+            with self.assertRaisesRegex(ValueError, "drain"):
+                audit_drain(altered, rows, settings)
+        with self.assertRaisesRegex(ValueError, "drain"):
+            audit_drain(metrics, rows, {})
+        with self.assertRaisesRegex(ValueError, "drain"):
+            REPORT.parse_k6_summary(self.summary(), "wcs", metadata)
 
     def test_failed_run_retains_exact_delivery_counts_without_timings(self):
         with tempfile.TemporaryDirectory() as folder:
