@@ -179,8 +179,12 @@ def point_sample_error(
             return "Unknown point fixture"
         try:
             rows = shapes.point_fixture_rows(pin, replay=True)
+            bounds = shapes.point_bounds(suite, scenario)
             for identifier in ids:
-                if records[str(identifier)] != shapes.point_fixture_digest(rows, identifier):
+                expected_digest = shapes.point_fixture_digest(rows, identifier, scenario, bounds)
+                if expected_digest is None:
+                    return f"Point ID {identifier} outside the scenario filter or bounds"
+                if records[str(identifier)] != expected_digest:
                     return f"Point coordinates or attributes differ from the fixture for ID {identifier}"
         except (OSError, ValueError) as exc:
             return f"Cannot verify pinned point fixture: {exc}"

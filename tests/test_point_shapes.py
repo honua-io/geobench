@@ -79,14 +79,18 @@ def selected(suite, *names):
     return {suite: {key: list(names)}}
 
 
+def sql_row(identifier, xy, category="park", temperature="26.50"):
+    return (
+        f"feature_{identifier}\t{category}\tactive\t1\t{temperature}\t100\t2024-01-01 00:00:00+00\t"
+        f"2024-01-02 00:00:00+00\tUS\tsample\tSRID=4326;POINT({xy})"
+    ).encode()
+
+
 @contextmanager
 def pinned_fixture(suite, scenario):
     """Small, independently serialized COPY rows for the synthetic probe pages."""
     xy = "72.476990 -5.462423" if suite.startswith("wfs-") else "139.690000 35.690000"
-    data = "".join(
-        f"feature_{i}\tpark\tactive\t1\t26.50\t100\t2024-01-01 00:00:00+00\t"
-        f"2024-01-02 00:00:00+00\tUS\tsample\tSRID=4326;POINT({xy})\n" for i in range(1, 206)
-    ).encode()
+    data = b"".join(sql_row(i, xy) + b"\n" for i in range(1, 206))
     pin = shapes.sha256_bytes(data)
     tests = selected(suite, scenario)
     tests[suite]["point_query_env"] = {"GEOBENCH_POINT_FIXTURE_SHA256": pin}
@@ -291,6 +295,73 @@ class PointShapeTests(unittest.TestCase):
                 records = geo["point_record_sha256_by_id"]
                 records["106"] = records["107"]
                 self.assertTrue(any(s == "FAIL" and "ID 106" in note for s, note in findings(samples, tests)))
+
+    @patch.dict(os.environ, GEOBENCH_POINT_FIXTURE_SHA256=shapes.SMALL)
+    def test_replay_rejects_valid_base_records_transplanted_into_filtered_pages(self):
+        def unfiltered(payload):
+            for feature in payload["features"]:
+                feature["properties"].update(category="road", temperature=35.01)
+                feature["geometry"]["coordinates"] = [0, 0]
+
+        # Sparse COPY index containing only the three sampled pages, including feature_54800...54899.
+        rows = [b""] * 54_899
+        for i in range(6, 106):
+            rows[i - 1] = sql_row(i, "0.000000 0.000000", "road", "35.01")
+        for suite, scenarios in shapes.POINT_COUNTS.items():
+            if suite == "pagination":
+                continue
+            xy = "72.476990 -5.462423" if suite.startswith("wfs-") else "139.690000 35.690000"
+            for i in (*range(106, 206), *range(54_800, 54_900)):
+                rows[i - 1] = sql_row(i, xy)
+            with patch.object(shapes, "point_fixture_rows", return_value=tuple(rows)):
+                base = sample("honua", "wfs-getfeature", "base", unfiltered, first=6)
+                self.assertIsNone(audit.point_sample_error({**base, "server": "honua"}, strict=True))
+                for scenario, count in scenarios.items():
+                    if scenario == "base" or count <= 100:
+                        continue
+                    with self.subTest(suite=suite, scenario=scenario):
+                        first = 54_800 if scenario == "like" else 106
+                        tests = selected(suite, scenario)
+                        tests[suite]["point_query_env"] = {"GEOBENCH_POINT_FIXTURE_SHA256": shapes.SMALL}
+                        samples = {server: [sample(server, suite, scenario, first=first)] for server in SERVERS}
+                        self.assertEqual(findings(samples, tests), [])
+                        probe = samples["honua"][0]
+                        # A single foreign row beyond the ID sample must also fail.
+                        last = probe["point_ids"][-1]
+                        probe["point_ids"][-1] = 105
+                        del probe["point_record_sha256_by_id"][str(last)]
+                        probe["point_record_sha256_by_id"]["105"] = base["point_record_sha256_by_id"]["105"]
+                        self.assertTrue(any("ID 105 outside" in note for _, note in findings(samples, tests)))
+                        # Keep the target request, counts and schema. Only replace the row evidence on one arm.
+                        for field in ("point_ids", "feature_id_sample", "point_record_sha256_by_id"):
+                            probe[field] = base[field]
+                        result = findings(samples, tests)
+                        self.assertTrue(any(s == "FAIL" and "ID 6 outside" in note for s, note in result))
+                        self.assertEqual({s for s, _ in findings(samples, tests, strict=False)}, {"WARN"})
+
+    def test_pinned_bounds_and_range_are_inclusive_without_response_rounding_tolerance(self):
+        for suite, scenario in (("wfs-getfeature", "large"), ("spatial-bbox", "medium"), ("concurrent", "bbox")):
+            west, south, east, north = bounds = shapes.point_bounds(suite, scenario)
+            for x, y, expected in ((west, south, True), (east, north, True),
+                                   (west - 0.000001, north, False), (east, north + 0.000001, False)):
+                with self.subTest(suite=suite, scenario=scenario, x=x, y=y):
+                    record = sql_row(1, f"{x:.6f} {y:.6f}")
+                    digest = shapes.point_fixture_digest((record,), 1, scenario, bounds)
+                    self.assertEqual(digest is not None, expected)
+        bounds = shapes.point_bounds("wfs-filtered", "range")
+        for temperature in ("24.99", "25.00", "35.00", "35.01"):
+            record = sql_row(1, "0 0", temperature=temperature)
+            digest = shapes.point_fixture_digest((record,), 1, "range", bounds)
+            self.assertEqual(digest is not None, temperature in ("25.00", "35.00"))
+
+    def test_filter_replay_rejects_changed_property_or_coordinate_projection(self):
+        for suite, query in (("attribute-filter", "properties=id"), ("wfs-filtered", "PROPERTYNAME=id"),
+                             ("attribute-filter", "crs=EPSG:3857"), ("wfs-filtered", "SRSNAME=EPSG:3857")):
+            with self.subTest(suite=suite, query=query):
+                samples = {server: [sample(server, suite, "like")] for server in SERVERS}
+                samples["honua"][0]["url"] += "&" + query
+                result = findings(samples, selected(suite, "like"))
+                self.assertTrue(any(s == "FAIL" and "request differs" in note for s, note in result))
 
     def test_only_replay_can_regenerate_missing_sql_and_must_verify_its_hash(self):
         with pinned_fixture("pagination", "shallow") as (tests, source):

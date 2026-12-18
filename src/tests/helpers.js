@@ -153,8 +153,8 @@ function buildQgisFilterXml(spec) {
   throw new Error("Unsupported QGIS filter spec: " + JSON.stringify(spec));
 }
 
-// data/small/generate.py seeds 1-based, gap-free IDs and feature_<id> names.
-// Never infer the last page exclusively from the response under test.
+// data/small/generate.py seeds gap-free IDs from 1 and feature_<id> names.
+// Its --count is configurable. Only the pinned SQL fixes the population.
 var FIXTURE_ROWS = 100000;
 var FIXTURE_SHA256 = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276";
 
@@ -177,7 +177,7 @@ function matchesFilter(properties, filter) {
 
 function fixtureProperties(properties) {
   return Object.keys(properties).length === 11 &&
-    properties.id <= FIXTURE_ROWS && properties.feature_name === "feature_" + properties.id &&
+    properties.feature_name === "feature_" + properties.id &&
     typeof properties.category === "string" && typeof properties.status === "string" &&
     Number.isSafeInteger(properties.priority) && Number.isFinite(properties.temperature) &&
     Number.isSafeInteger(properties.population) && typeof properties.country_code === "string" &&
@@ -251,15 +251,17 @@ export function pointCollectionValidator(options) {
   var filter = options.filterSpec;
   var bounds = options.bbox ? options.bbox.split(",").map(Number) : null;
   var fixture = options.collection === "bench_points";
+  var pinned = fixture && __ENV.GEOBENCH_POINT_FIXTURE_SHA256 === FIXTURE_SHA256;
   var strict = fixture && options.exact;
   var anchors = fixture && bounds && !filter && options.anchors;
+  var unfiltered = !bounds && !filter;
   var expected;
-  if (fixture && !bounds && !filter && (page || strict)) {
+  if (pinned && unfiltered && (page || strict)) {
     expected = FIXTURE_ROWS;
-  } else if (strict && !bounds && filter && filter.type === "prefix" &&
+  } else if (pinned && strict && !bounds && filter && filter.type === "prefix" &&
              filter.field === "feature_name" && /^feature_[0-9]+$/.test(filter.prefix)) {
     expected = fixturePrefixCount(filter.prefix);
-  } else if (strict && !page && __ENV.GEOBENCH_POINT_FIXTURE_SHA256 === FIXTURE_SHA256 &&
+  } else if (pinned && strict && !page &&
              (!__ENV.SERVER || __ENV.SERVER === "honua" || __ENV.SERVER === "geoserver")) {
     expected = expectedPointCount(bounds, filter, CATEGORIES);
   }
@@ -282,14 +284,23 @@ export function pointCollectionValidator(options) {
     if (!payload || payload.type !== "FeatureCollection" || !Array.isArray(payload.features) ||
         payload.error !== undefined || payload.exceptions !== undefined ||
         !validCounts(payload, options.exact, expected, offset, limit) ||
-        (strict && payload.numberMatched > FIXTURE_ROWS)) {
+        (pinned && strict && payload.numberMatched > FIXTURE_ROWS)) {
       return false;
     }
     var features = payload.features;
-    // Only a known fixture boundary can certify an empty unfiltered page.
-    var pastEnd = page && expected !== undefined && offset >= expected;
-    if (!bounds && !filter && ((!pastEnd && features.length === 0) ||
-        (page && expected === undefined && features.length !== limit))) {
+    // For custom seeds only an unfiltered total bounds the IDs. validCounts
+    // already checked that any numeric total agrees with the returned window.
+    var population = pinned ? FIXTURE_ROWS : undefined;
+    if (fixture && !pinned && unfiltered) {
+      if (Number.isSafeInteger(payload.numberMatched)) {
+        population = payload.numberMatched;
+      } else if (Number.isSafeInteger(payload.totalFeatures)) {
+        population = payload.totalFeatures;
+      }
+    }
+    var pastEnd = page && population > 0 && offset >= population;
+    if (unfiltered && ((!pastEnd && features.length === 0) ||
+        (page && population === undefined && features.length !== limit))) {
       return false;
     }
     var seen = new Set();
@@ -305,7 +316,7 @@ export function pointCollectionValidator(options) {
           !Number.isFinite(coords[0]) || !Number.isFinite(coords[1]) ||
           Math.abs(coords[0]) > 180 || Math.abs(coords[1]) > 90 ||
           id === null || seen.has(id) || (page && id !== offset + i + 1) ||
-          (strict && !fixtureProperties(feature.properties)) ||
+          (strict && ((population !== undefined && id > population) || !fixtureProperties(feature.properties))) ||
           (bounds && !withinBounds(coords, bounds, BBOX_TOLERANCE_DEG)) ||
           (filter && !matchesFilter(feature.properties, filter))) {
         return false;

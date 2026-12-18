@@ -102,6 +102,7 @@ for (const server of ["honua", "geoserver"]) {
 
     def test_pagination_requires_the_entire_ordered_window(self):
         self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
 for (const server of ["honua", "geoserver"]) {
   env.SERVER = server;
   for (const offset of [0, 100, 10000, 90000, 17, 99998]) {
@@ -131,6 +132,47 @@ delete env.HONUA_NUMBER_MATCHED_POLICY;
 const page = ogc.buildItemsUrl({offset: 10, limit: 7});
 assert.equal(page.validate(response({type: "FeatureCollection", features: rows(10, 7)})), true);
 assert.equal(page.validate(response({type: "FeatureCollection", features: rows(10, 1)})), false);
+""")
+
+    def test_custom_point_counts_preserve_exact_page_and_property_validation(self):
+        self.run_js(r"""
+for (const server of ["honua", "geoserver"]) {
+  env.SERVER = server;
+  for (const [population, offset, prefixCount] of [[50000, 100, 11111], [150000, 100000, 61112]]) {
+    const page = ogc.buildItemsUrl({offset}).validate;
+    const full = body(rows(offset), population);
+    assert.equal(page(response(full)), true);
+    assert.equal(page(response({...full, numberMatched: "unknown"})), false);
+    assert.equal(page(response({...full, totalFeatures: population + 1})), false);
+    assert.equal(page(response(body(rows(offset, 99), population))), false);
+    assert.equal(page(response(body(rows(offset + 1), population))), false);
+    delete full.features[0].properties.description;
+    assert.equal(page(response(full)), false);
+
+    const tail = ogc.buildItemsUrl({offset: population - 2}).validate;
+    assert.equal(tail(response(body(rows(population - 2, 2), population))), true);
+    assert.equal(tail(response(body(rows(population - 2, 1), population))), false);
+    const end = ogc.buildItemsUrl({offset: population}).validate;
+    assert.equal(end(response(body([], population))), true);
+    assert.equal(end(response(body([], 0))), false);
+
+    const base = wfs.buildGetFeatureRequest({limit: 1}).validate;
+    assert.equal(base(response(body([point(population, "wfs")], population))), true);
+    assert.equal(base(response(body([point(population + 1, "wfs")], population))), false);
+    const prefix = wfs.buildFilteredGetFeatureRequest({
+      filterSpec: {type: "prefix", field: "feature_name", prefix: "feature_1"}, limit: 1,
+    }).validate;
+    assert.equal(prefix(response(body([point(1, "wfs")], prefixCount))), true);
+    assert.equal(prefix(response(body([point(2, "wfs")], prefixCount))), false);
+  }
+}
+env.HONUA_NUMBER_MATCHED_POLICY = "Unknown";
+const page = ogc.buildItemsUrl({offset: 100000}).validate;
+const unknown = features => response({type: "FeatureCollection", features, numberMatched: "unknown"});
+assert.equal(page(unknown(rows(100000))), true);
+assert.equal(page(unknown(rows(100000, 99))), false);
+assert.equal(page(unknown([])), false);
+assert.equal(ogc.buildItemsUrl({offset: 100}).validate(response(body(rows(100), 50000))), true);
 """)
 
     def test_pagination_warmup_and_measurement_use_configured_row_offsets(self):
@@ -204,7 +246,7 @@ assert.equal(base.validate(response({...valid, numberReturned: 0})), false);
 assert.equal(base.validate(response({...valid, numberMatched: -1})), false);
 """)
 
-    def test_filter_predicates_and_fixture_prefix_totals(self):
+    def test_filter_predicates(self):
         self.run_js(r"""
 for (const server of ["honua", "geoserver"]) {
   env.SERVER = server;
@@ -219,12 +261,24 @@ for (const server of ["honua", "geoserver"]) {
     item.properties.temperature = 12.29;
     assert.equal(eq.validate(response(body([item], 9819))), false);
     assert.equal(range.validate(response(body([item], 200))), false);
+  }
+}
+""")
+
+    def test_pinned_prefix_totals_and_id_bounds(self):
+        self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+for (const server of ["honua", "geoserver"]) {
+  env.SERVER = server;
+  for (const [protocol, build] of [["ogc", ogc.buildItemsUrl], ["wfs", wfs.buildFilteredGetFeatureRequest]]) {
+    const request = filterSpec => build({ filterSpec, limit: 1 });
     const prefix = digits => request({type: "prefix", field: "feature_name", prefix: "feature_" + digits});
     assert.equal(prefix(0).validate(response(body([]))), true);
     assert.equal(prefix(999).validate(response(body([]))), false);
     assert.equal(prefix(999).validate(response(body([point(999, protocol)], 111))), true);
     assert.equal(prefix(999).validate(response(body([point(998, protocol)], 111))), false);
     assert.equal(prefix(1).validate(response(body([point(100000, protocol)], 11112))), true);
+    assert.equal(prefix(1).validate(response(body([point(100001, protocol)], 11112))), false);
   }
 }
 """)

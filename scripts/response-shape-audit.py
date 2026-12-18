@@ -484,6 +484,12 @@ def point_bbox(suite: str, scenario: str) -> str | None:
     return OGC_BBOXES.get(scenario) if suite == "spatial-bbox" else None
 
 
+def point_bounds(suite: str, scenario: str) -> tuple[float, ...]:
+    """GeoJSON and the SQL fixture both use longitude, latitude regardless of WFS request axis order."""
+    bbox = point_bbox(suite, scenario) or "-180,-90,180,90"
+    return tuple(map(float, bbox.split(",")))
+
+
 def point_request(server: ServerConfig, suite: str, scenario: str, offset: int | None = None) -> dict[str, str]:
     honua = server.name == "honua"
     bbox = point_bbox(suite, scenario)
@@ -537,6 +543,24 @@ def matches_point_id(value: Any, identifier: int) -> bool:
     return str(value) in (str(identifier), f"bench_points.{identifier}", f"default.bench_points.{identifier}")
 
 
+def point_matches_scenario(
+    xy: list[float], props: dict[str, Any], scenario: str, bounds: tuple[float, ...], *, tolerance: float = 0.0,
+) -> bool:
+    """Apply the same filters to response rows and source rows. SQL bounds are exact."""
+    x, y = xy
+    west, south, east, north = bounds
+    if not (-180 <= x <= 180 and -90 <= y <= 90
+            and west - tolerance <= x <= east + tolerance and south - tolerance <= y <= north + tolerance):
+        return False
+    if scenario == "equality":
+        return props["category"] == "park"
+    if scenario == "range":
+        return 25 <= props["temperature"] <= 35
+    if scenario == "like":
+        return props["feature_name"].startswith("feature_548")
+    return True
+
+
 def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> int | None:
     """Check every returned row, using the source id independent of protocol namespaces."""
     if not isinstance(feature, dict) or feature.get("type") != "Feature":
@@ -550,10 +574,7 @@ def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> in
     coords = geom.get("coordinates")
     if not isinstance(coords, list) or len(coords) != 2 or any(value_kind(c) != "number" for c in coords):
         return None
-    x, y = coords
-    west, south, east, north = bounds
-    if not (-180 <= x <= 180 and -90 <= y <= 90
-            and west - 0.0001 <= x <= east + 0.0001 and south - 0.0001 <= y <= north + 0.0001):
+    if not point_matches_scenario(coords, props, scenario, bounds, tolerance=0.0001):
         return None
     identifier = props["id"]
     if type(identifier) is not int or not 1 <= identifier <= 100_000 or props["feature_name"] != f"feature_{identifier}":
@@ -561,17 +582,12 @@ def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> in
     if not matches_point_id(feature.get("id"), identifier):
         return None
     if identifier in WFS_ANCHORS:
+        x, y = coords
         lon, lat = WFS_ANCHORS[identifier]
         if abs(x - lon) > 0.0001 or abs(y - lat) > 0.0001:
             return None
     if (type(props["priority"]) is not int or type(props["population"]) is not int
             or not math.isfinite(props["temperature"])):
-        return None
-    if scenario == "equality" and props["category"] != "park":
-        return None
-    if scenario == "range" and not 25 <= props["temperature"] <= 35:
-        return None
-    if scenario == "like" and not props["feature_name"].startswith("feature_548"):
         return None
     return identifier
 
@@ -615,7 +631,7 @@ def point_record_digest(xy: list[float], properties: dict[str, Any]) -> str | No
     return sha256_bytes(record.encode())
 
 
-def point_fixture_digest(rows: tuple[bytes, ...], identifier: int) -> str:
+def point_fixture_record(rows: tuple[bytes, ...], identifier: int) -> tuple[list[float], dict[str, Any]]:
     """Read one row in the COPY column order emitted by data/small/generate.py."""
     if not 1 <= identifier <= len(rows):
         raise ValueError("Point ID outside pinned SQL")
@@ -624,20 +640,31 @@ def point_fixture_digest(rows: tuple[bytes, ...], identifier: int) -> str:
     coords = point_counts.POINT.fullmatch(geom)
     if not coords or name != f"feature_{identifier}":
         raise ValueError("Unexpected point row in pinned SQL")
-    digest = point_record_digest(list(map(float, coords.groups())), {
+    return list(map(float, coords.groups())), {
         "id": identifier, "feature_name": name, "category": category, "status": status,
         "priority": int(priority), "temperature": float(temperature), "population": int(population),
         "created_at": created, "updated_at": updated, "country_code": country, "description": description,
-    })
+    }
+
+
+def point_fixture_digest(
+    rows: tuple[bytes, ...], identifier: int, scenario: str, bounds: tuple[float, ...],
+) -> str | None:
+    xy, props = point_fixture_record(rows, identifier)
+    if not point_matches_scenario(xy, props, scenario, bounds):
+        return None
+    digest = point_record_digest(xy, props)
     if digest is None:
         raise ValueError("Invalid timestamp in pinned SQL")
     return digest
 
 
-def checked_point_digest(feature: dict[str, Any], rows: tuple[bytes, ...] | None) -> str | None:
+def checked_point_digest(
+    feature: dict[str, Any], rows: tuple[bytes, ...] | None, scenario: str, bounds: tuple[float, ...],
+) -> str | None:
     props = feature["properties"]
     digest = point_record_digest(feature["geometry"]["coordinates"], props)
-    if rows is not None and digest != point_fixture_digest(rows, props["id"]):
+    if rows is not None and digest != point_fixture_digest(rows, props["id"], scenario, bounds):
         return None
     return digest
 
@@ -649,8 +676,7 @@ def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
     features = payload.get("features")
     if not isinstance(features, list):
         return {}
-    bbox = point_bbox(suite, scenario) or "-180,-90,180,90"
-    bounds = tuple(map(float, bbox.split(",")))
+    bounds = point_bounds(suite, scenario)
     pin = env("GEOBENCH_POINT_FIXTURE_SHA256", "")
     source = point_fixture_rows(pin) if pin else None
     ids = [valid_point_id(feature, scenario, bounds) for feature in features]
@@ -661,7 +687,7 @@ def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
         "point_ids": ids,
         **({"point_fixture_sha256": pin} if pin else {}),
         "point_record_sha256_by_id": {
-            str(i): checked_point_digest(feature, source)
+            str(i): checked_point_digest(feature, source, scenario, bounds)
             for i, feature in zip(ids, features, strict=True) if i is not None
         },
     }
