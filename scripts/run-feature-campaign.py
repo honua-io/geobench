@@ -800,7 +800,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
         with Observer(path, list(ids.values()), db) as pressure_observer:
-            execute_k6(config, "pressure-probe")
+            probe = {**config, "renderer_passes": 256} if manifest["protocol"] == "wms" else config
+            execute_k6(probe, "pressure-probe")
         pressure_receipt = pressure_observer.summary()
         write(path / "pressure-probe.json", pressure_receipt)
         pressure = pressure_receipt["max_database_pressure"]

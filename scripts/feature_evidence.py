@@ -336,7 +336,7 @@ def replay_wms_attempt(directory, manifest, attempt):
               "validation_sample_rate": 1, "compression": manifest["compression"], "require_exact_count": False}
     check_run("preflight", config)
     config.update(duration=6, vus=10, validation_sample_rate=rate)
-    check_run("pressure-probe", config)
+    check_run("pressure-probe", {**config, "renderer_passes": 256})
     fixed = {r["id"] for r in corpus["requests"]}
     mixed = {f"mixed:vus:{v}" for v in CONCURRENCY} | {f"mixed:rate:{r}" for r in ARRIVAL_RATES}
     for scenario in manifest["scenarios"]:

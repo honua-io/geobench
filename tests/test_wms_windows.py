@@ -93,7 +93,7 @@ class WmsReplayTests(unittest.TestCase):
 
         fake_k6(config, "preflight")
         config.update(duration=6, vus=10, validation_sample_rate=100)
-        fake_k6(config, "pressure-probe")
+        fake_k6({**config, "renderer_passes": 256}, "pressure-probe")
         with contextlib.redirect_stdout(io.StringIO()):
             RUNNER["execute_windows"](self.folder, self.plan, self.attempt, config,
                                       fake_k6, SimpleNamespace(), 100, lambda: None)
