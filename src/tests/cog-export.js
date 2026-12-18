@@ -135,9 +135,9 @@ function runCog(scenario) {
   if (!ok) {
     logFirstRasterFailure("cog-export", SERVER_NAME, scenario, isTiff ? "tiff" : "png", res, contentType, dimensions);
   }
-  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions, drained);
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions, drained);
 }
 
 function getScenario(id) {

@@ -114,9 +114,9 @@ function runCoverage(scenario) {
   if (!ok) {
     logFirstRasterFailure("wcs", SERVER_NAME, scenario, "tiff", res, contentType, dimensions);
   }
-  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions, drained);
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions, drained);
 }
 
 export function smallCoverage() {

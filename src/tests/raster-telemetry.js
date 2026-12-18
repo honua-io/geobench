@@ -1,4 +1,5 @@
 // Per-scenario tags come from the k6 executor. Warmup has no bbox_size tag.
+import { sleep } from "k6";
 import { Counter, Rate } from "k6/metrics";
 import crypto from "k6/crypto";
 import execution from "k6/execution";
@@ -91,6 +92,11 @@ export function recordRasterDelivery(ok, bytes, dimensions, drained) {
   drainErrors.add(drained && !ok ? 1 : 0);
   drainBytes.add(drained && ok ? bytes : 0);
   drainPixels.add(drained && ok ? dimensions.width * dimensions.height : 0);
+  // At the cutoff, k6 can expose progress=1 just before it cancels the
+  // constant-VU scheduling loop. Yield only after a late HTTP completion
+  // so the same VU does not immediately issue a second, post-window GET.
+  // The independent audit still rejects drain counts above the VU limit.
+  if (drained) sleep(0.1);
 }
 
 export function rasterThresholds(scenarios) {

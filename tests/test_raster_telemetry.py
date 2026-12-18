@@ -87,6 +87,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
   for (const server of ["honua", "geoserver"]) {
     let samples = {};
     const warnings = [];
+    const yields = [];
     const execution = {scenario: {name: "", progress: 0}, vu: {idInTest: 7}};
     let response;
     let options;
@@ -99,6 +100,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
               WCS_WARMUP: "8s", COG_EXPORT_WARMUP: "8s", WCS_DURATION: "15s", COG_EXPORT_DURATION: "15s"},
       ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
       crypto: {sha256: (body, encoding) => createHash("sha256").update(Buffer.from(body)).digest(encoding)},
+      sleep: seconds => yields.push([seconds, samples.errors.length, samples.raster_drain.length]),
       execution, console: {warn: text => warnings.push(JSON.parse(text))},
       check: (res, checks) => {
         execution.scenario.progress = 1; // validation can cross the cutoff
@@ -176,6 +178,8 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     assert.deepEqual(samples.raster_drain_errors, [0, 0, 1, 1, 1]);
     assert.deepEqual(samples.raster_drain_body_bytes, [0, valid.length, 0, 0, 0]);
     assert.deepEqual(samples.raster_drain_pixels, [0, 256 * 256, 0, 0, 0]);
+    assert.deepEqual(yields, [[.1,2,2], [.1,3,3], [.1,4,4], [.1,5,5]],
+                     "yield after recording each late response, including failed ones");
     const expectedFormat = format === "png" ? "png" : "tiff";
     const expected = {format: expectedFormat, width: 256, height: 256};
     const measuredFailure = {event: "raster_first_failure", suite: track, server, vu: 7, scenario: measuredName,
@@ -191,6 +195,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     ctx[scheduled[0].exec]();
     ctx.__ITER++;
     ctx[scheduled[0].exec]();
+    assert.equal(yields.length, 4, "no cutoff yield during warmup");
     assert.equal(samples.errors.length, 7, "warmup issues one request per iteration");
     assert.equal(samples.raster_drain.length, 5, "warmup does not affect measured drain");
     assert.deepEqual(warnings.slice(1), [{event: "raster_first_failure", suite: track, server, vu: 7,
