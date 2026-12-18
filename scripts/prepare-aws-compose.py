@@ -41,6 +41,8 @@ def render(env, raster=False):
         "    pull_policy: never",
         "    environment:",
         '      INSTALL_EXTENSIONS: "false"',
+        '      STABLE_EXTENSIONS: ""',
+        '      COMMUNITY_EXTENSIONS: ""',
         "  postgis-honua:",
         "    ports: !override " + ('["127.0.0.1:${RASTER_DB_PORT:-25432}:5432"]' if raster else "[]"),
     ]

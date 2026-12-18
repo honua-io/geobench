@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from geoserver_runtime import runtime_jars
+from honua_runtime import coreclr_mapped, oci_labels
 from tile_evidence import tile_settings
 
 
@@ -24,8 +25,9 @@ def main():
     args = parser.parse_args()
     server_service = "qgis-server" if args.server == "qgis" else args.server
     services = {}
-    for service in (server_service, f"postgis-{args.server}", "k6"):
-        container_id = command("docker", "compose", "--profile", args.server, "ps", "-q", service)
+    containers = {service: command("docker", "compose", "--profile", args.server, "ps", "-q", service)
+                  for service in (server_service, f"postgis-{args.server}", "k6")}
+    for service, container_id in containers.items():
         container = json.loads(command("docker", "inspect", container_id))[0]
         image = json.loads(command("docker", "image", "inspect", container["Image"]))[0]
         services[service] = {
@@ -33,8 +35,7 @@ def main():
             "image_id": container["Image"],
             "repo_digests": image.get("RepoDigests", []),
             "image_created": image.get("Created"),
-            "oci_labels": {key: value for key, value in (image["Config"].get("Labels") or {}).items()
-                           if key.startswith("org.opencontainers.image.")},
+            "oci_labels": oci_labels(image, honua=service == "honua"),
             "cpuset": container["HostConfig"].get("CpusetCpus", ""),
             "cpus": container["HostConfig"]["NanoCpus"] / 1e9,
             "memory_bytes": container["HostConfig"]["Memory"],
@@ -54,6 +55,9 @@ def main():
             # Extensions are installed at startup and are not covered by the
             # base image digest. Capture every installed JAR's content hash.
             services[service]["jar_sha256"] = runtime_jars(container_id, container["Config"]["Image"])
+    if args.server == "honua":
+        services["honua"]["coreclr_mapped"] = coreclr_mapped(
+            containers["honua"], services["postgis-honua"]["image_id"], services["honua"]["oci_labels"])
     receipt = {
         "captured_at": datetime.now(UTC).isoformat(),
         "geobench_commit": command("git", "rev-parse", "HEAD"),

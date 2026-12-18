@@ -24,6 +24,7 @@ from time import perf_counter_ns
 from urllib.parse import parse_qs, urlsplit
 
 from geoserver_runtime import runtime_jars
+from honua_runtime import coreclr_mapped, oci_labels
 from raster_evidence import decoded_raster_pixels, raster_shape
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
@@ -76,6 +77,12 @@ def resource_snapshot(names):
         if role == "honua":
             result[role]["source_revision"] = env.get("HONUA_GIT_SHA") or (
                 record["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")
+    if "honua" in result:
+        honua = result["honua"]
+        image = json.loads(subprocess.check_output(["docker", "image", "inspect", honua["image_id"]]))[0]
+        honua["oci_labels"] = oci_labels(image, honua=True)
+        honua["coreclr_mapped"] = coreclr_mapped(
+            honua["container_id"], result["honua-db"]["image_id"], honua["oci_labels"])
     return result
 
 

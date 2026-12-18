@@ -183,8 +183,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
            "HONUA_MAX_CONCURRENT_QUERIES": "6",
            "HONUA_MAX_CONNECTION_POOL_SIZE": "6", "HONUA_MIN_CONNECTION_POOL_SIZE": "3",
            "GEOSERVER_EXTRA_JAVA_OPTS": GEOSERVER_EXTRA_JAVA_OPTS,
-           "GEOSERVER_INSTALL_EXTENSIONS": "false", "GEOSERVER_STABLE_EXTENSIONS": "",
-           "GEOSERVER_COMMUNITY_EXTENSIONS": "", "POSTGIS_LOG_MIN_DURATION_STATEMENT": "-1"}
+           "POSTGIS_LOG_MIN_DURATION_STATEMENT": "-1"}
     original = json.loads(command("docker", "compose", "-f", str(ROOT / "docker-compose.yml"),
                                   "--profile", server, "config", "--format", "json", env=env, cwd=ROOT))
     services = {key: original["services"][key] for key in (server, "postgis-" + server, "k6")}
@@ -229,6 +228,11 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         if name == "k6":
             service["user"] = f"{os.getuid()}:{os.getgid()}"
     networks = {"default": {"labels": labels}}
+    if server == "geoserver":
+        # Set these after interpolation, since Compose's :- default replaces an empty list.
+        services[server]["environment"].update({
+            "INSTALL_EXTENSIONS": "false", "STABLE_EXTENSIONS": "", "COMMUNITY_EXTENSIONS": "",
+        })
     if server == "geoserver" and corpus_key == "raster":
         # The renderer can fail while clearing concurrent GetFeatureInfo layers.
         # Use GeoServer's bounding-box path with a three-pixel hit radius.
