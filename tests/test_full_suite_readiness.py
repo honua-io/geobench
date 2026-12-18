@@ -34,11 +34,11 @@ class ReadinessTest(unittest.TestCase):
     def check_archive(self, *, failed=None, missing_control=False):
         self.index.with_name("report.json").write_text(json.dumps({"attempts": self.attempts}))
 
-        def feature(path, jobs, *, invalid_measurements, replay_workers):
+        def feature(path, jobs, *, invalid_measurements, replay_workers, benchmarks):
             invalid_measurements.update(failed or {})
             return "feature-ogc-v2"
 
-        def calibration(root, group, wms):
+        def calibration(root, group, wms, *, measurements):
             name = group if wms else "raster"
             return name, {s.rsplit("/", 1)[0] for s in self.jobs[name]["scenarios"]}, []
 
@@ -92,7 +92,7 @@ class ReadinessTest(unittest.TestCase):
         # Valid gzip header followed by the reserved DEFLATE block type.
         self.index.with_name("attempts.csv.gz").write_bytes(bytes.fromhex("1f8b080000000000000307"))
 
-        def read_attempts(directory, cpus):
+        def read_attempts(directory, cpus, *, block_hashes):
             with gzip.open(directory / "attempts.csv.gz", "rt") as stream:
                 stream.read()
 
@@ -113,11 +113,19 @@ class ReadinessTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(readiness.main([str(self.index)]), 0)
             self.assertEqual(json.loads(out.getvalue())["counts"]["timed"], 188)
+            timed = json.loads(out.getvalue())
+            self.assertLess(timed["equal_work"], 188)
+            self.assertGreater(timed["equal_work"], 0)
             name = "raster/wcs/small/vu4"
+            shared, supplemental = "raster/cog-export/small/vu4", "raster/wcs/small/vu1"
+            coverage.update(shared_raster_requests=[[shared, name]], supplemental_withheld_cells=[supplemental])
             coverage.update(complete=False, covered=187, missing=[name], invalid_cells=[name],
                             invalid_measurements={name: ["bad pixels"]}, supplemental_qualified_cells=[name])
             result = readiness.build(self.index)
             self.assertEqual(result["counts"]["timed"], 187)
+            self.assertEqual(result["equal_work"], timed["equal_work"] - 3)
+            self.assertIn("cautions", result["cells"][shared])
+            self.assertIn("cautions", result["cells"][supplemental])
             self.assertEqual(result["cells"][name]["status"], "invalid")
             self.assertEqual(readiness.main([str(self.index)]), 1)
 

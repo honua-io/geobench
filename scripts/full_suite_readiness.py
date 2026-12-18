@@ -12,6 +12,19 @@ import full_suite as suite
 import full_suite_report as report
 
 
+def flag_comparability(cells, coverage):
+    """Apply the same exclusions as the review reader without changing timing coverage."""
+    primary = {name: {"status": "compared" if row["status"] == "timed" else row["status"]}
+               for name, row in cells.items()}
+    additional = {name: {"status": "withheld"} for name in coverage.get("supplemental_withheld_cells", [])}
+    report.flag_conflicts(primary, additional, coverage.get("shared_raster_requests", []))
+    report.flag_endpoint_differences(primary)
+    for name, row in primary.items():
+        for field in ("diagnostic_reason", "cautions"):
+            if field in row:
+                cells[name][field] = row[field]
+
+
 def build(path, *, replay_workers=1):
     plan = suite.inventory()
     repetitions = {job["id"]: job.get("repetitions", plan["repetitions"]) for job in plan["jobs"]}
@@ -24,7 +37,9 @@ def build(path, *, replay_workers=1):
         counts = dict.fromkeys(("timed", "unsupported", "invalid", "missing"), 0)
         for row in cells.values():
             counts[row["status"]] += 1
-        return {"planned": len(cells), "counts": counts, "issues": issues, "cells": cells}
+        equal_work = sum(row["status"] == "timed" and not row.get("diagnostic_reason") and not row.get("cautions")
+                         for row in cells.values())
+        return {"planned": len(cells), "counts": counts, "equal_work": equal_work, "issues": issues, "cells": cells}
 
     try:
         coverage = suite.verify(path, replay_workers=replay_workers)
@@ -75,6 +90,7 @@ def build(path, *, replay_workers=1):
             cells[name].update(status="invalid", reason="Withheld pending resolution of archive issues")
         else:
             cells[name].update(status="timed")
+    flag_comparability(cells, coverage)
     return result()
 
 

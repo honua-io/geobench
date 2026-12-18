@@ -68,7 +68,7 @@ class MatrixTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "snapshot"):
                 suite.benchmark_snapshot(directory, receipt)
 
-    def test_standard_results_must_match_the_calibrated_deployment(self):
+    def benchmark_metadata(self):
         images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
         metadata = {"tests": {"pagination": {}}, "server_images": images, "server_tuning": {},
                     "load_generator": {"cpus": 4, "generator_boot_id": "original"}}
@@ -77,6 +77,11 @@ class MatrixTest(unittest.TestCase):
                         for key, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6"))}
             self.save(f"{server}-runtime.json", {"geobench_dirty": False, "geobench_commit": "a" * 40,
                                                "dataset_sha256": "b" * 64, "services": services})
+        return metadata
+
+    def test_standard_results_must_match_the_calibrated_deployment(self):
+        metadata = self.benchmark_metadata()
+        images = metadata["server_images"]
         calibration = {"pagination": suite.benchmark_identity(self.root, metadata)}
         metadata["load_generator"]["cpus"] = 8
         self.save("benchmark-metadata.json", metadata)
@@ -466,7 +471,7 @@ class MatrixTest(unittest.TestCase):
         withheld = {"raster/wcs/small/vu16": ["warmup digest mismatch"]}
 
         def verify(control_vu=None):
-            def replay(path, cpus, levels, *, counts):
+            def replay(path, cpus, levels, *, counts, hashes=None):
                 if cpus == 8:
                     return eight, None, {}
                 raw = {"metrics": {}, "root_group": {"checks": {suite.HTTP_COMPLETE_CHECK: {"fails": 0}}}}
@@ -609,7 +614,7 @@ class MatrixTest(unittest.TestCase):
         query = ("f=pbf&where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&resultRecordCount=100"
                  "&geometry=139.5650,35.5650,139.8150,35.8150&geometryType=esriGeometryEnvelope"
                  "&inSR=4326&spatialRel=esriSpatialRelIntersects")
-        page = b"\x12\x10\x0a\x0e\x6a\x04\x0a\x02id\x7a\x06\x0a\x01a\x12\x01b"
+        page = bytes.fromhex("12 14 0a 12 6a 04 0a 02 69 64 7a 0a 0a 02 30 01 12 04 1a 02 02 04")
         unsupported = b'{"error":{"code":400,"message":"Format pbf is not supported"}}'
         for server, body, media in (("honua", page, "application/x-protobuf"),
                                     ("geoserver", unsupported, "application/json")):
@@ -621,6 +626,29 @@ class MatrixTest(unittest.TestCase):
                               "content_type": media, "body": path.name, "sha256": suite.sha256(path)}
         return {"job": "benchmark-geoservices-pbf", "scenarios": ["small"],
                 "reason": "Format pbf is not supported", "responses": probes}
+
+    def test_pbf_gap_matches_both_measured_images(self):
+        metadata = self.benchmark_metadata()
+        self.save("benchmark-metadata.json", metadata)
+        path = self.save("gap.json", self.pbf_gap())
+        with self.assertRaisesRegex(ValueError, "no measured GeoServices"):
+            suite.support_gap(path, self.jobs, benchmarks=[self.root])
+        self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
+        suite.support_gap(path, self.jobs, benchmarks=[self.root])
+        for server in suite.SERVERS:
+            receipt = self.pbf_gap()
+            receipt["responses"][server]["image_id"] = "sha256:" + "f" * 64
+            with self.subTest(server=server), self.assertRaisesRegex(ValueError, "differs from measured"):
+                suite.support_gap(self.save(path, receipt), self.jobs, benchmarks=[self.root])
+
+    def test_pbf_requires_decodable_point_and_id(self):
+        self.pbf_gap()
+        page = (self.root / "honua.bin").read_bytes()
+        for invalid in (bytes.fromhex("12 10 0a 0e 6a 04 0a 02 69 64 7a 06 0a 01 61 12 01 62"),
+                        page[:-1] + bytes([128]), page[:-2] + bytes([128, 1]),
+                        page.replace(bytes([48, 1]), bytes([48, 0]))):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid PBF"):
+                suite.check_pbf_page(invalid)
 
     def test_pbf_gap_requires_direct_response_evidence(self):
         receipt = self.pbf_gap()
@@ -641,6 +669,12 @@ class MatrixTest(unittest.TestCase):
         index = self.save("index.json", {"benchmark": [], "feature": [], "wms_replay": [], "raster": [],
                                          "benchmark_calibration": [], "raster_calibration": [], "wms_calibration": [],
                                          "unsupported": ["gap.json"]})
+        unmatched = readiness.build(index)
+        self.assertEqual(unmatched["counts"]["unsupported"], 0)
+        self.assertTrue(any("no measured GeoServices" in issue for issue in unmatched["issues"]))
+        metadata = self.benchmark_metadata()
+        self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
+        self.save(index, {**suite.load(index), "benchmark": ["."]})
         result = readiness.build(index)
         self.assertEqual(result["counts"], {"timed": 0, "unsupported": 1, "invalid": 0, "missing": 187})
         self.assertEqual(result["cells"]["benchmark-geoservices-pbf/small"],
@@ -744,7 +778,7 @@ class MatrixTest(unittest.TestCase):
         products = {s.rsplit("/", 1)[0] for s in self.jobs["raster"]["scenarios"]}
         levels = suite.PLAN["raster"]["vus"]
 
-        def calibration(root, group, wms=False, *, control_vu=None):
+        def calibration(root, group, wms=False, *, control_vu=None, measurements):
             if control_vu is not None:
                 rejected = []
                 if not wms and control_vu == 4:
@@ -756,14 +790,15 @@ class MatrixTest(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             feature_errors = {}
 
-            def feature(path, jobs, *, invalid_measurements, replay_workers):
+            def feature(path, jobs, *, invalid_measurements, replay_workers, benchmarks):
                 if path.name == "feature-ogc-v2":
                     invalid_measurements.update(feature_errors)
                 return path.name
 
             stack.enter_context(patch.object(suite, "feature", side_effect=feature))
             raster = stack.enter_context(patch.object(suite, "raster", return_value=("raster", {})))
-            stack.enter_context(patch.object(suite, "wms_replay", side_effect=lambda p, jobs: (p.name, {})))
+            stack.enter_context(patch.object(suite, "wms_replay",
+                                            side_effect=lambda p, jobs, *, measurements: (p.name, {})))
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
                                              {p.name for p in dirs}))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
@@ -803,7 +838,7 @@ class MatrixTest(unittest.TestCase):
 
             aliases = ["raster/cog-export/small/vu1", "raster/wcs/small/vu1"]
 
-            def measured(path, jobs, *, requests):
+            def measured(path, jobs, *, requests, measurements):
                 requests.update(dict.fromkeys(aliases, (1, "http://host/wcs?size=small")))
                 return "raster", {}
 
@@ -831,10 +866,10 @@ class MatrixTest(unittest.TestCase):
             self.assertEqual(len(partial["missing"]), 33)
             self.assertFalse(partial["complete"])
             self.save("gap.json", self.pbf_gap())
-            explained = verify(benchmark=[], unsupported=["gap.json"])
-            self.assertFalse(explained["complete"])
-            self.assertEqual(len(explained["unsupported"]), 1)
-            self.assertIn("benchmark-geoservices-pbf/small", explained["missing"])
+            unmatched = verify(benchmark=[], unsupported=["gap.json"])
+            self.assertFalse(unmatched["complete"])
+            self.assertFalse(unmatched["unsupported"])
+            self.assertIn("benchmark-geoservices-pbf/small", unmatched["missing"])
             self.assertTrue(verify(unsupported=["gap.json"])["issues"])
             standard.return_value = [{"track": "spatial-bbox", "scenario": "small", "server": "honua"}]
             withheld = verify()
@@ -845,12 +880,22 @@ class MatrixTest(unittest.TestCase):
             receipt["scenarios"] = list(self.jobs[receipt["job"]]["scenarios"])
             self.save("all-pbf.json", receipt)
             measured = [name for name in groups["benchmark"] if name != receipt["job"]]
+            metadata = self.benchmark_metadata()
+            for name in measured:
+                directory = self.root / name
+                directory.mkdir(exist_ok=True)
+                for server in suite.SERVERS:
+                    shutil.copy(self.root / f"{server}-runtime.json", directory)
+                self.save(directory / "benchmark-metadata.json",
+                          {**metadata, "tests": {name.removeprefix("benchmark-"): {}}})
             withheld = verify(benchmark=measured, unsupported=["all-pbf.json"])
             self.assertTrue(withheld["accounted"])
             self.assertEqual(len(withheld["unsupported_cells"]), 4)
             self.assertFalse(withheld["complete"])
             self.assertEqual(standard.call_args.args[2], {"geoservices-pbf"})
-            self.assertFalse(verify(benchmark=measured, unsupported=["gap.json"])["accounted"])
+            partial_gap = verify(benchmark=measured, unsupported=["gap.json"])
+            self.assertFalse(partial_gap["accounted"])
+            self.assertEqual(len(partial_gap["unsupported"]), 1)
             failed = {"scenario": "wcs/large", "server": "honua", "eligible": False}
             bad = verify(raster_calibration={"failed": [failed]})
             self.assertEqual(len(bad["invalid_cells"]), 3)
@@ -894,7 +939,12 @@ class MatrixTest(unittest.TestCase):
     def gsr_diagnostics(self):
         key = "v2"
         corpus = suite.protocol_corpus(suite.load(suite.ROOT / suite.CORPORA[key]), "gsr")
-        self.save("campaign.json", {"protocol": "gsr", "corpus_key": key, "servers": suite.SERVERS,
+        images = {"honua": {"id": "sha256:" + "b" * 64,
+                            "labels": {"honua.runtime.compilation": "native-aot",
+                                       "org.opencontainers.image.revision": "d" * 40}},
+                  "geoserver": {"id": "sha256:" + "a" * 64}}
+        self.save("campaign.json", {"images": images, "honua_compilation": "native-aot", "budget": suite.BUDGET,
+                                    "dataset_sha256": "a" * 64, "protocol": "gsr", "corpus_key": key, "servers": suite.SERVERS,
                                     "corpus": corpus, "compression": "identity", "number_matched_policy": "Exact"})
         attempts = []
         for server in suite.SERVERS:
@@ -917,11 +967,61 @@ class MatrixTest(unittest.TestCase):
             self.save(f"{prefix}/preflight-input.json", config)
             self.save(f"{prefix}/preflight-preflight.json", rows)
             self.save(f"{prefix}/preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
+            self.save(f"{prefix}/runtime.json", {server: {"container": str(len(attempts)) * 64, "cpus": 4,
+                                                        "memory": 4 * 1024**3, "coreclr_mapped": False,
+                                                        "image": images[server]["id"]}})
             hashes = {str(p.relative_to(self.root)): suite.sha256(p) for p in (self.root / prefix).iterdir()}
-            attempts.append({"id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
+            attempts.append({"cleaned": True, "database_fingerprint": "b" * 64,
+                             "id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
                              "status": "passed" if server == "honua" else "failed"})
         self.save("attempts.json", attempts)
         return corpus, attempts, rows
+
+    def test_failed_gsr_preflight_belongs_to_measured_images_and_harness(self):
+        self.gsr_diagnostics()
+        manifest = suite.load(self.root / "campaign.json")
+        manifest["harness"] = {"commit": "a" * 40}
+        self.save("campaign.json", manifest)
+        metadata = self.benchmark_metadata()
+        self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
+        for server in suite.SERVERS:
+            with self.subTest(server=server), self.assertRaisesRegex(ValueError, f"{server} GSR campaign differs"):
+                suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
+            path = self.root / f"{server}-runtime.json"
+            runtime = suite.load(path)
+            image = manifest["images"][server]["id"]
+            runtime["services"][server] = {"image_id": image, "configured_image": image}
+            self.save(path, runtime)
+            metadata["server_images"][server] = image
+            self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
+        suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
+        manifest["harness"]["commit"] = "b" * 40
+        self.save("campaign.json", manifest)
+        with self.assertRaisesRegex(ValueError, "different GeoServices harness"):
+            suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
+        with self.assertRaisesRegex(ValueError, "no measured GeoServices"):
+            suite.invalid_feature(self.root, self.jobs, benchmarks=[])
+
+    def test_gsr_rejects_different_databases_or_oracles_and_managed_runtime(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        honua = attempts[0]
+        honua["database_fingerprint"] = "0" * 64
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "fixture or oracle"):
+            suite.invalid_feature(self.root, self.jobs)
+        honua["database_fingerprint"] = attempts[1]["database_fingerprint"]
+        path = "pair1-honua/oracle-values.json"
+        honua["artifact_sha256"][path] = suite.sha256(self.save(path, [{"features": []}]))
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "fixture or oracle"):
+            suite.invalid_feature(self.root, self.jobs)
+        path = "pair1-honua/runtime.json"
+        runtime = suite.load(self.root / path)
+        runtime["honua"]["coreclr_mapped"] = True
+        honua["artifact_sha256"][path] = suite.sha256(self.save(path, runtime))
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "native Honua"):
+            suite.invalid_feature(self.root, self.jobs)
 
     def test_invalid_feature_discloses_separate_post_validation_failures(self):
         _, attempts, _ = self.gsr_diagnostics()
@@ -994,8 +1094,7 @@ class MatrixTest(unittest.TestCase):
         image = "sha256:" + "a" * 64
         manifest = {**suite.load(self.root / "campaign.json"), "mode": "diagnostic", "smoke": True,
                     "budget": suite.BUDGET, "reuse_fixture": False, "honua_compilation": "native-aot",
-                    "owner": "first", "dataset_sha256": "a" * 64, "repetitions": 1,
-                    "images": {"geoserver": {"id": image}}}
+                    "owner": "first", "dataset_sha256": "a" * 64, "repetitions": 1}
 
         def put(attempt, filename, body):
             name = f"{attempt['id']}/{filename}"
@@ -1040,6 +1139,15 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct"):
             suite.fatal_feature([first, self.root], self.jobs)
         run(2)
+        runtime = suite.load(self.root / "pair1-honua/runtime.json")
+        original = manifest["images"]["honua"]["id"]
+        for image_id in ("sha256:" + "9" * 64, original):
+            runtime["honua"]["image"] = manifest["images"]["honua"]["id"] = image_id
+            put(honua, "runtime.json", runtime)
+            run(2)
+            if image_id != original:
+                with self.assertRaisesRegex(ValueError, "same fixture and image"):
+                    suite.fatal_feature([first, self.root], self.jobs)
         receipt = suite.fatal_feature([first, self.root], self.jobs)
         self.assertEqual(receipt["honua_failures"], [])
         self.assertEqual(len(receipt["scenarios"]), 15)
