@@ -338,6 +338,16 @@ GSR_POINT = '''AS attributes,
     + COALESCE(ST_M("geom"::geometry), 0)) * 0, 0) = 0 THEN "geom"::geometry END)::pg_catalog.point END AS xy'''
 
 
+# FiniteGeometrySql.OmittedPointUnless returns a sentinel for an omitted
+# geometry on newer Honua versions. Match the entire projection, including
+# the null distinction and both casts, for these same source pages.
+GSR_OMITTED_POINT = '''AS attributes,
+    CASE WHEN GeometryType("geom"::geometry) = 'POINT' THEN CASE WHEN
+    COALESCE((ST_X("geom"::geometry) + ST_Y("geom"::geometry) + COALESCE(ST_Z("geom"::geometry), 0)
+    + COALESCE(ST_M("geom"::geometry), 0)) * 0, 0) = 0 THEN ("geom"::geometry)::pg_catalog.point
+    WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END AS xy'''
+
+
 def gsr_point_pages():
     yield HONUA_SEEK_PAGE
     filters = [
@@ -357,7 +367,8 @@ def gsr_point_pages():
 
 
 GSR_POINT_SUFFIXES = tuple((' '.join(sql.split()), query_tokens(sql))
-                           for sql in (GSR_POINT + ' ' + page for page in gsr_point_pages()))
+                           for projection in (GSR_POINT, GSR_OMITTED_POINT)
+                           for sql in (projection + ' ' + page for page in gsr_point_pages()))
 
 
 def honua_gsr_point(statement, tokens):
