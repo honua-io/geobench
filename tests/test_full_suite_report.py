@@ -136,7 +136,7 @@ class ReviewTables(unittest.TestCase):
             "failures": {"geoserver": [
                 {"id": "page-medium", "failure": "wrong feature count", "expected": 100, "returned": 100000},
                 {"id": "bbox-small", "failure": "wrong ID sequence", "expected": 35, "returned": 35}]}}]}
-        self.assertIn("100,000 features when the request called for 100",
+        self.assertIn("100,000 features. The expected count was 100",
                       report.reason("feature-gsr/page-medium", coverage))
         self.assertEqual(report.reason("feature-gsr/bbox-small", coverage),
                          "GeoServer failed this request (wrong ID sequence)")

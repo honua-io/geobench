@@ -147,8 +147,8 @@ def feature_reason(server, scenario, failures, passed):
         if failure.get("id") != scenario:
             continue
         if failure["failure"] == "wrong feature count" and {"expected", "returned"} <= failure.keys():
-            return (f"{label} returned {failure['returned']:,} features "
-                    f"when the request called for {failure['expected']:,}")
+            return (f"{label} returned {failure['returned']:,} features. "
+                    f"The expected count was {failure['expected']:,}")
         return f"{label} failed this request ({failure['failure']})"
     details = ", ".join(sorted({r["failure"] for r in failures}))
     return f"{label} failed the shared feature checks ({details})"
