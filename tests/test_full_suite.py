@@ -879,7 +879,7 @@ class MatrixTest(unittest.TestCase):
         unmatched = readiness.build(index)
         self.assertEqual(unmatched["counts"]["unsupported"], 0)
         self.assertTrue(any("no measured GeoServices" in issue for issue in unmatched["issues"]))
-        metadata = self.benchmark_metadata()
+        metadata = self.benchmark_metadata(gsr=True)
         self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
         self.save(index, {**suite.load(index), "benchmark": ["."]})
         result = readiness.build(index)
@@ -1087,7 +1087,7 @@ class MatrixTest(unittest.TestCase):
             receipt["scenarios"] = list(self.jobs[receipt["job"]]["scenarios"])
             self.save("all-pbf.json", receipt)
             measured = [name for name in groups["benchmark"] if name != receipt["job"]]
-            metadata = self.benchmark_metadata()
+            metadata = self.benchmark_metadata(gsr=True)
             for name in measured:
                 directory = self.root / name
                 directory.mkdir(exist_ok=True)
