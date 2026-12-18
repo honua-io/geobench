@@ -79,6 +79,7 @@ from feature_runtime import (
     validate_ogc_work_mem,
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
+from geoserver_runtime import runtime_jars
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -701,8 +702,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             if runtime["docker_engine"] != manifest["host_identity"]["docker_engine"]:
                 raise ValueError("Docker engine identity/resource drift from prepared campaign")
             if server == "geoserver":
-                jars = command("docker", "exec", ids[server], "sh", "-c",
-                               "find /usr/local/tomcat/webapps/geoserver/WEB-INF/lib -name '*.jar' -exec sha256sum {} +").splitlines()
+                jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
                 versions = validate_plugin_jars(jars, manifest["protocol"] == "gsr")
                 write(path / "plugins.json", {"versions": versions, "sha256": sorted(jars),
                       "java": command("docker", "exec", ids[server], "java", "-version", stderr=subprocess.STDOUT)})
@@ -832,8 +832,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms")) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
             attempt["fairness_failures"].append("runtime/database configuration drift")
         if server == "geoserver":
-            current_jars = command("docker", "exec", ids[server], "sh", "-c",
-                "find /usr/local/tomcat/webapps/geoserver/WEB-INF/lib -name '*.jar' -exec sha256sum {} +").splitlines()
+            current_jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
             if sorted(jars) != sorted(current_jars) or geoserver_store(base, env["GS_PASS"]) != store:
                 attempt["fairness_failures"].append("GeoServer plugin or datastore configuration drift")
             if service is not None:

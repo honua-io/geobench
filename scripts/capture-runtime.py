@@ -9,6 +9,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from geoserver_runtime import runtime_jars
 from tile_evidence import tile_settings
 
 
@@ -52,10 +53,7 @@ def main():
             services[service]["glibc_allocator"] = allocator
             # Extensions are installed at startup and are not covered by the
             # base image digest. Capture every installed JAR's content hash.
-            services[service]["jar_sha256"] = command(
-                "docker", "exec", container_id, "sh", "-c",
-                "find /usr/local/tomcat/webapps/geoserver/WEB-INF/lib -name '*.jar' -exec sha256sum {} +",
-            ).splitlines()
+            services[service]["jar_sha256"] = runtime_jars(container_id, container["Config"]["Image"])
     receipt = {
         "captured_at": datetime.now(UTC).isoformat(),
         "geobench_commit": command("git", "rev-parse", "HEAD"),

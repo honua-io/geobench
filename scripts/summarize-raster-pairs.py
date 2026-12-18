@@ -18,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from evidence_json import unique_json
+from geoserver_runtime import release_inventory
 from raster_container_stats import sampled_resources
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import COUNTS, DRAIN_COUNTS, window_counts
@@ -99,8 +100,12 @@ def provenance(directory, server, driver=None):
                 and positive(service.get("cpus")) and positive(service.get("memory_bytes"))):
             raise ValueError(f"{name} is missing an image ID or resource limits")
         services[role] = {key: service[key] for key in ("configured_image", "image_id", "cpus", "memory_bytes")}
-        if name == "geoserver" and "glibc_allocator" in service:
-            services[role]["glibc_allocator"] = service["glibc_allocator"]
+        if name == "geoserver":
+            if "glibc_allocator" in service:
+                services[role]["glibc_allocator"] = service["glibc_allocator"]
+            jars = release_inventory(service.get("jar_sha256"), service["configured_image"])
+            if jars is not None:
+                services[role]["jar_sha256"] = jars
         revision = (service.get("oci_labels") or {}).get("org.opencontainers.image.revision")
         if revision:
             services[role]["revision"] = revision

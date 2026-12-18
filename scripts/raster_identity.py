@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 from evidence_json import unique_json
+from geoserver_runtime import release_inventory
 
 SERVERS = ("honua", "geoserver")
 
@@ -117,6 +118,11 @@ class Measurements:
                 raise ValueError(f"invalid {role} WMS image ID")
             # A fresh container may run the same immutable image and configuration.
             runtime.pop("container_id")
+            if role == "geoserver":
+                jars = release_inventory(runtime.get("jar_sha256"), runtime.get("image"),
+                                         declared="jar_sha256" in runtime)
+                if jars is not None:
+                    runtime["jar_sha256"] = jars
         bases = summary["bases"]
         if bases.keys() != set(SERVERS) or len(set(bases.values())) != len(SERVERS):
             raise ValueError("missing or duplicated WMS origin")

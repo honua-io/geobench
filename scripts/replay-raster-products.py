@@ -23,6 +23,7 @@ from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qs, urlsplit
 
+from geoserver_runtime import runtime_jars
 from raster_evidence import decoded_raster_pixels, raster_shape
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
@@ -66,6 +67,10 @@ def resource_snapshot(names):
             "settings": {key: env.get(key) for key in settings},
             "cpuset": record["HostConfig"].get("CpusetCpus"),
         }
+        if role == "geoserver":
+            jars = runtime_jars(record["Id"], record["Config"]["Image"], pinned_only=True)
+            if jars is not None:
+                result[role]["jar_sha256"] = jars
         if role.endswith("-db"):
             result[role]["postgres_options"] = record["Config"]["Cmd"]
         if role == "honua":
