@@ -222,6 +222,8 @@ class RasterIdentityTests(unittest.TestCase):
                              for rep in range(1, suite.REPETITIONS + 1)]
         path = self.save("manifest.json", manifest)
         self.save("pair-1/benchmark-metadata.json", {"servers": suite.order(1), "tests": {"wcs": {}}})
+        for server in suite.SERVERS:
+            self.save(f"pair-1/{server}-runtime.json", {"geobench_dirty": False})
         self.save("pair-1/honua-response-shapes.json", {"entries": []})
         raw = self.save("pair-1/honua-wcs-run1.json", {})
         with self.assertRaisesRegex(ValueError, "reused k6 result"):

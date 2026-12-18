@@ -17,6 +17,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from evidence_json import unique_json
 from raster_container_stats import sampled_resources
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
@@ -29,8 +30,7 @@ IO_COUNTS = ("blocks_read", "blocks_hit", "temp_files", "temp_bytes")
 
 
 def read_object(path):
-    with path.open() as stream:
-        value = json.load(stream)
+    value = unique_json(path.read_text(encoding="utf-8"), path.name)
     if not isinstance(value, dict):
         raise TypeError(f"{path.name} must contain a JSON object")
     return value

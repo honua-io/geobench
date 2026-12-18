@@ -572,6 +572,10 @@ def count_tiff_failures(counts, raw, server, track, isolated):
 def raster_pair(directory, pair, hashes, *, counts=None):
     metadata = load(directory / "benchmark-metadata.json")
     require(metadata["servers"] == pair["servers"], "raster server order differs from manifest")
+    for server in SERVERS:
+        runtime = load(directory / f"{server}-runtime.json")
+        require(isinstance(runtime, dict) and runtime.get("geobench_dirty") is False,
+                f"missing or dirty GeoTIFF harness state for {server}")
     failures, reasons, deliveries, modes = {}, [], [], set()
     for server in SERVERS:
         shapes = load(directory / f"{server}-response-shapes.json")["entries"]
@@ -830,7 +834,9 @@ def preflight_hashes(directory, attempt, names):
             and attempt["id"] == f"pair{repetition}-{attempt['server']}", "invalid preflight attempt")
     for name in names:
         relative = f"{attempt['id']}/{name}"
-        require(sha256(directory / relative) == attempt["artifact_sha256"][relative],
+        path = directory / relative
+        require(not path.parent.is_symlink() and not path.is_symlink() and path.is_file()
+                and sha256(path) == attempt["artifact_sha256"].get(relative),
                 f"missing or modified {relative}")
     return directory / attempt["id"]
 
@@ -953,6 +959,34 @@ def check_geoservices_deployment(benchmarks, ids, source, *, harness=None):
     require(matched, f"no measured GeoServices deployment for {source}")
 
 
+def gsr_oracle(path, v2):
+    """Reconcile both request lists with the database answers before comparing servers."""
+    source = load(path / "oracle.json")
+    config = load(path / "preflight-input.json")
+    values = load(path / "oracle-values.json") if v2 else None
+    answers = []
+    problem = "GSR fixture or oracle differs from preflight"
+    if v2:
+        require(config.get("expected_file") == "oracle-values.json" and isinstance(values, list), problem)
+    for section in ("requests", "preflight_requests"):
+        require(len(source[section]) == len(config[section]), problem)
+        for query, request in zip(source[section], config[section], strict=True):
+            answer = query["expected"]
+            if v2:
+                index = len(answers)
+                expected = {k: v for k, v in query.items() if k != "expected"}
+                expected.update(expected_index=index, expected_count=len(answer["features"]))
+                require(index < len(values) and fingerprint(values[index]) == fingerprint(answer), problem)
+            else:
+                expected = query
+            require(fingerprint(request) == fingerprint(expected), problem)
+            answers.append(answer)
+    if v2:
+        require(len(values) == len(answers), problem)
+        return sha256(path / "oracle-values.json")
+    return fingerprint(answers)
+
+
 def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
     """Require equal database answers and bind each server to the recorded diagnostic build."""
     check_fields(manifest, {"honua_compilation": "native-aot", "budget": BUDGET})
@@ -970,25 +1004,25 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
     fixtures = set()
     for attempt in attempts:
         server = attempt["server"]
-        oracle = "oracle-values.json" if manifest["corpus_key"] == "v2" else "oracle.json"
-        path = preflight_hashes(directory, attempt, ["runtime.json", "preflight-input.json", oracle])
+        v2 = manifest["corpus_key"] == "v2"
+        names = ["runtime.json", "database.json", "oracle.json", "preflight-input.json"]
+        if v2:
+            names.append("oracle-values.json")
+        path = preflight_hashes(directory, attempt, names)
         runtime = load(path / "runtime.json")[server]
         check_fields(runtime, {"image": images[server]["id"], "cpus": BUDGET["cpus"], "memory": BUDGET["memory_bytes"]})
         require(attempt["cleaned"] is True and re.fullmatch("[0-9a-f]{64}", runtime["container"])
                 and re.fullmatch("[0-9a-f]{64}", attempt["database_fingerprint"]), "invalid GSR runtime")
         if server == "honua":
             require(runtime["coreclr_mapped"] is False, "expected native Honua runtime")
-        if manifest["corpus_key"] == "v2":
-            digest = attempt["artifact_sha256"][f"{attempt['id']}/{oracle}"]
-        else:
-            # v1 embeds the answers in requests with different server URLs.
-            source = load(path / oracle)
-            config = load(path / "preflight-input.json")
-            for key in ("requests", "preflight_requests"):
-                require(source[key] == config[key], "GSR preflight differs from database oracle")
-            answers = [r["expected"] for r in source["requests"] + source["preflight_requests"]]
-            digest = hashlib.sha256(json.dumps(answers, sort_keys=True, allow_nan=False).encode()).hexdigest()
-        fixtures.add((attempt["database_fingerprint"], digest))
+        database = load(path / "database.json")
+        require(isinstance(database, dict) and database.get("analyzed") is True
+                and fingerprint(database) == attempt["database_fingerprint"],
+                "GSR fixture or oracle differs from database receipt")
+        if v2:
+            counts = PLAN["feature"]["v2_table_rows"]
+            check_fields(database, {"table_rows": counts, "rows": sum(counts.values())})
+        fixtures.add((attempt["database_fingerprint"], gsr_oracle(path, v2)))
     require(len(fixtures) == 1, "different GSR fixture or oracle")
     return ids, revision, manifest["dataset_sha256"], fixtures.pop()
 
@@ -1175,7 +1209,7 @@ def check_pbf_page(body):
             attributes = [dict(fields(v)) for k, v in parts if k == 1]
             require(len(attributes) == len(names), "incomplete attributes")
             object_id = attributes[names.index(b"id")][6]
-            require(type(object_id) is int and object_id > 0 and object_id not in seen, "invalid ID")
+            require(type(object_id) is int and 0 < object_id < (1 << 63) and object_id not in seen, "invalid ID")
             seen.add(object_id)
             packed = dict(fields(dict(parts)[2]))[3]
             _, pos = varint(packed, 0)

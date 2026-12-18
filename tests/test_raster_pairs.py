@@ -113,6 +113,29 @@ class RasterPairTests(unittest.TestCase):
         fn(data)
         write(path, data)
 
+    def test_ambiguous_runtime_receipts_block_replay_and_paired_ratios(self):
+        import full_suite
+
+        plan = self.pair(1, scenarios=("small",))
+        directory = self.root / plan["results_dir"]
+        manifest = {"pairs": [plan], "scenarios": {"wcs": ["small"]}}
+        for server in pairs.SERVERS:
+            path = directory / f"{server}-runtime.json"
+            original = path.read_text()
+            for field, reason in (('"geobench_dirty":true', "duplicate"),
+                                  ('"extra":{"value":NaN}', "non-finite"),
+                                  ('"extra":1e500', "non-finite")):
+                with self.subTest(server=server, field=field):
+                    path.write_text("{" + field + "," + original[1:])
+                    with self.assertRaisesRegex(ValueError, reason):
+                        full_suite.raster_pair(directory, plan, set())
+                    group, = pairs.summarize(manifest, self.root)["groups"]
+                    self.assertIn(f"{reason} {path.name}", " ".join(group["pairs"][0]["issues"]))
+                    row = group["scenarios"]["wcs/small"]
+                    self.assertIn("withheld", row)
+                    self.assertNotIn("honua_over_geoserver", row)
+            path.write_text(original)
+
     def test_fresh_pairs_retain_dispersion_counts_images_and_whole_process_io(self):
         a, b, c = self.pair(1, h_latency=4, g_latency=8), self.pair(2, h_latency=18, g_latency=12), self.pair(3)
         group, = self.summarize(b, a, c)

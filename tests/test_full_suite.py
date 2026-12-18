@@ -659,6 +659,24 @@ class MatrixTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid PBF"):
                 suite.check_pbf_page(invalid)
 
+    def test_pbf_requires_int64_ids_and_bounded_coordinate_varints(self):
+        def message(field, value):
+            return bytes([field << 3 | 2, len(value)]) + value
+
+        def page(identifier, x):
+            attr = message(1, b"\x30" + identifier)
+            point = message(2, message(3, x + b"\x04"))
+            table = message(13, message(1, b"id")) + message(15, attr + point)
+            return message(2, message(1, table))
+
+        largest_id = b"\xff" * 8 + b"\x7f"
+        max_packed = b"\xff" * 9 + b"\x01"
+        overflow = b"\x80" * 9 + b"\x02"
+        suite.check_pbf_page(page(largest_id, max_packed))
+        for invalid in (page(max_packed, b"\x02"), page(overflow, b"\x02"), page(b"\x01", overflow)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid PBF"):
+                suite.check_pbf_page(invalid)
+
     def test_pbf_gap_requires_direct_response_evidence(self):
         receipt = self.pbf_gap()
         path = self.save("gap.json", receipt)
@@ -945,6 +963,14 @@ class MatrixTest(unittest.TestCase):
             standard.side_effect = ValueError("bad calibration")
             self.assertFalse(verify()["complete"])
 
+    @staticmethod
+    def gsr_oracle(config, values):
+        def source(request):
+            query = {k: v for k, v in request.items() if k not in ("expected_count", "expected_index")}
+            return dict(query, expected=values[request["expected_index"]])
+
+        return {key: [source(r) for r in config[key]] for key in ("requests", "preflight_requests")}
+
     def gsr_diagnostics(self):
         key = "v2"
         corpus = suite.protocol_corpus(suite.load(suite.ROOT / suite.CORPORA[key]), "gsr")
@@ -972,7 +998,12 @@ class MatrixTest(unittest.TestCase):
             config = {"protocol": "gsr", "require_exact_count": False, "limit": corpus["limit"],
                       "compression": "identity", "requests": requests[:-1], "preflight_requests": requests[-1:],
                       "expected_file": "oracle-values.json"}
-            self.save(f"{prefix}/oracle-values.json", [{"features": [{}]} for r in rows])
+            counts = suite.PLAN["feature"]["v2_table_rows"]
+            database = {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True}
+            values = [{"features": [{}]} for r in rows]
+            self.save(f"{prefix}/database.json", database)
+            self.save(f"{prefix}/oracle.json", self.gsr_oracle(config, values))
+            self.save(f"{prefix}/oracle-values.json", values)
             self.save(f"{prefix}/preflight-input.json", config)
             self.save(f"{prefix}/preflight-preflight.json", rows)
             self.save(f"{prefix}/preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
@@ -980,7 +1011,7 @@ class MatrixTest(unittest.TestCase):
                                                         "memory": 4 * 1024**3, "coreclr_mapped": False,
                                                         "image": images[server]["id"]}})
             hashes = {str(p.relative_to(self.root)): suite.sha256(p) for p in (self.root / prefix).iterdir()}
-            attempts.append({"cleaned": True, "database_fingerprint": "b" * 64,
+            attempts.append({"cleaned": True, "database_fingerprint": suite.fingerprint(database),
                              "id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
                              "status": "passed" if server == "honua" else "failed"})
         self.save("attempts.json", attempts)
@@ -1010,6 +1041,32 @@ class MatrixTest(unittest.TestCase):
             suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
         with self.assertRaisesRegex(ValueError, "no measured GeoServices"):
             suite.invalid_feature(self.root, self.jobs, benchmarks=[])
+
+    def test_gsr_rejects_unverified_database_and_oracle_even_with_matching_counts(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        for filename in ("database.json", "oracle.json"):
+            name = "pair1-honua/" + filename
+            path = self.root / name
+            original = path.read_bytes()
+            old_hash = attempts[0]["artifact_sha256"][name]
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "missing or modified"):
+                suite.invalid_feature(self.root, self.jobs)
+            tampered = json.loads(original)
+            if filename == "database.json":
+                tampered["content"] = "other data"
+            else:
+                tampered["preflight_requests"][0]["expected"]["features"][0]["id"] = 7
+            self.save(name, tampered)
+            with self.assertRaisesRegex(ValueError, "missing or modified"):
+                suite.invalid_feature(self.root, self.jobs)
+            attempts[0]["artifact_sha256"][name] = suite.sha256(path)
+            self.save("attempts.json", attempts)
+            with self.assertRaisesRegex(ValueError, "fixture or oracle"):
+                suite.invalid_feature(self.root, self.jobs)
+            path.write_bytes(original)
+            attempts[0]["artifact_sha256"][name] = old_hash
+            self.save("attempts.json", attempts)
 
     def test_gsr_rejects_different_databases_or_oracles_and_managed_runtime(self):
         _, attempts, _ = self.gsr_diagnostics()
@@ -1112,13 +1169,14 @@ class MatrixTest(unittest.TestCase):
             attempt["artifact_sha256"][name] = suite.sha256(path)
 
         for attempt in attempts:
-            attempt.update(cleaned=True, status="failed", rows={}, database_fingerprint="b" * 64)
+            attempt.update(cleaned=True, status="failed", rows={})
             config = suite.load(self.root / attempt["id"] / "preflight-input.json")
             config["requests"][0]["expected_count"] = 100
             put(attempt, "preflight-input.json", {**config, "tables": corpus["tables"], "vus": 1})
             oracle = suite.load(self.root / attempt["id"] / "oracle-values.json")
             oracle[0] = {"features": [{}] * 100, "matched": 110}
             put(attempt, "oracle-values.json", oracle)
+            put(attempt, "oracle.json", self.gsr_oracle(config, oracle))
         rows = suite.load(self.root / honua["id"] / "preflight-preflight.json")
         rows[0].update(returned=100, expected=100)
         put(honua, "preflight.log", {"msg": "PREFLIGHT " + json.dumps(rows)})
