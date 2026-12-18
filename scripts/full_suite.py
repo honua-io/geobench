@@ -823,8 +823,8 @@ def check_wms_attempts(path, blocks, proofs, moving, replay, spec, *, block_hash
     with gzip.open(path, "rt", newline="") as stream, wms_body_archive(path.parent, moving) as archive:
         images = WmsMovingReplay(archive, pixel_cache) if moving else None
         rows = csv.DictReader(stream, strict=True)
-        columns = ("repeat clients product arm worker request phase status error start_ns end_ns "
-                   "headers_ns total_ns bytes sha256").split()
+        columns = ["repeat", "clients", "product", "arm", "worker", "request", "phase", "status", "error",
+                   "start_ns", "end_ns", "headers_ns", "total_ns", "bytes", "sha256"]
         require(rows.fieldnames and sorted(rows.fieldnames) == sorted(columns), "invalid WMS attempt columns")
         for block, labels in zip(blocks, expected, strict=True):
             rep, clients, product, arm = labels
