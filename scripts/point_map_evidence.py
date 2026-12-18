@@ -8,7 +8,7 @@ import re
 import runpy
 import tempfile
 from contextlib import redirect_stderr
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
 
