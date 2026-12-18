@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from plugin_fixture import plugin_receipt
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import feature_evidence as evidence
@@ -361,7 +363,7 @@ class RecordWindowTests(unittest.TestCase):
         for filename in ("runtime.json", "oracle.json", "source-query.log", "source-query.json",
                          "telemetry.jsonl", "plugins.json", "effective-store.json"):
             write(folder / filename, {})
-        write(folder / "plugins.json", {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}})
+        write(folder / "plugins.json", plugin_receipt())
         for phase in ("preflight", "pressure-probe"):
             write(folder / f"{phase}-input.json", self.base)
             write(folder / f"{phase}-preflight.json", self.checks)

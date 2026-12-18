@@ -14,24 +14,21 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evidence_json import unique_json
 from feature_calibration import GROUPS
-from feature_contract import MODES, validate_plugin_jars
+from feature_contract import MODES
 from feature_evidence import (
     artifact_matches,
     balanced_calibration,
     calibration_failures,
 )
 from feature_runtime import validate_ogc_work_mem
+from geoserver_plugins import plugin_inventory
 
 SERVERS = ["honua", "geoserver"]
 
 ORDER = [SERVERS, SERVERS[::-1], SERVERS, SERVERS[::-1], SERVERS]
 FEATURE = "run-feature-campaign.py"
-GEOSERVER_RELEASES = {
-    "ogc": {"3.0.2", "3.0.3"},
-    "wms": {"3.0.2", "3.0.3"},
-    "gsr": {"3.0.3-SNAPSHOT", "3.0.3"},
-}
 
 
 def require(test, message):
@@ -40,7 +37,7 @@ def require(test, message):
 
 
 def read(file):
-    return json.loads(file.read_text())
+    return unique_json(file.read_text(encoding="utf-8"), "evidence")
 
 
 def write(file, data):
@@ -129,31 +126,14 @@ def plugin_identity(directory, attempt, protocol):
     key = attempt["id"]
     path = directory / key / "plugins.json"
     require(Path(key).name == key and key not in {"", ".."} and not path.parent.is_symlink()
-            and not path.is_symlink(), "Invalid GeoServer plugin evidence path")
-    hashes = attempt.get("artifact_sha256", {})
-    if f"{key}/plugins.json" in hashes:
-        require(digest(path) == hashes[f"{key}/plugins.json"], "GeoServer plugin receipt changed")
+            and path.is_file() and not path.is_symlink(), "Invalid GeoServer plugin evidence path")
+    hashes = attempt.get("artifact_sha256")
+    require(isinstance(hashes, dict) and hashes.get(f"{key}/plugins.json") == digest(path),
+            "GeoServer plugin receipt changed or missing hash")
     plugins = read(path)
-    versions = plugins["versions"]
-    require(isinstance(versions, dict), "Invalid GeoServer plugin versions")
-    release = versions.get("gs-main")
-    if protocol == "gsr":
-        require(versions.get("gs-gsr") == release, "GSR version mismatch")
-    require(isinstance(release, str) and release in GEOSERVER_RELEASES[protocol]
-            and versions.get("gs-ogcapi-features") == release
-            and all(value == release for value in versions.values()), "Unexpected GeoServer release")
-    # Older receipts may only have versions. If the raw inventory is present,
-    # check the declaration against it and bind the exact binaries across trials.
-    jars = None
-    if "sha256" in plugins:
-        jars = plugins["sha256"]
-        require(isinstance(jars, list) and all(
-            isinstance(line, str) and re.fullmatch(r"[0-9a-f]{64} [ *]/.+\.jar", line) for line in jars
-        ) and validate_plugin_jars(jars, protocol == "gsr") == versions, "GeoServer JAR inventory mismatch")
-        names = [Path(line).name for line in jars]
-        require(all(name.endswith(f"-{release}.jar") for name in names if name.startswith("gs-")),
-                "Unexpected GeoServer module release")
-        jars = sorted(jars)
+    require(isinstance(plugins, dict), "Invalid GeoServer plugin receipt")
+    versions, jars = plugin_inventory(plugins.get("sha256"), protocol)
+    require(versions == plugins.get("versions"), "GeoServer JAR inventory mismatch")
     return versions, jars
 
 

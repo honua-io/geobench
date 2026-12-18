@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+from plugin_fixture import plugin_receipt
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
 import full_suite_readiness as readiness
@@ -200,16 +202,44 @@ class MatrixTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "snapshot"):
                 suite.benchmark_snapshot(directory, receipt)
 
-    def benchmark_metadata(self):
+    def benchmark_metadata(self, *, gsr=False):
         images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
-        metadata = {"tests": {"pagination": {}}, "server_images": images, "server_tuning": {},
+        metadata = {"tests": {"pagination": {}}, "server_images": images,
+                    "server_tuning": {"geoserver": {"gsr_enabled": gsr}},
                     "load_generator": {"cpus": 4, "generator_boot_id": "original"}}
         for server in suite.SERVERS:
             services = {key: {"configured_image": images[kind], "image_id": images[kind]}
                         for key, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6"))}
+            if server == "geoserver":
+                plugins = plugin_receipt("3.0.3-SNAPSHOT", gsr=True) if gsr else plugin_receipt()
+                services[server]["jar_sha256"] = plugins["sha256"]
             self.save(f"{server}-runtime.json", {"geobench_dirty": False, "geobench_commit": "a" * 40,
                                                "dataset_sha256": "b" * 64, "services": services})
         return metadata
+
+    def test_standard_inventory_must_match_calibrated_jars_regardless_of_find_order(self):
+        metadata = self.benchmark_metadata()
+        calibration = {"pagination": suite.benchmark_identity(self.root, metadata)}
+        self.save("benchmark-metadata.json", metadata)
+        path = self.root / "geoserver-runtime.json"
+        runtime = suite.load(path)
+        service = runtime["services"]["geoserver"]
+        jars = service["jar_sha256"]
+        service["jar_sha256"] = jars[::-1]
+        self.save(path, runtime)
+        suite.check_benchmark_deployments([self.root], calibration)
+        service["jar_sha256"] = [*jars[:-1], "f" * 64 + jars[-1][64:]]
+        self.save(path, runtime)
+        with self.assertRaisesRegex(ValueError, "deployment differs"):
+            suite.check_benchmark_deployments([self.root], calibration)
+        del service["jar_sha256"]
+        self.save(path, runtime)
+        with self.assertRaisesRegex(ValueError, "Missing GeoServer JAR inventory"):
+            suite.benchmark_identity(self.root, metadata)
+        service["jar_sha256"] = plugin_receipt("3.0.3")["sha256"]
+        self.save(path, runtime)
+        with self.assertRaisesRegex(ValueError, "JAR manifest differs"):
+            suite.benchmark_identity(self.root, metadata)
 
     def test_standard_results_must_match_the_calibrated_deployment(self):
         metadata = self.benchmark_metadata()
@@ -787,7 +817,7 @@ class MatrixTest(unittest.TestCase):
                 "reason": "Format pbf is not supported", "responses": probes}
 
     def test_pbf_gap_matches_both_measured_images(self):
-        metadata = self.benchmark_metadata()
+        metadata = self.benchmark_metadata(gsr=True)
         self.save("benchmark-metadata.json", metadata)
         path = self.save("gap.json", self.pbf_gap())
         with self.assertRaisesRegex(ValueError, "no measured GeoServices"):
@@ -1161,6 +1191,8 @@ class MatrixTest(unittest.TestCase):
             self.save(f"{prefix}/runtime.json", {server: {"container": str(len(attempts)) * 64, "cpus": 4,
                                                         "memory": 4 * 1024**3, "coreclr_mapped": False,
                                                         "image": images[server]["id"]}})
+            if server == "geoserver":
+                self.save(f"{prefix}/plugins.json", plugin_receipt("3.0.3-SNAPSHOT", gsr=True))
             hashes = {str(p.relative_to(self.root)): suite.sha256(p) for p in (self.root / prefix).iterdir()}
             attempts.append({"cleaned": True, "database_fingerprint": suite.fingerprint(database),
                              "id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
@@ -1222,12 +1254,26 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incorrect geoserver GSR endpoint"):
             suite.gsr_inputs(self.root, manifest, attempts)
 
+    def test_failed_gsr_preflight_requires_sealed_inventory(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        attempt = attempts[1]
+        path = f"{attempt['id']}/plugins.json"
+        del attempt["artifact_sha256"][path]
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "missing hash"):
+            suite.invalid_feature(self.root, self.jobs)
+        self.save(path, {"versions": plugin_receipt("3.0.3-SNAPSHOT", gsr=True)["versions"]})
+        attempt["artifact_sha256"][path] = suite.sha256(self.root / path)
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "Missing GeoServer JAR inventory"):
+            suite.invalid_feature(self.root, self.jobs)
+
     def test_failed_gsr_preflight_belongs_to_measured_images_and_harness(self):
         self.gsr_diagnostics()
         manifest = suite.load(self.root / "campaign.json")
         manifest["harness"] = {"commit": "a" * 40}
         self.save("campaign.json", manifest)
-        metadata = self.benchmark_metadata()
+        metadata = self.benchmark_metadata(gsr=True)
         self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
         for server in suite.SERVERS:
             with self.subTest(server=server), self.assertRaisesRegex(ValueError, f"{server} GSR campaign differs"):
@@ -1235,11 +1281,23 @@ class MatrixTest(unittest.TestCase):
             path = self.root / f"{server}-runtime.json"
             runtime = suite.load(path)
             image = manifest["images"][server]["id"]
-            runtime["services"][server] = {"image_id": image, "configured_image": image}
+            runtime["services"][server].update(image_id=image, configured_image=image)
             self.save(path, runtime)
             metadata["server_images"][server] = image
             self.save("benchmark-metadata.json", {**metadata, "tests": {"geoservices-query": {}}})
+        path = self.root / "geoserver-runtime.json"
+        runtime = suite.load(path)
+        service = runtime["services"]["geoserver"]
+        jars = service["jar_sha256"]
+        service["jar_sha256"] = jars[::-1]
+        self.save(path, runtime)
         suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
+        service["jar_sha256"] = [*jars[:-1], "f" * 64 + jars[-1][64:]]
+        self.save(path, runtime)
+        with self.assertRaisesRegex(ValueError, "GSR JARs differ"):
+            suite.invalid_feature(self.root, self.jobs, benchmarks=[self.root])
+        service["jar_sha256"] = jars
+        self.save(path, runtime)
         manifest["harness"]["commit"] = "b" * 40
         self.save("campaign.json", manifest)
         with self.assertRaisesRegex(ValueError, "different GeoServices harness"):
@@ -1446,6 +1504,14 @@ class MatrixTest(unittest.TestCase):
             if image_id != original:
                 with self.assertRaisesRegex(ValueError, "same fixture and image"):
                     suite.fatal_feature([first, self.root], self.jobs)
+        plugins = plugin_receipt("3.0.3-SNAPSHOT", gsr=True)
+        plugins["sha256"][-1] = "f" * 64 + plugins["sha256"][-1][64:]
+        put(geoserver, "plugins.json", plugins)
+        run(2)
+        with self.assertRaisesRegex(ValueError, "same fixture and image"):
+            suite.fatal_feature([first, self.root], self.jobs)
+        put(geoserver, "plugins.json", plugin_receipt("3.0.3-SNAPSHOT", gsr=True))
+        run(2)
         receipt = suite.fatal_feature([first, self.root], self.jobs)
         self.assertEqual(receipt["honua_failures"], [])
         self.assertEqual(len(receipt["scenarios"]), 15)

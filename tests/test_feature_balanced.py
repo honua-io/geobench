@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from plugin_fixture import plugin_receipt
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -193,7 +195,7 @@ class RotatingControls(unittest.TestCase):
         def execute(directory, plan, attempt, save, calibration_workload):
             folder = directory / attempt["id"]
             folder.mkdir()
-            paired.write(folder / "plugins.json", {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}})
+            paired.write(folder / "plugins.json", plugin_receipt())
             config = self.preflight(folder, attempt)
             calibration_workload(folder, {"k6": "x"}, "db", config, attempt, save)
             hashes = {str(p.relative_to(directory)): paired.digest(p) for p in folder.iterdir()}

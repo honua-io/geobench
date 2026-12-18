@@ -71,6 +71,7 @@ from feature_contract import (
     request_url,
 )
 from feature_runtime import validate_ogc_work_mem
+from geoserver_plugins import plugin_inventory
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
 HERE = Path(__file__).resolve().parent
@@ -1203,8 +1204,8 @@ def additional_failure(attempt, failed):
     return [{"server": attempt["server"], "detail": detail}]
 
 
-def check_geoservices_deployment(benchmarks, ids, source, *, harness=None):
-    """Compare both images with every measured REST deployment in the suite."""
+def check_geoservices_deployment(benchmarks, ids, source, *, harness=None, geoserver_jars=None):
+    """Compare images and any captured extensions with every measured REST deployment."""
     if benchmarks is None:
         return  # Standalone receipt replay without a suite index.
     matched = False
@@ -1216,6 +1217,9 @@ def check_geoservices_deployment(benchmarks, ids, source, *, harness=None):
         for server, services, image in zip(SERVERS, deployment["services"], ids, strict=True):
             require(image == services[server]["image_id"],
                     f"{server} {source} differs from measured GeoServices deployment")
+            if server == "geoserver" and geoserver_jars is not None:
+                require(tuple(services[server]["jar_sha256"]) == geoserver_jars,
+                        "GSR JARs differ from measured GeoServices deployment")
         if harness is not None:
             require(harness["commit"] == deployment["commit"], "different GeoServices harness revision")
         matched = True
@@ -1287,9 +1291,13 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
     ids = tuple(images[server]["id"] for server in SERVERS)
     require(len(set(ids)) == 2 and all(re.fullmatch("sha256:[0-9a-f]{64}", value) for value in ids),
             "invalid GSR server images")
+    inventories = {paired_features.plugin_identity(directory, attempt, "gsr")[1]
+                   for attempt in attempts if attempt["server"] == "geoserver"}
+    require(len(inventories) == 1, "missing or inconsistent GSR JAR inventories")
+    jars = inventories.pop()
     if benchmarks is not None:
         require(isinstance(manifest.get("harness"), dict), "missing GSR harness")
-        check_geoservices_deployment(benchmarks, ids, "GSR campaign", harness=manifest["harness"])
+        check_geoservices_deployment(benchmarks, ids, "GSR campaign", harness=manifest["harness"], geoserver_jars=jars)
     validate_database = runpy.run_path(str(HERE / "run-feature-campaign.py"))["validate_database"]
     fixtures = set()
     for attempt in attempts:
@@ -1317,7 +1325,7 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
         check_gsr_target(manifest, server, config)
         fixtures.add((attempt["database_fingerprint"], gsr_oracle(path, v2, config)))
     require(len(fixtures) == 1, "different GSR fixture or oracle")
-    return ids, revision, manifest["dataset_sha256"], fixtures.pop()
+    return ids, revision, manifest["dataset_sha256"], fixtures.pop(), jars
 
 
 def invalid_feature(directory, jobs, *, benchmarks=None):
@@ -1616,6 +1624,12 @@ def benchmark_identity(directory, metadata):
             require(actual["configured_image"] == image and re.fullmatch("sha256:[a-f0-9]{64}", actual["image_id"])
                     and (not image.startswith("sha256:") or actual["image_id"] == image),
                     f"{service} runtime image differs from declared image")
+        if server == "geoserver":
+            service = runtime["services"][server]
+            gsr = (metadata["server_tuning"].get("geoserver", {}).get("gsr_enabled") is True
+                   or bool(benchmark_config.GSR_TRACKS.intersection(metadata["tests"])))
+            _, jars = plugin_inventory(service.get("jar_sha256"), "gsr" if gsr else "ogc")
+            service["jar_sha256"] = list(jars)
     for field in ("geobench_commit", "dataset_sha256", "geobench_dirty"):
         require(runtimes[0][field] == runtimes[1][field], f"unmatched {field}")
     return {

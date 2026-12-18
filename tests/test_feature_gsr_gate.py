@@ -5,6 +5,8 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
+from plugin_fixture import plugin_receipt, seal_plugins
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import paired_features as paired
 
@@ -41,8 +43,7 @@ class GeoServicesGateTests(unittest.TestCase):
                             for s in paired.SERVERS]
                 geo = output / "pair1-geoserver"
                 geo.mkdir()
-                versions = dict.fromkeys(["gs-main", "gs-ogcapi-features", "gs-gsr"], "3.0.3-SNAPSHOT")
-                paired.write(geo / "plugins.json", {"versions": versions})
+                seal_plugins(output, attempts[1], plugin_receipt("3.0.3-SNAPSHOT", gsr=True))
                 paired.write(output / "report.json", {"valid": True, "attempts": attempts})
 
         with tempfile.TemporaryDirectory() as temp, chdir(temp):
