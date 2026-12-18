@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from png_fixture import transparent_png
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -57,6 +59,7 @@ class K6RasterTests(unittest.TestCase):
             "256": (tiff(), [256, 256]),
         })
         fixtures = {name: [base64.b64encode(data).decode(), expected] for name, (data, expected) in cases.items()}
+        fixtures["png"] = [base64.b64encode(transparent_png()).decode(), None]
         script = r"""
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -151,11 +154,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       assert.ok(ctx.options.thresholds[metric + "{bbox_size:small}"]);
       assert.equal(ctx.options.thresholds[metric + "{bbox_size:medium}"], undefined);
     }
-    const valid = format === "png" ? Buffer.alloc(40) : Buffer.from(fixtures["256"][0], "base64");
-    if (format === "png") {
-      Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(valid);
-      valid.writeUInt32BE(256, 16); valid.writeUInt32BE(256, 20);
-    }
+    const valid = Buffer.from(fixtures[format === "png" ? "png" : "256"][0], "base64");
     const wrongSize = Buffer.from(valid);
     if (format === "png") wrongSize.writeUInt32BE(512, 16);
     else wrongSize.writeUInt32LE(512, 8 + 2 + 8);

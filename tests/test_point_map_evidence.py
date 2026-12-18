@@ -4,14 +4,14 @@ import io
 import json
 import math
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import unittest
-import zlib
 from pathlib import Path
 from unittest.mock import patch
+
+from png_fixture import transparent_png
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import point_map_evidence as maps
@@ -29,16 +29,6 @@ def replay(headers, counts, track="wms-getmap", server="honua"):
         records = [base64.b64encode(json.dumps(h).encode()).decode() for h in headers]
         path.write_text("".join(f'level=info msg="POINT_MAP {h} {"a"*64} AQ=="\n' for h in records))
         maps.standard(path, track, counts, server)
-
-
-def transparent_png():
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
-    header = struct.pack(">IIBBBBB", 256, 256, 8, 6, 0, 0, 0)
-    scanlines = bytes((1 + 4 * 256) * 256)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-            + chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
 
 
 class SampleTests(unittest.TestCase):
