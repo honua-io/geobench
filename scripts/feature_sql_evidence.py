@@ -134,9 +134,22 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
     setting_call = re.compile(call, re.IGNORECASE)
     pending = {}
     pending_ordered = {}
+    pending_tiny = set()
     observed = Counter()
     ordered = Counter()
     for backend, statement in executed_records(trace):
+        if statement.startswith(TINY_POINT_TAG) or backend in pending_tiny:
+            if backend not in pending_tiny:
+                raise ValueError('Missing paired Honua tiny point setting')
+            pending_tiny.remove(backend)
+            validate_tiny_point_page(statement)
+            observed['feature'] += 1
+            continue
+        if statement.removesuffix(';') == TINY_POINT_SETTINGS:
+            if not automatic or backend in pending or backend in pending_ordered:
+                raise ValueError('Unexpected or unpaired Honua tiny point setting')
+            pending_tiny.add(backend)
+            continue
         if statement.startswith(ORDERED_TAGS) or backend in pending_ordered:
             allowed = pending_ordered.pop(backend, ())
             tag = next((marker for marker in allowed if statement.startswith(marker)), None)
@@ -215,7 +228,7 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
         if not (scoped and source and spatial and projection and identity and settings == required):
             raise ValueError(f'Planner {kind} setting did not precede its scoped spatial source query')
         observed[kind] += 1
-    if pending or pending_ordered or set(observed) != expected:
+    if pending or pending_ordered or pending_tiny or set(observed) != expected:
         raise ValueError('Missing executed Honua planner-profile evidence')
     # Optional scopes count toward the existing summary, but cannot replace
     # settings required by the selected profile.
@@ -269,19 +282,33 @@ HONUA_PAGE_COLUMNS = '''
            "description", "id" AS "__honua_page_order_0"'''
 HONUA_PAGE_SELECT = f'''{HONUA_PAGE_COLUMNS.strip()}
     FROM "public"."bench_points"'''
-HONUA_SEEK_PAGE = f'''
-    FROM (
-        WITH key_seek AS MATERIALIZED (
-            SELECT (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1) AS start_key
-            WHERE EXISTS (
-                SELECT FROM pg_catalog.pg_index i
+PRIMARY_KEY_CHECK = '''SELECT FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+            JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+            WHERE i.indrelid = pg_catalog.to_regclass({table})
+            AND i.indisprimary AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+            AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = 1
+            AND a.attname = {column} AND a.attnotnull
+            AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype,
+                                'pg_catalog.int8'::pg_catalog.regtype)
+            AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity'''
+LEGACY_SEEK_CHECK = '''SELECT FROM pg_catalog.pg_index i
                 JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
                 JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
                 WHERE i.indrelid = pg_catalog.to_regclass($3)
                   AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
                   AND i.indnkeyatts = 1 AND a.attname = $4
                   AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
-                  AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+                  AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity'''
+
+
+def seek_page(guard):
+    return f'''
+    FROM (
+        WITH key_seek AS MATERIALIZED (
+            SELECT (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1) AS start_key
+            WHERE EXISTS (
+                {guard}
             )
         )
         ({HONUA_PAGE_SELECT}
@@ -292,14 +319,23 @@ HONUA_SEEK_PAGE = f'''
          WHERE NOT EXISTS (SELECT FROM key_seek)
          ORDER BY "id" LIMIT $2 OFFSET $1)
     ) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
-# The native attribute projection binds eleven parameters before the four
-# seek parameters. Match each full layout, including both fallback binds.
-HONUA_SEEK_SUFFIX = ' ' + ' '.join(HONUA_SEEK_PAGE.split())
-HONUA_SEEK_SUFFIXES = (
-    HONUA_SEEK_SUFFIX,
-    re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', HONUA_SEEK_SUFFIX),
-)
-HONUA_SEEK_TOKENS = query_tokens(HONUA_SEEK_PAGE)
+
+
+# Keep the earlier probe for replay. The current seek uses the same guard as
+# first-page totals, with parameter positions specific to the seek statement.
+HONUA_SEEK_PAGE = seek_page(LEGACY_SEEK_CHECK)
+GUARDED_SEEK_PAGE = seek_page(PRIMARY_KEY_CHECK.format(table='$3', column='$4'))
+
+
+def seek_layout(page):
+    # The native attribute projection binds eleven parameters before the
+    # four seek parameters. Match both fallback binds as well.
+    suffix = ' ' + ' '.join(page.split())
+    native = re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', suffix)
+    return query_tokens(page), (suffix, native)
+
+
+HONUA_SEEK_LAYOUTS = tuple(map(seek_layout, (HONUA_SEEK_PAGE, GUARDED_SEEK_PAGE)))
 
 
 # The v1 first page reads matched IDs and their count in a single statement.
@@ -323,6 +359,30 @@ HONUA_TOTAL_PAGES = tuple(' '.join(f'''
         (INTERSECTS, '$16', '$17'), (SMALL_VIEWPORT, '$16', '$17'),
         ('ST_Intersects("geom"::geometry, $12::geometry)', '$13', '$14'),
     ))
+
+
+# Tiny point pages pair the serial setting and an auto-only plan preference
+# with one plain spatial page. Keep the predicate and all bind positions fixed.
+TINY_POINT_TAG = 'SELECT ALL /* honua:tiny-point-page */'
+TINY_POINT_SETTINGS = (
+    "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true), "
+    "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' "
+    "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END"
+)
+TINY_POINT_PAGE = ' '.join(f'''FROM ({HONUA_PAGE_SELECT} WHERE ({SMALL_VIEWPORT})
+    ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17)
+    AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''.split())
+TINY_POINT_TOKENS = query_tokens(TINY_POINT_PAGE)
+
+
+def validate_tiny_point_page(statement):
+    tokens = query_tokens(statement)
+    prefix = tokens[:-len(TINY_POINT_TOKENS)]
+    if (not statement.startswith(TINY_POINT_TAG) or
+            not ' '.join(statement.split()).endswith(' ' + TINY_POINT_PAGE) or
+            tokens[-len(TINY_POINT_TOKENS):] != TINY_POINT_TOKENS or
+            ('punct', ';') in prefix or relations(prefix) or 'st_asbinary' not in query_functions(prefix)):
+        raise ValueError('Unexpected Honua tiny point projection or viewport')
 
 
 # WMS GetFeatureInfo uses the same point viewport without an offset
@@ -350,6 +410,7 @@ GSR_OMITTED_POINT = '''AS attributes,
 
 def gsr_point_pages():
     yield HONUA_SEEK_PAGE
+    yield GUARDED_SEEK_PAGE
     filters = [
         ('(TRUE)', 'ASC', 1), ('(TRUE)', 'DESC', 1),
         ('(("category")::text = $1)', 'ASC', 2),
@@ -385,10 +446,35 @@ def honua_gsr_point(statement, tokens):
     raise ValueError('Unexpected Honua GSR point projection or source page')
 
 
+# A cached positive key probe is advisory. Newer servers check the key again
+# inside the statement and bound the rejoin. Only this catalog predicate may
+# contribute extra relations. Do not exempt arbitrary pg_catalog references.
+def guarded_first_page(predicate, index, *, wms=False):
+    table, column, limit, offset, bound = (f'${n}' for n in range(index, index + 5))
+    page = f'LIMIT {limit} OFFSET {offset}' if not wms else f'LIMIT {limit}'
+    rejoin = bound if not wms else offset
+    order = ' ASC' if not wms else ''
+    return ' '.join(f'''
+        FROM (WITH matched AS MATERIALIZED (SELECT "id" FROM "public"."bench_points" WHERE ({predicate}) LIMIT 100001)
+        {HONUA_PAGE_COLUMNS}, (SELECT COUNT(*) FROM matched) AS __honua_matched_total
+        FROM "public"."bench_points" AS page_rows JOIN (SELECT "id" FROM matched WHERE EXISTS (
+            {PRIMARY_KEY_CHECK.format(table=table, column=column)}
+        ) ORDER BY "id" ASC {page}) AS page_keys USING ("id") LIMIT {rejoin})
+        AS page_source ORDER BY page_source."__honua_page_order_0"{order}'''.split())
+
+
+GUARDED_TOTAL_PAGES = (
+    guarded_first_page(INTERSECTS, 16),
+    guarded_first_page(SMALL_VIEWPORT, 16),
+    guarded_first_page('ST_Intersects("geom"::geometry, $12::geometry)', 13),
+)
+WMS_TOTAL_PAGES = (WMS_TOTAL_PAGE, guarded_first_page(SMALL_VIEWPORT, 16, wms=True))
+
+
 def validate_first_page(statement, *, wms=False):
     projection, start, rest = statement.partition(' FROM (WITH matched ')
     page = ' '.join((start + rest).split())
-    if page not in HONUA_TOTAL_PAGES and not (wms and page == WMS_TOTAL_PAGE):
+    if page not in HONUA_TOTAL_PAGES + GUARDED_TOTAL_PAGES and not (wms and page in WMS_TOTAL_PAGES):
         raise ValueError('Unexpected Honua first-page total source or viewport')
     # Native attributes may follow the count. A trailing comma gives the
     # last column the same boundary as every intermediate projection.
@@ -475,11 +561,12 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
 
 def projection_relations(statement, tokens, honua_profile):
     # Relation tokens alone omit comparisons, constants and bind positions.
-    if (honua_profile is not None and tokens[-len(HONUA_SEEK_TOKENS):] == HONUA_SEEK_TOKENS
-            and ' '.join(statement.split()).endswith(HONUA_SEEK_SUFFIXES)):
-        # Scan the outer projection separately so nested reads there never
-        # inherit the exemption, even for a relation with the same name.
-        return relations(tokens[:-len(HONUA_SEEK_TOKENS)]) | relations(query_tokens(HONUA_PAGE_SELECT))
+    if honua_profile is not None:
+        for page, suffixes in HONUA_SEEK_LAYOUTS:
+            if tokens[-len(page):] == page and ' '.join(statement.split()).endswith(suffixes):
+                # Scan the outer projection separately so nested reads there
+                # never inherit the exemption, even for the same relation.
+                return relations(tokens[:-len(page)]) | relations(query_tokens(HONUA_PAGE_SELECT))
     return relations(tokens)
 
 
