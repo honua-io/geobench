@@ -11,8 +11,10 @@ need the same PNG oracles, receipt and raw CSV attempts as timings. Each entry i
 "benchmark_calibration" follows that layout, with four and eight each
 listing three result directories for a disjoint group of tracks.
 Optional "supplemental_calibration" lists {job, vus, four, eight, result}
-for all six lower-load raster controls. The primary 16-client gate still
-applies across all client counts. Supplemental findings are separate.
+for all six lower-load controls. GeoTIFF products may be split into
+disjoint groups at each load. Each WMS mode stays together. The primary
+16-client gate still applies across all client counts. Supplemental
+findings are separate.
 Optional "unsupported" receipts describe explicit protocol support gaps.
 "invalid_feature" optionally lists failed feature preflight directories.
 "invalid_raster" lists preflight manifests documenting pixel mismatches.
@@ -1708,24 +1710,27 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
     expected = {(name, vu): {f"{name}/{scenario}" for scenario, count in jobs[name]["scenarios"].items()
                              if count == vu and f"{name}/{scenario}" not in preflight_gaps}
                 for name, levels in PLAN["supplemental_calibration"].items() for vu in levels}
-    found, failures, withheld = set(), [], set()
+    found, failures, withheld = {}, [], set()
     for group in groups:
         require(isinstance(group, dict) and group.keys() == {"job", "vus", "four", "eight", "result"},
                 "invalid supplemental control entry")
         name, vu = group["job"], group["vus"]
         key = name, vu
-        require(type(vu) is int and key in expected and key not in found,
-                "unexpected or duplicated supplemental control")
-        found.add(key)
+        require(isinstance(name, str) and type(vu) is int and key in expected,
+                "unexpected supplemental control")
         job, products, rejected = raster_calibration(root, group, name != "raster", control_vu=vu,
                                                     measurements=measurements)
         cells = {f"{job}/{product}/vu{vu}" for product in products}
-        require(job == name and cells == expected[key] and cells <= measured,
+        require(job == name and cells and cells <= expected[key] and cells <= measured
+                and (name == "raster" or cells == expected[key]),
                 "supplemental control mismatches measured products or load")
+        seen = found.setdefault(key, set())
+        require(seen.isdisjoint(cells), "duplicated supplemental control product")
+        seen.update(cells)
         failures.extend({"job": job, **row} for row in rejected)
         withheld.update(f"{job}/{row['scenario']}/vu{vu}" for row in rejected)
         withheld.update(cells.intersection(failed_measurements))
-    require(found == expected.keys(), "incomplete supplemental controls")
+    require(found == expected, "incomplete supplemental controls")
     cells = set().union(*expected.values())
     return {"supplemental_qualified_cells": sorted(cells - withheld),
             "supplemental_withheld_cells": sorted(withheld), "invalid_supplemental_calibrations": failures}
