@@ -25,8 +25,8 @@ def runtime_jars(container, image, *, pinned_only=False):
     """Read the built-in manifest and independently hash the live classpath after startup."""
     output = subprocess.check_output([
         "docker", "exec", container, "sh", "-ec",
-        f"if [ -f {MANIFEST} ]; then sha256sum {MANIFEST}; else echo absent; fi\n"
-        f"find {LIB} -name '*.jar' -exec sha256sum {{}} +",
+        (f"if [ -f {MANIFEST} ]; then sha256sum {MANIFEST}; else echo absent; fi\n"
+         f"find {LIB} -name '*.jar' -exec sha256sum {{}} +"),
     ], text=True)
     marker, *jars = output.splitlines()
     declared = marker != "absent"
