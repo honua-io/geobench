@@ -42,6 +42,7 @@ import subprocess
 import sys
 import zlib
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 from statistics import median
 from urllib.parse import parse_qs, urlparse
@@ -1392,11 +1393,11 @@ def calibration_failure_details(details, counts, cpus):
 
 
 def raster_calibration(root, group, wms=False, *, control_vu=None, measurements=None):
-    comparison = runpy.run_path(str(HERE / "compare-raster-calibration.py"))
+    compare = runpy.run_path(str(HERE / "compare-raster-calibration.py"))["compare"]
     paths = [root / group[k] for k in ("four", "eight")]
     four, eight = map(load, paths)
     result = load(root / group["result"])
-    report = comparison["compare"](four, eight)
+    report = compare(four, eight)
     check_fields(result, {**report, "inputs": [sha256(p) for p in paths]})
     details = {}
     if wms:
@@ -1444,9 +1445,11 @@ def raster_calibration(root, group, wms=False, *, control_vu=None, measurements=
                 continue
             latencies = [median(raster_latencies(path.parent, trial["groups"][0], row["scenario"], row["server"]))
                          for path, trial in zip(paths, (four, eight), strict=True)]
-            delta = comparison["delta"](*latencies)
-            if abs(delta) > report["threshold_pct"]:
-                failures.append({**row, "eligible": False, "p95_delta_pct": delta,
+            # An exact 5% difference is allowed, even when float subtraction rounds up.
+            baseline, expanded = (Decimal(str(p)) for p in latencies)
+            change = (expanded - baseline) * 100
+            if abs(change) > baseline * Decimal(str(report["threshold_pct"])):
+                failures.append({**row, "eligible": False, "p95_delta_pct": float(change / baseline),
                                  "display_p95_delta_pct": row["p95_delta_pct"]})
     for row in failures:
         if row["scenario"] in details:

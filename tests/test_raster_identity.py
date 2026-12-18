@@ -164,18 +164,26 @@ class RasterIdentityTests(unittest.TestCase):
                     "entries": [{"suite": "wcs", "request": name, "url": f"{base}/wcs?size={name}",
                                  "sha256": "c" * 64} for name in names]})
 
-    def test_tiff_near_boundary_requires_unrounded_calibration(self):
-        for path in ("4", "8"):
-            self.products(path)
+    def latency_control(self, four, eight):
         trials = [geotiff(cpus, 1) for cpus in (4, 8)]
-        trials[1]["groups"][0]["scenarios"]["wcs/small"]["arms"]["honua"]["p95"]["median"] = 21
-        for i in range(1, 6):
-            path = self.root / "8" / f"pair-{i}" / "honua-wcs-run1.json"
-            data = json.loads(path.read_text())
-            data["metrics"]["http_req_duration{bbox_size:small}"]["p(95)"] = 21.04
-            path.write_text(json.dumps(data))
+        for cpus, trial, value in zip(("4", "8"), trials, (four, eight), strict=True):
+            self.products(cpus)
+            scenario = trial["groups"][0]["scenarios"]["wcs/small"]
+            scenario["arms"]["honua"]["p95"]["median"] = round(value, 1)
+            for i in range(1, suite.REPETITIONS + 1):
+                path = self.root / cpus / f"pair-{i}" / "honua-wcs-run1.json"
+                data = json.loads(path.read_text())
+                data["metrics"]["http_req_duration{bbox_size:small}"]["p(95)"] = value
+                path.write_text(json.dumps(data))
         with patch.object(suite, "replay_raster", side_effect=[(t, {}, {}) for t in trials]):
             _, _, failures = suite.raster_calibration(self.root, self.controls(trials), control_vu=1)
+        return failures
+
+    def test_tiff_exactly_five_percent_passes(self):
+        self.assertEqual(self.latency_control(6.1, 6.405), [])
+
+    def test_tiff_near_boundary_requires_unrounded_calibration(self):
+        failures = self.latency_control(20, 21.04)
         self.assertEqual(len(failures), 1)
         self.assertAlmostEqual(failures[0]["p95_delta_pct"], 5.2)
         self.assertEqual(failures[0]["display_p95_delta_pct"], 5)
