@@ -348,6 +348,17 @@ def geoserver_store(base, password):
     return {key: value for key, value in params.items() if key not in {"passwd", "password", "user"}}
 
 
+def response_contract(protocol, checks):
+    """Compare semantics across renderers, keeping the actual images in each preflight receipt."""
+    result = []
+    for row in checks:
+        excluded = {"failure"}
+        if protocol == "wms" and row.get("operation") == "GetMap":
+            excluded.update({"png", "sha256"})
+        result.append({key: value for key, value in row.items() if key not in excluded})
+    return result
+
+
 def preflight_results(log):
     for line in log.splitlines():
         # k6 JSON console output keeps messages machine-readable.
@@ -431,7 +442,7 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     output = directory / (name + ".jsonl")
     recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
                  and name.endswith(("-warmup", "-measurement")))
-    verify_transfer = verify_transfer or recording
+    verify_transfer = verify_transfer or recording or config.get("protocol") == "wms"
     if verify_transfer and (output.exists() or output.is_symlink()):
         raise ValueError(f"{name}: refusing to replace existing point stream")
     log_file = directory / (name + ".log")
@@ -785,7 +796,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         profile = manifest.get("honua_profile", "baseline") if server == "honua" else None
         write(path / "source-query.json", validate_source_trace(trace, profile, **source_trace_options(manifest)))
-        attempt["response_contract"] = [{k: v for k, v in row.items() if k != "failure"} for row in checks]
+        attempt["response_contract"] = response_contract(manifest["protocol"], checks)
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
         with Observer(path, list(ids.values()), db) as pressure_observer:

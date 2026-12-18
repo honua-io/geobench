@@ -27,6 +27,29 @@ def load(name):
 
 
 class FeatureCampaignTests(unittest.TestCase):
+    def test_wms_response_contract_retains_semantics_across_png_encoders(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        runner = load('run-feature-campaign')
+        image = Image.new('RGBA', (16, 16), (29, 60, 255, 255))
+        semantic = dict(id='world', operation='GetMap', crs='EPSG:4326',
+                        contentType='image/png', encoding='identity')
+        receipts = []
+        for compression in (0, 9):
+            stream = BytesIO()
+            image.save(stream, format='PNG', compress_level=compression)
+            data = stream.getvalue()
+            receipts.append(dict(semantic, failure=None, png=base64.b64encode(data).decode(),
+                                 sha256=hashlib.sha256(data).hexdigest()))
+        for row in receipts:
+            self.assertEqual(runner.response_contract('wms', [row]), [semantic])
+            self.assertEqual(runner.response_contract('ogc', [row])[0]['sha256'], row['sha256'])
+        self.assertNotEqual(receipts[0]['png'], receipts[1]['png'])
+        self.assertNotEqual(receipts[0]['sha256'], receipts[1]['sha256'])
+        changed = dict(receipts[0], crs='EPSG:3857')
+        self.assertNotEqual(runner.response_contract('wms', [changed]), [semantic])
+
     def test_gsr_page_capture_preserves_input_and_response_for_independent_count(self):
         runner = load('run-feature-campaign')
         url = 'http://example.test/FeatureServer/1/query?resultRecordCount=100'
