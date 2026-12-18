@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from feature_calibration import GROUPS
-from feature_contract import MODES
+from feature_contract import MODES, validate_plugin_jars
 from feature_evidence import (
     artifact_matches,
     balanced_calibration,
@@ -27,6 +27,11 @@ SERVERS = ["honua", "geoserver"]
 
 ORDER = [SERVERS, SERVERS[::-1], SERVERS, SERVERS[::-1], SERVERS]
 FEATURE = "run-feature-campaign.py"
+GEOSERVER_RELEASES = {
+    "ogc": {"3.0.2", "3.0.3"},
+    "wms": {"3.0.2", "3.0.3"},
+    "gsr": {"3.0.3-SNAPSHOT", "3.0.3"},
+}
 
 
 def require(test, message):
@@ -120,6 +125,38 @@ def verify_plan(plan, remote, job, revision):
             and honua["labels"]["honua.runtime.compilation"] == "native-aot", "Wrong AOT image or source")
 
 
+def plugin_identity(directory, attempt, protocol):
+    key = attempt["id"]
+    path = directory / key / "plugins.json"
+    require(Path(key).name == key and key not in {"", ".."} and not path.parent.is_symlink()
+            and not path.is_symlink(), "Invalid GeoServer plugin evidence path")
+    hashes = attempt.get("artifact_sha256", {})
+    if f"{key}/plugins.json" in hashes:
+        require(digest(path) == hashes[f"{key}/plugins.json"], "GeoServer plugin receipt changed")
+    plugins = read(path)
+    versions = plugins["versions"]
+    require(isinstance(versions, dict), "Invalid GeoServer plugin versions")
+    release = versions.get("gs-main")
+    if protocol == "gsr":
+        require(versions.get("gs-gsr") == release, "GSR version mismatch")
+    require(isinstance(release, str) and release in GEOSERVER_RELEASES[protocol]
+            and versions.get("gs-ogcapi-features") == release
+            and all(value == release for value in versions.values()), "Unexpected GeoServer release")
+    # Older receipts may only have versions. If the raw inventory is present,
+    # check the declaration against it and bind the exact binaries across trials.
+    jars = None
+    if "sha256" in plugins:
+        jars = plugins["sha256"]
+        require(isinstance(jars, list) and all(
+            isinstance(line, str) and re.fullmatch(r"[0-9a-f]{64} [ *]/.+\.jar", line) for line in jars
+        ) and validate_plugin_jars(jars, protocol == "gsr") == versions, "GeoServer JAR inventory mismatch")
+        names = [Path(line).name for line in jars]
+        require(all(name.endswith(f"-{release}.jar") for name in names if name.startswith("gs-")),
+                "Unexpected GeoServer module release")
+        jars = sorted(jars)
+    return versions, jars
+
+
 def verify_attempts(directory, report, order, protocol, *, allow_accounted=False):
     recorded = (allow_accounted and protocol == "ogc" and report.get("accounted") is True
                 and report.get("invalid_scenarios") and report["valid"] is False and report["publishable"] is False)
@@ -127,17 +164,26 @@ def verify_attempts(directory, report, order, protocol, *, allow_accounted=False
     require((report["valid"] is True or recorded) and [(a["repetition"], a["server"]) for a in attempts]
             == [(i, s) for i, servers in enumerate(order, 1) for s in servers], "Invalid attempt ledger")
     require(len({a["id"] for a in attempts}) == len(attempts), "Duplicate attempt ID")
+    identities = []
     for a in attempts:
         require(Path(a["id"]).name == a["id"] and a["id"] not in {"", ".."}
                 and not (directory / a["id"]).is_symlink(), "Invalid attempt ID")
         require((a["status"] == "passed" or (recorded and a["status"] == "invalid_measurements"))
                 and not a.get("fairness_failures"), "Attempt failed")
         if a["server"] == "geoserver":
-            versions = read(directory / a["id"] / "plugins.json")["versions"]
-            if protocol == "gsr":
-                require(versions["gs-main"] == versions["gs-gsr"], "GSR version mismatch")
-            require(versions["gs-main"] == versions["gs-ogcapi-features"]
-                    == ("3.0.3-SNAPSHOT" if protocol == "gsr" else "3.0.2"), "Unexpected GeoServer release")
+            identities.append(plugin_identity(directory, a, protocol))
+    if identities:
+        # Each ledger is checked separately. Anchor isolated and measured runs
+        # to the same observer fixture, including the GSR diagnostic if retained.
+        controls = [] if order == ORDER[:3] else list(directory.glob("observer-*-report.json"))
+        if protocol == "gsr" and (directory / "gsr-smoke/report.json").exists():
+            controls.append(directory / "gsr-smoke/report.json")
+        for path in controls:
+            require(not path.is_symlink() and not path.parent.is_symlink(), "Invalid GeoServer control path")
+            rows = [a for a in read(path)["attempts"] if a["server"] == "geoserver"]
+            require(rows, "Missing GeoServer control")
+            identities.extend(plugin_identity(path.parent, a, protocol) for a in rows)
+        require(all(identity == identities[0] for identity in identities), "GeoServer plugin drift across attempts")
 
 
 def verify_receipts(directory, plan, observer, generator):

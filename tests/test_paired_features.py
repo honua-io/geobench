@@ -61,7 +61,7 @@ class PairedTests(unittest.TestCase):
             "p95": 3,
         }
 
-    def ledger(self, order, prefix):
+    def ledger(self, order, prefix, *, release="3.0.2", gsr=False):
         attempts = []
         for index, servers in enumerate(order, 1):
             for server in servers:
@@ -69,10 +69,8 @@ class PairedTests(unittest.TestCase):
                 (self.root / key).mkdir()
                 attempts.append({"id": key, "repetition": index, "server": server, "status": "passed"})
                 if server == "geoserver":
-                    paired.write(
-                        self.root / key / "plugins.json",
-                        {"versions": {"gs-main": "3.0.2", "gs-ogcapi-features": "3.0.2"}},
-                    )
+                    plugins = ["gs-main", "gs-ogcapi-features"] + (["gs-gsr"] if gsr else [])
+                    paired.write(self.root / key / "plugins.json", {"versions": dict.fromkeys(plugins, release)})
         return attempts
 
     def fixtures(self):
@@ -153,6 +151,93 @@ class PairedTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unexpected GeoServer release"):
             paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+
+    def test_exact_release_allowlist_per_protocol(self):
+        for protocol in ("ogc", "wms", "gsr"):
+            legacy = "3.0.3-SNAPSHOT" if protocol == "gsr" else "3.0.2"
+            for release in ("3.0.2", "3.0.3-SNAPSHOT", "3.0.3", "3.0.4-SNAPSHOT", "3.0.3-RC1"):
+                with self.subTest(protocol=protocol, release=release):
+                    attempts = self.ledger(paired.ORDER, f"{protocol}-{release}", release=release, gsr=protocol == "gsr")
+                    report = {"valid": True, "attempts": attempts}
+                    if release in {legacy, "3.0.3"}:
+                        paired.verify_attempts(self.root, report, paired.ORDER, protocol)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Unexpected GeoServer release"):
+                            paired.verify_attempts(self.root, report, paired.ORDER, protocol)
+
+    def test_reject_release_drift_even_between_allowed_releases(self):
+        for protocol, legacy in (("gsr", "3.0.3-SNAPSHOT"), ("ogc", "3.0.2"), ("wms", "3.0.2")):
+            with self.subTest(protocol=protocol):
+                attempts = self.ledger(paired.ORDER, protocol, release="3.0.3", gsr=protocol == "gsr")
+                path = self.root / attempts[-1]["id"] / "plugins.json"
+                paired.write(path, {"versions": dict.fromkeys(paired.read(path)["versions"], legacy)})
+                with self.assertRaisesRegex(ValueError, "plugin drift"):
+                    paired.verify_attempts(self.root, {"valid": True, "attempts": attempts}, paired.ORDER, protocol)
+
+    def test_calibration_and_measurement_must_use_same_release(self):
+        self.fixtures()
+        attempts = self.ledger(paired.ORDER, "comparison", release="3.0.3")
+        report = {"valid": True, "attempts": attempts}
+        with self.assertRaisesRegex(ValueError, "plugin drift"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+        for path in self.root.glob("observer-*-geoserver/plugins.json"):
+            paired.write(path, {"versions": dict.fromkeys(paired.read(path)["versions"], "3.0.3")})
+        with self.assertRaisesRegex(ValueError, "plugin drift"):
+            paired.verify_calibrations(self.root, self.plan)
+        for path in self.root.glob("isolated-*-geoserver/plugins.json"):
+            paired.write(path, {"versions": dict.fromkeys(paired.read(path)["versions"], "3.0.3")})
+        paired.verify_calibrations(self.root, self.plan)
+        paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+
+    def test_reject_missing_or_mixed_gsr_even_when_optional(self):
+        attempts = self.ledger(paired.ORDER, "test", release="3.0.3")
+        report = {"valid": True, "attempts": attempts}
+        with self.assertRaisesRegex(ValueError, "GSR version mismatch"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
+        path = self.root / attempts[1]["id"] / "plugins.json"
+        plugins = paired.read(path)
+        plugins["versions"]["gs-gsr"] = "3.0.3-SNAPSHOT"
+        paired.write(path, plugins)
+        with self.assertRaisesRegex(ValueError, "Unexpected GeoServer release"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+
+    def test_retained_gsr_smoke_uses_measurement_release_and_sealed_receipt(self):
+        attempts = self.ledger(paired.ORDER, "comparison", release="3.0.3", gsr=True)
+        report = {"valid": True, "attempts": attempts}
+        smoke = self.root / "gsr-smoke"
+        path = smoke / "pair1-geoserver/plugins.json"
+        path.parent.mkdir(parents=True)
+        versions = paired.read(self.root / attempts[1]["id"] / "plugins.json")["versions"]
+        paired.write(path, {"versions": dict.fromkeys(versions, "3.0.3-SNAPSHOT")})
+        control = {"id": "pair1-geoserver", "server": "geoserver"}
+        paired.write(smoke / "report.json", {"attempts": [control]})
+        with self.assertRaisesRegex(ValueError, "plugin drift"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
+        paired.write(path, {"versions": versions})
+        control["artifact_sha256"] = {"pair1-geoserver/plugins.json": paired.digest(path)}
+        paired.write(smoke / "report.json", {"attempts": [control]})
+        paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
+        paired.write(path, {"versions": versions, "java": "changed"})
+        with self.assertRaisesRegex(ValueError, "plugin receipt changed"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
+
+    def test_raw_inventory_must_match_versions_and_binaries(self):
+        attempts = self.ledger(paired.ORDER, "comparison", release="3.0.3", gsr=True)
+        report = {"valid": True, "attempts": attempts}
+        paths = [self.root / a["id"] / "plugins.json" for a in attempts if a["server"] == "geoserver"]
+        versions = paired.read(paths[0])["versions"]
+        jars = ["a" * 64 + f"  /WEB-INF/lib/{name}-3.0.3.jar" for name in [*versions, "gs-ogcapi-core"]]
+        for path in paths:
+            paired.write(path, {"versions": versions, "sha256": jars})
+        paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
+        for changed in ([], jars[:-2] + jars[-1:], jars + [jars[0]],
+                        [jars[0].replace("3.0.3", "3.0.2"), *jars[1:]],
+                        [*jars[:-1], jars[-1].replace("3.0.3", "3.0.3-SNAPSHOT")],
+                        ["b" + jars[0][1:], *jars[1:]]):
+            with self.subTest(changed=changed):
+                paired.write(paths[-1], {"versions": versions, "sha256": changed})
+                with self.assertRaises(ValueError):
+                    paired.verify_attempts(self.root, report, paired.ORDER, "gsr")
 
     @patch.dict(os.environ, GEOBENCH_LOCAL_OBSERVER="1", GEOBENCH_OBSERVER_UNIT="geobench-wms")
     @patch("pathlib.Path.read_text", return_value="0-3,8-11\n")

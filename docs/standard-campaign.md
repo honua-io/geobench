@@ -5,6 +5,36 @@ This page covers the three groups run through `scripts/run-benchmark.sh`.
 feature and raster campaigns. The setup below records the test conditions.
 Any performance claims require the complete evidence review.
 
+## Reproducing the GeoServer 3.0.3 image
+
+Build the same server for all groups using the
+[pinned Dockerfile](../adapters/geoserver/Dockerfile.3.0.3).
+
+```sh
+docker buildx build --platform=linux/amd64 --provenance=false --load \
+  -f adapters/geoserver/Dockerfile.3.0.3 -t geobench-geoserver:release-3.0.3 .
+```
+
+The recipe pins the OSGeo base image by digest and checks both release
+extension archives and the OSGeo Maven community GSR JAR by SHA-256.
+The core and bundled extensions report revision
+`b7a3cd39a088dc70f29a1928b9f072ea3e3d477b`. The GSR JAR reports
+[`2ee0454`](https://github.com/geoserver/geoserver/commit/2ee045444ccaed4f24f1618027202fb614196b53),
+the subsequent version update in the Maven project files.
+
+Use the built image in the AWS Compose override with
+`INSTALL_EXTENSIONS=false` and both extension lists empty. The separate
+`docker-compose.gsr.yml` profile installs nightly extensions and is unsuitable
+for this configuration. Check the running container with
+`sha256sum -c /opt/geobench-jars.sha256` and retain the image ID and
+post-startup JAR inventory with the run. Keep trials using different
+images in separate campaigns.
+
+## Earlier campaign with separate GeoServer images
+
+The following setup and observations describe the earlier builds only.
+Recheck support and response validation on 3.0.3 before timing any case.
+
 | Group | GeoServer | Standard tracks in execution order |
 | --- | --- | --- |
 | Base | 3.0.2 with OGC API Features | attribute-filter, spatial-bbox, pagination, concurrent, wfs-getfeature, wfs-filtered |
