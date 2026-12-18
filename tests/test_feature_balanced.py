@@ -125,7 +125,8 @@ class RotatingControls(unittest.TestCase):
         def verify():
             paired.write(self.directory / "attempts.json", attempts)
             with (patch.object(full_suite, "feature_plan", return_value=self.plan),
-                  patch.object(full_suite, "check_ogc_runtime"), patch.object(full_suite, "check_ogc_streams"),
+                  patch.object(full_suite, "check_query_runtime"), patch.object(full_suite, "check_query_streams"),
+                  patch.object(full_suite, "check_query_logs"),
                   patch.object(paired, "verify_calibrations"), patch.object(paired, "verify_attempts"),
                   patch.object(evidence, "report", return_value=report)):
                 return full_suite.feature(self.directory, {job["id"]: job})

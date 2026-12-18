@@ -78,11 +78,11 @@ class FeatureReplayFixture:
         self.attempt = {"id": self.folder.name, "server": "honua", "repetition": 1, "status": "passed",
                         "response_contract": contract, "rows": {}}
         checks = [dict(row, failure=None) for row in contract]
-        (self.folder / "preflight.log").write_text(json.dumps({"msg": "PREFLIGHT " + json.dumps(checks)}))
 
         def inputs(config, label):
             write(self.folder / f"{label}-input.json", config)
             write(self.folder / f"{label}-preflight.json", checks)
+            write(self.folder / f"{label}.log", {"msg": "PREFLIGHT " + json.dumps(checks)})
 
         inputs(config, "preflight")
         config.update(duration=6, vus=10, validation_sample_rate=100)
@@ -132,7 +132,7 @@ class V1ReplayTests(FeatureReplayFixture, unittest.TestCase):
             self.rehash()
             write(self.directory / "attempts.json", [self.attempt])
             with (patch.object(full_suite, "feature_plan", return_value=self.plan),
-                  patch.object(full_suite, "check_ogc_runtime"), patch.object(full_suite, "check_ogc_streams"),
+                  patch.object(full_suite, "check_query_runtime"), patch.object(full_suite, "check_query_streams"),
                   patch.object(paired_features, "verify_calibrations"), patch.object(paired_features, "verify_attempts"),
                   patch.object(evidence, "report", return_value=report) as audit):
                 self.assertEqual(full_suite.feature(self.directory, {job["id"]: job}), job["id"])
@@ -206,6 +206,58 @@ class V1ReplayTests(FeatureReplayFixture, unittest.TestCase):
 
 
 class GsrReplayTests(FeatureReplayFixture, unittest.TestCase):
+    def test_v1_gsr_pairs_bind_the_boundary_box_even_when_the_answer_is_unchanged(self):
+        self.setup_workload("gsr", "v1")
+        corpus = self.plan["corpus"]
+        config = full_suite.load(self.folder / "preflight-input.json")
+        original = full_suite.gsr_oracle(self.folder, False, config)
+        probe = next(r for r in config["requests"] if "boundary_id" in r)
+        spec = next(r for r in corpus["requests"] if "boundary_id" in r)
+
+        def geoserver_oracle():
+            for request in config["requests"] + config["preflight_requests"]:
+                request["url"] = full_suite.request_url(
+                    "geoserver", "gsr", request, "http://sut:8090", corpus["limit"], corpus)
+            write(self.folder / "oracle.json", config)
+            full_suite.preflight_query(corpus, "geoserver", "gsr", probe, spec, None, 0)
+            return full_suite.gsr_oracle(self.folder, False, config)
+
+        self.assertEqual(geoserver_oracle(), original)
+        x, y = probe["bbox"][:2]
+        x -= 0.0000005  # The same point now lies off the western boundary.
+        probe["bbox"] = [x, y, x + 0.000001, y + 0.000001]
+        self.assertNotEqual(geoserver_oracle(), original)
+
+    def test_measured_gsr_checks_fixture_streams_and_raw_preflight_logs(self):
+        self.setup_workload("gsr", "v1")
+        job = full_suite.feature_job("gsr", "v1")
+        job["scenarios"] = {key: 10 for key in self.plan["scenarios"]}
+        self.plan.update(order=[["honua"]], calibration={group: [] for group in paired_features.GROUPS})
+        report = {"publishable": True, "publication_failures": []}
+        write(self.directory / "report.json", report)
+
+        def verify():
+            self.rehash()
+            write(self.directory / "attempts.json", [self.attempt])
+            with (patch.object(full_suite, "feature_plan", return_value=self.plan),
+                  patch.object(full_suite, "gsr_inputs"),
+                  patch.object(full_suite, "check_query_runtime") as runtime,
+                  patch.object(full_suite, "check_query_streams") as streams,
+                  patch.object(paired_features, "verify_calibrations"), patch.object(paired_features, "verify_attempts"),
+                  patch.object(evidence, "report", return_value=report)):
+                self.assertEqual(full_suite.feature(self.directory, {job["id"]: job}), job["id"])
+                runtime.assert_called_once_with(self.directory, self.plan, [self.attempt])
+                streams.assert_called_once_with(self.directory, self.plan, [self.attempt])
+
+        verify()
+        for label in ("pressure-probe", f"{self.mixed}-warmup", f"{self.mixed}-measurement"):
+            path = self.folder / f"{label}.log"
+            original = path.read_text()
+            path.write_text(original + '\n{"msg":"PREFLIGHT []"}')
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "multiple honua preflight"):
+                verify()
+            path.write_text(original)
+
     def replay(self):
         self.rehash()
         full_suite.check_gsr_preflight(self.directory, self.plan, self.attempt)

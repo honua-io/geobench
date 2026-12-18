@@ -70,7 +70,7 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing log_sha256"):
             verify({})
 
-    def test_ogc_windows_must_be_independent_of_each_other_and_the_controls(self):
+    def test_query_windows_must_be_independent_of_each_other_and_the_controls(self):
         controls = []
         for server in suite.SERVERS:
             receipt = {}
@@ -89,19 +89,21 @@ class MatrixTest(unittest.TestCase):
                          for phase in ("warmup", "measurement")}
                 attempts.append({"id": prefix, "artifact_sha256": files})
 
-        def verify():
-            suite.check_ogc_streams(self.root, {"scenarios": ["bbox"]}, attempts)
-
-        verify()
         target = attempts[-1]
         name = f"{target['id']}/bbox-measurement.jsonl"
-        for digest in (None, observed, *controls, *attempts[0]["artifact_sha256"].values(),
-                       *attempts[1]["artifact_sha256"].values()):
-            with self.subTest(digest=digest), self.assertRaisesRegex(ValueError, "missing or reused OGC"):
-                target["artifact_sha256"][name] = digest
-                verify()
+        original = target["artifact_sha256"][name]
+        for protocol in ("ogc", "gsr"):
+            manifest = {"protocol": protocol, "scenarios": ["bbox"]}
+            target["artifact_sha256"][name] = original
+            suite.check_query_streams(self.root, manifest, attempts)
+            for digest in (None, observed, *controls, *attempts[0]["artifact_sha256"].values(),
+                           *attempts[1]["artifact_sha256"].values()):
+                with self.subTest(protocol=protocol, digest=digest):
+                    target["artifact_sha256"][name] = digest
+                    with self.assertRaisesRegex(ValueError, f"missing or reused {protocol.upper()}"):
+                        suite.check_query_streams(self.root, manifest, attempts)
 
-    def test_ogc_runtime_rejects_resealed_drift_in_each_role_and_database(self):
+    def test_query_runtime_rejects_resealed_drift_in_each_role_and_database(self):
         images = {role: {"id": f"sha256:{i:064x}"} for i, role in
                   enumerate((*suite.SERVERS, "postgis", "k6"), 1)}
         images["honua"]["labels"] = {"honua.runtime.compilation": "native-aot",
@@ -134,18 +136,26 @@ class MatrixTest(unittest.TestCase):
             seal(attempt, "database.json", database)
             attempts.append(attempt)
 
-        def verify():
-            suite.check_ogc_runtime(self.root, manifest, attempts)
+        def verify(protocol="ogc"):
+            suite.check_query_runtime(self.root, dict(manifest, protocol=protocol), attempts)
 
         verify()
+        verify("gsr")
         honua = next(a for a in attempts if a["server"] == "honua")
         original = suite.load(self.root / honua["id"] / "runtime.json")
+        geoserver = suite.load(self.root / "pair1-geoserver/runtime.json")
+        seal(honua, "runtime.json", {key: value for key, value in original.items() if key != "postgis-honua"})
+        with self.assertRaisesRegex(ValueError, "missing GSR runtime: postgis-honua"):
+            verify("gsr")
         for role, field, value in (("honua", "coreclr_mapped", True), ("honua", "image", images["geoserver"]["id"]),
+                                   ("postgis-honua", "image", images["honua"]["id"]), ("postgis-honua", "cpus", 8),
+                                   ("postgis-honua", "container", geoserver["postgis-geoserver"]["container"]),
                                    ("postgis-honua", "memory", 1), ("postgis-honua", "cpuset", "1"),
                                    ("k6", "cpus", 4), ("k6", "container", original["honua"]["container"])):
-            with self.subTest(role=role, field=field), self.assertRaises(ValueError):
-                seal(honua, "runtime.json", {**original, role: {**original[role], field: value}})
-                verify()
+            seal(honua, "runtime.json", {**original, role: {**original[role], field: value}})
+            for protocol in ("ogc", "gsr"):
+                with self.subTest(protocol=protocol, role=role, field=field), self.assertRaises(ValueError):
+                    verify(protocol)
         seal(honua, "runtime.json", original)
         changed = {**database, "rows": 99999}
         seal(honua, "database.json", changed)
@@ -1158,6 +1168,36 @@ class MatrixTest(unittest.TestCase):
         self.save("attempts.json", attempts)
         return corpus, attempts, rows
 
+    def test_invalid_feature_does_not_accept_ogc_preflight_diagnostics(self):
+        for key in ("v1", "v2"):
+            self.save("campaign.json", {"protocol": "ogc", "corpus_key": key})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "limited to GSR"):
+                suite.invalid_feature(self.root, self.jobs)
+
+    def test_preflight_log_requires_one_unambiguous_receipt_after_resealing(self):
+        corpus, attempts, rows = self.gsr_diagnostics()
+        attempt = attempts[1]
+        name = f"{attempt['id']}/preflight.log"
+        path = self.root / name
+        original = path.read_text()
+
+        def replay(text):
+            path.write_text(text)
+            attempt["artifact_sha256"][name] = suite.sha256(path)
+            return suite.semantic_receipt(self.root, attempt, corpus, "gsr")
+
+        summary = '\n    { expected_response:true }........: avg=1.7ms\n'
+        self.assertEqual(replay(original + summary), replay(original))
+        malformed = json.dumps(rows).replace('"id":', '"id":"wrong","id":', 1)
+        for log in ("no receipt", original + "\n" + original,
+                    original + '\n{"msg":"PREFLIGHT []"}',
+                    original + '\n{"msg":"\\u0050REFLIGHT []"}',
+                    '{"msg":"ignored",' + original[1:],
+                    json.dumps({"msg": "PREFLIGHT " + malformed}),
+                    json.dumps({"msg": "PREFLIGHT " + json.dumps([dict(rows[0], returned=True), *rows[1:]])})):
+            with self.subTest(log=log[:80]), self.assertRaises(ValueError):
+                replay(log)
+
     def test_gsr_rejects_redirected_service_or_order_probe_even_with_matching_oracle(self):
         _, attempts, _ = self.gsr_diagnostics()
         manifest = suite.load(self.root / "campaign.json")
@@ -1336,6 +1376,9 @@ class MatrixTest(unittest.TestCase):
         replace("geoserver-container.log", heap + "\n\tat org.geoserver.gsr.api.map.QueryController.query(...)")
         result = suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
         self.assertEqual(result["matched"], 110)
+        replace("preflight.log", json.dumps(timeout) + '\n{"msg":"PREFLIGHT []"}')
+        with self.assertRaisesRegex(ValueError, "unexpected semantic preflight"):
+            suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
         replace("preflight.log", {**timeout, "error": "Connection refused"})
         with self.assertRaisesRegex(ValueError, "parcel timeout"):
             suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
