@@ -24,6 +24,7 @@ JIT_OFF = ", pg_catalog.set_config('jit', 'off', true)"
 SERIAL_SETTING = SETTING + SERIAL_WORKERS + JIT_OFF
 SERIAL_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-count */'
 SERIAL_COUNT = COUNT.replace(TAG, SERIAL_TAG)
+SERIAL_PAGE_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-page */'
 # Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
 # type checks and the two Web Mercator point cases without copying whole logs.
 NATIVE = one_line('''
@@ -98,8 +99,36 @@ class OrderedViewportTests(unittest.TestCase):
                                     gsr=True, require_counts=False)['scoped_feature_queries'])
         filtered = page.replace('WHERE (', 'WHERE (TRUE) AND (')
         planner(execution(filtered.replace(TAG, 'SELECT')), gsr=True, require_counts=False)
-        with self.assertRaises(ValueError):
-            planner(execution(SETTING) + execution(filtered), gsr=True, require_counts=False)
+        for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
+            trace = execution(setting) + execution(filtered.replace(TAG, tag))
+            self.assertEqual(1, planner(trace, gsr=True, require_counts=False)['scoped_feature_queries'])
+            with self.assertRaises(ValueError):
+                planner(LEGACY + trace)
+            for before, after in (('(TRUE)', '(FALSE)'), (' AND (ST_', ' OR (ST_'),
+                                  ('(TRUE)', '(TRUE) AND ("id" > 1)'), ('ASC', 'DESC'),
+                                  ('LIMIT $16', 'LIMIT $17'), ('"id"::bigint', '1::bigint')):
+                with self.subTest(tag=tag, change=after), self.assertRaises(ValueError):
+                    planner(trace.replace(before, after), gsr=True, require_counts=False)
+
+    def test_serial_pages_require_their_own_policy_and_exact_query(self):
+        page = PAGE.replace(TAG, SERIAL_PAGE_TAG)
+        trace = LEGACY + execution(SERIAL_SETTING) + execution(page)
+        for profile in ('automatic-bounded', 'serial-reads'):
+            self.assertEqual(1, planner(trace, profile=profile)['scoped_feature_queries'])
+        for profile in ('baseline', 'serial-counts', 'serial-reads-counts'):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                planner(trace, profile=profile)
+        for invalid in (execution(page), execution(SETTING) + execution(page),
+                        execution(SERIAL_SETTING, 99) + execution(page),
+                        execution(SERIAL_SETTING) + execution(COUNT.replace(TAG, SERIAL_PAGE_TAG)),
+                        execution(SERIAL_SETTING) + execution(page.replace('LIMIT $16', 'LIMIT 1')),
+                        execution(SERIAL_SETTING) + execution(page.replace(' ASC', ' DESC')),
+                        execution(SERIAL_SETTING) + execution(page.replace('ST_Intersects', 'ST_Touches'))):
+            with self.subTest(trace=invalid), self.assertRaises(ValueError):
+                planner(LEGACY + invalid)
+        both = trace + execution(SERIAL_SETTING) + execution(SERIAL_COUNT)
+        summary = planner(both, profile='serial-reads-counts')
+        self.assertEqual((1, 1), (summary['scoped_feature_queries'], summary['scoped_count_queries']))
 
     def test_tag_and_exact_guarded_setting_must_execute_consecutively_on_the_same_backend(self):
         for statement in (PAGE, COUNT):

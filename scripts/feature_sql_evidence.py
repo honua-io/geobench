@@ -113,10 +113,11 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
     Backend IDs keep concurrent health checks from breaking batch attribution.
     """
     # Only points require both automatic scopes. Ordered line and polygon
-    # counts may independently request serial planning unless opted out.
+    # counts and pages can independently request serial planning under load.
     automatic = profile == 'automatic-bounded' and not nonpoint
     expected_settings = honua_planner_settings(profile)
     serial_counts = 'max_parallel_workers_per_gather' in expected_settings['count']
+    serial_pages = 'max_parallel_workers_per_gather' in expected_settings['feature']
     if nonpoint and profile == 'automatic-bounded':
         expected_settings = honua_planner_settings('baseline')
     expected = {kind for kind, settings in expected_settings.items() if settings}
@@ -137,21 +138,25 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
     ordered = Counter()
     for backend, statement in executed_records(trace):
         if statement.startswith(ORDERED_TAGS) or backend in pending_ordered:
-            tag = pending_ordered.pop(backend, None)
-            if not tag or not statement.startswith(tag):
+            allowed = pending_ordered.pop(backend, ())
+            tag = next((marker for marker in allowed if statement.startswith(marker)), None)
+            if not tag:
                 raise ValueError('Missing paired custom plan setting or ordered viewport query')
-            kind = ordered_viewport_kind(statement, tag)
-            if tag == SERIAL_ORDERED_COUNT_TAG and 'count' in expected:
+            if ((tag == SERIAL_ORDERED_COUNT_TAG and not serial_counts) or
+                    (tag == SERIAL_ORDERED_PAGE_TAG and not serial_pages)):
+                raise ValueError('Unexpected serial Honua ordered viewport plan')
+            kind = ordered_viewport_kind(statement, tag, gsr=gsr)
+            if tag in (SERIAL_ORDERED_COUNT_TAG, SERIAL_ORDERED_PAGE_TAG) and kind in expected:
                 observed[kind] += 1
             else:
                 ordered[kind] += 1
             continue
         if 'plan_cache_mode' in statement.lower():
-            tag = ORDERED_POLICIES.get(' '.join(statement.split()).removesuffix(';'))
-            if tag:
-                if not nonpoint or backend in pending or (tag == SERIAL_ORDERED_COUNT_TAG and not serial_counts):
+            tags = ORDERED_POLICIES.get(' '.join(statement.split()).removesuffix(';'))
+            if tags:
+                if not nonpoint or backend in pending:
                     raise ValueError('Unexpected or unpaired Honua custom plan setting')
-                pending_ordered[backend] = tag
+                pending_ordered[backend] = tags
                 continue
             # Reads of current_setting and settings quoted in log messages
             # are not evidence of a plan change.
@@ -396,11 +401,12 @@ SERIAL_ORDERED_COUNT_SETTING = (
     ", pg_catalog.set_config('jit', 'off', true)"
 )
 SERIAL_ORDERED_COUNT_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-count */'
+SERIAL_ORDERED_PAGE_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-page */'
 ORDERED_POLICIES = {
-    ORDERED_SETTING: ORDERED_TAG,
-    SERIAL_ORDERED_COUNT_SETTING: SERIAL_ORDERED_COUNT_TAG,
+    ORDERED_SETTING: (ORDERED_TAG,),
+    SERIAL_ORDERED_COUNT_SETTING: (SERIAL_ORDERED_COUNT_TAG, SERIAL_ORDERED_PAGE_TAG),
 }
-ORDERED_TAGS = tuple(ORDERED_POLICIES.values())
+ORDERED_TAGS = tuple(tag for tags in ORDERED_POLICIES.values() for tag in tags)
 # Pin the v2 source-query SELECT lists, including operators, literals and binds
 # that query_tokens omits. SHA-256 covers the two whitespace-normalized parts
 # on either side of ' AS geometry, '. See test_feature_ordered_viewport for
@@ -416,7 +422,7 @@ ORDERED_ATTRIBUTES = {
 }
 
 
-def ordered_viewport_kind(statement, tag):
+def ordered_viewport_kind(statement, tag, *, gsr=False):
     """Match the pinned v2 SQL, including binds. The log omits actual limit and offset values."""
     sql = ' '.join(statement.split()).removesuffix(';')
     tables = relations(query_tokens(statement))
@@ -426,19 +432,23 @@ def ordered_viewport_kind(statement, tag):
     transformed = INTERSECTS.replace(ENVELOPE, 'ST_Transform(ST_MakeEnvelope($12, $13, $14, $15, 3857), 4326)')
     for predicate in (INTERSECTS, transformed):
         source = f'FROM "public"."{table}" WHERE ({predicate})'
-        # Counts omit the eleven attribute binds. Only the original policy
-        # can also be paired with a page.
+        # Counts omit the eleven attribute binds. Serial count and page
+        # markers share the settings but cannot stand in for each other.
         count_source = re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) - 11}', source)
-        if sql == f'{tag} COUNT(*)::bigint {count_source}':
+        if tag != SERIAL_ORDERED_PAGE_TAG and sql == f'{tag} COUNT(*)::bigint {count_source}':
             return 'count'
         if tag == SERIAL_ORDERED_COUNT_TAG:
             continue
+        # GeoServices REST can retain its explicit where=1=1 filter.
+        # Match only the exact folded constant in the inner page query.
+        if gsr and 'WHERE (TRUE) AND (' in sql:
+            source = f'FROM "public"."{table}" WHERE (TRUE) AND ({predicate})'
         suffix = ('FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", '
                   f'{ORDERED_COLUMNS[table]}, "created_at", "updated_at", "country_code", "description", '
                   f'"id" AS "__honua_page_order_0" {source} ORDER BY "__honua_page_order_0" ASC '
                   'LIMIT $16 OFFSET $17) AS page_source ORDER BY page_source."__honua_page_order_0" ASC')
         if sql.endswith(' ' + suffix):
-            projection = sql.removeprefix(ORDERED_TAG + ' ').removesuffix(' ' + suffix)
+            projection = sql.removeprefix(tag + ' ').removesuffix(' ' + suffix)
             geometry, separator, attributes = projection.partition(' AS geometry, ')
             if not separator or hashlib.sha256(geometry.encode()).hexdigest() not in ORDERED_GEOMETRY:
                 raise ValueError(f'Unexpected Honua ordered viewport ID or geometry projection for {table}')
