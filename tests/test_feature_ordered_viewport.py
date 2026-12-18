@@ -25,6 +25,16 @@ SERIAL_SETTING = SETTING + SERIAL_WORKERS + JIT_OFF
 SERIAL_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-count */'
 SERIAL_COUNT = COUNT.replace(TAG, SERIAL_TAG)
 SERIAL_PAGE_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-page */'
+INSIDE_COUNT = one_line('''
+    SELECT ALL /* honua:custom-ordered-viewport */ COUNT(*)::bigint FROM "public"."bench_parcels"
+    WHERE (("geom"::geometry @ ST_MakeEnvelope($5, $6, $7, $8, 4326)
+    AND ST_SRID("geom"::geometry) = 4326 AND NOT ST_IsEmpty("geom"::geometry)
+    AND CASE GeometryType("geom"::geometry)
+    WHEN 'LINESTRING' THEN ST_Length("geom"::geometry) WHEN 'MULTILINESTRING' THEN ST_Length("geom"::geometry)
+    WHEN 'POLYGON' THEN ST_Perimeter("geom"::geometry) WHEN 'MULTIPOLYGON' THEN ST_Perimeter("geom"::geometry)
+    ELSE 'Infinity'::float8 END < 'Infinity'::float8)
+    OR ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))
+''')
 # Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
 # type checks and the two Web Mercator point cases without copying whole logs.
 NATIVE = one_line('''
@@ -187,6 +197,30 @@ class OrderedViewportTests(unittest.TestCase):
                        execution(SETTING + JIT_OFF + SERIAL_WORKERS)):
             with self.subTest(before=before), self.assertRaises(ValueError):
                 planner(LEGACY + before + execution(SERIAL_COUNT))
+
+    def test_contained_counts_keep_the_exact_fallback_and_backend_settings(self):
+        for source in ('bench_parcels', 'bench_roads', 'bench_admin_boundaries'):
+            for tag, setting in [(TAG, SETTING), (SERIAL_TAG, SERIAL_SETTING)]:
+                sql = INSIDE_COUNT.replace(TAG, tag)
+                trace = LEGACY + execution(setting) + execution(sql)
+                with self.subTest(source=source, tag=tag):
+                    summary = planner(trace.replace('bench_parcels', source), source)
+                    self.assertEqual(1, summary['scoped_count_queries'])
+                    self.assertEqual(0, summary['scoped_feature_queries'])
+
+    def test_contained_counts_reject_other_sources_binds_shortcuts_or_markers(self):
+        for sql in (INSIDE_COUNT.replace('bench_parcels', 'bench_points'),
+                    INSIDE_COUNT.replace('$5', '$1'), INSIDE_COUNT.replace('$4', '$8'),
+                    INSIDE_COUNT.replace(' @ ', ' && '), INSIDE_COUNT.replace(' = 4326', ' = 3857'),
+                    INSIDE_COUNT.replace('NOT ST_IsEmpty', 'ST_IsEmpty'),
+                    INSIDE_COUNT.replace('ST_Perimeter', 'ST_Area'),
+                    INSIDE_COUNT.replace('< ', '<= '), INSIDE_COUNT.replace('ST_Intersects', 'ST_Touches'),
+                    INSIDE_COUNT.split(' OR ST_Intersects')[0] + ')', INSIDE_COUNT + ' OR TRUE'):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
+                planner(LEGACY + execution(SETTING) + execution(sql))
+        for tag, setting in [(TAG, SERIAL_SETTING), (SERIAL_TAG, SETTING), (SERIAL_PAGE_TAG, SERIAL_SETTING)]:
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                planner(LEGACY + execution(setting) + execution(INSIDE_COUNT.replace(TAG, tag)))
 
     def test_serial_setting_requires_its_own_exact_count_and_never_a_page(self):
         for sql in (COUNT, PAGE, PAGE.replace(TAG, SERIAL_TAG), SERIAL_COUNT.replace(SERIAL_TAG, 'SELECT'),
