@@ -10,6 +10,7 @@ import { Rate, Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmtsGetTileRequest } from "./wms-helpers.js";
+import { sampleTile } from "./tile-samples.js";
 
 var errorRate = new Rate("errors");
 var responseTime = new Trend("wmts_response_time", true);
@@ -88,6 +89,7 @@ export var options = {
   scenarios: buildScenarios(),
   thresholds: Object.assign({
     errors: ["rate<=0"],
+    "http_reqs{phase:warmup}": ["count>0"],
   }, scenarioThresholds),
 };
 
@@ -105,7 +107,10 @@ function runTile(scenario) {
     tileRow: scenario.tileRow,
   });
 
+  req.headers = {};
   var res = http.get(req.url, {
+    headers: req.headers,
+    redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
   });
@@ -123,8 +128,11 @@ function runTile(scenario) {
     },
   });
 
-  errorRate.add(!ok, { tile_level: scenario.id });
-  responseTime.add(res.timings.duration, { tile_level: scenario.id });
+  // Scenario tags attach tile_level only during measurement. The warmup still
+  // contributes to the global zero-error gate.
+  errorRate.add(!ok);
+  responseTime.add(res.timings.duration);
+  if (ok) sampleTile(SERVER_NAME, "wmts", scenario.id, req, res, 1);
 }
 
 export function z0Tile() {

@@ -72,7 +72,7 @@ DIAGNOSTICS="${DIAGNOSTICS:-0}"
 DIAGNOSTICS_INTERVAL_SECONDS="${DIAGNOSTICS_INTERVAL_SECONDS:-2}"
 RESUME_EXISTING="${RESUME_EXISTING:-0}"
 CACHE_TIER_DEFAULT="${CACHE_TIER_DEFAULT:-${CACHE_TIER:-baseline}}"
-WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-warm_tile_cache}"
+WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-native_tile_delivery}"
 WMTS_CACHE_POLICY="${WMTS_CACHE_POLICY:-warm}"
 if [ "${GEOSERVER_GSR_ENABLED:-0}" = "1" ]; then
   export GEOSERVER_IMAGE="${GEOSERVER_IMAGE:-docker.osgeo.org/geoserver:3.0.x}"
@@ -101,6 +101,12 @@ echo "  Resume:     ${RESUME_EXISTING}"
 echo ""
 
 cd "${PROJECT_DIR}"
+
+case " ${TESTS[*]} " in
+  *" wmts "*|*" mvt-tiles "*)
+    export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}docker-compose.tiles.yml"
+    ;;
+esac
 
 STACK_ACTIVE=0
 DIAGNOSTICS_MONITOR_PID=""
@@ -346,6 +352,8 @@ build_k6_env_flags() {
     HONUA_WMTS_LAYER
     HONUA_WMTS_TILE_MATRIX_SET
     HONUA_WMTS_TILE_MATRIX_PREFIX
+    GEOSERVER_WMTS_LAYER
+    GEOSERVER_WMTS_TILE_MATRIX_SET
     WCS_DURATION
     WCS_WARMUP
     WCS_VUS
@@ -610,7 +618,7 @@ import sys
 
 output_path = sys.argv[1]
 default_cache_tier = os.environ.get("GEOBENCH_CACHE_TIER_DEFAULT", "baseline")
-wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "warm_tile_cache")
+wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "native_tile_delivery")
 wmts_cache_policy = os.environ.get("GEOBENCH_WMTS_CACHE_POLICY", "warm")
 default_concurrent_workloads = ["bbox", "equality", "range", "like"]
 default_concurrent_mix = {
@@ -675,7 +683,8 @@ tests = os.environ.get("GEOBENCH_TESTS", "").split()
 test_metadata = {}
 for test in tests:
     entry = {
-        "cache_tier": wmts_cache_tier if test == "wmts" else default_cache_tier,
+        "cache_tier": (wmts_cache_tier if test == "wmts" else
+                       "native_tile_delivery" if test == "mvt-tiles" else default_cache_tier),
     }
     profile = TEST_PROFILES.get(test)
     if profile:

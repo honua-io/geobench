@@ -9,6 +9,8 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tile_evidence import tile_settings
+
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -36,6 +38,10 @@ def main():
             "cpus": container["HostConfig"]["NanoCpus"] / 1e9,
             "memory_bytes": container["HostConfig"]["Memory"],
         }
+        if service == "honua":
+            settings = tile_settings(container["Config"].get("Env") or ())
+            if settings:
+                services[service]["tile_settings"] = settings
         if service == "geoserver":
             # An opt-in raster profile controls native allocations outside the Java heap.
             allocator = {}

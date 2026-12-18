@@ -16,7 +16,7 @@ from benchmark_config import KNOWN_TRACKS, supports_test
 from generator_ssh import K6_IMAGE, generator_config, probe_generator, run_k6
 
 SUPPORT_SCRIPTS = ("helpers", "deterministic", "duration-helpers", "wms-helpers",
-                   "wfs-helpers", "geoservices-helpers", "raster-helpers", "map-samples")
+                   "wfs-helpers", "geoservices-helpers", "raster-helpers", "map-samples", "tile-samples")
 READ_ONLY = KNOWN_TRACKS - {"mixed-read-write", "rbac-rls", "wcs", "cog-export"}
 
 

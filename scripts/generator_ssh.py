@@ -113,6 +113,10 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
     workload.extend(["--tag", f"server={server}", "--tag", f"test={suite}", "--tag", f"run={run}",
                      "--quiet", f"/tests/{suite}.js"])
     receipt.update(server=server, suite=suite, run=run, endpoint=endpoint)
+    if suite in ("wmts", "mvt-tiles"):
+        from tile_evidence import tile_env
+
+        receipt["tile_env"] = tile_env(suite, env)
     receipts = output.parent / "generators"
     receipts.mkdir(exist_ok=True)
     receipt_path = receipts / output.name

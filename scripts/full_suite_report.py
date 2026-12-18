@@ -124,8 +124,8 @@ TITLES = {
 }
 
 NOTES = {
-    "benchmark-wmts": ("Delivery diagnostic only. Honua renders each request. GeoServer can reuse "
-                       "GeoWebCache tiles. This comparison cannot isolate rendering speed."),
+    "benchmark-wmts": ("Delivery diagnostic only. This includes each server’s native tile caching "
+                       "behavior and cannot isolate rendering speed."),
     "benchmark-mvt-tiles": ("This measures delivery through VectorTileServer and GeoWebCache TMS. "
                             "The encoders can include different features beyond the tile edge. "
                             "Compression also differs."),
@@ -219,8 +219,8 @@ def reason(cell, coverage, *, supplemental=False):
 
 
 def cache_tier(job):
-    # The WMTS warm-up label describes the request pattern. Only GeoServer
-    # can reuse rendered WMTS tiles here. MVT also uses a native tile route.
+    # Both tracks exercise native routes. Warmup alone does not establish
+    # identical caching behavior on those routes.
     if job in ("benchmark-wmts", "benchmark-mvt-tiles"):
         return "native_tile_delivery"
     return "baseline"
@@ -286,7 +286,7 @@ def flag_endpoint_differences(primary):
         elif name.startswith("benchmark-geoservices-identify/"):
             row["diagnostic_reason"] = "Identify checks the response format without comparing selected features"
         elif name.startswith("benchmark-wmts/"):
-            row["diagnostic_reason"] = "Honua renders each request and GeoServer can reuse tiles"
+            row["diagnostic_reason"] = "WMTS includes each server’s native caching behavior"
         elif name.startswith("benchmark-mvt-tiles/"):
             row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
 

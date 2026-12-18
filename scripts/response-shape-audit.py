@@ -28,6 +28,7 @@ from raster_source_evidence import (
     aligned_difference,
     verify_source_window,
 )
+from tile_evidence import WMTS
 from wcs_request import coverage_url
 
 DEFAULT_IMAGE_SIZE = 256
@@ -646,27 +647,28 @@ def wmts_requests(server: ServerConfig) -> list[dict[str, str]]:
         return []
     honua = server.name == "honua"
     path = env("HONUA_WMTS_PATH", "/ogc/services/default/wmts") if honua else "/geoserver/gwc/service/wmts"
-    prefix = os.getenv("HONUA_WMTS_TILE_MATRIX_PREFIX", "") if honua else "EPSG:900913:"
+    grid = env("HONUA_WMTS_TILE_MATRIX_SET", "WebMercatorQuad") if honua else env("GEOSERVER_WMTS_TILE_MATRIX_SET", "EPSG:900913")
+    prefix = os.getenv("HONUA_WMTS_TILE_MATRIX_PREFIX", "") if honua else grid + ":"
+    selected = selected_csv("WMTS_SCENARIOS", ",".join(WMTS)) if env("WMTS_SCENARIOS", "") else set(WMTS)
     params = {
         "SERVICE": "WMTS",
         "VERSION": "1.0.0",
         "REQUEST": "GetTile",
         "LAYER": env("HONUA_WMTS_LAYER", "default:bench_points") if honua else env("GEOSERVER_WMTS_LAYER", "geobench:bench_points"),
         "STYLE": "default" if honua else "",
-        "TILEMATRIXSET": env("HONUA_WMTS_TILE_MATRIX_SET", "WebMercatorQuad") if honua else "EPSG:900913",
-        "TILEMATRIX": f"{prefix}0",
-        "TILECOL": 0,
-        "TILEROW": 0,
-        "FORMAT": "image/png",
+        "TILEMATRIXSET": grid,
     }
     return [
         {
             "family": "raster",
             "protocol": "wmts",
             "suite": "wmts",
-            "request": "z0",
-            "url": f"{server.base_url}{path}?{urllib.parse.urlencode(params)}",
-        },
+            "request": level,
+            "url": f"{server.base_url}{path}?" + urllib.parse.urlencode({
+                **params, "TILEMATRIX": prefix + level[1:], "TILECOL": x, "TILEROW": y, "FORMAT": "image/png",
+            }),
+        }
+        for level, (x, y) in WMTS.items() if level in selected
     ]
 
 

@@ -195,11 +195,47 @@ summaries and logs. Verify it from the root of the tiles archive with
 
 ### Tile delivery
 
+Report WMTS and vector tiles separately as `native_tile_delivery`. Warmup
+primes the same request paths on each server. Each server can apply its
+own caching and encoding rules, so these timings cannot isolate rendering
+speed. Keep them separate from the ranked comparisons.
+
+#### Evidence for a new full-suite run
+
+Use `scripts/run-benchmark.sh` with the generated plan. The runner adds
+`docker-compose.tiles.yml` for tile tests. Retain the running container
+settings, generator receipts, sealed k6 logs and summaries for both
+calibration and measurement. The first warmup cycle records the response
+bodies in the log. The first measured cycle records their SHA-256 digests.
+Replay checks the actual request route and headers, matches the measured
+digests to the warmup bodies, then decodes each distinct tile. Every request
+also gets status, content type and structural checks during the run. The
+decoded checks apply to sampled responses. They do not inspect every body.
+Earlier runs without this evidence remain useful as diagnostics.
+
+WMTS repeats one XYZ tile per zoom, `(0,0,0)`, `(1,1,0)` and `(2,0,1)`.
+Replay projects the seed-42 fixture and checks PNG dimensions, point
+coverage, symbol color and unexpected marks. Symbols centered just beyond
+the antimeridian can overlap the edge. The check allows that overlap only
+at positions predicted by the fixture.
+
+At each vector zoom the clients share a repeating city sequence of New
+York, Paris, Tokyo, São Paulo and Sydney. Replay checks the counts for
+every location, including a partial final cycle. It validates the layer,
+IDs, all source fields and projected coordinates at extent 4096. The
+108-unit encoder buffer extends beyond the visible tile. At the outer
+edges of GeoWebCache’s four-by-four metatiles the effective buffer is
+96 units. Replay uses unrounded source coordinates for exact membership
+at all four edges and permits rounding the encoded positions by half a
+coordinate unit. Every visible source point must be present.
+
+#### Historical probes at Honua `801c51b`
+
 GeoWebCache is enabled for the tiles group, including the vector tile
 MIME type on the published layer. The WMTS workload repeatedly requests
-three fixed tiles. The harness label `warm_tile_cache` describes the
-request pattern. GeoWebCache can serve cached responses. Honua's Classic
-WMTS handler renders the points on every tile request. The three probe
+three fixed tiles. The earlier harness label `warm_tile_cache` described
+the request pattern. GeoWebCache could serve cached responses. Honua's
+Classic WMTS handler rendered the points on every tile request. The three probe
 pairs were 256 by 256 PNGs with the same dominant symbol color and
 nontransparent pixel counts within 2.3%.
 

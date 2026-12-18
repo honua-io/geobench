@@ -1433,7 +1433,9 @@ def load_run_metadata(results_dir):
     # that failed before producing their first result file.
     for test in ordered_tests(set(raw_tests) | set(observed_tests)):
         raw_entry = raw_tests.get(test) if isinstance(raw_tests.get(test), dict) else {}
-        cache_tier = raw_entry.get("cache_tier") or ("warm_tile_cache" if test == "wmts" else default_cache_tier)
+        cache_tier = raw_entry.get("cache_tier") or (
+            "native_tile_delivery" if test in ("wmts", "mvt-tiles") else default_cache_tier
+        )
         entry = dict(raw_entry)
         entry["cache_tier"] = cache_tier
         wmts_cache_policy = raw_entry.get("wmts_cache_policy") or metadata.get("wmts_cache_policy")
@@ -1453,7 +1455,7 @@ def add_cache_tier_section(lines, run_metadata):
 
     lines.append("## Cache Tiers")
     lines.append("")
-    lines.append(f"Default non-WMTS tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
+    lines.append(f"Default non-tile tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
     lines.append("")
     lines.append("| Test | Cache tier | Notes |")
     lines.append("| --- | --- | --- |")

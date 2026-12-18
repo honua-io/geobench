@@ -53,6 +53,7 @@ import k6_results
 import paired_features
 import point_map_evidence
 import raster_identity
+import tile_evidence
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -110,6 +111,9 @@ def benchmark_job(track, scenarios):
         "WMTS_CACHE_POLICY": "warm", "RESULT_TIMESTAMP": "<campaign>",
         f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
     }
+    if track in tile_evidence.TRACKS:
+        env.update(tile_evidence.REQUEST_ENV[track])
+        env.update(HONUA_PORT="8081", GEOSERVER_PORT="8082", WMTS_CACHE_TIER="native_tile_delivery")
     if track == "wms-filtered":
         env["WMS_FILTERED_ENCODING"] = "cql"
     if track == "concurrent":
@@ -359,7 +363,7 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
 def check_scenarios(track, entry, rows, scenarios):
     spec = PLAN["benchmark"]
     check_fields(entry, {
-        "cache_tier": "warm_tile_cache" if track in spec["warm_tile_cache"] else "baseline",
+        "cache_tier": "native_tile_delivery" if track in spec["native_tile_delivery"] else "baseline",
         "scenario_duration_seconds": float(spec["measurement"]), "warmup_duration_seconds": float(spec["warmup"]),
     })
     if track == "wmts":
@@ -486,13 +490,10 @@ def check_benchmark_log(directory, server, track, name, receipt):
     """Verify the complete k6 output on every track collected after log sealing was added."""
     if "log_sha256" not in receipt:
         runtime = load(directory / f"{server}-runtime.json")
-        # Only the retained base tracks and the original pinned tile tools predate sealing.
+        # Only the retained base tracks predate sealing.
         base = {"spatial-bbox", "attribute-filter", "pagination", "concurrent", "wfs-getfeature", "wfs-filtered"}
         if (track in base and runtime["geobench_dirty"] is False
                 and runtime["geobench_commit"] == "c28461be9b5ad3a3949722553d3f72b5bee139ad"):
-            return
-        if (track in {"wmts", "mvt-tiles"} and directory.name.startswith("tiles-v6-")
-                and benchmark_snapshot(directory, runtime) is not None):
             return
         raise ValueError(f"missing log_sha256 for {name}")
     path = (directory / name).with_suffix(".log")
@@ -515,6 +516,10 @@ def benchmark(directory, jobs, cpus=None):
     for kind in ("boot_id", "docker_id"):
         require(generator[f"sut_{kind}"] != generator[f"generator_{kind}"], f"shared {kind}")
     results = check_raw(directory, metadata)
+    if tile_evidence.TRACKS.intersection(metadata["tests"]):
+        honua = load(directory / "honua-runtime.json")["services"]["honua"]
+        require(honua.get("tile_settings") == tile_evidence.TILE_SETTINGS,
+                "missing or incorrect Honua tile size and buffer controls")
     hashes = {}
     for server in SERVERS:
         require(results[server].keys() == metadata["tests"].keys(), f"{server} track mismatch")
@@ -542,6 +547,8 @@ def benchmark(directory, jobs, cpus=None):
             check_fields(receipt, {**generator, "server": server, "suite": track, "run": 1,
                                    "k6_status": 0, "summary_sha256": digest})
             check_benchmark_log(directory, server, track, name, receipt)
+            if track in tile_evidence.TRACKS:
+                tile_evidence.verify((directory / name).with_suffix(".log"), server, track, job, receipt, summary)
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),

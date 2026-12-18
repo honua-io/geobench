@@ -27,21 +27,27 @@ def require(condition, message):
         raise ValueError(message)
 
 
-@lru_cache(maxsize=1)
-def fixture():
-    import numpy as np
-
+def fixture_rows():
+    """Read the exact COPY rows, shared by the PNG and vector tile oracles."""
     with tempfile.TemporaryDirectory() as tmp:
         sql = Path(tmp) / "init.sql"
         with redirect_stderr(io.StringIO()):
             runpy.run_path(str(ROOT / "data/small/generate.py"))["generate"](sql, 100_000)
-        rows = []
         with sql.open() as stream:
             for line in stream:
                 fields = line.rstrip("\n").split("\t")
                 if len(fields) == 11 and fields[0].startswith("feature_"):
-                    lon, lat = fields[10].split("(")[1].rstrip(")").split()
-                    rows.append((float(lon), float(lat), int(fields[0][8:]), fields[1] == "park", float(fields[4])))
+                    yield fields
+
+
+@lru_cache(maxsize=1)
+def fixture():
+    import numpy as np
+
+    rows = []
+    for fields in fixture_rows():
+        lon, lat = fields[10].split("(")[1].rstrip(")").split()
+        rows.append((float(lon), float(lat), int(fields[0][8:]), fields[1] == "park", float(fields[4])))
     require(len(rows) == 100_000, "unexpected point fixture")
     rows.sort()
     lon, lat, ids, parks, temp = np.array(rows).T.copy()
