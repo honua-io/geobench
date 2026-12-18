@@ -414,6 +414,10 @@ ORDERED_TAGS = tuple(tag for tags in ORDERED_POLICIES.values() for tag in tags)
 ORDERED_GEOMETRY = {
     '941999c3f0165b657c0cb70eb29885c79068444519d7f718b237934fbf5f3113',  # id and native geometry
     '2f6b9da9a035db8422a8dc5d4314037de0da99a4df6321421c34892854b81752',  # id and EPSG:3857 geometry
+    # The same finite-geometry checks with Honua's empty bytea sentinel for
+    # omitted, non-null geometries. Pin the guard and fallback as well.
+    '4b2a8e1cdb6f93addfa020065fa1c6f3b3441a63c7cde97bfc2b9c19868fc342',  # native
+    '677d33f23c9cf85212c5e094b1dc218d4df4e68a768518a3413c7df8732573c6',  # EPSG:3857
 }
 ORDERED_ATTRIBUTES = {
     'bench_parcels': 'cfed2a13579326a9f157419d82e4385b49b67eb8547ffcce300aafa3a9763e83',

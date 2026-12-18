@@ -71,6 +71,21 @@ def planner(trace, source='bench_parcels', profile='automatic-bounded', **option
 
 
 class OrderedViewportTests(unittest.TestCase):
+    def test_ordered_pages_distinguish_omitted_geometry_from_null(self):
+        for projection in (NATIVE, MERCATOR):
+            guarded = projection.replace('ST_AsBinary(', 'COALESCE(ST_AsBinary(')
+            guarded += """, CASE WHEN "geom" IS NOT NULL THEN ''::bytea END)"""
+            page = PAGE.replace(NATIVE, guarded)
+            for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
+                trace = LEGACY + execution(setting) + execution(page.replace(TAG, tag))
+                with self.subTest(tag=tag, transformed=projection == MERCATOR):
+                    self.assertEqual(1, planner(trace)['scoped_feature_queries'])
+                    for before, after in (('IS NOT NULL', 'IS NULL'), ("''::bytea", "'0'::bytea"),
+                                          ('"geom" IS NOT NULL', '"id" IS NOT NULL'),
+                                          ('COALESCE(ST_AsBinary(', 'COALESCE(NULL, ST_AsBinary(')):
+                        with self.subTest(change=after), self.assertRaisesRegex(ValueError, 'geometry projection'):
+                            planner(trace.replace(before, after))
+
     def test_counts_and_pages_can_be_scoped_independently_on_interleaved_backends(self):
         pair = execution(SETTING, 42) + execution(SETTING, 99) + execution('SELECT 1', 73)
         pair += execution(PAGE, 99) + execution(COUNT, 42)
