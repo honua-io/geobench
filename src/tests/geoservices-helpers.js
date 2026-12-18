@@ -143,27 +143,10 @@ export function geoservicesChecks(request) {
 
 function identifyPayloadHasResults(response) {
   var payload = parsePayload(response);
-  if (!payload || typeof payload !== "object") {
-    return false;
-  }
-
-  if (payload.error) {
-    return false;
-  }
-
-  if (payload.results !== undefined) {
-    return true;
-  }
-
-  if (payload.layers !== undefined) {
-    return Array.isArray(payload.layers);
-  }
-
-  if (payload.features !== undefined) {
-    return Array.isArray(payload.features);
-  }
-
-  return false;
+  return !!payload && !payload.error && Array.isArray(payload.results) &&
+    payload.results.every(function (result) {
+      return result !== null && typeof result === "object" && !Array.isArray(result);
+    });
 }
 
 export function buildGeoservicesIdentifyRequest(params) {

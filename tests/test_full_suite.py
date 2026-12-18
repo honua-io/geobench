@@ -42,6 +42,119 @@ class MatrixTest(unittest.TestCase):
         path.write_text('{"honua":1.25,"geoserver":1.25e-3}')
         self.assertEqual(suite.load(path), {"honua": 1.25, "geoserver": 0.00125})
 
+    def test_non_map_logs_are_sealed_except_on_the_retained_base_pin(self):
+        name = "honua-pagination-run1.json"
+        log = (self.root / name).with_suffix(".log")
+        log.write_text("k6 output")
+        runtime = {"geobench_dirty": False, "geobench_commit": "a" * 40}
+        self.save("honua-runtime.json", runtime)
+
+        def verify(receipt, track="pagination"):
+            suite.check_benchmark_log(self.root, "honua", track, name, receipt)
+
+        with self.assertRaisesRegex(ValueError, "missing log_sha256"):
+            verify({})
+        receipt = {"log_sha256": suite.sha256(log)}
+        verify(receipt)
+        log.write_text("truncated")
+        with self.assertRaisesRegex(ValueError, "changed k6 log"):
+            verify(receipt)
+        runtime["geobench_commit"] = "c28461be9b5ad3a3949722553d3f72b5bee139ad"
+        self.save("honua-runtime.json", runtime)
+        verify({})
+        with self.assertRaisesRegex(ValueError, "changed k6 log"):
+            verify(receipt)
+        with self.assertRaisesRegex(ValueError, "missing log_sha256"):
+            verify({}, "wms-getmap")
+        self.save("honua-runtime.json", {**runtime, "geobench_dirty": True})
+        with self.assertRaisesRegex(ValueError, "missing log_sha256"):
+            verify({})
+
+    def test_ogc_windows_must_be_independent_of_each_other_and_the_controls(self):
+        controls = []
+        for server in suite.SERVERS:
+            receipt = {}
+            for group in suite.paired_features.GROUPS:
+                controls.append(suite.fingerprint([server, group]))
+                receipt[group] = [{"sha256": controls[-1]}]
+            self.save(f"calibration-{server}.json", receipt)
+        observed = suite.fingerprint("observer")
+        self.save("observer-honua-report.json", {"attempts": [
+            {"artifact_sha256": {"obs/bbox-warmup.jsonl": observed}}]})
+        attempts = []
+        for repetition in (1, 2):
+            for server in suite.SERVERS:
+                prefix = f"pair{repetition}-{server}"
+                files = {f"{prefix}/bbox-{phase}.jsonl": suite.fingerprint([prefix, phase])
+                         for phase in ("warmup", "measurement")}
+                attempts.append({"id": prefix, "artifact_sha256": files})
+
+        def verify():
+            suite.check_ogc_streams(self.root, {"scenarios": ["bbox"]}, attempts)
+
+        verify()
+        target = attempts[-1]
+        name = f"{target['id']}/bbox-measurement.jsonl"
+        for digest in (None, observed, *controls, *attempts[0]["artifact_sha256"].values(),
+                       *attempts[1]["artifact_sha256"].values()):
+            with self.subTest(digest=digest), self.assertRaisesRegex(ValueError, "missing or reused OGC"):
+                target["artifact_sha256"][name] = digest
+                verify()
+
+    def test_ogc_runtime_rejects_resealed_drift_in_each_role_and_database(self):
+        images = {role: {"id": f"sha256:{i:064x}"} for i, role in
+                  enumerate((*suite.SERVERS, "postgis", "k6"), 1)}
+        images["honua"]["labels"] = {"honua.runtime.compilation": "native-aot",
+                                     "org.opencontainers.image.revision": "a" * 40}
+        manifest = {"images": images, "dataset_sha256": "1" * 64, "generator_budget": suite.generator_budget(8),
+                    "host_identity": {"docker_engine": "engine"}, "corpus_key": "v1", "effective_compose": {}}
+        self.save("generator-probe.json", {"k6_image_id": images["k6"]["id"], "docker_cpus": 8})
+        database = {"analyzed": True, "rows": 100000, "settings": {"track_activity_query_size": "16384"}}
+        attempts = []
+
+        def seal(attempt, name, obj):
+            relative = f"{attempt['id']}/{name}"
+            attempt["artifact_sha256"][relative] = suite.sha256(self.save(relative, obj))
+
+        for server in suite.SERVERS:
+            attempt = {"id": f"pair1-{server}", "server": server, "repetition": 1, "cleaned": True,
+                       "artifact_sha256": {}, "database_fingerprint": suite.fingerprint(database)}
+            (self.root / attempt["id"]).mkdir()
+            services = {}
+            manifest["effective_compose"][server] = {"services": services}
+            runtime = {"docker_engine": "engine"}
+            for name, role in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
+                budget = manifest["generator_budget"] if name == "k6" else suite.BUDGET
+                services[name] = {}
+                runtime[name] = {"cpus": budget["cpus"], "memory": budget["memory_bytes"],
+                                 "image": images[role]["id"], "container": suite.fingerprint([server, name])}
+            if server == "honua":
+                runtime[server]["coreclr_mapped"] = False
+            seal(attempt, "runtime.json", runtime)
+            seal(attempt, "database.json", database)
+            attempts.append(attempt)
+
+        def verify():
+            suite.check_ogc_runtime(self.root, manifest, attempts)
+
+        verify()
+        honua = next(a for a in attempts if a["server"] == "honua")
+        original = suite.load(self.root / honua["id"] / "runtime.json")
+        for role, field, value in (("honua", "coreclr_mapped", True), ("honua", "image", images["geoserver"]["id"]),
+                                   ("postgis-honua", "memory", 1), ("postgis-honua", "cpuset", "1"),
+                                   ("k6", "cpus", 4), ("k6", "container", original["honua"]["container"])):
+            with self.subTest(role=role, field=field), self.assertRaises(ValueError):
+                seal(honua, "runtime.json", {**original, role: {**original[role], field: value}})
+                verify()
+        seal(honua, "runtime.json", original)
+        changed = {**database, "rows": 99999}
+        seal(honua, "database.json", changed)
+        with self.assertRaisesRegex(ValueError, "database receipt"):
+            verify()
+        honua["database_fingerprint"] = suite.fingerprint(changed)
+        with self.assertRaisesRegex(ValueError, "100K"):
+            verify()
+
     def test_benchmark_requires_the_declared_pool_minimum_on_both_servers(self):
         for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
             tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
@@ -1017,7 +1130,7 @@ class MatrixTest(unittest.TestCase):
             for i, spec in enumerate(specs):
                 fields = corpus["tables"][spec.get("table", corpus["table"])]["fields"]
                 request = {**spec, "fields": fields, "expected_count": 1, "expected_index": i}
-                request["url"] = suite.request_url(server, "gsr", request, f"http://{server}", corpus["limit"], corpus)
+                request["url"] = suite.request_url(server, "gsr", request, f"http://{server}:8080", corpus["limit"], corpus)
                 requests.append(request)
                 fail = server == "geoserver" and i == 1
                 rows.append({"id": spec["id"], "expected": 1, "returned": 50 if fail else 1,
@@ -1044,6 +1157,30 @@ class MatrixTest(unittest.TestCase):
                              "status": "passed" if server == "honua" else "failed"})
         self.save("attempts.json", attempts)
         return corpus, attempts, rows
+
+    def test_gsr_rejects_redirected_service_or_order_probe_even_with_matching_oracle(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        manifest = suite.load(self.root / "campaign.json")
+
+        def redirect(attempt, old, new, *, probe_only=False):
+            for filename in ("preflight-input.json", "oracle.json"):
+                name = f"{attempt['id']}/{filename}"
+                data = suite.load(self.root / name)
+                requests = data["preflight_requests"] if probe_only else data["requests"] + data["preflight_requests"]
+                for request in requests:
+                    request["url"] = request["url"].replace(old, new)
+                attempt["artifact_sha256"][name] = suite.sha256(self.save(name, data))
+
+        redirect(attempts[1], "geoserver:8080", "other:8080")
+        with self.assertRaisesRegex(ValueError, "incorrect geoserver GSR endpoint"):
+            suite.gsr_inputs(self.root, manifest, attempts)
+        manifest["isolated_generator"] = {"sut_host": "sut"}
+        redirect(attempts[0], "honua:8080", "sut:5001")
+        redirect(attempts[1], "other:8080", "sut:5002")
+        suite.gsr_inputs(self.root, manifest, attempts)
+        redirect(attempts[1], "sut:5002", "sut:5001", probe_only=True)
+        with self.assertRaisesRegex(ValueError, "incorrect geoserver GSR endpoint"):
+            suite.gsr_inputs(self.root, manifest, attempts)
 
     def test_failed_gsr_preflight_belongs_to_measured_images_and_harness(self):
         self.gsr_diagnostics()

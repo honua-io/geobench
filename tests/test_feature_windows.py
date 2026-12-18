@@ -1,4 +1,4 @@
-"""Tests for OGC window evidence and opt-in retention of failed v2 windows."""
+"""Tests for feature window evidence and opt-in retention of failed v2 OGC windows."""
 
 import contextlib
 import hashlib
@@ -27,7 +27,7 @@ def write(path, value):
     path.write_text(json.dumps(value))
 
 
-def sample(request, phase, *, invalid=False, drain=False, validated=False):
+def sample(request, phase, *, invalid=False, drain=False, validated=False, http=False):
     tags = {"request": request, "phase": phase, "scenario": "feature"}
     def emit(metric, value):
         return json.dumps({"type": "Point", "metric": metric, "data": {"value": value, "tags": tags}}) + "\n"
@@ -38,20 +38,23 @@ def sample(request, phase, *, invalid=False, drain=False, validated=False):
         body += emit("feature_validated_full", 1)
     if not drain:
         body += emit("feature_latency", 5)
+        if http:
+            body += emit("feature_http_req_duration", 4)
     return body
 
 
-class V1ReplayTests(unittest.TestCase):
+class FeatureReplayFixture:
     mixed = "mixed:vus:10"
 
-    def setUp(self):
+    def setup_workload(self, protocol, key):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.folder = self.directory / "pair1-honua"
         self.folder.mkdir()
-        corpus = json.loads((ROOT / "config" / "feature-corpus-v1.json").read_text())
-        self.plan = {"mode": "comparison", **MODES["comparison"], "protocol": "ogc", "corpus_key": "v1",
-                     "isolated_generator": {"sut_host": "sut"}, "corpus": corpus,
-                     "validation_sample_rate": 100, "scenarios": [self.mixed, "equality"]}
+        corpus = json.loads((ROOT / "config" / f"feature-corpus-{key}.json").read_text())
+        corpus = full_suite.protocol_corpus(corpus, protocol)
+        self.plan = {"mode": "comparison", **MODES["comparison"], "protocol": protocol, "corpus_key": key,
+                     "isolated_generator": {"sut_host": "sut"}, "corpus": corpus, "compression": "identity",
+                     "validation_sample_rate": 100, "scenarios": [self.mixed, corpus["requests"][0]["id"]]}
 
         def sql(statement):
             if statement.startswith("SELECT json_build_array"):
@@ -63,11 +66,14 @@ class V1ReplayTests(unittest.TestCase):
         config["preflight_requests"] = RUNNER["oracle"](probe, sql)["requests"]
         requests = config["requests"] + config["preflight_requests"]
         for request in requests:
-            request["url"] = RUNNER["request_url"]("honua", "ogc", request, "http://sut:8080", corpus=corpus)
+            request["url"] = RUNNER["request_url"]("honua", protocol, request, "http://sut:8080", corpus=corpus)
         write(self.folder / "oracle.json", config)
-        config.update(protocol="ogc", duration=1, drain=DRAIN_SECONDS, phase="warmup", vus=1,
-                      scenario=requests[0]["id"], validation_sample_rate=1, require_exact_count=True)
-        contract = [{"id": r["id"], "returned": 1, "expected": 1, "countMetadata": "number",
+        if key == "v2":
+            RUNNER["share_expected_values"](self.folder, config)
+        config.update(protocol=protocol, duration=1, drain=DRAIN_SECONDS, phase="warmup", vus=1,
+                      scenario=requests[0]["id"], validation_sample_rate=1, require_exact_count=protocol == "ogc")
+        metadata = "undefined" if protocol == "gsr" else "number"
+        contract = [{"id": r["id"], "returned": 1, "expected": 1, "countMetadata": metadata,
                      "encoding": "identity"} for r in requests]
         self.attempt = {"id": self.folder.name, "server": "honua", "repetition": 1, "status": "passed",
                         "response_contract": contract, "rows": {}}
@@ -90,9 +96,11 @@ class V1ReplayTests(unittest.TestCase):
             slots = config["mixed"] if config["scenario"] == "mixed" else [config["scenario"]]
             raw = self.folder / f"{label}.jsonl"
             # The second weighted sample starts at iteration 101 and completes in drain.
-            raw.write_text("".join(sample(slots[i % len(slots)], config["phase"], drain=i == 101,
+            raw.write_text("".join(sample(slots[i % len(slots)], config["phase"], drain=i == 101, http=protocol == "gsr",
                                           validated=i in (0, 101 if len(slots) > 1 else 100))
                                    for i in range(102)))
+            if protocol == "gsr":
+                write(self.folder / f"{label}-status.json", {"k6_status": 0, "points_sha256": paired_features.digest(raw)})
             return raw, checks
 
         with contextlib.redirect_stdout(io.StringIO()):
@@ -102,6 +110,11 @@ class V1ReplayTests(unittest.TestCase):
     def rehash(self):
         self.attempt["artifact_sha256"] = {str(p.relative_to(self.directory)): paired_features.digest(p)
                                            for p in self.folder.iterdir()}
+
+
+class V1ReplayTests(FeatureReplayFixture, unittest.TestCase):
+    def setUp(self):
+        self.setup_workload("ogc", "v1")
 
     def replay(self):
         self.rehash()
@@ -119,6 +132,7 @@ class V1ReplayTests(unittest.TestCase):
             self.rehash()
             write(self.directory / "attempts.json", [self.attempt])
             with (patch.object(full_suite, "feature_plan", return_value=self.plan),
+                  patch.object(full_suite, "check_ogc_runtime"), patch.object(full_suite, "check_ogc_streams"),
                   patch.object(paired_features, "verify_calibrations"), patch.object(paired_features, "verify_attempts"),
                   patch.object(evidence, "report", return_value=report) as audit):
                 self.assertEqual(full_suite.feature(self.directory, {job["id"]: job}), job["id"])
@@ -141,6 +155,23 @@ class V1ReplayTests(unittest.TestCase):
         write(oracle, source)
         with self.assertRaisesRegex(ValueError, "inline database oracle"):
             self.replay()
+
+    def test_rejects_rehashed_ambiguous_timed_inputs_and_raw_samples(self):
+        for suffix, field, replacement, message in [
+            ("-input.json", '"vus": 10', '"vus": 100, "vus": 10', "duplicate"),
+            ("-preflight.json", '"returned": 1', '"returned": 0, "returned": 1', "duplicate"),
+            (".jsonl", '"value": 1', '"value": 0, "value": 1', "duplicate"),
+            (".jsonl", '"value": 1', '"value": true', "Invalid sample"),
+            (".jsonl", '"value": 1', '"value": 1e999', "non-finite"),
+        ]:
+            with self.subTest(suffix=suffix, replacement=replacement):
+                path = self.folder / ("equality-measurement" + suffix)
+                original = path.read_text()
+                self.assertIn(field, original)
+                path.write_text(original.replace(field, replacement, 1))
+                with self.assertRaisesRegex(ValueError, message):
+                    self.replay()
+                path.write_text(original)
 
     def test_rejects_missing_or_wrong_drain_samples_even_when_summary_is_unchanged(self):
         for phase in ("warmup", "measurement"):
@@ -172,6 +203,70 @@ class V1ReplayTests(unittest.TestCase):
         write(path, checks)
         with self.assertRaisesRegex(ValueError, "semantic preflight"):
             self.replay()
+
+
+class GsrReplayTests(FeatureReplayFixture, unittest.TestCase):
+    def replay(self):
+        self.rehash()
+        full_suite.check_gsr_preflight(self.directory, self.plan, self.attempt)
+        return evidence.replay_recorded_attempt(self.directory, self.plan, self.attempt)
+
+    def test_requires_complete_successful_scheduled_preflight(self):
+        for key in ("v1", "v2"):
+            with self.subTest(key=key):
+                self.setup_workload("gsr", key)
+                self.assertEqual(self.replay(), {})
+                path = self.folder / "preflight-input.json"
+                config = json.loads(path.read_text())
+                write(path, dict(config, validation_sample_rate=100))
+                with self.assertRaisesRegex(ValueError, "unexpected GSR preflight settings"):
+                    self.replay()
+                write(path, config)
+                path = self.folder / "preflight-preflight.json"
+                checks = json.loads(path.read_text())
+                checks[-1]["failure"] = "wrong order"
+                write(path, checks)
+                with self.assertRaisesRegex(ValueError, "inconsistent honua preflight"):
+                    self.replay()
+                write(self.folder / "preflight.log", {"msg": "PREFLIGHT " + json.dumps(checks)})
+                with self.assertRaisesRegex(ValueError, "failed measurement preflight"):
+                    self.replay()
+
+    def test_replays_raw_windows_transfer_receipt_and_both_validation_schedules(self):
+        for key, phase in (("v1", "warmup"), ("v2", "measurement")):
+            with self.subTest(key=key, phase=phase):
+                self.setup_workload("gsr", key)
+                label = f"{self.mixed}-{phase}"
+                status = self.folder / f"{label}-status.json"
+                raw = self.folder / f"{label}.jsonl"
+                records = raw.read_text()
+                for metric, reason in (("feature_validated_full", "full validation sample"),
+                                       ("feature_http_req_duration", "HTTP durations")):
+                    raw.write_text("".join(line for line in records.splitlines(keepends=True)
+                                           if metric not in line or (metric == "feature_validated_full" and "drain" not in line)))
+                    write(status, {"k6_status": 0, "points_sha256": paired_features.digest(raw)})
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.replay()
+                raw.write_text(records)
+                for code, digest in ((99, paired_features.digest(raw)), (0, "0" * 64)):
+                    write(status, {"k6_status": code, "points_sha256": digest})
+                    with self.assertRaisesRegex(ValueError, "unsafe window"):
+                        self.replay()
+                write(status, {"k6_status": 0, "points_sha256": paired_features.digest(raw)})
+                path = self.folder / f"{label}-input.json"
+                write(path, dict(json.loads(path.read_text()), validation_sample_rate=1000))
+                with self.assertRaisesRegex(ValueError, "input differs"):
+                    self.replay()
+
+    def test_comparison_report_rejects_an_inconsistent_warmup(self):
+        self.setup_workload("gsr", "v1")
+        self.plan.update(servers=["honua"], binding="test", profile="baseline")
+        self.attempt["rows"][self.mixed]["warmup"]["throughput"] += 1
+        self.rehash()
+        with patch.object(evidence, "calibration_failures", return_value=[]):
+            report = evidence.report(self.directory, self.plan, [self.attempt], write=False)
+        self.assertFalse(report["publishable"])
+        self.assertTrue(any("mismatched raw scenario" in failure for failure in report["failures"]))
 
 
 class RecordWindowTests(unittest.TestCase):
@@ -253,6 +348,17 @@ class RecordWindowTests(unittest.TestCase):
             attempt["status"] = "invalid_measurements"
         return attempt
 
+    def test_ogc_exit_status_requires_one_integer(self):
+        attempt = self.execute()
+        folder = self.directory / attempt["id"]
+        path = folder / f"{self.target}-measurement-status.json"
+        original = path.read_text()
+        for raw in ('"k6_status": 99, "k6_status": 0', '"k6_status": false', '"k6_status": 0.0'):
+            with self.subTest(raw=raw):
+                path.write_text(original.replace('"k6_status": 0', raw))
+                with self.assertRaisesRegex(ValueError, "duplicate|unsafe window"):
+                    evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement")
+
     def test_remote_windows_require_fresh_complete_point_transfer(self):
         config = dict(self.base, record_invalid_windows=True, duration=180)
         label = "mixed:vus:10-warmup"
@@ -289,6 +395,12 @@ class RecordWindowTests(unittest.TestCase):
             self.assertFalse(receipt.exists())
             raw.unlink()
             transfer = "complete"
+            run()
+            self.assertEqual(json.loads(receipt.read_text()), {"k6_status": 0, "points_sha256": digest})
+            # A successful GSR window requires the same receipt without opting in to retaining failed windows.
+            raw.unlink()
+            receipt.unlink()
+            config = dict(self.base, protocol="gsr", require_exact_count=False, duration=180)
             run()
             self.assertEqual(json.loads(receipt.read_text()), {"k6_status": 0, "points_sha256": digest})
 

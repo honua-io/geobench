@@ -64,7 +64,10 @@ class ReviewTables(unittest.TestCase):
         cells["feature-wms/mixed:vus:50"] = {"status": "withheld"}
         report.flag_endpoint_differences(cells)
         marked = {name for name, row in cells.items() if "diagnostic_reason" in row}
-        self.assertEqual(len(marked), 16)
+        self.assertEqual(len(marked), 19)
+        for size in ("small", "medium", "large"):
+            self.assertIn(f"benchmark-geoservices-identify/{size}", marked)
+            self.assertNotIn(f"benchmark-geoservices-query/{size}", marked)
         self.assertIn("benchmark-mvt-tiles/z4", marked)
         self.assertIn("benchmark-mvt-tiles/z14", marked)
         self.assertIn("feature-wms/mixed:vus:1", marked)

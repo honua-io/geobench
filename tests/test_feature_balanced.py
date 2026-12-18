@@ -125,6 +125,7 @@ class RotatingControls(unittest.TestCase):
         def verify():
             paired.write(self.directory / "attempts.json", attempts)
             with (patch.object(full_suite, "feature_plan", return_value=self.plan),
+                  patch.object(full_suite, "check_ogc_runtime"), patch.object(full_suite, "check_ogc_streams"),
                   patch.object(paired, "verify_calibrations"), patch.object(paired, "verify_attempts"),
                   patch.object(evidence, "report", return_value=report)):
                 return full_suite.feature(self.directory, {job["id"]: job})
@@ -159,6 +160,16 @@ class RotatingControls(unittest.TestCase):
         paired.write(path, values)
         target["artifact_sha256"][name] = paired.digest(path)
         with self.assertRaisesRegex(ValueError, "database oracle"):
+            verify()
+        # Rewriting the source as well gives one self-consistent fixture with
+        # the wrong ordered result, even though the page length is unchanged.
+        name = f"{target['id']}/oracle.json"
+        path = self.directory / name
+        oracle = paired.read(path)
+        oracle["requests"][0]["expected"] = values[0]
+        paired.write(path, oracle)
+        target["artifact_sha256"][name] = paired.digest(path)
+        with self.assertRaisesRegex(ValueError, "ordered database answers differ"):
             verify()
 
     def collect(self, geo_p95=105, change_input=None, bad_transfer=False):

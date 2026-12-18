@@ -283,6 +283,8 @@ def flag_endpoint_differences(primary):
         if name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
                             "feature-wms/mixed:")):
             row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
+        elif name.startswith("benchmark-geoservices-identify/"):
+            row["diagnostic_reason"] = "Identify checks the response format without comparing selected features"
         elif name.startswith("benchmark-wmts/"):
             row["diagnostic_reason"] = "Honua renders each request and GeoServer can reuse tiles"
         elif name.startswith("benchmark-mvt-tiles/"):

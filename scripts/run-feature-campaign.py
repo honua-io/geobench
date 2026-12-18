@@ -442,7 +442,8 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     output = directory / (name + ".jsonl")
     recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
                  and name.endswith(("-warmup", "-measurement")))
-    verify_transfer = verify_transfer or recording or config.get("protocol") == "wms"
+    gsr_window = config.get("protocol") == "gsr" and name.endswith(("-warmup", "-measurement"))
+    verify_transfer = verify_transfer or recording or config.get("protocol") == "wms" or gsr_window
     if verify_transfer and (output.exists() or output.is_symlink()):
         raise ValueError(f"{name}: refusing to replace existing point stream")
     log_file = directory / (name + ".log")

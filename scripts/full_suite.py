@@ -314,16 +314,23 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
         require({k: r["vus"] for k, r in attempt["rows"].items()} == job["scenarios"], "scenario/VU mismatch")
     if manifest["protocol"] == "gsr":
         gsr_inputs(directory, manifest, attempts, benchmarks=benchmarks)
+        for attempt in attempts:
+            check_gsr_preflight(directory, manifest, attempt)
     paired_features.verify_calibrations(directory, manifest)
     if job["id"] == "feature-wms":
         point_map_evidence.sustained(directory, manifest, attempts)
-    if job["id"] == "feature-ogc":
+    if manifest["protocol"] == "ogc":
+        check_ogc_runtime(directory, manifest, attempts)
+        check_ogc_streams(directory, manifest, attempts)
+        oracles = set()
         for attempt in attempts:
-            check_v1_ogc_preflight(directory, manifest, attempt)
+            if job["id"] == "feature-ogc-v2":
+                check_v2_ogc_statistics(directory, attempt)
+                oracles.add(check_v2_ogc_preflight(directory, manifest, attempt))
+            else:
+                oracles.add(check_v1_ogc_preflight(directory, manifest, attempt))
+        require(len(oracles) == 1, "OGC ordered database answers differ across measurement attempts")
     if job["id"] == "feature-ogc-v2":
-        for attempt in attempts:
-            check_v2_ogc_statistics(directory, attempt)
-            check_v2_ogc_preflight(directory, manifest, attempt)
         for pattern in ("observer-*-report.json", "isolated-*-report.json"):
             for report_path in directory.glob(pattern):
                 for attempt in load(report_path)["attempts"]:
@@ -475,6 +482,24 @@ def raster_latencies(directory, group, name, server):
             for pair in group["pairs"]]
 
 
+def check_benchmark_log(directory, server, track, name, receipt):
+    """Verify the complete k6 output on every track collected after log sealing was added."""
+    if "log_sha256" not in receipt:
+        runtime = load(directory / f"{server}-runtime.json")
+        # Only the retained base tracks and the original pinned tile tools predate sealing.
+        base = {"spatial-bbox", "attribute-filter", "pagination", "concurrent", "wfs-getfeature", "wfs-filtered"}
+        if (track in base and runtime["geobench_dirty"] is False
+                and runtime["geobench_commit"] == "c28461be9b5ad3a3949722553d3f72b5bee139ad"):
+            return
+        if (track in {"wmts", "mvt-tiles"} and directory.name.startswith("tiles-v6-")
+                and benchmark_snapshot(directory, runtime) is not None):
+            return
+        raise ValueError(f"missing log_sha256 for {name}")
+    path = (directory / name).with_suffix(".log")
+    require(not path.is_symlink() and path.is_file() and path.stat().st_size > 0
+            and receipt["log_sha256"] == sha256(path), f"missing or changed k6 log for {name}")
+
+
 def benchmark(directory, jobs, cpus=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
@@ -516,8 +541,7 @@ def benchmark(directory, jobs, cpus=None):
             receipt = load(directory / "generators" / name)
             check_fields(receipt, {**generator, "server": server, "suite": track, "run": 1,
                                    "k6_status": 0, "summary_sha256": digest})
-            if track in point_map_evidence.TRACKS:
-                check_fields(receipt, {"log_sha256": sha256((directory / name).with_suffix(".log"))})
+            check_benchmark_log(directory, server, track, name, receipt)
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),
@@ -1006,6 +1030,67 @@ def semantic_receipt(directory, attempt, corpus, protocol):
     return failed, passed
 
 
+def check_ogc_runtime(directory, manifest, attempts):
+    """Bind every fresh OGC fixture to the campaign's images, resource budgets and database."""
+    images = manifest["images"]
+    labels = images["honua"]["labels"]
+    require(labels["honua.runtime.compilation"] == "native-aot"
+            and re.fullmatch("[0-9a-f]{40}", labels["org.opencontainers.image.revision"])
+            and re.fullmatch("[0-9a-f]{64}", manifest["dataset_sha256"]), "invalid OGC build or dataset")
+    ids = [images[role]["id"] for role in (*SERVERS, "postgis", "k6")]
+    require(len(set(ids)) == len(ids) and all(re.fullmatch("sha256:[0-9a-f]{64}", value) for value in ids),
+            "invalid OGC images")
+    probe = load(directory / "generator-probe.json")
+    require(probe["k6_image_id"] == images["k6"]["id"] and probe["docker_cpus"] >= manifest["generator_budget"]["cpus"],
+            "OGC generator image or CPU budget differs")
+    validate_database = runpy.run_path(str(HERE / "run-feature-campaign.py"))["validate_database"]
+    containers, databases = set(), set()
+    for attempt in attempts:
+        server = attempt["server"]
+        path = preflight_hashes(directory, attempt, ["runtime.json", "database.json"])
+        runtime = load(path / "runtime.json")
+        require(attempt["cleaned"] is True and runtime["docker_engine"] == manifest["host_identity"]["docker_engine"],
+                "invalid OGC fixture cleanup or Docker engine")
+        services = manifest["effective_compose"][server]["services"]
+        for name, role in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
+            actual = runtime[name]
+            budget = manifest["generator_budget"] if role == "k6" else BUDGET
+            check_fields(actual, {"image": images[role]["id"], "cpus": budget["cpus"], "memory": budget["memory_bytes"]})
+            container = actual["container"]
+            require(re.fullmatch("[0-9a-f]{64}", container) and container not in containers
+                    and actual.get("cpuset") == (services[name].get("cpuset") or None),
+                    f"invalid or reused OGC container or CPU placement: {name}")
+            containers.add(container)
+        if server == "honua":
+            require(runtime[server]["coreclr_mapped"] is False, "expected native Honua runtime")
+        database = load(path / "database.json")
+        require(database["analyzed"] is True and fingerprint(database) == attempt["database_fingerprint"],
+                "OGC database receipt differs from fixture")
+        validate_database(database, manifest["corpus_key"])
+        databases.add(attempt["database_fingerprint"])
+    require(len(databases) == 1, "OGC database fingerprints differ across measurement attempts")
+
+
+def check_ogc_streams(directory, manifest, attempts):
+    """The raw stream hashes replayed for each window must also be unique across the campaign."""
+    seen = set()
+    for server in SERVERS:
+        receipt = load(directory / f"calibration-{server}.json")
+        seen.update(row["sha256"] for group in paired_features.GROUPS for row in receipt[group])
+    for pattern in ("observer-*-report.json", "isolated-*-report.json"):
+        for report_path in directory.glob(pattern):
+            for attempt in load(report_path)["attempts"]:
+                seen.update(digest for name, digest in attempt["artifact_sha256"].items()
+                            if name.endswith(("-warmup.jsonl", "-measurement.jsonl")))
+    for attempt in attempts:
+        for scenario in manifest["scenarios"]:
+            for phase in ("warmup", "measurement"):
+                name = f"{attempt['id']}/{scenario}-{phase}.jsonl"
+                digest = attempt["artifact_sha256"].get(name)
+                require(digest and digest not in seen, f"missing or reused OGC point stream: {name}")
+                seen.add(digest)
+
+
 def _checked_ogc_preflight(directory, manifest, attempt):
     """Independently verify the baseline used to check this fixture's timed k6 inputs."""
     corpus = manifest["corpus"]
@@ -1024,6 +1109,14 @@ def _checked_ogc_preflight(directory, manifest, attempt):
     return path, config, load(path / "oracle.json")
 
 
+def ogc_oracle_fingerprint(source):
+    # Ports and product routes differ. Everything else, including the boundary
+    # coordinates, exact matched count and all ordered fields, must agree.
+    return fingerprint({section: [{k: v for k, v in request.items() if k != "url"}
+                                  for request in source[section]]
+                        for section in ("requests", "preflight_requests")})
+
+
 def check_v1_ogc_preflight(directory, manifest, attempt):
     # v1 embeds each expected page in every k6 input, without a separate values file.
     _, config, source = _checked_ogc_preflight(directory, manifest, attempt)
@@ -1033,6 +1126,7 @@ def check_v1_ogc_preflight(directory, manifest, attempt):
     require(set(source) == set(manifest["corpus"]) | {"preflight_requests"}
             and fingerprint(inline) == fingerprint(source),
             f"{attempt['id']}: measurement input differs from the inline database oracle")
+    return ogc_oracle_fingerprint(source)
 
 
 def check_v2_ogc_preflight(directory, manifest, attempt):
@@ -1042,8 +1136,9 @@ def check_v2_ogc_preflight(directory, manifest, attempt):
     queries = source["requests"] + source["preflight_requests"]
     for request, value, query in zip(requests, values, queries, strict=True):
         expected = {k: v for k, v in request.items() if k not in ("expected_index", "expected_count")}
-        require("expected" not in request and query == dict(expected, expected=value),
+        require("expected" not in request and fingerprint(query) == fingerprint(dict(expected, expected=value)),
                 f"{attempt['id']}: measurement input differs from the database oracle")
+    return ogc_oracle_fingerprint(source)
 
 
 def additional_failure(attempt, failed):
@@ -1081,10 +1176,37 @@ def check_geoservices_deployment(benchmarks, ids, source, *, harness=None):
     require(matched, f"no measured GeoServices deployment for {source}")
 
 
-def gsr_oracle(path, v2):
+def check_gsr_target(manifest, server, config):
+    """Pin every page, including the order probe, to the same deployed service."""
+    requests = config["requests"] + config["preflight_requests"]
+    urls = [urlparse(r["url"]) for r in requests]
+    isolated = manifest.get("isolated_generator")
+    target = f"{server}:8080"
+    if isolated:
+        require(urls and urls[0].port, f"missing {server} GSR service port")
+        target = f"{isolated['sut_host']}:{urls[0].port}"
+    require(urls and all(url.scheme == "http" and url.netloc == target for url in urls),
+            f"incorrect {server} GSR endpoint")
+
+
+def check_gsr_preflight(directory, manifest, attempt):
+    """Bind the timed input to a complete passing preflight for the scheduled corpus."""
+    corpus = manifest["corpus"]
+    failed, _ = semantic_receipt(directory, attempt, corpus, "gsr")
+    require(not failed, f"{attempt['id']}: failed measurement preflight")
+    config = load(directory / attempt["id"] / "preflight-input.json")
+    metadata = {k: v for k, v in config.items() if k not in ("requests", "preflight_requests")}
+    expected = {k: v for k, v in corpus.items() if k != "requests"}
+    expected.update(protocol="gsr", phase="warmup", duration=1, drain=DRAIN_SECONDS, vus=1,
+                    scenario=corpus["requests"][0]["id"], validation_sample_rate=1, require_exact_count=False)
+    if manifest["corpus_key"] == "v2":
+        expected["expected_file"] = "oracle-values.json"
+    require(fingerprint(metadata) == fingerprint(expected), f"{attempt['id']}: unexpected GSR preflight settings")
+
+
+def gsr_oracle(path, v2, config):
     """Reconcile both request lists with the database answers before comparing servers."""
     source = load(path / "oracle.json")
-    config = load(path / "preflight-input.json")
     values = load(path / "oracle-values.json") if v2 else None
     answers = []
     problem = "GSR fixture or oracle differs from preflight"
@@ -1146,7 +1268,9 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
         if v2:
             counts = PLAN["feature"]["v2_table_rows"]
             check_fields(database, {"table_rows": counts, "rows": sum(counts.values())})
-        fixtures.add((attempt["database_fingerprint"], gsr_oracle(path, v2)))
+        config = load(path / "preflight-input.json")
+        check_gsr_target(manifest, server, config)
+        fixtures.add((attempt["database_fingerprint"], gsr_oracle(path, v2, config)))
     require(len(fixtures) == 1, "different GSR fixture or oracle")
     return ids, revision, manifest["dataset_sha256"], fixtures.pop()
 
@@ -1207,6 +1331,7 @@ def gsr_failed_preflight(directory, manifest, attempt, corpus, *, captured=False
     check_fields(runtime, {"image": manifest["images"]["geoserver"]["id"], "cpus": 4, "memory": 4 * 1024**3})
     require(re.fullmatch(r"[0-9a-f]{64}", runtime["container"]), "missing fresh GeoServer identity")
     config = load(path / "preflight-input.json")
+    check_gsr_target(manifest, "geoserver", config)
     check_fields(config, {"protocol": "gsr", "tables": manifest["corpus"]["tables"], "limit": 100,
                           "compression": "identity", "vus": 1, "expected_file": "oracle-values.json",
                           "require_exact_count": False})
