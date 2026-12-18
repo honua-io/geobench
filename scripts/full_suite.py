@@ -1001,6 +1001,7 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
     if benchmarks is not None:
         require(isinstance(manifest.get("harness"), dict), "missing GSR harness")
         check_geoservices_deployment(benchmarks, ids, "GSR campaign", harness=manifest["harness"])
+    validate_database = runpy.run_path(str(HERE / "run-feature-campaign.py"))["validate_database"]
     fixtures = set()
     for attempt in attempts:
         server = attempt["server"]
@@ -1019,6 +1020,7 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
         require(isinstance(database, dict) and database.get("analyzed") is True
                 and fingerprint(database) == attempt["database_fingerprint"],
                 "GSR fixture or oracle differs from database receipt")
+        validate_database(database, manifest["corpus_key"])
         if v2:
             counts = PLAN["feature"]["v2_table_rows"]
             check_fields(database, {"table_rows": counts, "rows": sum(counts.values())})

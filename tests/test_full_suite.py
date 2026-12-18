@@ -999,7 +999,8 @@ class MatrixTest(unittest.TestCase):
                       "compression": "identity", "requests": requests[:-1], "preflight_requests": requests[-1:],
                       "expected_file": "oracle-values.json"}
             counts = suite.PLAN["feature"]["v2_table_rows"]
-            database = {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True}
+            database = {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True,
+                        "settings": {"track_activity_query_size": "16384"}}
             values = [{"features": [{}]} for r in rows]
             self.save(f"{prefix}/database.json", database)
             self.save(f"{prefix}/oracle.json", self.gsr_oracle(config, values))
@@ -1067,6 +1068,29 @@ class MatrixTest(unittest.TestCase):
             path.write_bytes(original)
             attempts[0]["artifact_sha256"][name] = old_hash
             self.save("attempts.json", attempts)
+
+    def test_gsr_rechecks_point_fixture_size_and_query_tracking_even_when_both_receipts_agree(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        manifest = dict(suite.load(self.root / "campaign.json"), corpus_key="v1")
+
+        def replay(rows, query_size):
+            database = {"rows": rows, "analyzed": True, "settings": {"track_activity_query_size": query_size}}
+            for attempt in attempts:
+                prefix = attempt["id"]
+                # Point requests carry their expected features inline.
+                requests = suite.load(self.root / prefix / "oracle.json")
+                for filename, obj in (("database.json", database), ("preflight-input.json", requests)):
+                    name = f"{prefix}/{filename}"
+                    self.save(name, obj)
+                    attempt["artifact_sha256"][name] = suite.sha256(self.root / name)
+                attempt["database_fingerprint"] = suite.fingerprint(database)
+            suite.gsr_inputs(self.root, manifest, attempts)
+
+        replay(100000, "16384")
+        with self.assertRaisesRegex(ValueError, "100K analyzed points"):
+            replay(99999, "16384")
+        with self.assertRaisesRegex(ValueError, "track_activity_query_size"):
+            replay(100000, "1024")
 
     def test_gsr_rejects_different_databases_or_oracles_and_managed_runtime(self):
         _, attempts, _ = self.gsr_diagnostics()
