@@ -57,13 +57,18 @@ def guarded_page(predicate=BOUND, *, wms=False):
     return sql + f' OFFSET ${index+3}) AS page_keys USING ("id") LIMIT ${index+4}) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'
 
 
+def tiny_point_batch():
+    setting = ("SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true), "
+               "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' "
+               "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END")
+    tag = 'SELECT ALL /* honua:tiny-point-page */'
+    page = f'''{tag} ST_AsBinary("geom"::geometry) AS geometry FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0" FROM "public"."bench_points" WHERE ({SMALL}) ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+    return setting, tag, page
+
+
 class PlannerProfileTests(unittest.TestCase):
     def test_only_the_paired_tiny_viewport_can_prefer_a_generic_plan(self):
-        setting = ("SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true), "
-                   "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' "
-                   "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END")
-        tag = 'SELECT ALL /* honua:tiny-point-page */'
-        page = f'''{tag} ST_AsBinary("geom"::geometry) AS geometry FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0" FROM "public"."bench_points" WHERE ({SMALL}) ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+        setting, tag, page = tiny_point_batch()
         before = execution(COMBINED_SETTING) + execution(first_page())
         scoped = execution(setting) + execution('SELECT 1', 77) + execution(page)
         result = validate_source_trace(before + scoped, 'automatic-bounded')
@@ -81,6 +86,22 @@ class PlannerProfileTests(unittest.TestCase):
                 validate_source_trace(before + invalid, 'automatic-bounded')
         with self.assertRaises(ValueError):
             validate_source_trace(scoped, 'baseline')
+
+    def test_only_get_feature_info_allows_a_tiny_point_page_without_offset_or_asc(self):
+        setting, _, page = tiny_point_batch()
+        info = page.replace(" ASC LIMIT $16 OFFSET $17)", " LIMIT $16)").removesuffix(" ASC")
+        first = execution(COMBINED_SETTING) + execution(guarded_page(SMALL, wms=True))
+        scoped = execution(setting) + execution(info)
+        result = validate_source_trace(first + scoped, 'automatic-bounded', wms=True)
+        self.assertEqual(2, result['planner_profile']['scoped_feature_queries'])
+        ordinary = execution(COMBINED_SETTING) + execution(first_page())
+        with self.assertRaises(ValueError):
+            validate_source_trace(ordinary + scoped, 'automatic-bounded')
+        for invalid in (execution(setting) + execution(page), execution(info),
+                        scoped.replace('LIMIT $16', 'LIMIT $17'), scoped.replace('ST_X', 'ST_Y'),
+                        scoped.replace('LIMIT $16', 'DESC LIMIT $16'), scoped.replace('bench_points', 'other')):
+            with self.subTest(invalid=invalid[-100:]), self.assertRaises(ValueError):
+                validate_source_trace(first + invalid, 'automatic-bounded', wms=True)
 
     def test_guarded_page_only_permits_exact_primary_key_checks_and_rejoin_bounds(self):
         for predicate in (INTERSECTS, SMALL, BOUND):

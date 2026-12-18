@@ -142,7 +142,7 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
             if backend not in pending_tiny:
                 raise ValueError('Missing paired Honua tiny point setting')
             pending_tiny.remove(backend)
-            validate_tiny_point_page(statement)
+            validate_tiny_point_page(statement, wms=wms)
             observed['feature'] += 1
             continue
         if statement.removesuffix(';') == TINY_POINT_SETTINGS:
@@ -372,15 +372,19 @@ TINY_POINT_SETTINGS = (
 TINY_POINT_PAGE = ' '.join(f'''FROM ({HONUA_PAGE_SELECT} WHERE ({SMALL_VIEWPORT})
     ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17)
     AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''.split())
-TINY_POINT_TOKENS = query_tokens(TINY_POINT_PAGE)
+# GetFeatureInfo always requests the first rows in the default order.
+# It omits both ASC keywords and the offset. No other protocol can omit them.
+WMS_TINY_POINT_PAGE = TINY_POINT_PAGE.replace(' ASC LIMIT $16 OFFSET $17)', ' LIMIT $16)').removesuffix(' ASC')
 
 
-def validate_tiny_point_page(statement):
+def validate_tiny_point_page(statement, *, wms):
+    page = WMS_TINY_POINT_PAGE if wms else TINY_POINT_PAGE
+    expected = query_tokens(page)
     tokens = query_tokens(statement)
-    prefix = tokens[:-len(TINY_POINT_TOKENS)]
+    prefix = tokens[:-len(expected)]
     if (not statement.startswith(TINY_POINT_TAG) or
-            not ' '.join(statement.split()).endswith(' ' + TINY_POINT_PAGE) or
-            tokens[-len(TINY_POINT_TOKENS):] != TINY_POINT_TOKENS or
+            not ' '.join(statement.split()).endswith(' ' + page) or
+            tokens[-len(expected):] != expected or
             ('punct', ';') in prefix or relations(prefix) or 'st_asbinary' not in query_functions(prefix)):
         raise ValueError('Unexpected Honua tiny point projection or viewport')
 
