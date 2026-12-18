@@ -902,12 +902,17 @@ for server in "${SERVERS[@]}"; do
       fi
       set +e
       "${K6_COMMAND[@]}" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
-      k6_status=${PIPESTATUS[0]}
+      pipeline_status=("${PIPESTATUS[@]}")
       set -e
+      k6_status=${pipeline_status[0]}
       if [[ -n "${RASTER_IO_PATH}" ]]; then
         python3 "${SCRIPT_DIR}/raster_db_io.py" finish "${server}" "${RASTER_IO_PATH}"
       fi
 
+      if [[ "${pipeline_status[1]}" -ne 0 ]]; then
+        echo "    ERROR: tee failed to capture ${HOST_RESULT_PATH%.json}.log" >&2
+        exit 1
+      fi
       if [ "${k6_status}" -ne 0 ] || ! result_file_successful "${HOST_RESULT_PATH}"; then
         FAILED_RUNS=$((FAILED_RUNS + 1))
         echo "    ERROR: k6 exited with status ${k6_status}"
@@ -916,6 +921,8 @@ for server in "${SERVERS[@]}"; do
         else
           exit 1
         fi
+      elif [[ -n "${GEOBENCH_GENERATOR_HOST:-}" ]]; then
+        python3 "${SCRIPT_DIR}/benchmark_remote_k6.py" seal-log --output "${HOST_RESULT_PATH}"
       fi
     done
   done

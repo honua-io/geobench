@@ -77,3 +77,78 @@ class BenchmarkRemoteTests(unittest.TestCase):
             self.assertEqual(receipt["generator_engine_cpus"], 8)
             self.assertEqual(receipt["summary_sha256"], hashlib.sha256(output.read_bytes()).hexdigest())
             self.assertEqual(receipt["k6_status"], 0)
+
+
+class LogSealTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.output = Path(temp.name) / "honua-wms-getmap-run1.json"
+        self.output.write_bytes(b'{"metrics":{"http_reqs":{"count":42}}}\n')
+        self.log = self.output.with_suffix(".log")
+        self.log.write_bytes(b"start\r\nPOINT_MAP sample\nchecks: 100%\ntrailer\xff")
+        self.path = self.output.parent / "generators" / self.output.name
+        self.path.parent.mkdir()
+        self.receipt = {"server": "honua", "suite": "wms-getmap", "run": 1, "k6_status": 0,
+                        "summary_sha256": hashlib.sha256(self.output.read_bytes()).hexdigest()}
+        self.path.write_text(json.dumps(self.receipt))
+
+    def test_seal_once_over_all_log_bytes_without_ssh(self):
+        with patch.object(remote, "generator_config") as config:
+            self.assertEqual(remote.main(["seal-log", "--output", str(self.output)]), 0)
+            config.assert_not_called()
+        sealed = self.path.read_bytes()
+        self.assertEqual(json.loads(sealed),
+                         {**self.receipt, "log_sha256": hashlib.sha256(self.log.read_bytes()).hexdigest()})
+        self.log.write_bytes(b"replacement")
+        with self.assertRaisesRegex(ValueError, "already"):
+            remote.seal_log(self.output)
+        self.assertEqual(self.path.read_bytes(), sealed)
+
+    def test_invalid_status_digest_or_prior_seal_keeps_original_receipt(self):
+        for change in ({"k6_status": 99}, {"k6_status": False}, {"k6_status": None},
+                       {"summary_sha256": "0" * 64}, {"log_sha256": None}):
+            with self.subTest(change=change):
+                original = json.dumps({**self.receipt, **change})
+                self.path.write_text(original)
+                with self.assertRaises(ValueError):
+                    remote.seal_log(self.output)
+                self.assertEqual(self.path.read_text(), original)
+
+    def test_incomplete_capture_is_not_sealed(self):
+        self.log.unlink()
+        with self.assertRaises(FileNotFoundError):
+            remote.seal_log(self.output)
+        self.log.touch()
+        with self.assertRaisesRegex(ValueError, "empty"):
+            remote.seal_log(self.output)
+        self.assertEqual(json.loads(self.path.read_bytes()), self.receipt)
+
+    def test_runner_checks_k6_and_tee_before_sealing_only_standard_remote_logs(self):
+        # Exercise the real pipeline with a fake k6 and no Compose stack.
+        runner = (SCRIPTS / "run-benchmark.sh").read_text()
+        start = runner.index('set +e\n      "${K6_COMMAND[@]}"')
+        pipeline = runner[start:runner.index("\n    done", start)]
+        setup = r"""
+set -euo pipefail
+K6_COMMAND=(fake_k6)
+RASTER_IO_PATH=""
+FAILED_RUNS=0
+fake_k6() { echo 'unfiltered line'; echo 'last line' >&2; return "$K6_STATUS"; }
+tee() { command tee "$@" && return "$TEE_STATUS"; }
+result_file_successful() { return "$SUMMARY_STATUS"; }
+"""
+        for host, k6, tee, summary in (("load", 0, 0, 0), ("load", 99, 0, 0), ("load", 0, 1, 0),
+                                       ("load", 0, 0, 1), ("", 0, 0, 0)):
+            with self.subTest(host=host, k6=k6, tee=tee, summary=summary):
+                self.path.write_text(json.dumps(self.receipt))
+                env = dict(PATH=os.environ["PATH"], SCRIPT_DIR=str(SCRIPTS), HOST_RESULT_PATH=str(self.output),
+                           GEOBENCH_GENERATOR_HOST=host, K6_STATUS=str(k6), TEE_STATUS=str(tee),
+                           SUMMARY_STATUS=str(summary))
+                result = subprocess.run(["bash", "-c", setup + pipeline], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(k6 or tee or summary)), result.stderr)
+                receipt = json.loads(self.path.read_bytes())
+                if host and not (k6 or tee or summary):
+                    self.assertEqual(receipt["log_sha256"], hashlib.sha256(b"unfiltered line\nlast line\n").hexdigest())
+                else:
+                    self.assertEqual(receipt, self.receipt)
