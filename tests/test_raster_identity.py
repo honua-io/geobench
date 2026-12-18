@@ -48,7 +48,7 @@ def geotiff(cpus, vu=16):
     trial = fixture["raster"](cpus)
     trial["manifest"].update(source_sha256=suite.PLAN["raster_source_sha256"], window_mode=TIFF["window_mode"],
                              scenario_seconds=TIFF["measurement"], warmup_seconds=TIFF["warmup"],
-                             timeout_seconds=TIFF["timeout"])
+                             timeout_seconds=TIFF["timeout"], separate_drain=True)
     group = trial["groups"][0]
     group.update(profile=TIFF["profile"], vus=vu)
     for index, pair in enumerate(group["pairs"], 1):
