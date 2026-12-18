@@ -64,11 +64,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_get(url: str, *, retained: bool = False) -> tuple[int, str, bytes]:
-    request = urllib.request.Request(url)
-    opener = urllib.request.build_opener(NoRedirect).open if retained else urllib.request.urlopen
+def http_get(url: str, *, retained: bool = False, point: bool = False) -> tuple[int, str, bytes]:
+    request = urllib.request.Request(url, headers={"Accept-Encoding": "identity"} if point else {})
+    opener = urllib.request.build_opener(NoRedirect).open if retained or point else urllib.request.urlopen
     try:
         with opener(request, timeout=60) as response:
+            if point and response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                raise ValueError("unexpected point response encoding")
             body = response.read(MAX_TIFF_BYTES + 1) if retained else response.read()
             if retained and len(body) > MAX_TIFF_BYTES:
                 raise ValueError("oversized raster preflight response")
@@ -79,8 +81,8 @@ def http_get(url: str, *, retained: bool = False) -> tuple[int, str, bytes]:
             return exc.code, (exc.headers.get("Content-Type", "") if exc.headers else ""), body
 
 
-def http_get_json(url: str) -> tuple[int, str, bytes, Any]:
-    status, content_type, body = http_get(url)
+def http_get_json(url: str, *, point: bool = False) -> tuple[int, str, bytes, Any]:
+    status, content_type, body = http_get(url, point=point)
     payload = None
     if body:
         try:
@@ -185,6 +187,8 @@ def first_value_type_map(values: dict[str, Any]) -> dict[str, str]:
 
 
 def normalized_feature_id(feature: dict[str, Any]) -> str | None:
+    if not isinstance(feature, dict):
+        return None
     feature_id = feature.get("id")
     if feature_id is None:
         properties = feature.get("properties")
@@ -387,138 +391,214 @@ def server_config(server: str) -> ServerConfig:
     raise ValueError(f"Unsupported server: {server}")
 
 
-def feature_requests(server: ServerConfig) -> list[dict[str, str]]:
-    if server.name == "honua":
-        base = f"{server.base_url}/ogc/features/collections/1/items"
-        return [
-            {"family": "feature", "protocol": "ogc-api", "suite": "attribute-filter", "request": "equality", "url": base + "?f=json&limit=100&filter=category%20%3D%20'park'&filter-lang=cql2-text"},
-            {"family": "feature", "protocol": "ogc-api", "suite": "spatial-bbox", "request": "small", "url": base + "?f=json&limit=100&bbox=139.2325,35.2325,139.3325,35.3325"},
-        ]
-    if server.name == "geoserver":
-        base = f"{server.base_url}/geoserver/ogc/features/v1/collections/geobench:bench_points/items"
-        return [
-            {"family": "feature", "protocol": "ogc-api", "suite": "attribute-filter", "request": "equality", "url": base + "?f=json&limit=100&filter=category%20%3D%20'park'&filter-lang=cql2-text"},
-            {"family": "feature", "protocol": "ogc-api", "suite": "spatial-bbox", "request": "small", "url": base + "?f=json&limit=100&bbox=139.2325,35.2325,139.3325,35.3325"},
-        ]
-    if server.name == "qgis":
+# Zero-jitter samples at the Tokyo OGC anchor and first WFS hotspot.
+# Counts and complete short result sets come from data/small/generate.py,
+# SQL SHA-256 152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276.
+OGC_BBOXES = {
+    "small": "139.6400,35.6400,139.7400,35.7400",
+    "medium": "137.1900,33.1900,142.1900,38.1900",
+    "large": "124.6900,20.6900,154.6900,50.6900",
+}
+WFS_BBOXES = {
+    "small": "72.42699,-5.51242,72.52699,-5.41242",
+    "medium": "69.97699,-7.96242,74.97699,-2.96242",
+    "large": "57.47699,-20.46242,87.47699,9.53758",
+}
+# The first five seed rows are also the timed WFS hotspot anchors.
+WFS_ANCHORS = {
+    1: (72.47699, -5.462423), 2: (13.042113, 66.505049), 3: (-48.660416, -11.876474),
+    4: (24.184819, 33.328855), 5: (-28.022412, -51.741398),
+}
+PAGE_OFFSETS = {"shallow": 100, "medium": 10_000, "deep": 90_000}
+FILTER_COUNTS = {"equality": 9977, "range": 15_632, "like": 111}
+POINT_COUNTS = {
+    "attribute-filter": FILTER_COUNTS,
+    "spatial-bbox": {"small": 4, "medium": 7603, "large": 12_877},
+    "concurrent": {"bbox": 7603, **FILTER_COUNTS},
+    "pagination": dict.fromkeys(PAGE_OFFSETS, 100_000),
+    "wfs-getfeature": {"base": 100_000, "small": 1, "medium": 22, "large": 752},
+    "wfs-filtered": FILTER_COUNTS,
+}
+SHORT_POINT_IDS = {
+    ("spatial-bbox", "small"): [33236, 33308, 39615, 63777],
+    ("wfs-getfeature", "small"): [1],
+    ("wfs-getfeature", "medium"): [
+        1, 153, 21634, 23110, 27718, 28143, 31899, 32566, 33316, 34373, 35079,
+        36589, 43470, 44408, 46109, 56301, 56745, 74342, 77466, 77950, 90233, 99754,
+    ],
+}
+POINT_TYPES = {
+    "category": "string", "country_code": "string", "created_at": "string", "description": "string",
+    "feature_name": "string", "id": "number", "population": "number", "priority": "number",
+    "status": "string", "temperature": "number", "updated_at": "string",
+}
+CQL_FILTERS = {
+    "equality": "category='park'",
+    "range": "temperature >= 25.0 AND temperature <= 35.0",
+    "like": r"feature_name LIKE 'feature\_548%'",
+}
+WFS_FILTERS = {
+    "equality": (
+        '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
+        "<fes:PropertyIsEqualTo>"
+        "<fes:ValueReference>category</fes:ValueReference>"
+        "<fes:Literal>park</fes:Literal>"
+        "</fes:PropertyIsEqualTo>"
+        "</fes:Filter>"
+    ),
+    "range": (
+        '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
+        "<fes:PropertyIsBetween>"
+        "<fes:ValueReference>temperature</fes:ValueReference>"
+        "<fes:LowerBoundary><fes:Literal>25.0</fes:Literal></fes:LowerBoundary>"
+        "<fes:UpperBoundary><fes:Literal>35.0</fes:Literal></fes:UpperBoundary>"
+        "</fes:PropertyIsBetween>"
+        "</fes:Filter>"
+    ),
+    "like": (
+        '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
+        '<fes:PropertyIsLike wildCard="%" singleChar="_" escapeChar="\\">'
+        "<fes:ValueReference>feature_name</fes:ValueReference>"
+        "<fes:Literal>feature\\_548%</fes:Literal>"
+        "</fes:PropertyIsLike>"
+        "</fes:Filter>"
+    ),
+}
+
+
+def point_bbox(suite: str, scenario: str) -> str | None:
+    if suite == "wfs-getfeature":
+        return WFS_BBOXES.get(scenario)
+    if suite == "concurrent" and scenario == "bbox":
+        return OGC_BBOXES["medium"]
+    return OGC_BBOXES.get(scenario) if suite == "spatial-bbox" else None
+
+
+def point_request(server: ServerConfig, suite: str, scenario: str, offset: int | None = None) -> dict[str, str]:
+    honua = server.name == "honua"
+    bbox = point_bbox(suite, scenario)
+    if suite.startswith("wfs-"):
+        protocol = "wfs"
+        path, layer = ("/wfs", "bench_points") if honua else ("/geoserver/wfs", "geobench:bench_points")
+        url = (f"{server.base_url}{path}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature"
+               f"&TYPENAMES={urllib.parse.quote(layer)}&COUNT=100&OUTPUTFORMAT=application%2Fjson")
+        if bbox:
+            url += "&BBOX=" + (bbox_lonlat_to_latlon(bbox) if honua else bbox + ",EPSG:4326")
+        elif suite == "wfs-filtered":
+            url += "&FILTER=" + urllib.parse.quote(WFS_FILTERS[scenario], safe="")
+    else:
+        protocol = "ogc-api"
+        path = "/ogc/features/collections/1" if honua else "/geoserver/ogc/features/v1/collections/geobench:bench_points"
+        url = f"{server.base_url}{path}/items?f=json&limit=100"
+        if bbox:
+            url += "&bbox=" + bbox
+        elif suite == "pagination":
+            offset = PAGE_OFFSETS[scenario] if offset is None else offset
+            url += f"&{'offset' if honua else 'startIndex'}={offset}&sortby=id"
+        else:
+            url += "&filter=" + urllib.parse.quote(CQL_FILTERS[scenario], safe="'") + "&filter-lang=cql2-text"
+    return {"family": "feature", "protocol": protocol, "suite": suite, "request": scenario, "url": url}
+
+
+def point_requests(server: ServerConfig, suite: str) -> list[dict[str, str]]:
+    scenarios = POINT_COUNTS[suite]
+    key = "CONCURRENT_WORKLOADS" if suite == "concurrent" else suite.upper().replace("-", "_") + "_SCENARIOS"
+    selected = selected_csv(key, ",".join(scenarios))
+    requests = []
+    for scenario in scenarios:
+        if scenario in selected:
+            offset = None
+            if suite == "pagination":
+                offset = int(env(f"PAGINATION_{scenario.upper()}_OFFSET", "") or PAGE_OFFSETS[scenario])
+            requests.append(point_request(server, suite, scenario, offset))
+    return requests
+
+
+def matches_point_id(value: Any, identifier: int) -> bool:
+    return str(value) in (str(identifier), f"bench_points.{identifier}", f"default.bench_points.{identifier}")
+
+
+def valid_point_id(feature: Any, scenario: str, bounds: tuple[float, ...]) -> int | None:
+    """Check every returned row, using the source id independent of protocol namespaces."""
+    if not isinstance(feature, dict) or feature.get("type") != "Feature":
+        return None
+    props = feature.get("properties")
+    geom = feature.get("geometry")
+    if not isinstance(props, dict) or first_value_type_map(props) != POINT_TYPES:
+        return None
+    if not isinstance(geom, dict) or geom.get("type") != "Point":
+        return None
+    coords = geom.get("coordinates")
+    if not isinstance(coords, list) or len(coords) != 2 or any(value_kind(c) != "number" for c in coords):
+        return None
+    x, y = coords
+    west, south, east, north = bounds
+    if not (-180 <= x <= 180 and -90 <= y <= 90
+            and west - 0.0001 <= x <= east + 0.0001 and south - 0.0001 <= y <= north + 0.0001):
+        return None
+    identifier = props["id"]
+    if type(identifier) is not int or not 1 <= identifier <= 100_000 or props["feature_name"] != f"feature_{identifier}":
+        return None
+    if not matches_point_id(feature.get("id"), identifier):
+        return None
+    if identifier in WFS_ANCHORS:
+        lon, lat = WFS_ANCHORS[identifier]
+        if abs(x - lon) > 0.0001 or abs(y - lat) > 0.0001:
+            return None
+    if (type(props["priority"]) is not int or type(props["population"]) is not int
+            or not math.isfinite(props["temperature"])):
+        return None
+    if scenario == "equality" and props["category"] != "park":
+        return None
+    if scenario == "range" and not 25 <= props["temperature"] <= 35:
+        return None
+    if scenario == "like" and not props["feature_name"].startswith("feature_548"):
+        return None
+    return identifier
+
+
+def point_shape(payload: Any, suite: str, scenario: str) -> dict[str, Any]:
+    if (not isinstance(payload, dict) or payload.get("type") != "FeatureCollection"
+            or "error" in payload or "exceptions" in payload):
+        return {}
+    features = payload.get("features")
+    if not isinstance(features, list):
+        return {}
+    bbox = point_bbox(suite, scenario) or "-180,-90,180,90"
+    bounds = tuple(map(float, bbox.split(",")))
+    return {
+        "number_matched": payload.get("numberMatched"),
+        "number_returned": payload.get("numberReturned"),
+        **({"total_features": payload["totalFeatures"]} if "totalFeatures" in payload else {}),
+        "point_ids": [valid_point_id(feature, scenario, bounds) for feature in features],
+    }
+
+
+def feature_requests(server: ServerConfig, enabled_tests: list[str]) -> list[dict[str, str]]:
+    if server.name in ("honua", "geoserver"):
+        return [probe for suite in POINT_COUNTS if suite in enabled_tests for probe in point_requests(server, suite)]
+    requests = []
+    if any(suite in enabled_tests for suite in ("attribute-filter", "spatial-bbox", "concurrent")):
         base = f"{server.base_url}/wfs3/collections/bench_points/items"
-        return [
+        requests.extend([
             {"family": "feature", "protocol": "ogc-api", "suite": "attribute-filter", "request": "base-read", "url": base + "?limit=100"},
             {"family": "feature", "protocol": "ogc-api", "suite": "spatial-bbox", "request": "small", "url": base + "?limit=100&bbox=139.2325,35.2325,139.3325,35.3325"},
-        ]
-    return []
-
-
-def pagination_requests(server: ServerConfig) -> list[dict[str, str]]:
-    # Deep-offset page sample: skip ~90,000 rows of the 100K dataset, ordered by id.
-    deep_offset = "90000"
-    if server.name == "honua":
-        base = f"{server.base_url}/ogc/features/collections/1/items"
-        return [
-            {"family": "feature", "protocol": "ogc-api", "suite": "pagination", "request": "deep", "url": base + f"?f=json&limit=100&offset={deep_offset}&sortby=id"},
-        ]
-    if server.name == "geoserver":
-        base = f"{server.base_url}/geoserver/ogc/features/v1/collections/geobench:bench_points/items"
-        return [
-            {"family": "feature", "protocol": "ogc-api", "suite": "pagination", "request": "deep", "url": base + f"?f=json&limit=100&startIndex={deep_offset}&sortby=id"},
-        ]
-    if server.name == "qgis":
+        ])
+    if "pagination" in enabled_tests:
+        deep_offset = "90000"
         base = f"{server.base_url}/wfs3/collections/bench_points/items"
-        return [
+        requests.extend([
             {"family": "feature", "protocol": "ogc-api", "suite": "pagination", "request": "deep", "url": base + f"?limit=100&offset={deep_offset}&SORTBY=id"},
-        ]
-    return []
-
-
-def wfs_requests(server: ServerConfig) -> list[dict[str, str]]:
-    sample_bbox = "139.2325,35.2325,139.3325,35.3325"
-    if server.name == "honua":
-        base = f"{server.base_url}/wfs"
-        honua_bbox = bbox_lonlat_to_latlon(sample_bbox)
-        return [
-            {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "base", "url": base + "?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=bench_points&COUNT=100&OUTPUTFORMAT=application/json"},
-            {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "small-bbox", "url": base + f"?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=bench_points&COUNT=100&BBOX={honua_bbox}&OUTPUTFORMAT=application/json"},
-        ]
-    if server.name == "geoserver":
-        base = f"{server.base_url}/geoserver/wfs"
-        return [
-            {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "base", "url": base + "?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=geobench:bench_points&COUNT=100&OUTPUTFORMAT=application/json"},
-            {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "small-bbox", "url": base + f"?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=geobench:bench_points&COUNT=100&BBOX={sample_bbox},EPSG:4326&OUTPUTFORMAT=application/json"},
-        ]
-    if server.name == "qgis":
+        ])
+    if "wfs-getfeature" in enabled_tests:
+        sample_bbox = "139.2325,35.2325,139.3325,35.3325"
         map_path = urllib.parse.quote(env("QGIS_MAP_PATH", "/etc/qgisserver/geobench.qgs"))
         base = f"{server.base_url}/ows/"
-        return [
+        requests.extend([
             {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "base", "url": base + "?MAP=" + map_path + "&SERVICE=WFS&VERSION=1.1.0&REQUEST=GetFeature&TYPENAME=bench_points&MAXFEATURES=100&OUTPUTFORMAT=application/vnd.geo+json"},
             {"family": "feature", "protocol": "wfs", "suite": "wfs-getfeature", "request": "small-bbox", "url": base + f"?MAP={map_path}&SERVICE=WFS&VERSION=1.1.0&REQUEST=GetFeature&TYPENAME=bench_points&MAXFEATURES=100&BBOX={sample_bbox}&OUTPUTFORMAT=application/vnd.geo+json"},
-        ]
-    return []
-
-
-def wfs_filtered_requests(server: ServerConfig) -> list[dict[str, str]]:
-    fixtures = [
-        {
-            "request": "equality",
-            "xml": (
-                '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
-                "<fes:PropertyIsEqualTo>"
-                "<fes:ValueReference>category</fes:ValueReference>"
-                "<fes:Literal>park</fes:Literal>"
-                "</fes:PropertyIsEqualTo>"
-                "</fes:Filter>"
-            ),
-        },
-        {
-            "request": "range",
-            "xml": (
-                '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
-                "<fes:PropertyIsBetween>"
-                "<fes:ValueReference>temperature</fes:ValueReference>"
-                "<fes:LowerBoundary><fes:Literal>25.0</fes:Literal></fes:LowerBoundary>"
-                "<fes:UpperBoundary><fes:Literal>35.0</fes:Literal></fes:UpperBoundary>"
-                "</fes:PropertyIsBetween>"
-                "</fes:Filter>"
-            ),
-        },
-        {
-            "request": "like",
-            "xml": (
-                '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
-                '<fes:PropertyIsLike wildCard="%" singleChar="_" escapeChar="\\">'
-                "<fes:ValueReference>feature_name</fes:ValueReference>"
-                "<fes:Literal>feature\\_548%</fes:Literal>"
-                "</fes:PropertyIsLike>"
-                "</fes:Filter>"
-            ),
-        },
-    ]
-    selected = selected_csv("WFS_FILTERED_SCENARIOS", "equality,range,like")
-    fixtures = [fixture for fixture in fixtures if fixture["request"] in selected]
-
-    if server.name == "honua":
-        base = f"{server.base_url}/wfs"
-        typename = "bench_points"
-    elif server.name == "geoserver":
-        base = f"{server.base_url}/geoserver/wfs"
-        typename = "geobench:bench_points"
-    else:
-        return []
-
-    return [
-        {
-            "family": "feature",
-            "protocol": "wfs",
-            "suite": "wfs-filtered",
-            "request": fixture["request"],
-            "url": (
-                base
-                + "?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature"
-                + f"&TYPENAMES={urllib.parse.quote(typename)}&COUNT=100&OUTPUTFORMAT=application/json"
-                + f"&FILTER={urllib.parse.quote(fixture['xml'])}"
-            ),
-        }
-        for fixture in fixtures
-    ]
+        ])
+    return requests
 
 
 def wms_target(server: ServerConfig) -> tuple[str, str]:
@@ -1014,6 +1094,8 @@ def summarize_entry(entry: dict[str, Any], body: bytes, payload: Any | None) -> 
             summary.update(geoservices_feature_shape(payload))
         else:
             summary.update(feature_shape(payload))
+            if entry["suite"] in POINT_COUNTS:
+                summary.update(point_shape(payload, entry["suite"], entry["request"]))
     else:
         summary.update(raster_shape(body))
         if "expected_format" in entry:
@@ -1066,19 +1148,11 @@ def main() -> int:
     server = server_config(args.server)
     enabled_tests = [test for test in args.tests if test]
 
-    requests: list[dict[str, Any]] = []
-    if any(test in enabled_tests for test in ("attribute-filter", "spatial-bbox", "concurrent")):
-        requests.extend(feature_requests(server))
-    if "pagination" in enabled_tests:
-        requests.extend(pagination_requests(server))
+    requests: list[dict[str, Any]] = feature_requests(server, enabled_tests)
     if "geoservices-query" in enabled_tests:
         requests.extend(geoservices_feature_requests(server))
     if "geoservices-query-diagnostics" in enabled_tests:
         requests.extend(geoservices_diagnostic_requests(server))
-    if "wfs-getfeature" in enabled_tests:
-        requests.extend(wfs_requests(server))
-    if "wfs-filtered" in enabled_tests:
-        requests.extend(wfs_filtered_requests(server))
     if any(test in enabled_tests for test in ("wms-getmap", "wms-reprojection", "geoservices-export")):
         requests.extend(raster_requests(server, enabled_tests))
     if "wms-getfeatureinfo" in enabled_tests:
@@ -1113,7 +1187,9 @@ def main() -> int:
     for spec in requests:
         try:
             if spec["family"] == "feature":
-                status, content_type, body, payload = http_get_json(spec["url"])
+                status, content_type, body, payload = http_get_json(
+                    spec["url"], point=server.name != "qgis" and spec["suite"] in POINT_COUNTS
+                )
                 entry = {
                     **spec,
                     "status": status,

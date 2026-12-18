@@ -4,13 +4,19 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
+
+# Replay the same fixture contract without consulting the replay host's scenario overrides.
+shapes = importlib.import_module("response-shape-audit")
+POINT_SERVERS = {"honua", "geoserver"}
 
 SPATIAL_CACHE_SENSITIVE_TESTS = {
     "spatial-bbox",
@@ -87,7 +93,59 @@ def comparable_value(entry: dict[str, Any], key: str) -> Any:
     return value
 
 
+def point_sample_error(entry: dict[str, Any]) -> str | None:
+    suite, scenario = entry["suite"], entry.get("request")
+    matched = shapes.POINT_COUNTS[suite].get(scenario)
+    if matched is None:
+        return "Unknown point scenario"
+    server = entry["server"]
+    spec = shapes.point_request(shapes.ServerConfig(server, ""), suite, scenario)
+    if entry.get("family") != "feature" or entry.get("protocol") != spec["protocol"]:
+        return "Unexpected point protocol"
+    try:
+        url = urlsplit(entry.get("url", ""))
+        target = urlsplit(spec["url"])
+        if (url.scheme not in ("http", "https") or not url.hostname or url.fragment or url.path != target.path
+                or parse_qs(url.query, strict_parsing=True, keep_blank_values=True) != parse_qs(target.query)):
+            return "Point request differs from the scenario fixture"
+    except (AttributeError, TypeError, ValueError):
+        return "Invalid point request URL"
+    returned = min(matched, 100)
+    counts = {"number_matched": matched, "number_returned": returned, "feature_count": returned}
+    if "total_features" in entry:
+        counts["total_features"] = matched
+    for key, expected in counts.items():
+        if type(entry.get(key)) is not int or entry[key] != expected:
+            return f"Expected {key}={expected}"
+    if (entry.get("first_feature_geometry_type") != "Point"
+            or entry.get("first_feature_property_keys") != sorted(shapes.POINT_TYPES)
+            or entry.get("first_feature_property_types") != shapes.POINT_TYPES):
+        return "Point geometry or properties differ from the fixture"
+    ids = entry.get("point_ids")
+    if (not isinstance(ids, list) or len(ids) != returned
+            or any(type(i) is not int or not 1 <= i <= 100_000 for i in ids) or len(set(ids)) != returned):
+        return "Missing, invalid or duplicate point rows"
+    sample = entry.get("feature_id_sample")
+    if (not isinstance(sample, list) or len(sample) != min(5, returned)
+            or any(not shapes.matches_point_id(value, ids[i]) for i, value in enumerate(sample))):
+        return "Point ID sample differs from the validated rows"
+    if suite == "pagination":
+        first = shapes.PAGE_OFFSETS[scenario] + 1
+        if ids != list(range(first, first + returned)):
+            return "Ordered page IDs differ from the fixture"
+    short = shapes.SHORT_POINT_IDS.get((suite, scenario))
+    if short and sorted(ids) != short:
+        return "Point IDs differ from the complete bbox result"
+    return None
+
+
 def compare_shape_group(entries: list[dict[str, Any]]) -> tuple[str, str]:
+    for entry in entries:
+        if entry.get("suite") in shapes.POINT_COUNTS and entry.get("server") in POINT_SERVERS:
+            if entry.get("status") != 200:
+                return "Blocked", "Point sample did not return HTTP 200"
+            if error := point_sample_error(entry):
+                return "Not comparable", f"{entry['server']}: {error}"
     if len(entries) < 2:
         if entries and entries[0].get("suite") in ("wcs", "cog-export"):
             if entries[0].get("status") != 200:
@@ -341,10 +399,18 @@ def audit_payload_shapes(
 ) -> None:
     groups: dict[tuple[Any, Any, Any], list[dict[str, Any]]] = defaultdict(list)
     audit_shapes = metadata.get("audit_shapes", 0)
-    tests = metadata.get("tests") or {}
+    tests = metadata.get("tests") if isinstance(metadata.get("tests"), dict) else {}
     coverage_suites = {"wcs", "cog-export"}
     coverage_samples = {server: set() for server in servers if server in ("honua", "geoserver")}
     coverage_severity = "FAIL" if args.strict_payload_comparable else "WARN"
+    point_samples = {server: set() for server in POINT_SERVERS.intersection(servers)}
+    expected_points = set()
+    for suite in shapes.POINT_COUNTS.keys() & tests.keys():
+        key = "concurrent_workloads" if suite == "concurrent" else "selected_scenarios"
+        selected = tests[suite].get(key) if isinstance(tests[suite], dict) else None
+        if not isinstance(selected, list) or not selected or not all(isinstance(name, str) for name in selected):
+            selected = list(shapes.POINT_COUNTS[suite])
+        expected_points.update((suite, name) for name in selected)
     for server in servers:
         path = results_dir / f"{server}-response-shapes.json"
         if audit_shapes and not path.exists():
@@ -352,9 +418,26 @@ def audit_payload_shapes(
             continue
         data = load_json(path)
         for entry in audited_shape_entries(data, server):
+            if server in point_samples and entry.get("suite") in shapes.POINT_COUNTS:
+                suite, name = entry["suite"], entry.get("request")
+                if not isinstance(name, str) or data.get("server") != server:
+                    add(findings, coverage_severity, f"invalid point sample for {server}/{suite}")
+                    continue
+                if (suite, name) in point_samples[server]:
+                    add(findings, coverage_severity, f"duplicate response-shape sample for {server}/{suite}/{name}")
+                point_samples[server].add((suite, name))
+                expected_points.add((suite, name))
+                entry = {**entry, "server": server}
             groups[(entry.get("family"), entry.get("suite"), entry.get("request"))].append(entry)
             if server in coverage_samples and entry.get("suite") in coverage_suites:
                 coverage_samples[server].add((entry["suite"], entry.get("request")))
+
+    if point_samples and expected_points:
+        if point_samples.keys() != POINT_SERVERS:
+            add(findings, coverage_severity, "point comparison requires both Honua and GeoServer samples")
+        for server, actual in point_samples.items():
+            for suite, name in sorted(expected_points - actual):
+                add(findings, coverage_severity, f"missing response-shape sample for {server}/{suite}/{name}")
 
     if audit_shapes or coverage_suites.intersection(tests):
         expected = set().union(*coverage_samples.values())
@@ -371,9 +454,10 @@ def audit_payload_shapes(
 
     for (_family, suite, request), entries in sorted(groups.items(), key=lambda item: str(item[0])):
         verdict, note = compare_shape_group(entries)
-        if verdict in ("Not comparable", "Partial") or (suite in ("wcs", "cog-export") and verdict == "Blocked"):
-            severity = "FAIL" if args.strict_payload_comparable else "WARN"
-            add(findings, severity, f"payload {verdict.lower()} for {suite}/{request}: {note}")
+        if verdict in ("Not comparable", "Partial") or (
+            verdict == "Blocked" and (suite in coverage_suites or suite in shapes.POINT_COUNTS)
+        ):
+            add(findings, coverage_severity, f"payload {verdict.lower()} for {suite}/{request}: {note}")
 
 
 def main() -> int:

@@ -1,0 +1,172 @@
+"""Offline tests for the paired, standard-profile OGC and WFS replay."""
+import importlib
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+shapes = importlib.import_module("response-shape-audit")
+audit = importlib.import_module("audit-fairness")
+
+SERVERS = ("honua", "geoserver")
+
+
+def server_config(name):
+    return shapes.ServerConfig(name, "http://example.test")
+
+
+def row(identifier, server, suite):
+    name = f"bench_points.{identifier}"
+    if server == "honua":
+        name = f"default.{name}" if suite.startswith("wfs-") else identifier
+    return {
+        "type": "Feature", "id": name,
+        "geometry": {"type": "Point", "coordinates": [72.47699, -5.462423] if suite.startswith("wfs-")
+                     else [139.69, 35.69]},
+        "properties": {
+            "category": "park", "country_code": "US", "created_at": "2024-01-01", "description": "sample",
+            "feature_name": f"feature_{identifier}", "id": identifier, "population": 100, "priority": 1,
+            "status": "active", "temperature": 26.5, "updated_at": "2024-01-02",
+        },
+    }
+
+
+def sample(server, suite, scenario, mutate=None):
+    spec = shapes.point_request(server_config(server), suite, scenario)
+    matched = shapes.POINT_COUNTS[suite][scenario]
+    first = 54800 if scenario == "like" else 10_000
+    if suite == "pagination":
+        first = shapes.PAGE_OFFSETS[scenario] + 1
+    ids = shapes.SHORT_POINT_IDS.get((suite, scenario), range(first, first + 100))
+    if server == "geoserver" and suite != "pagination":
+        ids = list(reversed(ids))
+    payload = {
+        "type": "FeatureCollection", "numberMatched": matched, "numberReturned": len(ids),
+        "features": [row(identifier, server, suite) for identifier in ids],
+    }
+    if server == "geoserver":
+        payload.update(totalFeatures=matched, timeStamp="2026-12-18T00:00:00Z")
+    else:
+        payload["links"] = []
+    if mutate:
+        mutate(payload)
+    return shapes.summarize_entry({**spec, "status": 200, "content_type": "application/json"},
+                                  json.dumps(payload).encode(), payload)
+
+
+def findings(samples, tests, *, strict=True, servers=SERVERS):
+    with TemporaryDirectory() as temp:
+        for server, entries in samples.items():
+            (Path(temp) / f"{server}-response-shapes.json").write_text(json.dumps({"server": server, "entries": entries}))
+        result = []
+        audit.audit_payload_shapes(result, Path(temp), list(servers), {"audit_shapes": 1, "tests": tests},
+                                   SimpleNamespace(strict_payload_comparable=strict))
+        return result
+
+
+def selected(suite, *names):
+    key = "concurrent_workloads" if suite == "concurrent" else "selected_scenarios"
+    return {suite: {key: list(names)}}
+
+
+class PointShapeTests(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    def test_probe_urls_match_selected_timed_variants_and_axis_order(self):
+        for server in SERVERS:
+            config = server_config(server)
+            probes = shapes.feature_requests(config, list(shapes.POINT_COUNTS))
+            params = {(r["suite"], r["request"]): parse_qs(urlsplit(r["url"]).query) for r in probes}
+            self.assertEqual(len(probes), 20)
+            self.assertEqual(params["attribute-filter", "like"]["filter"], [r"feature_name LIKE 'feature\_548%'"])
+            self.assertIn("<fes:Literal>park</fes:Literal>", params["wfs-filtered", "equality"]["FILTER"][0])
+            self.assertEqual(params["spatial-bbox", "small"]["bbox"], ["139.6400,35.6400,139.7400,35.7400"])
+            self.assertEqual(params["concurrent", "bbox"]["bbox"], params["spatial-bbox", "medium"]["bbox"])
+            bbox = ("-5.51242,72.42699,-5.41242,72.52699" if server == "honua"
+                    else "72.42699,-5.51242,72.52699,-5.41242,EPSG:4326")
+            self.assertEqual(params["wfs-getfeature", "small"]["BBOX"], [bbox])
+            for scenario, offset in (("shallow", 100), ("medium", 10000), ("deep", 90000)):
+                page = params["pagination", scenario]
+                self.assertEqual(page["offset" if server == "honua" else "startIndex"], [str(offset)])
+                self.assertEqual(page["sortby"], ["id"])
+            with patch.dict(os.environ, WFS_GETFEATURE_SCENARIOS="small", CONCURRENT_WORKLOADS="equality"):
+                subset = shapes.feature_requests(config, ["wfs-getfeature", "concurrent"])
+                self.assertEqual([(r["suite"], r["request"]) for r in subset],
+                                 [("concurrent", "equality"), ("wfs-getfeature", "small")])
+
+    @patch("urllib.request.build_opener")
+    def test_identity_encoding_required(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.headers = {"Content-Encoding": "gzip"}
+        with self.assertRaisesRegex(ValueError, "encoding"):
+            shapes.http_get_json("http://example.test/items", point=True)
+        self.assertEqual(opener.return_value.open.call_args.args[0].get_header("Accept-encoding"), "identity")
+
+    def test_every_pair_tolerates_namespace_metadata_and_unsorted_results(self):
+        tests = {}
+        samples = {server: [] for server in SERVERS}
+        for suite, scenarios in shapes.POINT_COUNTS.items():
+            tests.update(selected(suite, *scenarios))
+            for server in SERVERS:
+                samples[server].extend(sample(server, suite, name) for name in scenarios)
+        with patch.dict(os.environ, PAGINATION_DEEP_OFFSET="3", WFS_FILTERED_SCENARIOS="like"):
+            self.assertEqual(findings(samples, tests), [])
+
+    def test_missing_duplicate_or_failed_probes_never_pass_strict_replay(self):
+        tests = selected("concurrent", "equality")
+        good = {server: [sample(server, "concurrent", "equality")] for server in SERVERS}
+        for samples in ({}, {"honua": good["honua"]}, {**good, "honua": []}, {**good, "honua": good["honua"] * 2},
+                        *({**good, "honua": [dict(good["honua"][0], status=status)]} for status in ("error", 500, 204))):
+            self.assertIn("FAIL", {severity for severity, _ in findings(samples, tests)})
+            self.assertEqual({severity for severity, _ in findings(samples, tests, strict=False)}, {"WARN"})
+        self.assertTrue(findings(good, tests, servers=("honua",)))
+        self.assertTrue(findings(good, selected("concurrent", "equality", "bbox")))
+        self.assertTrue(findings(good, {"concurrent": {}}))
+
+    def test_same_bad_count_or_missing_evidence_on_both_servers_fails(self):
+        tests = selected("wfs-getfeature", "small")
+        for key, value in (("number_matched", 7), ("number_returned", True), ("total_features", 2),
+                           ("total_features", "unknown"), ("feature_id_sample", ["bench_points.2"]),
+                           ("feature_count", 0), ("first_feature_geometry_type", None),
+                           ("first_feature_property_keys", []), ("point_ids", [2]), ("point_ids", None)):
+            with self.subTest(key=key):
+                samples = {server: [{**sample(server, "wfs-getfeature", "small"), key: value}] for server in SERVERS}
+                self.assertTrue(findings(samples, tests))
+
+    def test_wrong_query_or_last_page_id_fails_even_if_prefix_and_counts_match(self):
+        for scenario in ("shallow", "medium", "deep"):
+            tests = selected("pagination", scenario)
+            samples = {server: [sample(server, "pagination", scenario)] for server in SERVERS}
+            probe = samples["honua"][0]
+            ids = probe["point_ids"]
+            ids[-2:] = ids[:-3:-1]
+            self.assertTrue(findings(samples, tests))
+            ids[-2:] = ids[:-3:-1]
+            original = probe["url"]
+            probe["url"] = original.replace("sortby=id", "sortby=category")
+            self.assertTrue(findings(samples, tests))
+            wrong = "medium" if scenario == "deep" else "deep"
+            probe["url"] = shapes.point_request(server_config("honua"), "pagination", wrong)["url"]
+            self.assertTrue(findings(samples, tests))
+
+    def test_invalid_rows_after_first_sample_are_rejected(self):
+        for suite, name, corrupt in (
+            ("wfs-filtered", "range", lambda r: r["properties"].update(temperature=35.1)),
+            ("attribute-filter", "equality", lambda r: r["properties"].update(category="road")),
+            ("concurrent", "like", lambda r: r.update(row(42, "honua", "concurrent"))),
+            ("wfs-getfeature", "small", lambda r: r["geometry"].update(coordinates=[72.47, -5.46])),
+            ("wfs-getfeature", "medium", lambda r: r["geometry"].update(coordinates=[0, 0])),
+            ("spatial-bbox", "large", lambda r: r["geometry"].update(type="LineString")),
+            ("wfs-getfeature", "base", lambda r: r["properties"].pop("priority")),
+            ("pagination", "medium", lambda r: r.update(id="bench_points.99999")),
+            ("pagination", "deep", lambda r: r["properties"].update(id=True)),
+        ):
+            with self.subTest(suite=suite, name=name):
+                bad = sample("honua", suite, name, lambda payload, corrupt=corrupt: corrupt(payload["features"][-1]))
+                samples = {"honua": [bad], "geoserver": [sample("geoserver", suite, name)]}
+                self.assertTrue(findings(samples, selected(suite, name)))

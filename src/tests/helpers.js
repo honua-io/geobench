@@ -152,100 +152,209 @@ function buildQgisFilterXml(spec) {
   throw new Error("Unsupported QGIS filter spec: " + JSON.stringify(spec));
 }
 
-function parseFeatureCollection(response) {
-  try {
-    return response.json();
-  } catch (err) {
-    return null;
-  }
+// data/small/generate.py seeds 1-based, gap-free IDs and feature_<id> names.
+// Never infer the last page exclusively from the response under test.
+var FIXTURE_ROWS = 100000;
+var FIXTURE_SHA256 = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276";
+
+function withinBounds(coords, bounds, tolerance) {
+  return coords[0] >= bounds[0] - tolerance && coords[0] <= bounds[2] + tolerance &&
+    coords[1] >= bounds[1] - tolerance && coords[1] <= bounds[3] + tolerance;
 }
 
-function getFeatures(response) {
-  var payload = parseFeatureCollection(response);
-  return payload && payload.features ? payload.features : [];
+function matchesFilter(properties, filter) {
+  var value = properties[filter.field];
+  if (filter.type === "eq") {
+    return value === filter.value;
+  }
+  if (filter.type === "between") {
+    return Number.isFinite(value) && value >= filter.low && value <= filter.high;
+  }
+  return filter.type === "prefix" && typeof value === "string" &&
+    value.indexOf(filter.prefix) === 0;
 }
 
-function extractFeatureId(feature) {
-  if (!feature) {
+function fixtureProperties(properties) {
+  return Object.keys(properties).length === 11 &&
+    properties.id <= FIXTURE_ROWS && properties.feature_name === "feature_" + properties.id &&
+    typeof properties.category === "string" && typeof properties.status === "string" &&
+    Number.isSafeInteger(properties.priority) && Number.isFinite(properties.temperature) &&
+    Number.isSafeInteger(properties.population) && typeof properties.country_code === "string" &&
+    typeof properties.created_at === "string" && typeof properties.updated_at === "string" &&
+    typeof properties.description === "string";
+}
+
+function pointId(feature, collection, strict) {
+  var id = feature.properties.id;
+  if (!strict && id === undefined && feature.id !== undefined) {
+    // Some non-matched adapters expose only the GeoJSON feature ID.
+    var suffix = String(feature.id).split(".").pop();
+    id = Number(suffix);
+  }
+  if (!Number.isSafeInteger(id) || id <= 0) {
     return null;
   }
-
-  var properties = feature.properties || {};
-  if (properties.id !== undefined && properties.id !== null) {
-    return parseInt(properties.id, 10);
+  if ((!strict && feature.id === undefined) || feature.id === id || feature.id === String(id) ||
+      feature.id === collection + "." + id || feature.id === "default." + collection + "." + id) {
+    return id;
   }
-
-  if (feature.id !== undefined && feature.id !== null) {
-    var rawId = String(feature.id);
-    var match = rawId.match(/(\d+)$/);
-    if (match) {
-      return parseInt(match[1], 10);
-    }
-  }
-
   return null;
 }
 
-function pointWithinBbox(coords, bbox) {
-  return (
-    coords &&
-    coords.length >= 2 &&
-    coords[0] >= bbox.minLon - bbox.tolerance &&
-    coords[0] <= bbox.maxLon + bbox.tolerance &&
-    coords[1] >= bbox.minLat - bbox.tolerance &&
-    coords[1] <= bbox.maxLat + bbox.tolerance
-  );
+// Count the IDs whose decimal representation starts with the given digits.
+// The benchmark includes "feature_0", which legitimately has zero matches.
+function fixturePrefixCount(prefix) {
+  var digits = prefix.slice("feature_".length);
+  if (digits[0] === "0") {
+    return 0;
+  }
+  var count = 0;
+  for (var first = Number(digits), end = first + 1; first <= FIXTURE_ROWS; first *= 10, end *= 10) {
+    count += Math.min(end, FIXTURE_ROWS + 1) - first;
+  }
+  return count;
 }
 
-function bboxValidator(bboxString) {
-  var parts = String(bboxString).split(",").map(function (value) {
-    return parseFloat(value);
-  });
-  var bbox = {
-    minLon: parts[0],
-    minLat: parts[1],
-    maxLon: parts[2],
-    maxLat: parts[3],
-    tolerance: BBOX_TOLERANCE_DEG,
-  };
-
-  return function (response) {
-    return getFeatures(response).every(function (feature) {
-      return pointWithinBbox(feature.geometry && feature.geometry.coordinates, bbox);
-    });
-  };
+// Bounds from the pinned seed-42 SQL, independent of either service. In
+// each default 10-degree temperature interval the open inner 9.8 degrees
+// alone contain at least 1,620 points, for every tenth-degree start.
+// Each of the 20 open 2.499-degree hotspot quadrants has at least 1,823.
+// A box must cover an entire quadrant, not merely touch the hotspot.
+function fixtureMinimum(bounds, filter) {
+  if (filter && !bounds) {
+    if (filter.type === "eq" && filter.field === "category" && CATEGORIES.indexOf(filter.value) !== -1) {
+      return 9819;
+    }
+    if (filter.type === "between" && filter.field === "temperature" &&
+        filter.low >= -20 && filter.low <= 40 &&
+        Math.round(filter.high * 10) - Math.round(filter.low * 10) === 100) {
+      return 1620;
+    }
+  } else if (bounds && !filter) {
+    for (var i = 0; i < HOTSPOTS.length; i++) {
+      var x = HOTSPOTS[i].lon;
+      var y = HOTSPOTS[i].lat;
+      if (bounds[0] <= x && x <= bounds[2] && bounds[1] <= y && y <= bounds[3] &&
+          Math.max(x - bounds[0], bounds[2] - x) >= 2.499 &&
+          Math.max(y - bounds[1], bounds[3] - y) >= 2.499) {
+        return 1823;
+      }
+    }
+  }
+  return 0;
 }
 
-function propertyValidator(field, predicate) {
-  return function (response) {
-    return getFeatures(response).every(function (feature) {
-      var properties = feature.properties || {};
-      return predicate(properties[field], properties);
-    });
-  };
-}
-
-function defaultValidator() {
-  return true;
-}
-
-function offsetValidator(offset, limit) {
-  var expectedStart = parseInt(offset, 10) + 1;
-  var expectedCount = parseInt(limit, 10);
-
-  return function (response) {
-    var features = getFeatures(response);
-    if (features.length === 0) {
+function validCounts(payload, exact, expected, offset, limit) {
+  var returned = payload.features.length;
+  var matched = payload.numberMatched;
+  var total = payload.totalFeatures;
+  if (returned > limit ||
+      ((exact || payload.numberReturned !== undefined) && payload.numberReturned !== returned)) {
+    return false;
+  }
+  if (exact || (matched !== undefined && matched !== "unknown")) {
+    if (!Number.isSafeInteger(matched) || matched < 0) {
       return false;
     }
-
-    if (features.length > expectedCount) {
+    if (expected !== undefined && matched !== expected) {
       return false;
     }
+    expected = matched;
+  }
+  if (total !== undefined && (exact || total !== "unknown")) {
+    if (!Number.isSafeInteger(total) || total < 0 || (expected !== undefined && total !== expected)) {
+      return false;
+    }
+    expected = total;
+  }
+  return expected === undefined || returned === Math.min(limit, Math.max(0, expected - offset));
+}
 
-    return features.every(function (feature, index) {
-      return extractFeatureId(feature) === expectedStart + index;
-    });
+// Shared by the timed OGC API Features and WFS workloads. Check the envelope
+// before iterating: a parser failure or missing array is never an empty query.
+export function pointCollectionValidator(options) {
+  var limit = options.limit;
+  var page = options.offset !== undefined && options.offset !== null;
+  var offset = page ? options.offset : 0;
+  var filter = options.filterSpec;
+  var bounds = options.bbox ? options.bbox.split(",").map(Number) : null;
+  var fixture = options.collection === "bench_points";
+  var strict = fixture && options.exact;
+  var anchors = fixture && bounds && !filter && options.anchors;
+  var minimum = 0;
+  if (strict && !page && __ENV.GEOBENCH_POINT_FIXTURE_SHA256 === FIXTURE_SHA256 &&
+      (!__ENV.SERVER || __ENV.SERVER === "honua" || __ENV.SERVER === "geoserver")) {
+    minimum = fixtureMinimum(bounds, filter);
+  }
+  var expected;
+  if (fixture && !bounds && !filter && (page || strict)) {
+    expected = FIXTURE_ROWS;
+  } else if (strict && !bounds && filter && filter.type === "prefix" &&
+             filter.field === "feature_name" && /^feature_[0-9]+$/.test(filter.prefix)) {
+    expected = fixturePrefixCount(filter.prefix);
+  }
+
+  return function (response) {
+    if (!response) {
+      return false;
+    }
+    var headers = response.headers;
+    var encoding = headers && headers["Content-Encoding"];
+    if (options.exact && encoding !== undefined && String(encoding).trim().toLowerCase() !== "identity") {
+      return false;
+    }
+    var payload;
+    try {
+      payload = response.json();
+    } catch (err) {
+      return false;
+    }
+    if (!payload || payload.type !== "FeatureCollection" || !Array.isArray(payload.features) ||
+        payload.error !== undefined || payload.exceptions !== undefined ||
+        !validCounts(payload, options.exact, expected, offset, limit) ||
+        (strict && (payload.numberMatched < minimum || payload.numberMatched > FIXTURE_ROWS))) {
+      return false;
+    }
+    var features = payload.features;
+    if (!bounds && !filter && (features.length === 0 ||
+        (page && expected === undefined && features.length !== limit))) {
+      return false;
+    }
+    var seen = new Set();
+    for (var i = 0; i < features.length; i++) {
+      var feature = features[i];
+      if (!feature || feature.type !== "Feature" || !feature.geometry || feature.geometry.type !== "Point" ||
+          !feature.properties || typeof feature.properties !== "object" || Array.isArray(feature.properties)) {
+        return false;
+      }
+      var coords = feature.geometry.coordinates;
+      var id = pointId(feature, options.collection, strict);
+      if (!Array.isArray(coords) || coords.length !== 2 ||
+          !Number.isFinite(coords[0]) || !Number.isFinite(coords[1]) ||
+          Math.abs(coords[0]) > 180 || Math.abs(coords[1]) > 90 ||
+          id === null || seen.has(id) || (page && id !== offset + i + 1) ||
+          (strict && !fixtureProperties(feature.properties)) ||
+          (bounds && !withinBounds(coords, bounds, BBOX_TOLERANCE_DEG)) ||
+          (filter && !matchesFilter(feature.properties, filter))) {
+        return false;
+      }
+      if (anchors && id <= anchors.length &&
+          (Math.abs(coords[0] - anchors[id - 1].lon) > BBOX_TOLERANCE_DEG ||
+           Math.abs(coords[1] - anchors[id - 1].lat) > BBOX_TOLERANCE_DEG)) {
+        return false;
+      }
+      seen.add(id);
+    }
+    // An unsorted, truncated WFS page may omit an anchor. A complete
+    // response must include every known seed row inside the requested box.
+    if (anchors && (features.length < limit || payload.numberMatched === features.length)) {
+      for (var j = 0; j < anchors.length; j++) {
+        if (withinBounds([anchors[j].lon, anchors[j].lat], bounds, 0) && !seen.has(j + 1)) {
+          return false;
+        }
+      }
+    }
+    return true;
   };
 }
 
@@ -273,7 +382,6 @@ export function buildItemsUrl(params) {
   var server = getServer();
   var limit = params.limit || RESULT_LIMIT;
   var filterSpec = normalizeFilterSpec(params.filterSpec || null);
-  var validator = defaultValidator;
   var url;
 
   if (filterSpec && server.config.filterMode === "wfs-fes") {
@@ -313,29 +421,17 @@ export function buildItemsUrl(params) {
     url += "&" + server.config.sortParam + "=" + encodeURIComponent(SORT_BY);
   }
 
-  if (params.bbox) {
-    validator = bboxValidator(params.bbox);
-  } else if (filterSpec && filterSpec.type === "eq") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      return String(value) === String(filterSpec.value);
-    });
-  } else if (filterSpec && filterSpec.type === "between") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      var numeric = parseFloat(value);
-      return numeric >= filterSpec.low && numeric <= filterSpec.high;
-    });
-  } else if (filterSpec && filterSpec.type === "prefix") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      return String(value).indexOf(filterSpec.prefix) === 0;
-    });
-  } else if (params.offset !== undefined && params.offset !== null) {
-    validator = offsetValidator(params.offset, limit);
-  }
-
   return {
     url: url,
     name: server.name + ":" + COLLECTION,
-    validate: validator,
+    validate: pointCollectionValidator({
+      limit: limit,
+      offset: params.offset,
+      bbox: params.bbox,
+      filterSpec: filterSpec,
+      collection: COLLECTION,
+      exact: __ENV.HONUA_NUMBER_MATCHED_POLICY === "Exact",
+    }),
   };
 }
 
@@ -353,7 +449,7 @@ export function ogcChecks(request) {
       return r.status === 200;
     },
     "response matches request": function (r) {
-      return request && request.validate ? request.validate(r) : true;
+      return !!request && typeof request.validate === "function" && request.validate(r);
     },
   };
 }

@@ -37,7 +37,7 @@ class SampleTests(unittest.TestCase):
         for scenario, width in (("small", 0.1), ("medium", 5), ("large", 30)):
             locations = set()
             for index in range(1024):
-                def bounds(track):
+                def bounds(track, scenario=scenario, index=index):
                     params = maps.planned_sample("honua", track, scenario, index)["params"]
                     return list(map(float, params["BBOX"].split(",")))
 

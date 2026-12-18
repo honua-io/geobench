@@ -11,6 +11,7 @@ from pathlib import Path
 
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, oci_labels
+from point_query_evidence import count_policies
 from tile_evidence import tile_settings
 
 
@@ -41,7 +42,9 @@ def main():
             "memory_bytes": container["HostConfig"]["Memory"],
         }
         if service == "honua":
-            settings = tile_settings(container["Config"].get("Env") or ())
+            env = container["Config"].get("Env") or ()
+            services[service]["count_policies"] = count_policies(env)
+            settings = tile_settings(env)
             if settings:
                 services[service]["tile_settings"] = settings
         if service == "geoserver":

@@ -11,10 +11,10 @@
 // the local benchmark image is currently pinned to WFS 1.1.0.
 
 import { deterministicChoice, deterministicRange } from "./deterministic.js";
+import { pointCollectionValidator } from "./helpers.js";
 
 var DEFAULT_LIMIT = parseInt(__ENV.WFS_RESULT_LIMIT || __ENV.RESULT_LIMIT || "100", 10);
 var DEFAULT_COLLECTION = __ENV.WFS_COLLECTION || "bench_points";
-var BBOX_TOLERANCE_DEG = parseFloat(__ENV.BBOX_TOLERANCE_DEG || "0.0001");
 
 var SERVERS = {
   honua: {
@@ -162,14 +162,6 @@ function buildBaseUrl(server) {
   return server.config.baseUrl + server.config.path;
 }
 
-function parseJson(response) {
-  try {
-    return response.json();
-  } catch (err) {
-    return null;
-  }
-}
-
 function parseBboxBounds(bbox) {
   var parts = String(bbox).split(",");
   if (parts.length < 4) {
@@ -198,110 +190,15 @@ function formatBboxForServer(bbox, server) {
   return bbox;
 }
 
-function pointWithinBounds(coords, bounds) {
-  return (
-    coords &&
-    coords.length >= 2 &&
-    coords[0] >= bounds.minLon - BBOX_TOLERANCE_DEG &&
-    coords[0] <= bounds.maxLon + BBOX_TOLERANCE_DEG &&
-    coords[1] >= bounds.minLat - BBOX_TOLERANCE_DEG &&
-    coords[1] <= bounds.maxLat + BBOX_TOLERANCE_DEG
-  );
-}
-
-function validateFeatureCollection(response, limit) {
-  var payload = parseJson(response);
-  var features = payload && Array.isArray(payload.features) ? payload.features : [];
-
-  return {
-    ok:
-      payload !== null &&
-      payload.type === "FeatureCollection" &&
-      Array.isArray(payload.features) &&
-      features.length > 0 &&
-      features.length <= limit &&
-      features.every(isValidPointFeature),
-    features: features,
-    payload: payload,
-  };
-}
-
-function validateFeatureCollectionShape(response, limit) {
-  var payload = parseJson(response);
-  var features = payload && Array.isArray(payload.features) ? payload.features : [];
-
-  return {
-    ok:
-      payload !== null &&
-      payload.type === "FeatureCollection" &&
-      Array.isArray(payload.features) &&
-      features.length <= limit &&
-      features.every(isValidPointFeature),
-    features: features,
-    payload: payload,
-  };
-}
-
-function isValidPointFeature(feature) {
-  return (
-    feature &&
-    feature.type === "Feature" &&
-    feature.geometry &&
-    feature.properties &&
-    feature.geometry.type === "Point" &&
-    Array.isArray(feature.geometry.coordinates)
-  );
-}
-
-function validateBboxCollection(response, bbox, limit) {
-  var validated = validateFeatureCollectionShape(response, limit);
-  var bounds = parseBboxBounds(bbox);
-
-  return {
-    ok:
-      validated.ok &&
-      validated.features.every(function (feature) {
-        return pointWithinBounds(
-          feature.geometry && feature.geometry.coordinates,
-          bounds
-        );
-      }),
-    features: validated.features,
-    payload: validated.payload,
-  };
-}
-
-function validateFilteredCollection(response, filterSpec, limit) {
-  var normalizedFilter = normalizeFilterSpec(filterSpec);
-  var validated = validateFeatureCollectionShape(response, limit);
-
-  if (!validated.ok) {
-    return false;
-  }
-
-  if (normalizedFilter.type === "eq") {
-    return validated.features.every(function (feature) {
-      var properties = feature.properties || {};
-      return String(properties[normalizedFilter.field]) === String(normalizedFilter.value);
-    });
-  }
-
-  if (normalizedFilter.type === "between") {
-    return validated.features.every(function (feature) {
-      var properties = feature.properties || {};
-      var numeric = parseFloat(properties[normalizedFilter.field]);
-      return numeric >= normalizedFilter.low && numeric <= normalizedFilter.high;
-    });
-  }
-
-  if (normalizedFilter.type === "prefix") {
-    return validated.features.every(function (feature) {
-      var properties = feature.properties || {};
-      return String(properties[normalizedFilter.field] || "").indexOf(normalizedFilter.prefix) === 0;
-    });
-  }
-
-  return false;
+function wfsValidator(limit, bbox, filterSpec) {
+  return pointCollectionValidator({
+    limit: limit,
+    bbox: bbox,
+    filterSpec: filterSpec,
+    collection: DEFAULT_COLLECTION,
+    anchors: WFS_HOTSPOTS,
+    exact: __ENV.HONUA_WFS_NUMBER_MATCHED_POLICY === "Exact",
+  });
 }
 
 function addCommonParams(url, server, limit) {
@@ -335,9 +232,6 @@ export function buildGetFeatureRequest(params) {
   var server = getServer((__ENV.SERVER || "honua").toLowerCase());
   var limit = params.limit || DEFAULT_LIMIT;
   var url = buildBaseUrl(server);
-  var validate = function () {
-    return true;
-  };
 
   if (server.name === "qgis") {
     url += "?MAP=" + encodeURIComponent(server.config.mapPath);
@@ -347,19 +241,12 @@ export function buildGetFeatureRequest(params) {
 
   if (params.bbox) {
     url += "&" + server.config.bboxParam + "=" + formatBboxForServer(params.bbox, server) + server.config.bboxCrsSuffix;
-    validate = function (response) {
-      return validateBboxCollection(response, params.bbox, limit).ok;
-    };
-  } else {
-    validate = function (response) {
-      return validateFeatureCollection(response, limit).ok;
-    };
   }
 
   return {
     url: url,
     name: server.name + ":wfs:getfeature",
-    validate: validate,
+    validate: wfsValidator(limit, params.bbox, null),
   };
 }
 
@@ -396,9 +283,7 @@ export function buildFilteredGetFeatureRequest(params) {
   return {
     url: url,
     name: server.name + ":wfs:filtered",
-    validate: function (response) {
-      return validateFilteredCollection(response, filterSpec, limit);
-    },
+    validate: wfsValidator(limit, null, filterSpec),
   };
 }
 
@@ -435,7 +320,7 @@ export function wfsChecks(request) {
       return r.status === 200;
     },
     "response matches request": function (r) {
-      return request && request.validate ? request.validate(r) : true;
+      return !!request && typeof request.validate === "function" && request.validate(r);
     },
   };
 }

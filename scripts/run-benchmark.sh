@@ -102,6 +102,14 @@ echo ""
 
 cd "${PROJECT_DIR}"
 
+if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" ]]; then
+  actual=$(sha256sum data/small/init.sql)
+  if [[ "${actual%% *}" != "$GEOBENCH_POINT_FIXTURE_SHA256" ]]; then
+    echo "Point fixture differs from the pinned campaign data" >&2
+    exit 1
+  fi
+fi
+
 case " ${TESTS[*]} " in
   *" wmts "*|*" mvt-tiles "*)
     export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}docker-compose.tiles.yml"
@@ -410,6 +418,10 @@ build_k6_env_flags() {
     BBOX_TOLERANCE_DEG
   )
 
+  case "${1:-}" in
+    wfs-getfeature|wfs-filtered) names+=(HONUA_WFS_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+    attribute-filter|spatial-bbox|concurrent|pagination) names+=(HONUA_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+  esac
   if [[ "${1:-}" == wms-* ]]; then
     names+=(
       HONUA_WMS_LAYER HONUA_WMS_PATH
@@ -611,7 +623,8 @@ write_run_metadata() {
   GEOBENCH_QGIS_IMAGE="${QGIS_IMAGE:-qgis/qgis-server:3.38}" \
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
-  python3 - "${output_path}" <<'PY2'
+  PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
+from point_query_evidence import query_env
 import json
 import os
 import sys
@@ -724,6 +737,8 @@ for test in tests:
         entry["concurrent_workloads"] = selected_workloads
         entry["concurrent_workload_profile"] = workload_profile
         entry["concurrent_mix"] = workload_mix
+    if controls := query_env(test):
+        entry["point_query_env"] = {name: os.environ.get(name) for name in controls}
     test_metadata[test] = entry
 
 metadata = {

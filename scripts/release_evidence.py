@@ -11,11 +11,11 @@ from pathlib import Path
 from evidence_json import unique_json
 from feature_contract import fingerprint
 from geoserver_runtime import release_inventory
+from point_query_evidence import SMALL
 
 SERVERS = ("honua", "geoserver")
 # SHA-256 of seed-42 small SQL, and the v2 fingerprint of small + complex
 # SQL produced by run-feature-campaign.py with the default dataset sizes.
-SMALL = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276"
 COMPLEX = "c34c967687eb95e11440dd70f427dbeeb0eb4a021ad97ee03efb84061a242d26"
 ROLES = {*SERVERS, "postgis", "k6"}
 PLACEMENT = {"honua": "4-5,12-13", "geoserver": "4-5,12-13", "postgis": "6-7,14-15", "k6": "0-3,8-11"}

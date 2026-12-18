@@ -77,7 +77,7 @@ export var options = {
 // Small: ~0.1 degree (city-scale)
 export function smallBbox() {
   var req = buildItemsUrl({ bbox: randomBbox(0.1, 0x401) });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
@@ -86,7 +86,7 @@ export function smallBbox() {
 // Medium: ~5 degrees (country-scale)
 export function mediumBbox() {
   var req = buildItemsUrl({ bbox: randomBbox(5.0, 0x402) });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
@@ -95,7 +95,7 @@ export function mediumBbox() {
 // Large: ~30 degrees (continental-scale)
 export function largeBbox() {
   var req = buildItemsUrl({ bbox: randomBbox(30.0, 0x403) });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);

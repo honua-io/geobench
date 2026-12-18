@@ -157,7 +157,7 @@ export function mixedWorkload() {
     workload = "like";
   }
 
-  var res = http.get(req.url, { tags: { name: req.name, workload: workload }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name, workload: workload }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   var metricTags = { workload: workload };
   errorRate.add(!ok, metricTags);

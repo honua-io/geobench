@@ -57,6 +57,7 @@ import feature_evidence
 import k6_results
 import paired_features
 import point_map_evidence
+import point_query_evidence
 import raster_identity
 import release_evidence
 import tile_evidence
@@ -118,6 +119,7 @@ def benchmark_job(track, scenarios):
         "RESULT_TIMESTAMP": "<campaign>",
         f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
     }
+    env.update(point_query_evidence.query_env(track))
     if track in tile_evidence.TRACKS:
         env.update(tile_evidence.REQUEST_ENV[track])
         env.update(HONUA_PORT="8081", GEOSERVER_PORT="8082", WMTS_CACHE_POLICY="warm", WMTS_CACHE_TIER="native_tile_delivery")
@@ -525,6 +527,9 @@ def benchmark(directory, jobs, cpus=None):
     for kind in ("boot_id", "docker_id"):
         require(generator[f"sut_{kind}"] != generator[f"generator_{kind}"], f"shared {kind}")
     results = check_raw(directory, metadata)
+    if any(point_query_evidence.query_env(track) for track in metadata["tests"]):
+        honua = load(directory / "honua-runtime.json")["services"]["honua"]
+        point_query_evidence.verify(metadata["tests"], honua)
     if tile_evidence.TRACKS.intersection(metadata["tests"]):
         honua = load(directory / "honua-runtime.json")["services"]["honua"]
         require(honua.get("tile_settings") == tile_evidence.TILE_SETTINGS,
