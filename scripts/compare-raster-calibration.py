@@ -7,6 +7,9 @@ import json
 import math
 from pathlib import Path
 
+from evidence_json import unique_json
+from geoserver_logging import require_geoserver_logging
+
 ARMS = ("honua", "geoserver")
 THRESHOLD = 5.0
 
@@ -31,6 +34,8 @@ def wms_trial(summary, cpus):
             and identity["address_space_bytes"] == config["memory_bytes"]
             and identity["boot_id"] and config["sut_boot_id"] and identity["boot_id"] != config["sut_boot_id"],
             "missing independent WMS generator or capacity proof")
+    for phase in ("resources_before", "resources_after"):
+        require_geoserver_logging(summary[phase]["geoserver"]["logging"])
     checked(summary["resources_before"] == summary["resources_after"] and not summary["resource_errors"],
             "WMS server resources changed")
     checked(summary["repetitions"] >= 5 and summary["repetitions"] % 2 == 0, "WMS trials require balanced repeats")
@@ -60,6 +65,7 @@ def geotiff_trial(summary, cpus):
         failed_pair = False
         failed_products = set()
         for pair in group["pairs"]:
+            require_geoserver_logging(pair["provenance"]["geoserver"]["services"]["server"]["logging"])
             for name, reasons in pair.get("failed_products", {}).items():
                 checked(name in expected and reasons and pair["scenarios"][name]["issues"],
                         "unexplained product failure in GeoTIFF calibration")
@@ -135,7 +141,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     raw = [p.read_bytes() for p in (args.four, args.eight)]
-    report = compare(*(json.loads(content) for content in raw))
+    report = compare(*(unique_json(content, "calibration") for content in raw))
     report["inputs"] = [hashlib.sha256(content).hexdigest() for content in raw]
     args.output.write_text(json.dumps(report, allow_nan=False, indent=2) + "\n")
     return 0 if report["eligible"] else 1

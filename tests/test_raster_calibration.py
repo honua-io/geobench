@@ -2,12 +2,15 @@
 
 import copy
 import runpy
+import sys
 import unittest
 from pathlib import Path
 
-compare = runpy.run_path(
-    str(Path(__file__).resolve().parents[1] / "scripts/compare-raster-calibration.py")
-)["compare"]
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from geoserver_logging import expected_logging
+
+compare = runpy.run_path(str(SCRIPTS / "compare-raster-calibration.py"))["compare"]
 SERVERS = ("honua", "geoserver")
 MEMORY = 4 * 1024**3
 
@@ -41,8 +44,8 @@ def wms(cpus):
     }
     return {
         "generator": config,
-        "resources_before": {},
-        "resources_after": {},
+        "resources_before": {"geoserver": {"logging": expected_logging()}},
+        "resources_after": {"geoserver": {"logging": expected_logging()}},
         "resource_errors": [],
         "repetitions": 6,
         "clients": [16],
@@ -73,6 +76,7 @@ def raster(cpus):
         "topology_sha256": "isolated",
     }
     provenance = {arm: {"services": {"driver": dict(driver)}} for arm in SERVERS}
+    provenance["geoserver"]["services"]["server"] = {"logging": expected_logging()}
     scenarios = {
         f"wcs/{name}": {
             "eligible_pairs": 5,
@@ -102,6 +106,32 @@ def raster(cpus):
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_identical_invalid_logging_never_qualifies_for_calibration(self):
+        for trial in (wms, raster):
+            for receipt in (None, {**expected_logging(), "level": "DEFAULT_LOGGING"}):
+                left, right = trial(4), trial(8)
+                for summary in (left, right):
+                    if trial is wms:
+                        for phase in ("resources_before", "resources_after"):
+                            summary[phase]["geoserver"]["logging"] = receipt
+                    else:
+                        for pair in summary["groups"][0]["pairs"]:
+                            pair["provenance"]["geoserver"]["services"]["server"]["logging"] = receipt
+                with self.subTest(trial=trial.__name__, receipt=receipt):
+                    result = compare(left, right)
+                    self.assertFalse(result["eligible"])
+                    self.assertIn("logging", " ".join(result["issues"]))
+
+    def test_each_wms_phase_and_every_tiff_pair_requires_typed_logging(self):
+        for phase in ("resources_before", "resources_after"):
+            right = wms(8)
+            right[phase]["geoserver"]["logging"]["stdOutLogging"] = 1
+            self.assertFalse(compare(wms(4), right)["eligible"])
+        right = raster(8)
+        pair = right["groups"][0]["pairs"][-1]
+        pair["provenance"]["geoserver"]["services"]["server"]["logging"]["stdOutLogging"] = 1
+        self.assertFalse(compare(raster(4), right)["eligible"])
+
     def test_equality_or_exactly_five_percent_passes_and_input_is_immutable(self):
         left = wms(4)
         original = copy.deepcopy(left)
