@@ -101,9 +101,31 @@ def source_fingerprint():
                         for path in paths if (ROOT / path).is_file()})
 
 
-def tree_hashes(directory):
-    return {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in directory.rglob("*") if p.is_file()}
+def tree_hashes(directory, *, relative_to=None):
+    hashes = {}
+    for path in directory.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as stream:
+                hashes[str(path.relative_to(relative_to or directory))] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
+def capture_container_log(path, identity):
+    """Retain raw stdout and stderr, promoting only a complete Docker log."""
+    partial = path.with_name(path.name + ".partial")
+    args = ["docker", "logs", identity]
+    with partial.open("xb") as output, subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            shutil.copyfileobj(process.stdout, output, length=1024 * 1024)
+        except BaseException:
+            # A failed local write must not leave Docker blocked on a full pipe.
+            process.kill()
+            raise
+        if status := process.wait():
+            raise subprocess.CalledProcessError(status, args)
+        output.flush()
+        os.fsync(output.fileno())
+    partial.replace(path)
 
 
 def verify_snapshot(directory, manifest):
@@ -851,26 +873,35 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         attempt.update({"status": "interrupted", "error": "interrupted; retained as failed evidence"})
         raise
     finally:
-        for name, identity in ids.items():
-            if name != "k6":
-                with contextlib.suppress(subprocess.SubprocessError):
-                    (path / (name + "-container.log")).write_text(command("docker", "logs", identity, stderr=subprocess.STDOUT))
-        # Recover IDs even when provisioning was interrupted. Never remove other projects.
-        identities = record_resources(owner)
-        attempt["resources"] = identities
-        save()
-        if manifest.get("reuse_fixture") and attempt["status"] == "passed":
-            command("docker", "stop", *identities["container"])
-            manifest["fixtures"][server] = {"owner": owner, "resources": identities, "runtime": runtime,
-                "binding": manifest["binding"], "database_fingerprint": attempt["database_fingerprint"]}
-            write(directory / "campaign.json", manifest)
-            attempt["cleaned"] = False
-        else:
-            cleanup(owner, identities)
-            manifest.get("fixtures", {}).pop(server, None)
-            attempt["cleaned"] = True
-        attempt["artifact_sha256"] = {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
-                                      for p in path.rglob("*") if p.is_file()}
+        retained = False
+        try:
+            for name, identity in ids.items():
+                if name == "k6":
+                    continue
+                try:
+                    capture_container_log(path / (name + "-container.log"), identity)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    attempt.setdefault("container_log_errors", {})[name] = str(exc)
+                    attempt.setdefault("error", f"Failed to retain {name} container log: {exc}")
+                    if attempt["status"] != "interrupted":
+                        attempt["status"] = "failed"
+            # Recover IDs even when provisioning was interrupted. Never remove other projects.
+            identities = record_resources(owner)
+            attempt["resources"] = identities
+            save()
+            if manifest.get("reuse_fixture") and attempt["status"] == "passed":
+                command("docker", "stop", *identities["container"])
+                manifest["fixtures"][server] = {"owner": owner, "resources": identities, "runtime": runtime,
+                    "binding": manifest["binding"], "database_fingerprint": attempt["database_fingerprint"]}
+                write(directory / "campaign.json", manifest)
+                retained = True
+        finally:
+            # Evidence capture can exhaust the disk, including the space needed by save().
+            if not retained:
+                cleanup(owner, identities)
+                manifest.get("fixtures", {}).pop(server, None)
+            attempt["cleaned"] = not retained
+        attempt["artifact_sha256"] = tree_hashes(path, relative_to=directory)
         save()
 
 
