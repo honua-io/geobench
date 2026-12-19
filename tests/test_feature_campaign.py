@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +24,105 @@ def load(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class ContainerLogTests(unittest.TestCase):
+    def setUp(self):
+        self.runner = load('run-feature-campaign')
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / 'arm'
+        self.attempt = {'server': 'honua', 'id': 'arm'}
+        self.resources = {'container': ['honua', 'postgis-honua', 'k6']}
+        self.cleanup = Mock()
+        self.output = b' \r\n\x00\xffdata\r\n '
+        self.processes = []
+
+    def execute(self, *, exit_code=0, read_error=None, prior_error=None, reuse=False, save=None):
+        runner = self.runner
+        manifest = {'owner': 'owned', 'protocol': 'wms', 'corpus': {'requests': [{'id': 'map'}]},
+                    'images': {}, 'snapshot_sha256': {}, 'reuse_fixture': reuse, 'binding': 'snapshot',
+                    'effective_compose': {'honua': {'services': {}}}, 'host_identity': {'docker_engine': 'a'}}
+        compose = {'services': {'k6': {'volumes': []}, 'honua': {'environment': {}}}}
+        summary = {'failures': [], 'samples': 1, 'max_database_pressure': {'source_sessions': 0, 'source_active': 0}}
+        observer = MagicMock()
+        observer.return_value.__enter__.return_value.summary.return_value = summary
+
+        def command(*args, **kwargs):
+            if args[:2] == ('docker', 'logs') and '--since' not in args:
+                if exit_code:
+                    raise subprocess.CalledProcessError(exit_code, args)
+                return 'text'
+            return args[-1]
+
+        def popen(args, *, stdout, stderr):
+            self.assertEqual(['docker', 'logs'], list(args[:2]))
+            self.assertEqual((subprocess.PIPE, subprocess.STDOUT), (stdout, stderr))
+            process = MagicMock(args=args)
+            process.__enter__.return_value = process
+            process.wait.return_value = exit_code if args[-1] == 'honua' else 0
+            chunks = iter([self.output[:3], self.output[3:], b''])
+
+            def read(size=-1):
+                self.assertTrue(0 < size <= 1024 * 1024)
+                self.assertFalse((self.path / (args[-1] + '-container.log')).exists())
+                if args[-1] == 'honua' and read_error:
+                    raise read_error
+                return next(chunks)
+
+            process.stdout.read.side_effect = read
+            self.processes.append(process)
+            return process
+
+        with (patch.multiple(runner, make_compose=Mock(return_value=compose), wait_ready=Mock(),
+                             record_resources=Mock(return_value=self.resources), cleanup=self.cleanup,
+                             command=command, runtime_receipt=Mock(return_value={'docker_engine': 'a'}, side_effect=prior_error),
+                             inspect=Mock(return_value={'NetworkSettings': {'Ports': {'8080/tcp': [{'HostPort': '1'}]}}}),
+                             prepare_statistics=Mock(), sql=Mock(return_value={}), validate_database=Mock(),
+                             request_url=Mock(return_value='http://example.test'), run_k6=Mock(return_value=(None, [])),
+                             validate_source_trace=Mock(return_value={}), Observer=observer),
+              patch.object(subprocess, 'run'), patch.object(subprocess, 'Popen', side_effect=popen)):
+            runner.execute_attempt(self.root, manifest, self.attempt, save or Mock(), Mock(return_value=summary))
+        return manifest
+
+    def test_container_log_binary_stream_and_hash_are_bounded(self):
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('whole-file read')):
+            self.execute()
+        self.assertEqual('passed', self.attempt['status'])
+        self.assertEqual(2, len(self.processes))
+        for service in ('honua', 'postgis-honua'):
+            log = self.path / (service + '-container.log')
+            self.assertEqual(self.output, log.read_bytes())
+            self.assertEqual(hashlib.sha256(self.output).hexdigest(), self.attempt['artifact_sha256']['arm/' + log.name])
+        self.assertFalse(list(self.path.glob('*.tmp')))
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+    def test_container_log_failed_docker_keeps_diagnostics_and_disallows_reuse(self):
+        manifest = self.execute(exit_code=9, reuse=True)
+        self.assertEqual('failed', self.attempt['status'])
+        self.assertIn('9', self.attempt['container_log_errors']['honua'])
+        self.assertFalse((self.path / 'honua-container.log').exists())
+        self.assertEqual(self.output, (self.path / 'honua-container.log.partial').read_bytes())
+        self.assertIn('arm/honua-container.log.partial', self.attempt['artifact_sha256'])
+        self.assertEqual(self.output, (self.path / 'postgis-honua-container.log').read_bytes())
+        self.assertFalse(manifest['fixtures'])
+        self.cleanup.assert_called_once_with('owned-fixture-honua', self.resources)
+
+    def test_container_log_io_failure_preserves_earlier_error_and_cleans_up(self):
+        self.execute(read_error=OSError('stream interrupted'), prior_error=ValueError('bad runtime'))
+        self.assertEqual('bad runtime', self.attempt['error'])
+        self.assertIn('stream interrupted', self.attempt['container_log_errors']['honua'])
+        self.assertFalse((self.path / 'honua-container.log').exists())
+        self.assertTrue(self.attempt['cleaned'])
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+    def test_container_log_cleanup_runs_even_if_failure_receipt_cannot_be_saved(self):
+        def save():
+            if self.attempt.get('container_log_errors'):
+                raise OSError('disk full')
+
+        with self.assertRaisesRegex(OSError, 'disk full'):
+            self.execute(exit_code=1, save=save)
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
 
 
 class FeatureCampaignTests(unittest.TestCase):
