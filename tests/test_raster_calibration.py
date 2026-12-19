@@ -106,6 +106,22 @@ def raster(cpus):
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_matching_logging_overrides_invalidate_calibration(self):
+        override = "-Dlog4j2.configurationFile=local"
+        for trial in (wms, raster):
+            left, right = trial(4), trial(8)
+            for summary in (left, right):
+                if trial is wms:
+                    for phase in ("resources_before", "resources_after"):
+                        summary[phase]["geoserver"]["settings"] = {"EXTRA_JAVA_OPTS": override}
+                else:
+                    for pair in summary["groups"][0]["pairs"]:
+                        pair["server_tuning"]["geoserver"] = {"extra_java_opts": override}
+            with self.subTest(trial=trial.__name__):
+                result = compare(left, right)
+                self.assertFalse(result["eligible"])
+                self.assertIn("logging", " ".join(result["issues"]))
+
     def test_identical_invalid_logging_never_qualifies_for_calibration(self):
         for trial in (wms, raster):
             for receipt in (None, {**expected_logging(), "level": "DEFAULT_LOGGING"}):

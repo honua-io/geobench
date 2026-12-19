@@ -18,6 +18,13 @@ class RasterExportTests(unittest.TestCase):
     def summary(self, *plans):
         return fixtures.pairs.summarize({"pairs": list(plans)}, self.fixture.root)
 
+    def test_export_rejects_logging_overrides_even_with_stock_readback(self):
+        summary = self.summary(self.fixture.pair(1), self.fixture.pair(2))
+        pair = summary["groups"][0]["pairs"][-1]
+        pair["server_tuning"]["geoserver"]["extra_java_opts"] = "-DRELINQUISH_LOG4J_CONTROL=true"
+        with self.assertRaisesRegex(ValueError, "logging"):
+            exporter.export(summary)
+
     def test_public_fields_preserve_gates_and_filter_local_details(self):
         first = self.fixture.pair(1, scenarios=("small", "native256"), window_mode="moving")
         second = self.fixture.pair(2, scenarios=("small", "native256"), window_mode="moving")

@@ -31,6 +31,41 @@ EXPECTED = {
 
 
 class TestGeoServerLogging(unittest.TestCase):
+    def test_explicit_logging_overrides_conflict_with_the_rest_readback(self):
+        harmless = "-Xmx2g -XX:+UseG1GC -Dlog4j2.formatMsgNoLookups=true -DRELINQUISH_LOG4J_CONTROL=false"
+        logging.require_geoserver_logging(EXPECTED, extra_java_opts=harmless)
+        logging.require_geoserver_logging_env(
+            [f"EXTRA_JAVA_OPTS={harmless}", "RELINQUISH_LOG4J_CONTROL=false",
+             "GEOSERVER_ADMIN_PASSWORD=-Dlog4j2.configurationFile=secret"])
+        for override in ["-DRELINQUISH_LOG4J_CONTROL=true", "-DRELINQUISH_LOG4J_CONTROL='TRUE'",
+                         "-Dlog4j.configurationFile=secret", "-Dlog4j2.configurationFile=secret",
+                         "-Dlog4j.configuration=secret", '"-Dlog4j2.configurationFactory=secret"']:
+            with self.subTest(override=override), self.assertRaisesRegex(ValueError, "logging") as error:
+                logging.require_geoserver_logging(EXPECTED, extra_java_opts=f"-Xms2g {override} -Xmx2g")
+            self.assertNotIn("secret", str(error.exception))
+        for entry in ["RELINQUISH_LOG4J_CONTROL=true", "LOG4J_CONFIGURATION_FILE=secret",
+                      "LOG4J2_CONFIGURATION_FILE=secret", *(
+                          key + "=-Xms2g -Dlog4j2.configurationFile=secret"
+                          for key in ("EXTRA_JAVA_OPTS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                                      "_JAVA_OPTIONS", "CATALINA_OPTS")
+                      )]:
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "logging") as error:
+                logging.require_geoserver_logging_env([entry])
+            self.assertNotIn("secret", str(error.exception))
+
+    def test_standard_metadata_cannot_override_live_logging(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            for phase in ("before", "after"):
+                (directory / f"geoserver-logging-{phase}.json").write_text(json.dumps(EXPECTED))
+            config = {"logging_profile": EXPECTED["profile"], "extra_java_opts": "-Xmx2g"}
+            metadata = {"server_tuning": {"geoserver": config}}
+            self.assertEqual(logging.verified_geoserver_logging(directory, metadata), EXPECTED)
+            for value in ("-DRELINQUISH_LOG4J_CONTROL=true", None):
+                config["extra_java_opts"] = value
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "logging"):
+                    logging.verified_geoserver_logging(directory, metadata)
+
     def test_standard_runner_never_certifies_old_results_or_overwrites_receipts(self):
         for name in ("geoserver-pagination-run1.json", "geoserver-logging-before.json", "geoserver-logging-after.json"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:

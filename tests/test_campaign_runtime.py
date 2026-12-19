@@ -98,6 +98,35 @@ class HonuaRuntimeTests(unittest.TestCase):
 
 
 class BakedGeoServerTests(unittest.TestCase):
+    def test_actual_geoserver_process_environment_can_disqualify_standard_and_raster(self):
+        def command(*args):
+            if args[:2] == ("docker", "compose"):
+                return args[-1]
+            if args[:2] == ("docker", "inspect"):
+                app = container(args[-1])
+                if args[-1] == "geoserver":
+                    app["Config"]["Env"].append("JAVA_TOOL_OPTIONS=-DRELINQUISH_LOG4J_CONTROL=true")
+                    app["NetworkSettings"] = {
+                        "Ports": {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8082"}]}}
+                return json.dumps([app])
+            if args[:3] == ("docker", "image", "inspect"):
+                return IMAGE
+            return "" if args[:2] == ("git", "status") else "b" * 64
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "runtime.json"
+            with (patch.object(sys, "argv", ["capture", "--server", "geoserver", "--output", str(output)]),
+                  patch.object(capture, "command", side_effect=command),
+                  patch.object(capture, "runtime_jars", return_value=None),
+                  self.assertRaisesRegex(ValueError, "logging")):
+                capture.main()
+            self.assertFalse(output.exists())
+        with (patch.object(subprocess, "check_output", return_value=command("docker", "inspect", "geoserver")),
+              patch.object(replay, "runtime_jars", return_value=None),
+              patch.object(replay, "geoserver_logging", return_value={}),
+              self.assertRaisesRegex(ValueError, "logging")):
+            replay.resource_snapshot({"geoserver": "name"})
+
     def test_raster_logging_verified_on_inspected_ipv4_port_without_secret_in_receipt(self):
         record = container("geoserver")
         ports = [{"HostIp": "::", "HostPort": "8099"}, {"HostIp": "0.0.0.0", "HostPort": "8123"}]
