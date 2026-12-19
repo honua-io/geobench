@@ -186,6 +186,21 @@ both servers and the returned IDs differed. No sort was requested. This
 track measures the same user action with each product's own selection
 rules. It does not establish identical feature selection.
 
+When launching the tiles group with `run-standard-campaign.py`, explicitly
+append both feature identification options above to the existing JVM flags
+in `GEOSERVER_EXTRA_JAVA_OPTS`. Check the requested arguments in
+`benchmark-metadata.json` under `server_tuning.geoserver.extra_java_opts`.
+
+If k6 or summary validation fails for GeoServer GetFeatureInfo, the runner
+tries to save `diagnostics/geoserver/wms-getfeatureinfo-runN.signals.json`
+before teardown. It counts fixed exception and stack frame strings in the
+last two million Docker log lines since the start of that invocation.
+Reading stops at 128 MiB or 25 seconds. It also counts appearances of the
+two options on the Java command line if available. This file contains no
+raw logs, request data or option values. Counts can include repeated stack
+frames and cannot establish how many requests failed or which settings the
+JVM actually used. All failed runs remain invalid.
+
 ### Attribute filters on maps
 
 The original `wms-filtered` track sent XML in the WMS `FILTER` parameter.

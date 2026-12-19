@@ -1,0 +1,135 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import geoserver_wms_signals as signals
+
+
+class GeoServerWmsSignalsTests(unittest.TestCase):
+    def test_only_known_signatures_survive_even_across_reads_and_stderr(self):
+        with patch.object(signals, "READ_SIZE", 7):
+            report = signals.scan(["sh", "-c", """
+                echo 'GET /wms?token=PRIVATE ServiceException' >&2
+                echo 'org.geotools.map.MapContent.clear ServiceException'
+                echo 'PRIVATE.DBException: password=PRIVATE'
+            """])
+        self.assertEqual(report["status"], "tail_read")
+        self.assertEqual(report["signature_occurrences"]["ServiceException"], 2)
+        self.assertEqual(report["signature_occurrences"]["org.geotools.map.MapContent"], 1)
+        self.assertNotIn("PRIVATE", json.dumps(report))
+
+    def test_unterminated_output_is_bounded_and_failure_is_distinct_from_no_hits(self):
+        with patch.object(signals, "MAX_BYTES", 20):
+            report = signals.scan(["sh", "-c", "printf 'Java heap space            OutOfMemoryError'"])
+        self.assertEqual(report["status"], "byte_limit")
+        self.assertEqual(report["bytes_read"], 20)
+        self.assertEqual(report["signature_occurrences"]["Java heap space"], 1)
+        self.assertEqual(report["signature_occurrences"]["OutOfMemoryError"], 0)
+        with patch.object(signals, "MAX_SECONDS", 0):
+            self.assertEqual(signals.scan(["sleep", "5"])["status"], "time_limit")
+        self.assertEqual(signals.scan(["false"])["status"], "docker_failed")
+
+    def test_jvm_probe_returns_only_known_categories_and_handles_unavailable_java(self):
+        with tempfile.TemporaryDirectory() as directory:
+            process = Path(directory, "123")
+            process.mkdir()
+            (process / "comm").write_text("java\n")
+            (process / "cmdline").write_bytes(
+                b"java\0-Ddb.password=PRIVATE\0-Dorg.geoserver.wms.featureinfo.render.enabled=false\0"
+                b"-Dorg.geoserver.wms.featureinfo.minBuffer=3\0-Dorg.geoserver.wms.featureinfo.minBuffer=PRIVATE\0"
+            )
+            probe = signals.JVM_FLAGS.replace("/proc/[0-9]*", "./[0-9]*")
+            tokens = subprocess.check_output(["sh", "-c", probe], cwd=directory)
+            self.assertNotIn(b"PRIVATE", tokens)
+            with patch.object(subprocess, "check_output", return_value=tokens):
+                self.assertEqual(signals.jvm_flags("sut"), {
+                    "render_disabled": 1, "other_render_value": 0,
+                    "min_buffer_three": 1, "other_buffer_value": 1,
+                })
+        for ambiguous in (b"", b"java\njava\n"):
+            with patch.object(subprocess, "check_output", return_value=ambiguous):
+                self.assertIsNone(signals.jvm_flags("sut"))
+
+    def test_scoped_log_request_preserves_existing_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "diagnostics", "failure.json")
+            args = ["signals", "--since", "12345", "--output", str(output)]
+            cid = "1" * 64
+            with (
+                patch.object(sys, "argv", args),
+                patch.object(subprocess, "check_output", return_value=cid.encode("ascii")),
+                patch.object(signals, "scan", return_value={"status": "time_limit"}) as scan,
+            ):
+                self.assertEqual(signals.main(), 0)
+                scan.assert_called_once_with(["docker", "logs", "--since", "12345", "--tail",
+                                              str(signals.TAIL_LINES), cid])
+                self.assertEqual(json.loads(output.read_text())["logs"]["status"], "time_limit")
+                output.write_text("original")
+                with self.assertRaises(FileExistsError):
+                    signals.main()
+                self.assertEqual(output.read_text(), "original")
+
+    def test_capture_is_after_failure_only_and_cannot_change_gates(self):
+        for server, track, k6, validator, remote, expected, capture in [
+            ("geoserver", "wms-getfeatureinfo", 0, 0, False, 0, False),
+            ("geoserver", "wms-getfeatureinfo", 99, 0, False, 1, True),
+            ("geoserver", "wms-getfeatureinfo", 0, 1, True, 1, True),
+            ("geoserver", "wms-getmap", 99, 0, False, 1, False),
+            ("honua", "wms-getfeatureinfo", 99, 0, False, 1, False),
+        ]:
+            with self.subTest(server=server, track=track, k6=k6, validator=validator), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                scripts = root / "scripts"
+                scripts.mkdir()
+                harness = scripts / "run-benchmark.sh"
+                harness.write_bytes((SCRIPTS / harness.name).read_bytes())
+                stubs = {
+                    "curl": "exit 0",
+                    "mock-k6": """
+                        echo k6 >> events
+                        echo checks
+                        echo '{}' > "$MOCK_RESULT"
+                        exit "$K6_STATUS"
+                    """,
+                    "docker": """
+                        case "$*" in
+                          *" k6 k6 run "*) exec mock-k6 ;;
+                          *" port "*) echo 127.0.0.1:8082 ;;
+                          *" down "*) echo down >> events ;;
+                        esac
+                    """,
+                    "python3": """
+                        case "$*" in
+                          *"benchmark_remote_k6.py run "*) exec mock-k6 ;;
+                          *k6_results.py*) exit "$VALIDATOR" ;;
+                          *geoserver_wms_signals.py*) echo signals >> events; echo PRIVATE >&2; exit 2 ;;
+                        esac
+                    """,
+                }
+                for name, text in stubs.items():
+                    executable = root / name
+                    executable.write_text("#!/bin/sh\n" + text)
+                    executable.chmod(0o700)
+                env = {
+                    "PATH": f"{root}:{os.defpath}", "SERVERS": server, "TESTS": track, "RUNS": "1",
+                    "MOCK_RESULT": f"results/mock/{server}-{track}-run1.json",
+                    "RESULT_TIMESTAMP": "mock", "K6_STATUS": str(k6), "VALIDATOR": str(validator),
+                }
+                if remote:
+                    env.update(GEOBENCH_GENERATOR_HOST="generator", GEOBENCH_SUT_HOST="sut")
+                result = subprocess.run(["bash", harness], env=env, capture_output=True, text=True,
+                                        timeout=10, check=False)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                events = (root / "events").read_text().splitlines()
+                after_k6 = events[events.index("k6") + 1:]
+                self.assertEqual(after_k6.count("signals"), int(capture))
+                self.assertEqual(after_k6[:2] if capture else after_k6[:1],
+                                 ["signals", "down"] if capture else ["down"])
+                self.assertNotIn("PRIVATE", result.stderr)

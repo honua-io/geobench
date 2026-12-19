@@ -925,6 +925,10 @@ for server in "${SERVERS[@]}"; do
           --summary-export "${RESULT_PATH}" --env "SERVER=${server}" "${K6_ENV_FLAGS[@]}"
           --tag "server=${server}" --tag "test=${test}" --tag "run=${run}" --quiet "/tests/${test}.js")
       fi
+      if [[ "${server}/${test}" == geoserver/wms-getfeatureinfo ]]; then
+        # Mark this invocation without enabling query tracing or changing k6.
+        WMS_INFO_START="${EPOCHSECONDS:-$(date +%s || true)}"
+      fi
       set +e
       "${K6_COMMAND[@]}" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
       pipeline_status=("${PIPESTATUS[@]}")
@@ -941,6 +945,12 @@ for server in "${SERVERS[@]}"; do
       if [ "${k6_status}" -ne 0 ] || ! result_file_successful "${HOST_RESULT_PATH}"; then
         FAILED_RUNS=$((FAILED_RUNS + 1))
         echo "    ERROR: k6 exited with status ${k6_status}"
+        if [[ "${server}/${test}" == geoserver/wms-getfeatureinfo ]]; then
+          # Capture only categorical evidence before the failing stack disappears.
+          python3 -B "${SCRIPT_DIR}/geoserver_wms_signals.py" --since "${WMS_INFO_START}" \
+            --output "$(diagnostics_dir_for_server "${server}")/${test}-run${run}.signals.json" 2>/dev/null ||
+            echo "    Warning: could not capture GetFeatureInfo failure signals" >&2
+        fi
         if [ "${CONTINUE_ON_K6_FAILURE:-0}" = "1" ]; then
           echo "    Continuing because CONTINUE_ON_K6_FAILURE=1; result JSON is retained for diagnostics"
         else
