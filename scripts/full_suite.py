@@ -1308,6 +1308,12 @@ def gsr_oracle(path, v2, config):
     return query_oracle_fingerprint(source)
 
 
+def require_gsr_logging(directory, attempt):
+    """Failed preflights bypass the usual timed feature report and its logging checks."""
+    failures = feature_evidence.geoserver_logging_failures(directory, attempt)
+    require(not failures, "; ".join(failures))
+
+
 def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
     """Require equal database answers and bind each server to the recorded diagnostic build."""
     check_fields(manifest, {"honua_compilation": "native-aot", "budget": BUDGET})
@@ -1335,6 +1341,7 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
         if v2:
             names.append("oracle-values.json")
         path = preflight_hashes(directory, attempt, names)
+        require_gsr_logging(directory, attempt)
         runtime = load(path / "runtime.json")[server]
         check_fields(runtime, {"image": images[server]["id"], "cpus": BUDGET["cpus"], "memory": BUDGET["memory_bytes"]})
         require(attempt["cleaned"] is True and re.fullmatch("[0-9a-f]{64}", runtime["container"])
@@ -1406,6 +1413,7 @@ def gsr_failed_preflight(directory, manifest, attempt, corpus, *, captured=False
         check_fields(attempt, {"error": "Missing semantic preflight receipt"})
         names.extend(["preflight.log", "geoserver-container.log"])
     path = preflight_hashes(directory, attempt, names)
+    require_gsr_logging(directory, attempt)
     require(not (path / "preflight-preflight.json").exists(), "use semantic preflight evidence when available")
     runtime = load(path / "runtime.json")["geoserver"]
     check_fields(runtime, {"image": manifest["images"]["geoserver"]["id"], "cpus": 4, "memory": 4 * 1024**3})

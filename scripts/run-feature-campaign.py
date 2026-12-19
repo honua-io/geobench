@@ -704,6 +704,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     compose = ["docker", "compose", "-p", owner, "-f", str(compose_file)]
     identities = {}
     ids = {}
+    gsr_logging_pending = False
     attempt.update({"status": "running", "owner": owner, "rows": {}, "fairness_failures": []})
     save()
     try:
@@ -748,6 +749,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=setup_timeout)
         if server == "geoserver":
             write(path / "geoserver-logging-before.json", geoserver_logging(base, env["GS_PASS"]))
+            gsr_logging_pending = manifest["protocol"] == "gsr"
         store = geoserver_store(base, env["GS_PASS"]) if server == "geoserver" else None
         service = None
         if store:
@@ -855,6 +857,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms")) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
             attempt["fairness_failures"].append("runtime/database configuration drift")
         if server == "geoserver":
+            gsr_logging_pending = False  # Never retry a failed readback.
             write(path / "geoserver-logging-after.json", geoserver_logging(base, env["GS_PASS"]))
             current_jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
             if sorted(jars) != sorted(current_jars) or geoserver_store(base, env["GS_PASS"]) != store:
@@ -870,6 +873,13 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             attempt["status"] = "invalid_measurements"
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
         attempt.update({"status": "failed", "error": str(exc)})
+        if gsr_logging_pending:
+            # A failed GSR preflight or oversized page can itself be diagnostic evidence.
+            # Record the live profile before teardown without replacing the primary failure.
+            try:
+                write(path / "geoserver-logging-after.json", geoserver_logging(base, env["GS_PASS"]))
+            except (OSError, ValueError) as check:
+                attempt["fairness_failures"].append(f"GeoServer logging readback failed after GSR failure: {check}")
         if (path / "coverage-gaps.json").exists():
             attempt["coverage_gaps"] = json.loads((path / "coverage-gaps.json").read_text())
         print(f"{attempt['id']}: {exc}", flush=True)
