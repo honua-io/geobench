@@ -464,10 +464,27 @@ get_server_url() {
   esac
 }
 
+# A Compose .env or override may publish a different port from the invoking
+# shell. Resolve the live service before sending any adapter credentials.
+bind_geoserver_url() {
+  local bindings binding
+  bindings="$(docker compose --profile geoserver port geoserver 8080)" || return 1
+  while IFS= read -r binding; do
+    if [[ "$binding" =~ ^(0\.0\.0\.0|127\.0\.0\.1):([1-9][0-9]{0,4})$ ]] &&
+       (( BASH_REMATCH[2] <= 65535 )); then
+      GEOSERVER_URL="http://127.0.0.1:${BASH_REMATCH[2]}"
+      export GEOSERVER_URL
+      return 0
+    fi
+  done <<< "$bindings"
+  echo "ERROR: GeoServer has no published port accessible on IPv4 loopback" >&2
+  return 1
+}
+
 get_server_probe_url() {
   case "$1" in
     honua)     echo "http://localhost:${HONUA_PORT:-8081}/healthz/live" ;;
-    geoserver) echo "http://localhost:${GEOSERVER_PORT:-8082}/geoserver/ogc/features/v1/collections" ;;
+    geoserver) echo "${GEOSERVER_URL}/geoserver/ogc/features/v1/collections" ;;
     qgis)      echo "http://localhost:${QGIS_PORT:-8083}/wfs3/collections" ;;
   esac
 }
@@ -568,7 +585,7 @@ run_adapter() {
     geoserver)
       local wmts_cache_policy
       wmts_cache_policy="${WMTS_CACHE_POLICY:-warm}"
-      GS_URL="http://localhost:${GEOSERVER_PORT:-8082}" \
+      GS_URL="${GEOSERVER_URL}" \
       GEOBENCH_TESTS="${TESTS[*]}" \
       WMTS_CACHE_POLICY="${wmts_cache_policy}" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -581,7 +598,7 @@ run_adapter() {
 }
 
 record_geoserver_logging() {
-  GS_URL="http://localhost:${GEOSERVER_PORT:-8082}" \
+  GS_URL="${GEOSERVER_URL}" \
     python3 -B "${SCRIPT_DIR}/geoserver_logging.py" --output "${RESULTS_DIR}/geoserver-logging-$1.json"
 }
 
@@ -881,6 +898,9 @@ for server in "${SERVERS[@]}"; do
   echo "[1/4] Starting isolated stack (PostGIS + ${server} + k6)..."
   docker compose --profile "${server}" up -d 2>&1 | tail -5 | sed 's/^/  /'
   STACK_ACTIVE=1
+  if [ "${server}" = geoserver ]; then
+    bind_geoserver_url
+  fi
   wait_for_server "${server}"
   cleanup_k6_runs
   python3 "${SCRIPT_DIR}/capture-runtime.py" --server "${server}" \
@@ -931,9 +951,12 @@ for server in "${SERVERS[@]}"; do
         python3 "${SCRIPT_DIR}/raster_db_io.py" start "${server}" "${RASTER_IO_PATH}"
       fi
       if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_GENERATOR_HOST:-}" ]]; then
-        # Compose may publish both IPv4 and IPv6; both have the same configured host port.
-        published="$(docker compose --profile "${server}" port "${server}" 8080)"
-        published="${published%%$'\n'*}"
+        if [ "${server}" = geoserver ]; then
+          published="${GEOSERVER_URL}"
+        else
+          published="$(docker compose --profile "${server}" port "${server}" 8080)"
+          published="${published%%$'\n'*}"
+        fi
         if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}" ]]; then
           K6_COMMAND=(python3 "${SCRIPT_DIR}/raster_remote_k6.py" run --server "${server}" --suite "${test}"
             --run "${run}" --sut-port "${published##*:}" --output "${HOST_RESULT_PATH}")
