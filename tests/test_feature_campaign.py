@@ -634,6 +634,15 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
                 after = module.local_report(directory, manifest, attempts, ['equality'])
                 self.assertIn(reason, after['failures'])
 
+    def test_production_logging_required_for_geoserver_calibration(self):
+        module = load('run-observer-calibration')
+        manifest = {'servers': ['geoserver'], 'binding': 'x', 'host_identity': {'node': 'wsl'},
+                    'mode': 'diagnostic', 'warmup': 30, 'measurement': 30}
+        attempt = {'id': 'arm', 'server': 'geoserver', 'repetition': 1, 'status': 'passed'}
+        with tempfile.TemporaryDirectory() as temp:
+            result = module.local_report(Path(temp), manifest, [attempt], ['equality'])
+        self.assertTrue(any('logging' in reason for reason in result['failures']))
+
     def test_observer_report_retains_interruption_and_cannot_approve_publication(self):
         module = load('run-observer-calibration')
         manifest = {'servers':['honua'],'binding':'x','host_identity':{'node':'wsl'},

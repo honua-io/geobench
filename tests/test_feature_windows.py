@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import feature_evidence as evidence
 import full_suite
 import paired_features
+from geoserver_logging import expected_logging
 from feature_contract import DRAIN_SECONDS, MODES, fingerprint
 
 RUNNER = runpy.run_path(str(ROOT / "scripts" / "run-feature-campaign.py"))
@@ -364,6 +365,9 @@ class RecordWindowTests(unittest.TestCase):
                          "telemetry.jsonl", "plugins.json", "effective-store.json"):
             write(folder / filename, {})
         write(folder / "plugins.json", plugin_receipt())
+        if server == "geoserver":
+            for when in ("before", "after"):
+                write(folder / f"geoserver-logging-{when}.json", expected_logging())
         for phase in ("preflight", "pressure-probe"):
             write(folder / f"{phase}-input.json", self.base)
             write(folder / f"{phase}-preflight.json", self.checks)
@@ -401,6 +405,36 @@ class RecordWindowTests(unittest.TestCase):
         if bad:
             attempt["status"] = "invalid_measurements"
         return attempt
+
+    @patch.object(evidence, "validate_source_trace", return_value={})
+    def test_production_logging_requires_both_attempt_local_receipts_and_rechecks_values(self, _trace):
+        attempt = self.execute()
+        hashes = attempt["artifact_sha256"]
+
+        def replay():
+            return evidence._check_attempt(self.directory, self.plan, True, attempt)[0]
+
+        self.assertEqual([], replay())
+        for when in ("before", "after"):
+            key = f"{attempt['id']}/geoserver-logging-{when}.json"
+            path = self.directory / key
+            original = path.read_bytes()
+            digest = hashes.pop(key)
+            # A matching basename from another arm is not this attempt's evidence.
+            alias = f"other/{path.name}"
+            (self.directory / "other").mkdir(exist_ok=True)
+            (self.directory / alias).write_bytes(original)
+            hashes[alias] = digest
+            with self.subTest(when=when, problem="arm"):
+                self.assertIn("logging", str(replay()))
+            del hashes[alias]
+            write(path, dict(expected_logging(), level="DEFAULT_LOGGING"))
+            hashes[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.subTest(when=when, problem="rehashed drift"):
+                self.assertIn("logging", str(replay()))
+            path.write_bytes(original)
+            hashes[key] = digest
+        self.assertEqual([], replay())
 
     def test_ogc_exit_status_requires_one_integer(self):
         attempt = self.execute()
