@@ -80,6 +80,9 @@ class GeoBench9794Tests(unittest.TestCase):
         with patch.object(runner, "inspect", return_value=info), \
                 patch.object(runner, "docker_engine_identity", return_value={}):
             receipt = runner.runtime_receipt({"geoserver": "cid"}, images)
+            info["Config"]["Env"].append("JAVA_TOOL_OPTIONS=-DRELINQUISH_LOG4J_CONTROL=true")
+            with self.assertRaisesRegex(ValueError, "logging"):
+                runner.runtime_receipt({"geoserver": "cid"}, images)
         self.assertEqual([f"EXTRA_JAVA_OPTS={GEOSERVER_EXTRA_JAVA_OPTS}"], receipt["geoserver"]["environment"])
 
     def test_sql_evidence_handles_prepared_statements_and_gt_limited_count_probe(self):
