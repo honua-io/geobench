@@ -615,6 +615,25 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
         self.assertEqual(2, result['samples'])
         self.assertEqual({'observer_on','observer_off'}, set(attempt['calibration_rows']['equality']))
 
+    def test_container_log_calibration_rechecks_binary_evidence_without_whole_file_reads(self):
+        module = load('run-observer-calibration')
+        manifest = {'servers': ['honua'], 'binding': 'x', 'host_identity': {'node': 'wsl'},
+                    'mode': 'diagnostic', 'warmup': 30, 'measurement': 30}
+        payload = b'\xffmixed\r\n'
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            path = directory / 'honua-container.log'
+            path.write_bytes(payload)
+            attempts = [{'id': 'arm', 'server': 'honua', 'repetition': 1, 'status': 'interrupted',
+                         'artifact_sha256': {path.name: hashlib.sha256(payload).hexdigest()}}]
+            reason = 'arm: missing or changed artifact honua-container.log'
+            with patch.object(Path, 'read_bytes', side_effect=AssertionError('whole log read')):
+                before = module.local_report(directory, manifest, attempts, ['equality'])
+                self.assertNotIn(reason, before['failures'])
+                path.write_bytes(payload + b'changed')
+                after = module.local_report(directory, manifest, attempts, ['equality'])
+                self.assertIn(reason, after['failures'])
+
     def test_observer_report_retains_interruption_and_cannot_approve_publication(self):
         module = load('run-observer-calibration')
         manifest = {'servers':['honua'],'binding':'x','host_identity':{'node':'wsl'},
