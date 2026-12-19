@@ -145,6 +145,21 @@ class PairedTests(unittest.TestCase):
             paired.write(path, original)
         paired.verify_calibrations(self.root, self.plan)
 
+    def test_reject_logging_drift_independently_of_signed_attempt_status(self):
+        attempts = self.ledger(paired.ORDER, "comparison")
+        report = {"valid": True, "attempts": attempts}
+        arm = next(a for a in attempts if a["server"] == "geoserver")
+        key = f"{arm['id']}/geoserver-logging-after.json"
+        path = self.root / key
+        paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+        arm["artifact_sha256"][key] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "logging"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+        paired.write(path, dict(paired.read(path), stdOutLogging=False))
+        arm["artifact_sha256"][key] = paired.digest(path)
+        with self.assertRaisesRegex(ValueError, "logging"):
+            paired.verify_attempts(self.root, report, paired.ORDER, "ogc")
+
     def test_reject_unpaired_order_duplicate_ids_and_mismatched_plugin(self):
         attempts = self.ledger(paired.ORDER, "comparison")
         report = {"valid": True, "attempts": attempts}

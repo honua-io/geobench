@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from plugin_fixture import plugin_receipt
+from plugin_fixture import plugin_receipt, seal_logging
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -212,6 +212,8 @@ class RotatingControls(unittest.TestCase):
             folder = directory / attempt["id"]
             folder.mkdir()
             paired.write(folder / "plugins.json", plugin_receipt())
+            if attempt["server"] == "geoserver":
+                seal_logging(directory, attempt)
             config = self.preflight(folder, attempt)
             calibration_workload(folder, {"k6": "x"}, "db", config, attempt, save)
             hashes = {str(p.relative_to(directory)): paired.digest(p) for p in folder.iterdir()}

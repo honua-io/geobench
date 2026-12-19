@@ -17,7 +17,18 @@ def plugin_receipt(release="3.0.2", *, gsr=False):
     return {"versions": dict.fromkeys(modules, release), "sha256": jars}
 
 
+def seal_logging(directory, attempt):
+    from geoserver_logging import expected_logging
+
+    for when in ("before", "after"):
+        key = f"{attempt['id']}/geoserver-logging-{when}.json"
+        path = directory / key
+        path.write_text(json.dumps(expected_logging()) + "\n")
+        attempt.setdefault("artifact_sha256", {})[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def seal_plugins(directory, attempt, receipt):
+    seal_logging(directory, attempt)
     relative = f"{attempt['id']}/plugins.json"
     path = directory / relative
     path.write_text(json.dumps(receipt) + "\n")
