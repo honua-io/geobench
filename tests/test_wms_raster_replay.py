@@ -7,7 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -227,12 +227,49 @@ class WmsRasterReplayTests(unittest.TestCase):
         samples = wms.expected_gray("edge_control")[128, 111:116]
         np.testing.assert_allclose(samples, [245, 176, 107, 60, 30], atol=1)
 
+    def scan_memory_logs(self, chunks, status=0):
+        since = "2026-12-13T06:30:00+00:00"
+        snapshot = {arm: {"container_id": arm + "-id"} for arm in wms.LAYERS}
+
+        def popen(args, *, stdout, stderr):
+            self.assertEqual(["docker", "logs", "--since", since], args[:-1])
+            self.assertEqual((wms.subprocess.PIPE, wms.subprocess.STDOUT), (stdout, stderr))
+            process = MagicMock()
+            process.__enter__.return_value = process
+            stream = iter([*chunks[args[-1]], b""])
+
+            def read(size=-1):
+                self.assertTrue(0 < size <= 1024 * 1024)
+                return next(stream)
+
+            def wait():
+                self.assertIsNone(next(stream, None), "must drain logs before checking Docker exit")
+                return status if args[-1] == "geoserver-id" else 0
+
+            process.stdout.read.side_effect = read
+            process.wait.side_effect = wait
+            return process
+
+        with (patch.object(wms.subprocess, "check_output", side_effect=AssertionError("whole log read")),
+              patch.object(wms.subprocess, "Popen", side_effect=popen)):
+            return wms.check_memory_logs(snapshot, since)
+
     def test_managed_heap_errors_in_logs_disqualify_responses(self):
-        snapshot = {arm: {"container_id": arm} for arm in wms.LAYERS}
-        logs = [b"normal", b"java.lang.OutOfMemoryError: Java heap space"]
-        with patch.object(wms.subprocess, "check_output", side_effect=logs):
-            errors = wms.check_memory_logs(snapshot, "2026-12-13T06:30:00+00:00")
-        self.assertEqual(errors, ["geoserver logged a memory failure during replay"])
+        for marker in (b"OutOfMemoryError", b"OutOfMemoryException", b"Out of memory."):
+            with self.subTest(marker=marker):
+                logs = {"honua-id": [b"normal\xff", marker[:3]],
+                        "geoserver-id": [marker[3:], b"java.lang." + marker[:2], marker[2:-1],
+                                         marker[-1:] + b": Java heap space", b"more output"]}
+                self.assertEqual(self.scan_memory_logs(logs), ["geoserver logged a memory failure during replay"])
+
+    def test_memory_logs_keep_arms_separate_and_reject_failed_docker(self):
+        split = {"honua-id": [b"OutOfMemory"], "geoserver-id": [b"Exception"]}
+        self.assertEqual(self.scan_memory_logs(split), [])
+        self.assertEqual(self.scan_memory_logs({"honua-id": [b"OutOfMemoryException", b"Out of memory."],
+                                                "geoserver-id": []}), ["honua logged a memory failure during replay"])
+        with self.assertRaises(wms.subprocess.CalledProcessError) as error:
+            self.scan_memory_logs({**split, "geoserver-id": [b"OutOfMemoryError", b"late failure"]}, status=7)
+        self.assertEqual(7, error.exception.returncode)
 
     def test_wms_heap_does_not_change_wcs_default(self):
         common = {"cpu_nanos": 4_000_000_000, "memory_bytes": 4 * 1024**3,
