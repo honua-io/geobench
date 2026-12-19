@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import geoserver_logging
 import raster_identity
 
 
@@ -250,7 +251,12 @@ class RasterIdentityTests(unittest.TestCase):
         manifest["pairs"] = [{"pair": rep, "vus": 16, "servers": suite.order(rep), "results_dir": f"pair-{rep}"}
                              for rep in range(1, suite.REPETITIONS + 1)]
         path = self.save("manifest.json", manifest)
-        self.save("pair-1/benchmark-metadata.json", {"servers": suite.order(1), "tests": {"wcs": {}}})
+        self.save("pair-1/benchmark-metadata.json", {
+            "servers": suite.order(1), "tests": {"wcs": {}},
+            "server_tuning": {"geoserver": {"logging_profile": geoserver_logging.PROFILE}},
+        })
+        for stage in ("before", "after"):
+            self.save(f"pair-1/geoserver-logging-{stage}.json", geoserver_logging.expected_logging())
         for server in suite.SERVERS:
             self.save(f"pair-1/{server}-runtime.json", {"geobench_dirty": False})
         self.save("pair-1/honua-response-shapes.json", {"entries": []})

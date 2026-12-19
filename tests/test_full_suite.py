@@ -1120,6 +1120,8 @@ class MatrixTest(unittest.TestCase):
                 directory.mkdir(exist_ok=True)
                 for server in suite.SERVERS:
                     shutil.copy(self.root / f"{server}-runtime.json", directory)
+                for stage in ("before", "after"):
+                    shutil.copy(self.root / f"geoserver-logging-{stage}.json", directory)
                 self.save(directory / "benchmark-metadata.json",
                           {**metadata, "tests": {name.removeprefix("benchmark-"): {}}})
             withheld = verify(benchmark=measured, unsupported=["all-pbf.json"])
