@@ -30,6 +30,9 @@ jobs:
       - name: Compile-check all scripts
         run: python -m py_compile scripts/*.py
 
+      - name: Install image and raster verification dependencies
+        run: python -m pip install --only-binary=:all: numpy pillow rasterio
+
       - name: Validate evidence gates
         run: python -m unittest discover -s tests -p 'test_*.py'
 

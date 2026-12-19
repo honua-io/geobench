@@ -259,7 +259,7 @@ speed. Keep them separate from the ranked comparisons.
 #### Evidence for a new full-suite run
 
 Use `scripts/run-benchmark.sh` with the generated plan. The runner adds
-`docker-compose.tiles.yml` for tile tests. Retain the running container
+`config/docker-compose.tiles.yml` for tile tests. Retain the running container
 settings, generator receipts, sealed k6 logs and summaries for both
 calibration and measurement. The first warmup cycle records the response
 bodies in the log. The first measured cycle records their SHA-256 digests.

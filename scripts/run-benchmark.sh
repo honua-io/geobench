@@ -121,7 +121,7 @@ fi
 
 case " ${TESTS[*]} " in
   *" wmts "*|*" mvt-tiles "*)
-    export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}docker-compose.tiles.yml"
+    export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}config/docker-compose.tiles.yml"
     ;;
 esac
 
