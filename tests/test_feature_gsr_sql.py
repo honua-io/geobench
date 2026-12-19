@@ -51,6 +51,24 @@ class GeoServicesPageTests(unittest.TestCase):
         self.assertEqual(result['planner_profile'], {'profile': 'automatic-bounded',
                          'scoped_feature_queries': 1, 'scoped_count_queries': 0})
 
+    def test_omitted_point_sentinel_is_specific_to_the_pinned_guard_and_page(self):
+        point = POINT.replace('THEN (CASE', 'THEN CASE').replace(
+            'THEN "geom"::geometry END)::pg_catalog.point END',
+            '''THEN ("geom"::geometry)::pg_catalog.point
+            WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END''')
+        sql = VIEWPORT.replace(POINT, point)
+        seek = SEEK.replace(POINT, point)
+        self.assertIn('(NaN,NaN)', seek)
+        result = validate_source_trace(execution(SETTING) + execution(sql) + execution(seek),
+                                       'automatic-bounded', **GSR)
+        self.assertEqual(result['feature_queries'], 2)
+        self.assertEqual(result['planner_profile']['scoped_feature_queries'], 1)
+        for bad in (sql.replace('IS NOT NULL', 'IS NULL'), sql.replace('NaN,NaN', '0,0'),
+                    sql.replace('ST_M', 'ST_Z'), sql.replace('LIMIT $5', 'LIMIT 0'),
+                    seek.replace('i.indisvalid', 'TRUE'), sql.replace('pg_catalog.point', 'other.point', 1)):
+            with self.subTest(sql=bad), self.assertRaises(ValueError):
+                validate_source_trace(execution(seek) + execution(bad), 'baseline', **GSR)
+
     def test_point_projection_is_specific_to_honua_gsr_and_pinned_source(self):
         for profile, options in [
             (None, GSR), ('baseline', {'require_counts': False}),

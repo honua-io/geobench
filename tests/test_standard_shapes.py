@@ -53,9 +53,15 @@ class StandardShapeTests(unittest.TestCase):
             ("geoserver", "geobench:bench_points", "", "EPSG:900913:0"),
         ]:
             config = SHAPES["ServerConfig"](server, "http://example.test")
-            request, = SHAPES["wmts_requests"](config)
-            params = parse_qs(urlsplit(request["url"]).query, keep_blank_values=True)
-            self.assertEqual(params["LAYER"], [layer])
-            self.assertEqual(params["STYLE"], [style])
-            self.assertEqual(params["TILEMATRIX"], [matrix])
-            self.assertEqual(params["FORMAT"], ["image/png"])
+            requests = SHAPES["wmts_requests"](config)
+            self.assertEqual([row["request"] for row in requests], ["z0", "z1", "z2"])
+            for level, (request, col, row) in enumerate(zip(requests, "010", "001", strict=True)):
+                params = parse_qs(urlsplit(request["url"]).query, keep_blank_values=True)
+                self.assertEqual(params["LAYER"], [layer])
+                self.assertEqual(params["STYLE"], [style])
+                self.assertEqual(params["TILEMATRIX"], [matrix[:-1] + str(level)])
+                self.assertEqual(params["TILECOL"], [col])
+                self.assertEqual(params["TILEROW"], [row])
+                self.assertEqual(params["FORMAT"], ["image/png"])
+            with patch.dict(os.environ, WMTS_SCENARIOS="z1"):
+                self.assertEqual(SHAPES["wmts_requests"](config), requests[1:2])

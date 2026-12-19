@@ -28,11 +28,20 @@ var selectedDepths = (__ENV.PAGINATION_SCENARIOS || "shallow,medium,deep")
     return value.length > 0;
   });
 
-// Offsets are expressed as page indices scaled by the result limit so the
-// same depth lands on a comparable row across servers regardless of limit.
-var SHALLOW_OFFSET = parseInt(__ENV.PAGINATION_SHALLOW_OFFSET || String(RESULT_LIMIT), 10);
-var MEDIUM_OFFSET = parseInt(__ENV.PAGINATION_MEDIUM_OFFSET || String(RESULT_LIMIT * 100), 10);
-var DEEP_OFFSET = parseInt(__ENV.PAGINATION_DEEP_OFFSET || String(RESULT_LIMIT * 900), 10);
+// Defaults scale with the page size. Explicit overrides are absolute row
+// offsets, including zero. Reject malformed overrides instead of truncating.
+function pageOffset(name, pages) {
+  var raw = __ENV[name] || String(RESULT_LIMIT * pages);
+  var offset = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(offset)) {
+    throw new Error("Invalid " + name + ": " + raw);
+  }
+  return offset;
+}
+
+var SHALLOW_OFFSET = pageOffset("PAGINATION_SHALLOW_OFFSET", 1);
+var MEDIUM_OFFSET = pageOffset("PAGINATION_MEDIUM_OFFSET", 100);
+var DEEP_OFFSET = pageOffset("PAGINATION_DEEP_OFFSET", 900);
 
 var PAGE_VARIANTS = [
   { id: "shallow", exec: "shallowPage", offset: SHALLOW_OFFSET },
@@ -87,11 +96,13 @@ export var options = {
 };
 
 function pageRequest(offset) {
-  // buildItemsUrl applies the server-specific offset param (offset/startIndex)
-  // and sortby, and attaches an offsetValidator that confirms the returned page
-  // is the contiguous, ordered window starting at offset+1.
+  // Validate the full ordered window for this same offset on both adapters.
   var req = buildItemsUrl({ offset: offset });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, {
+    headers: { "Accept-Encoding": "identity" },
+    tags: { name: req.name },
+    responseType: "text",
+  });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);

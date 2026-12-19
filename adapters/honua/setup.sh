@@ -384,23 +384,28 @@ SQL
     case "${existing_rasters}" in
       empty)
         echo "  Importing bench_raster into layer ${LAYER_ID} (SHA-256 ${raster_hash})"
-        # An explicit empty CSV list requests zero display-tile zoom levels.
-        # A missing or whitespace-only form value activates Honua's default pyramid.
-        result="$(curl --fail-with-body --show-error --silent -H "${HEADER_KEY}" \
-          -F "file=@${raster_path};filename=bench_raster.tif;type=image/tiff" \
-          --form-string "layerId=${LAYER_ID}" --form-string 'name=bench_raster' \
-          --form-string "description=${description}" --form-string 'srid=4326' \
-          --form-string 'tileZoomLevels=,' "${HONUA_URL}/api/v1/admin/import/raster")" || {
-          echo "ERROR: Honua raster import failed: ${result}" >&2
-          exit 1
-        }
-        jq -e --argjson layer "${LAYER_ID}" \
-          '.success == true and .layerId == $layer and .rasterId > 0 and .srid == 4326
-           and .width > 0 and .height > 0 and .bandCount == 1 and .tilesGenerated == 0' <<<"${result}" >/dev/null || {
-          echo "ERROR: unexpected raster import result: ${result}" >&2
-          exit 1
-        }
-        raster_id="$(jq -er '.rasterId' <<<"${result}")"
+        if [[ "$raster_hash" == 24d00dc13718585a3daf3a9df97eeca48c935ad274b03cfe056f8bc10876878b ]]; then
+          echo "  Seeding the pinned 7200 x 3600 source using honua.insert_raster_data"
+          raster_id="$(PGURL="$PGURL" bash "$(dirname "$0")/seed-bench-raster.sh" "$raster_path" "$LAYER_ID")"
+        else
+          # An explicit empty CSV list requests zero display-tile zoom levels.
+          # A missing or whitespace-only form value activates Honua's default pyramid.
+          result="$(curl --fail-with-body --show-error --silent -H "${HEADER_KEY}" \
+            -F "file=@${raster_path};filename=bench_raster.tif;type=image/tiff" \
+            --form-string "layerId=${LAYER_ID}" --form-string 'name=bench_raster' \
+            --form-string "description=${description}" --form-string 'srid=4326' \
+            --form-string 'tileZoomLevels=,' "${HONUA_URL}/api/v1/admin/import/raster")" || {
+            echo "ERROR: Honua raster import failed: ${result}" >&2
+            exit 1
+          }
+          jq -e --argjson layer "${LAYER_ID}" \
+            '.success == true and .layerId == $layer and .rasterId > 0 and .srid == 4326
+             and .width > 0 and .height > 0 and .bandCount == 1 and .tilesGenerated == 0' <<<"${result}" >/dev/null || {
+            echo "ERROR: unexpected raster import result: ${result}" >&2
+            exit 1
+          }
+          raster_id="$(jq -er '.rasterId' <<<"${result}")"
+        fi
         ;;
       conflict) echo "ERROR: layer ${LAYER_ID} contains a different raster fixture" >&2; exit 1 ;;
       *) raster_id="${existing_rasters}"; echo "  Raster ${raster_id} already provisioned (SHA-256 ${raster_hash})" ;;

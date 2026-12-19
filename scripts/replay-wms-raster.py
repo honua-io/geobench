@@ -96,6 +96,10 @@ def audit_png(body, product, offset=0):
     from PIL import Image
 
     size = WINDOWS[product][2]
+    # Pillow can decode the pixels of a truncated response without the PNG
+    # terminator. Do not record that response as a successful map.
+    if not body.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+        raise ValueError("incomplete or invalid PNG")
     with Image.open(io.BytesIO(body)) as image:
         if image.format != "PNG" or image.size != (size, size):
             raise ValueError("incorrect image format or dimensions")
@@ -141,7 +145,26 @@ def audit(bases, directory, block=None):
     return proofs
 
 
-def validate(rows, proof, product=None, offsets=(), failed_bodies=None):
+class MovingBodies:
+    """Keep distinct successful PNGs in first-seen attempts.csv.gz order."""
+
+    def __init__(self, directory):
+        self.path = directory / "moving-bodies.bin"
+        self.path.touch(exist_ok=False)
+        self.seen = set()
+
+    def append(self, bodies):
+        # The ledger already supplies lengths and SHA-256s. No per-image files,
+        # extra generator traffic or writes inside the timed block.
+        with self.path.open("ab") as archive:
+            for digest, body in bodies.items():
+                if digest not in self.seen:
+                    archive.write(body)
+                    self.seen.add(digest)
+
+
+def validate(rows, proof, product=None, offsets=(), failed_bodies=None, *, moving_bodies=None):
+    successes = {}
     for row in rows:
         body = row.pop("body")
         row["sha256"] = hashlib.sha256(body).hexdigest()
@@ -151,7 +174,10 @@ def validate(rows, proof, product=None, offsets=(), failed_bodies=None):
             try:
                 check_pixels(audit_png(body, product, offsets[row["request"] - 1]))
             except (ValueError, OSError) as exc:
-                row["error"] = str(exc)
+                row["error"] = str(exc) or type(exc).__name__
+            else:
+                if moving_bodies is not None:
+                    successes[row["sha256"]] = body
         elif not row["error"] and row["sha256"] != proof["sha256"]:
             row["error"] = "body differs from verified PNG"
         if row["error"] and failed_bodies is not None:
@@ -161,6 +187,8 @@ def validate(rows, proof, product=None, offsets=(), failed_bodies=None):
             target = failed_bodies / (row["sha256"] + ".body")
             if not target.exists():
                 target.write_bytes(body)
+    if moving_bodies is not None:
+        moving_bodies.append(successes)
 
 
 def check_origins(bases, snapshot, sut_host=None):
@@ -189,10 +217,22 @@ def check_origins(bases, snapshot, sut_host=None):
 def check_memory_logs(snapshot, since):
     # A managed heap failure may not kill the container or fail an HTTP request.
     errors = []
+    markers = (b"OutOfMemoryError", b"OutOfMemoryException", b"Out of memory.")
+    overlap = max(map(len, markers)) - 1
     for arm in LAYERS:
-        logs = subprocess.check_output(["docker", "logs", "--since", since, snapshot[arm]["container_id"]],
-                                       stderr=subprocess.STDOUT)
-        if b"OutOfMemoryError" in logs or b"OutOfMemoryException" in logs or b"Out of memory." in logs:
+        args = ["docker", "logs", "--since", since, snapshot[arm]["container_id"]]
+        tail = b""
+        failed = False
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            while chunk := process.stdout.read(256 * 1024):
+                # Keep boundary-spanning markers detectable and drain even after a match.
+                if not failed:
+                    block = tail + chunk
+                    failed = any(marker in block for marker in markers)
+                    tail = block[-overlap:]
+            if status := process.wait():
+                raise subprocess.CalledProcessError(status, args)
+        if failed:
             errors.append(f"{arm} logged a memory failure during replay")
     return errors
 
@@ -246,9 +286,10 @@ def main():
     metadata = generator.metadata if generator else {"mode": "local"}
     replay.write_json(args.output / "generator.json", metadata)
     if args.preflight_only:
-        return 0 if all(proofs[p]["verdict"] == "Comparable" for p in PRODUCTS) else 1
+        return 0 if all(proof["verdict"] == "Comparable" for proof in proofs.values()) else 1
     blocks = []
     failed_bodies = args.output / "failed-bodies" if args.retain_failed_bodies else None
+    moving_bodies = MovingBodies(args.output) if args.moving else None
     for repeat, clients, product, arm in replay.order(args.repeats, products=PRODUCTS, levels=args.clients):
         if proofs[product]["verdict"] != "Comparable":
             continue
@@ -258,7 +299,7 @@ def main():
         routes = [route(arm, product, k) for k in offsets] if offsets else None
         rows = block(bases[arm], proof["route"], clients, args.attempts, args.warm_per_client,
                      accept="image/png", measured_routes=routes)
-        validate(rows, proof, product, offsets, failed_bodies)
+        validate(rows, proof, product, offsets, failed_bodies, moving_bodies=moving_bodies)
         blocks.append({**labels, "offsets": list(offsets), **replay.block_metrics(rows)})
         replay.append_attempts(args.output / "attempts.csv.gz", labels, rows)
         replay.write_json(args.output / "blocks.json", blocks)
@@ -269,6 +310,10 @@ def main():
     if before != after:
         errors.append("container lifecycle, identity, resources or configuration changed")
     summary = {"schema": 1, "started_utc": start, "finished_utc": datetime.now(UTC).isoformat(),
+               "geobench_commit": subprocess.check_output(
+                   ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, text=True).strip(),
+               "geobench_dirty": bool(subprocess.check_output(
+                   ["git", "status", "--porcelain", "--untracked-files=no"], cwd=Path(__file__).parent)),
                "source_sha256": SOURCE_SHA256, "bases": bases, "moving": args.moving,
                "generator": metadata, "clients": args.clients, "edge_control": proofs["edge_control"]["verdict"],
                "shared_replay_sha256": hashlib.sha256(Path(replay.__file__).read_bytes()).hexdigest(),
@@ -278,7 +323,8 @@ def main():
                "cells": replay.summarize(blocks, proofs, errors, args.repeats, args.attempts,
                                          products=PRODUCTS, levels=args.clients)}
     replay.write_json(args.output / "summary.json", summary)
-    return 0 if all(cell["qualified"] for cell in summary["cells"]) else 1
+    return 0 if (summary["edge_control"] == "Comparable"
+                 and all(cell["qualified"] for cell in summary["cells"])) else 1
 
 
 if __name__ == "__main__":

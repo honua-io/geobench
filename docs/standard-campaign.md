@@ -5,6 +5,36 @@ This page covers the three groups run through `scripts/run-benchmark.sh`.
 feature and raster campaigns. The setup below records the test conditions.
 Any performance claims require the complete evidence review.
 
+## Reproducing the GeoServer 3.0.3 image
+
+Build the same server for all groups using the
+[pinned Dockerfile](../adapters/geoserver/Dockerfile.3.0.3).
+
+```sh
+docker buildx build --platform=linux/amd64 --provenance=false --load \
+  -f adapters/geoserver/Dockerfile.3.0.3 -t geobench-geoserver:release-3.0.3 .
+```
+
+The recipe pins the OSGeo base image by digest and checks both release
+extension archives and the OSGeo Maven community GSR JAR by SHA-256.
+The core and bundled extensions report revision
+`b7a3cd39a088dc70f29a1928b9f072ea3e3d477b`. The GSR JAR reports
+[`2ee0454`](https://github.com/geoserver/geoserver/commit/2ee045444ccaed4f24f1618027202fb614196b53),
+the subsequent version update in the Maven project files.
+
+Use the built image in the AWS Compose override with
+`INSTALL_EXTENSIONS=false` and both extension lists empty. The separate
+`docker-compose.gsr.yml` profile installs nightly extensions and is unsuitable
+for this configuration. Check the running container with
+`sha256sum -c /opt/geobench-jars.sha256` and retain the image ID and
+post-startup JAR inventory with the run. Keep trials using different
+images in separate campaigns.
+
+## Earlier campaign with separate GeoServer images
+
+The following setup and observations describe the earlier builds only.
+Recheck support and response validation on 3.0.3 before timing any case.
+
 | Group | GeoServer | Standard tracks in execution order |
 | --- | --- | --- |
 | Base | 3.0.2 with OGC API Features | attribute-filter, spatial-bbox, pagination, concurrent, wfs-getfeature, wfs-filtered |
@@ -118,6 +148,17 @@ and `COUNT=100` without a sort order. The checks cover result counts and
 geographic bounds. The servers can return different point IDs within a
 window, so these measurements describe the cost of a bounded search.
 
+For random OGC point windows in the spatial and mixed workloads, both
+servers use the same deterministic draw. With the pinned 100,000-point
+fixture and exact counts, we move the west and east edges outward by
+0.0000000001° after four-decimal rounding, clipped to ±180°. This avoids
+longitude normalization moving a closed edge inward in GeoServer 3.0.3.
+Every fixture point is on a six-decimal grid, so this adjustment cannot
+include another point. Counts must still match exactly. Explicit boundary
+requests, WFS and the two fixed OGC corpora are unchanged. Report unadjusted
+edge failures separately and repeat all base calibrations after this change.
+Do not pool results across the two sampling rules.
+
 Pagination uses offsets of 100, 10,000 and 90,000 records. The mixed
 workload varies the search width from 0.5° to 10.5°.
 
@@ -144,6 +185,21 @@ most two in the 5° views. All five 30° views hit the ten-feature cap on
 both servers and the returned IDs differed. No sort was requested. This
 track measures the same user action with each product's own selection
 rules. It does not establish identical feature selection.
+
+When launching the tiles group with `run-standard-campaign.py`, explicitly
+append both feature identification options above to the existing JVM flags
+in `GEOSERVER_EXTRA_JAVA_OPTS`. Check the requested arguments in
+`benchmark-metadata.json` under `server_tuning.geoserver.extra_java_opts`.
+
+If k6 or summary validation fails for GeoServer GetFeatureInfo, the runner
+tries to save `diagnostics/geoserver/wms-getfeatureinfo-runN.signals.json`
+before teardown. It counts fixed exception and stack frame strings in the
+last two million Docker log lines since the start of that invocation.
+Reading stops at 128 MiB or 25 seconds. It also counts appearances of the
+two options on the Java command line if available. This file contains no
+raw logs, request data or option values. Counts can include repeated stack
+frames and cannot establish how many requests failed or which settings the
+JVM actually used. All failed runs remain invalid.
 
 ### Attribute filters on maps
 
@@ -195,11 +251,47 @@ summaries and logs. Verify it from the root of the tiles archive with
 
 ### Tile delivery
 
+Report WMTS and vector tiles separately as `native_tile_delivery`. Warmup
+primes the same request paths on each server. Each server can apply its
+own caching and encoding rules, so these timings cannot isolate rendering
+speed. Keep them separate from the ranked comparisons.
+
+#### Evidence for a new full-suite run
+
+Use `scripts/run-benchmark.sh` with the generated plan. The runner adds
+`config/docker-compose.tiles.yml` for tile tests. Retain the running container
+settings, generator receipts, sealed k6 logs and summaries for both
+calibration and measurement. The first warmup cycle records the response
+bodies in the log. The first measured cycle records their SHA-256 digests.
+Replay checks the actual request route and headers, matches the measured
+digests to the warmup bodies, then decodes each distinct tile. Every request
+also gets status, content type and structural checks during the run. The
+decoded checks apply to sampled responses. They do not inspect every body.
+Earlier runs without this evidence remain useful as diagnostics.
+
+WMTS repeats one XYZ tile per zoom, `(0,0,0)`, `(1,1,0)` and `(2,0,1)`.
+Replay projects the seed-42 fixture and checks PNG dimensions, point
+coverage, symbol color and unexpected marks. Symbols centered just beyond
+the antimeridian can overlap the edge. The check allows that overlap only
+at positions predicted by the fixture.
+
+At each vector zoom the clients share a repeating city sequence of New
+York, Paris, Tokyo, São Paulo and Sydney. Replay checks the counts for
+every location, including a partial final cycle. It validates the layer,
+IDs, all source fields and projected coordinates at extent 4096. The
+108-unit encoder buffer extends beyond the visible tile. At the outer
+edges of GeoWebCache’s four-by-four metatiles the effective buffer is
+96 units. Replay uses unrounded source coordinates for exact membership
+at all four edges and permits rounding the encoded positions by half a
+coordinate unit. Every visible source point must be present.
+
+#### Historical probes at Honua `801c51b`
+
 GeoWebCache is enabled for the tiles group, including the vector tile
 MIME type on the published layer. The WMTS workload repeatedly requests
-three fixed tiles. The harness label `warm_tile_cache` describes the
-request pattern. GeoWebCache can serve cached responses. Honua's Classic
-WMTS handler renders the points on every tile request. The three probe
+three fixed tiles. The earlier harness label `warm_tile_cache` described
+the request pattern. GeoWebCache could serve cached responses. Honua's
+Classic WMTS handler rendered the points on every tile request. The three probe
 pairs were 256 by 256 PNGs with the same dominant symbol color and
 nontransparent pixel counts within 2.3%.
 

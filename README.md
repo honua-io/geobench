@@ -199,10 +199,15 @@ provides all three. To check another image, run
 database after raster initialization. This checks installed drivers as well as
 the database's `postgis.gdal_enabled_drivers` setting.
 
-The Honua adapter imports source pixels with an explicitly empty
-`tileZoomLevels` list (a comma in the multipart form), checks the importer
-reported zero generated display tiles, and verifies the tile table is empty
-for the imported raster. It records the source hash, storage layer and raster
+The pinned 7,200 × 3,600 GeoTIFF exceeds Honua's direct upload limit.
+During untimed setup the adapter verifies its SHA-256 and calls Honua's
+PostGIS function `honua.insert_raster_data` in the disposable `geobench`
+database. It checks the source grid, 435 native blocks and 25,920,000 valid
+pixels before committing. Honua also stores its default lower-resolution blocks.
+GeoServer reads the same file from a GeoTIFF store.
+Other files use the admin importer with an empty `tileZoomLevels` list.
+The adapter checks for zero display tiles on both Honua loading paths.
+It records the source hash, storage layer and raster
 IDs in `honua-raster-publication.json`. For WCS, the adapter also saves the
 GetCapabilities and DescribeCoverage documents and passes the verified public
 coverage name to the workload. Set `HONUA_WCS_COVERAGE` when a service

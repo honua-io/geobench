@@ -1,6 +1,7 @@
 // GeoBench: shared k6 helpers for comparable feature-service benchmarking.
 
 import { deterministicChoice, deterministicRange } from "./deterministic.js";
+import { expectedPointCount } from "./point-counts.js";
 
 // Server registry — each entry defines how to reach the OGC API Features endpoint.
 var SERVERS = {
@@ -152,100 +153,191 @@ function buildQgisFilterXml(spec) {
   throw new Error("Unsupported QGIS filter spec: " + JSON.stringify(spec));
 }
 
-function parseFeatureCollection(response) {
-  try {
-    return response.json();
-  } catch (err) {
-    return null;
-  }
+// data/small/generate.py seeds gap-free IDs from 1 and feature_<id> names.
+// Its --count is configurable. Only the pinned SQL fixes the population.
+var FIXTURE_ROWS = 100000;
+var FIXTURE_SHA256 = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276";
+
+function withinBounds(coords, bounds, tolerance) {
+  return coords[0] >= bounds[0] - tolerance && coords[0] <= bounds[2] + tolerance &&
+    coords[1] >= bounds[1] - tolerance && coords[1] <= bounds[3] + tolerance;
 }
 
-function getFeatures(response) {
-  var payload = parseFeatureCollection(response);
-  return payload && payload.features ? payload.features : [];
+function matchesFilter(properties, filter) {
+  var value = properties[filter.field];
+  if (filter.type === "eq") {
+    return value === filter.value;
+  }
+  if (filter.type === "between") {
+    return Number.isFinite(value) && value >= filter.low && value <= filter.high;
+  }
+  return filter.type === "prefix" && typeof value === "string" &&
+    value.indexOf(filter.prefix) === 0;
 }
 
-function extractFeatureId(feature) {
-  if (!feature) {
+function fixtureProperties(properties) {
+  return Object.keys(properties).length === 11 &&
+    properties.feature_name === "feature_" + properties.id &&
+    typeof properties.category === "string" && typeof properties.status === "string" &&
+    Number.isSafeInteger(properties.priority) && Number.isFinite(properties.temperature) &&
+    Number.isSafeInteger(properties.population) && typeof properties.country_code === "string" &&
+    typeof properties.created_at === "string" && typeof properties.updated_at === "string" &&
+    typeof properties.description === "string";
+}
+
+function pointId(feature, collection, strict) {
+  var id = feature.properties.id;
+  if (!strict && id === undefined && feature.id !== undefined) {
+    // Some non-matched adapters expose only the GeoJSON feature ID.
+    var suffix = String(feature.id).split(".").pop();
+    id = Number(suffix);
+  }
+  if (!Number.isSafeInteger(id) || id <= 0) {
     return null;
   }
-
-  var properties = feature.properties || {};
-  if (properties.id !== undefined && properties.id !== null) {
-    return parseInt(properties.id, 10);
+  if ((!strict && feature.id === undefined) || feature.id === id || feature.id === String(id) ||
+      feature.id === collection + "." + id || feature.id === "default." + collection + "." + id) {
+    return id;
   }
-
-  if (feature.id !== undefined && feature.id !== null) {
-    var rawId = String(feature.id);
-    var match = rawId.match(/(\d+)$/);
-    if (match) {
-      return parseInt(match[1], 10);
-    }
-  }
-
   return null;
 }
 
-function pointWithinBbox(coords, bbox) {
-  return (
-    coords &&
-    coords.length >= 2 &&
-    coords[0] >= bbox.minLon - bbox.tolerance &&
-    coords[0] <= bbox.maxLon + bbox.tolerance &&
-    coords[1] >= bbox.minLat - bbox.tolerance &&
-    coords[1] <= bbox.maxLat + bbox.tolerance
-  );
+// Count the IDs whose decimal representation starts with the given digits.
+// The benchmark includes "feature_0", which legitimately has zero matches.
+function fixturePrefixCount(prefix) {
+  var digits = prefix.slice("feature_".length);
+  if (digits[0] === "0") {
+    return 0;
+  }
+  var count = 0;
+  for (var first = Number(digits), end = first + 1; first <= FIXTURE_ROWS; first *= 10, end *= 10) {
+    count += Math.min(end, FIXTURE_ROWS + 1) - first;
+  }
+  return count;
 }
 
-function bboxValidator(bboxString) {
-  var parts = String(bboxString).split(",").map(function (value) {
-    return parseFloat(value);
-  });
-  var bbox = {
-    minLon: parts[0],
-    minLat: parts[1],
-    maxLon: parts[2],
-    maxLat: parts[3],
-    tolerance: BBOX_TOLERANCE_DEG,
-  };
-
-  return function (response) {
-    return getFeatures(response).every(function (feature) {
-      return pointWithinBbox(feature.geometry && feature.geometry.coordinates, bbox);
-    });
-  };
-}
-
-function propertyValidator(field, predicate) {
-  return function (response) {
-    return getFeatures(response).every(function (feature) {
-      var properties = feature.properties || {};
-      return predicate(properties[field], properties);
-    });
-  };
-}
-
-function defaultValidator() {
-  return true;
-}
-
-function offsetValidator(offset, limit) {
-  var expectedStart = parseInt(offset, 10) + 1;
-  var expectedCount = parseInt(limit, 10);
-
-  return function (response) {
-    var features = getFeatures(response);
-    if (features.length === 0) {
+function validCounts(payload, exact, expected, offset, limit) {
+  var returned = payload.features.length;
+  var matched = payload.numberMatched;
+  var total = payload.totalFeatures;
+  if (returned > limit ||
+      ((exact || payload.numberReturned !== undefined) && payload.numberReturned !== returned)) {
+    return false;
+  }
+  if (exact || (matched !== undefined && matched !== "unknown")) {
+    if (!Number.isSafeInteger(matched) || matched < 0) {
       return false;
     }
-
-    if (features.length > expectedCount) {
+    if (expected !== undefined && matched !== expected) {
       return false;
     }
+    expected = matched;
+  }
+  if (total !== undefined && (exact || total !== "unknown")) {
+    if (!Number.isSafeInteger(total) || total < 0 || (expected !== undefined && total !== expected)) {
+      return false;
+    }
+    expected = total;
+  }
+  return expected === undefined || returned === Math.min(limit, Math.max(0, expected - offset));
+}
 
-    return features.every(function (feature, index) {
-      return extractFeatureId(feature) === expectedStart + index;
-    });
+// Shared by the timed OGC API Features and WFS workloads. Check the envelope
+// before iterating: a parser failure or missing array is never an empty query.
+export function pointCollectionValidator(options) {
+  var limit = options.limit;
+  var page = options.offset !== undefined && options.offset !== null;
+  var offset = page ? options.offset : 0;
+  var filter = options.filterSpec;
+  var bounds = options.bbox ? options.bbox.split(",").map(Number) : null;
+  var fixture = options.collection === "bench_points";
+  var pinned = fixture && __ENV.GEOBENCH_POINT_FIXTURE_SHA256 === FIXTURE_SHA256;
+  var strict = fixture && options.exact;
+  var anchors = fixture && bounds && !filter && options.anchors;
+  var unfiltered = !bounds && !filter;
+  var expected;
+  if (pinned && unfiltered && (page || strict)) {
+    expected = FIXTURE_ROWS;
+  } else if (pinned && strict && !bounds && filter && filter.type === "prefix" &&
+             filter.field === "feature_name" && /^feature_[0-9]+$/.test(filter.prefix)) {
+    expected = fixturePrefixCount(filter.prefix);
+  } else if (pinned && strict && !page &&
+             (!__ENV.SERVER || __ENV.SERVER === "honua" || __ENV.SERVER === "geoserver")) {
+    expected = expectedPointCount(bounds, filter, CATEGORIES);
+  }
+
+  return function (response) {
+    if (!response) {
+      return false;
+    }
+    var headers = response.headers;
+    var encoding = headers && headers["Content-Encoding"];
+    if (options.exact && encoding !== undefined && String(encoding).trim().toLowerCase() !== "identity") {
+      return false;
+    }
+    var payload;
+    try {
+      payload = response.json();
+    } catch (err) {
+      return false;
+    }
+    if (!payload || payload.type !== "FeatureCollection" || !Array.isArray(payload.features) ||
+        payload.error !== undefined || payload.exceptions !== undefined ||
+        !validCounts(payload, options.exact, expected, offset, limit) ||
+        (pinned && strict && payload.numberMatched > FIXTURE_ROWS)) {
+      return false;
+    }
+    var features = payload.features;
+    // For custom seeds only an unfiltered total bounds the IDs. validCounts
+    // already checked that any numeric total agrees with the returned window.
+    var population = pinned ? FIXTURE_ROWS : undefined;
+    if (fixture && !pinned && unfiltered) {
+      if (Number.isSafeInteger(payload.numberMatched)) {
+        population = payload.numberMatched;
+      } else if (Number.isSafeInteger(payload.totalFeatures)) {
+        population = payload.totalFeatures;
+      }
+    }
+    var pastEnd = page && population > 0 && offset >= population;
+    if (unfiltered && ((!pastEnd && features.length === 0) ||
+        (page && population === undefined && features.length !== limit))) {
+      return false;
+    }
+    var seen = new Set();
+    for (var i = 0; i < features.length; i++) {
+      var feature = features[i];
+      if (!feature || feature.type !== "Feature" || !feature.geometry || feature.geometry.type !== "Point" ||
+          !feature.properties || typeof feature.properties !== "object" || Array.isArray(feature.properties)) {
+        return false;
+      }
+      var coords = feature.geometry.coordinates;
+      var id = pointId(feature, options.collection, strict);
+      if (!Array.isArray(coords) || coords.length !== 2 ||
+          !Number.isFinite(coords[0]) || !Number.isFinite(coords[1]) ||
+          Math.abs(coords[0]) > 180 || Math.abs(coords[1]) > 90 ||
+          id === null || seen.has(id) || (page && id !== offset + i + 1) ||
+          (strict && ((population !== undefined && id > population) || !fixtureProperties(feature.properties))) ||
+          (bounds && !withinBounds(coords, bounds, BBOX_TOLERANCE_DEG)) ||
+          (filter && !matchesFilter(feature.properties, filter))) {
+        return false;
+      }
+      if (anchors && id <= anchors.length &&
+          (Math.abs(coords[0] - anchors[id - 1].lon) > BBOX_TOLERANCE_DEG ||
+           Math.abs(coords[1] - anchors[id - 1].lat) > BBOX_TOLERANCE_DEG)) {
+        return false;
+      }
+      seen.add(id);
+    }
+    // An unsorted, truncated WFS page may omit an anchor. A complete
+    // response must include every known seed row inside the requested box.
+    if (anchors && (features.length < limit || payload.numberMatched === features.length)) {
+      for (var j = 0; j < anchors.length; j++) {
+        if (withinBounds([anchors[j].lon, anchors[j].lat], bounds, 0) && !seen.has(j + 1)) {
+          return false;
+        }
+      }
+    }
+    return true;
   };
 }
 
@@ -273,7 +365,6 @@ export function buildItemsUrl(params) {
   var server = getServer();
   var limit = params.limit || RESULT_LIMIT;
   var filterSpec = normalizeFilterSpec(params.filterSpec || null);
-  var validator = defaultValidator;
   var url;
 
   if (filterSpec && server.config.filterMode === "wfs-fes") {
@@ -313,29 +404,17 @@ export function buildItemsUrl(params) {
     url += "&" + server.config.sortParam + "=" + encodeURIComponent(SORT_BY);
   }
 
-  if (params.bbox) {
-    validator = bboxValidator(params.bbox);
-  } else if (filterSpec && filterSpec.type === "eq") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      return String(value) === String(filterSpec.value);
-    });
-  } else if (filterSpec && filterSpec.type === "between") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      var numeric = parseFloat(value);
-      return numeric >= filterSpec.low && numeric <= filterSpec.high;
-    });
-  } else if (filterSpec && filterSpec.type === "prefix") {
-    validator = propertyValidator(filterSpec.field, function (value) {
-      return String(value).indexOf(filterSpec.prefix) === 0;
-    });
-  } else if (params.offset !== undefined && params.offset !== null) {
-    validator = offsetValidator(params.offset, limit);
-  }
-
   return {
     url: url,
     name: server.name + ":" + COLLECTION,
-    validate: validator,
+    validate: pointCollectionValidator({
+      limit: limit,
+      offset: params.offset,
+      bbox: params.bbox,
+      filterSpec: filterSpec,
+      collection: COLLECTION,
+      exact: __ENV.HONUA_NUMBER_MATCHED_POLICY === "Exact",
+    }),
   };
 }
 
@@ -348,12 +427,17 @@ export function ogcChecks(request) {
     "status is 200": function (r) {
       if (r.status !== 200 && __ENV.LOG_FAILURES === "1" && !loggedFailure) {
         loggedFailure = true;
-        console.warn("First failed feature request: status=" + r.status + " body=" + String(r.body).slice(0, 500));
+        console.warn("First failed feature request: status=" + r.status + " vu=" + __VU + " iteration=" + __ITER);
       }
       return r.status === 200;
     },
     "response matches request": function (r) {
-      return request && request.validate ? request.validate(r) : true;
+      var valid = !!request && typeof request.validate === "function" && request.validate(r);
+      if (!valid && r && r.status === 200 && __ENV.LOG_FAILURES === "1" && !loggedFailure) {
+        loggedFailure = true;
+        console.warn("First invalid feature response: status=200 vu=" + __VU + " iteration=" + __ITER);
+      }
+      return valid;
     },
   };
 }
@@ -390,4 +474,21 @@ export function randomBbox(sizeDeg, salt) {
     minLon.toFixed(4) + "," + minLat.toFixed(4) + "," +
     maxLon.toFixed(4) + "," + maxLat.toFixed(4)
   );
+}
+
+// Only for generated standard OGC point searches. GeoServer 3.0.3 rolls
+// longitude even inside [-180, 180], which can move a closed edge inward.
+// Four-decimal edges and six-decimal points make a 1e-10 degree outward
+// shift membership-preserving. Keep explicit requests and other data intact.
+export function randomPointBbox(sizeDeg, salt) {
+  var raw = randomBbox(sizeDeg, salt);
+  if (COLLECTION !== "bench_points" || __ENV.HONUA_NUMBER_MATCHED_POLICY !== "Exact" ||
+      __ENV.GEOBENCH_POINT_FIXTURE_SHA256 !== FIXTURE_SHA256 ||
+      (__ENV.SERVER && __ENV.SERVER !== "honua" && __ENV.SERVER !== "geoserver")) {
+    return raw;
+  }
+  var edges = raw.split(",");
+  edges[0] = Math.max(-180, Number(edges[0]) - 1e-10).toFixed(10);
+  edges[2] = Math.min(180, Number(edges[2]) + 1e-10).toFixed(10);
+  return edges.join(",");
 }

@@ -7,13 +7,15 @@ import math
 import re
 from pathlib import Path
 
+from evidence_json import unique_json
+from geoserver_logging import require_geoserver_logging
 from raster_db_io import LOCAL_WINDOW, REMOTE_WINDOW
+from raster_window import COUNTS, DRAIN_COUNTS, window_counts
 
 SERVERS = ("honua", "geoserver")
 TRACKS = ("wcs", "cog-export")
 SCENARIOS = ("small", "medium", "large", "hd512", "native256", "source16", "source384")
 METRICS = ("p95", "waiting_p95_ms", "receiving_p95_ms", "rps")
-COUNTS = ("requests", "errors", "http_failures", "delivered_body_bytes", "delivered_pixels")
 DB_COUNTS = ("blocks_hit", "blocks_read", "temp_files", "temp_bytes")
 RELATION_COUNTS = ("heap_read", "heap_hit", "index_read", "index_hit", "toast_read", "toast_hit",
                    "toast_index_read", "toast_index_hit")
@@ -52,6 +54,8 @@ def configuration(pair):
                 services[role].update(mode="ssh", **numbers(service, ("generator_engine_cpus",)))
             if server == "geoserver" and role == "server" and "glibc_allocator" in service:
                 services[role]["glibc_allocator"] = numbers(service["glibc_allocator"], ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"))
+            if server == "geoserver" and role == "server" and "logging" in service:
+                services[role]["logging"] = service["logging"]
             # A configured tag identifies custom server builds with no source-revision label.
             # Keep only its portable tag component. Registries and repository names stay local.
             tag = re.fullmatch(r"[^:@]+:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})",
@@ -80,6 +84,8 @@ def configuration(pair):
             continue
         data = pair["workload"][track]
         workload = numbers(data, ("vus", "scenario_duration_seconds", "warmup_duration_seconds", "timeout_seconds"))
+        if data.get("separate_drain") is True:
+            workload["separate_drain"] = True
         workload["window_mode"] = data.get("window_mode", "moving")
         if workload["window_mode"] not in ("aligned", "moving"):
             raise ValueError("unknown window mode")
@@ -141,7 +147,8 @@ def pair_record(pair):
             record["server_state"][server] = selected
     for name, source in pair["scenarios"].items():
         track, _ = scenario_name(name).split("/")
-        duration = pair["workload"][track]["scenario_duration_seconds"]
+        workload = pair["workload"][track]
+        duration = workload["scenario_duration_seconds"]
         row = {"issue_count": len(source["issues"]), **digest(source, "product_sha256"), "arms": {}}
         if source.get("audit_scope") in ("fixed timed window", "off-load sample"):
             row["audit_scope"] = source["audit_scope"]
@@ -150,15 +157,16 @@ def pair_record(pair):
         for server in SERVERS:
             arm = source["arms"][server]
             metrics = numbers(arm["metrics"], METRICS)
-            counts = numbers(arm["delivery"], COUNTS)
-            if "requests" in counts and (duration <= 0 or metrics.get("rps") != counts["requests"] / duration):
+            counts = numbers(arm["delivery"], COUNTS + DRAIN_COUNTS)
+            window = window_counts(counts, separate_drain=workload.get("separate_drain", False), vus=workload["vus"])
+            if "requests" in window and (duration <= 0 or metrics.get("rps") != window["requests"] / duration):
                 raise ValueError("regenerate the paired summary using exact completion rates")
-            attempts, errors = counts.get("requests"), counts.get("errors")
+            attempts, errors = window.get("requests"), window.get("errors")
             if type(attempts) is int and type(errors) is int and 0 <= errors <= attempts:
                 metrics["checked_rasters_per_second"] = (attempts - errors) / duration
-            if duration > 0 and "delivered_body_bytes" in counts and "delivered_pixels" in counts:
-                metrics["body_bytes_per_second"] = counts["delivered_body_bytes"] / duration
-                metrics["output_mpix_per_second"] = counts["delivered_pixels"] / duration / 1_000_000
+            if duration > 0 and "delivered_body_bytes" in window and "delivered_pixels" in window:
+                metrics["body_bytes_per_second"] = window["delivered_body_bytes"] / duration
+                metrics["output_mpix_per_second"] = window["delivered_pixels"] / duration / 1_000_000
             row["arms"][server] = {**metrics, **counts, "issue_count": len(arm["issues"])}
             if "attempt_timing_ms" in arm:
                 row["arms"][server]["attempt_timing_ms"] = numbers(
@@ -179,10 +187,12 @@ def pair_record(pair):
 
 def export(summary):
     output = {"schema_version": 1, "configurations": {}, "groups": [],
-              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts all "
+              "scope": "Per-pair p95, waiting (TTFB) p95 and receiving p95 are milliseconds. Rps counts "
                        "completed HTTP attempts. For rejected runs, attempt_timing_ms includes failed requests and is diagnostic only. "
                        "Checked rasters/s counts responses passing the timed HTTP and format checks. "
-                       "Both rates, body bytes/s and output Mpix/s use configured scenario seconds and include drained completions. Ratios are paired "
+                       "All rates use configured scenario seconds. With separate_drain, rates exclude responses "
+                       "completed at or after the cutoff. Totals, latency and validation include them. "
+                       "Legacy rates include drained completions. Ratios are paired "
                        "Honua/GeoServer. Database counters span one suite, including the isolated route probe when enabled, warmup and drain. They "
                        "exclude reader filesystem I/O. An empty changed_tables object means zero relation deltas. "
                        "Docker samples report peak observed memory and changes in rounded container device counters "
@@ -197,15 +207,25 @@ def export(summary):
             raise ValueError("profile must be a portable identifier")
         public = {"profile": group["profile"], **numbers(group, ("vus", "planned_pairs")),
                   "issue_count": len(group["issues"]), "pairs": [], "scenarios": {}}
+        ratios = any("honua_over_geoserver" in row and "withheld" not in row for row in group["scenarios"].values())
+        if ratios and not group["pairs"]:
+            raise ValueError("paired ratios require GeoServer logging evidence")
         for pair in group["pairs"]:
             record = pair_record(pair)
             identity = record.get("configuration_sha256")
+            # Check every arm, including repeats of an already exported configuration.
+            service = pair.get("provenance", {}).get("geoserver", {}).get("services", {}).get("server", {})
+            if ratios and not (identity and record["fairness_passed"]):
+                raise ValueError("paired ratios require a verified configuration and logging audit")
+            if (identity and record["fairness_passed"]) or "logging" in service:
+                opts = pair["server_tuning"].get("geoserver", {}).get("extra_java_opts", "")
+                require_geoserver_logging(service.get("logging"), extra_java_opts=opts)
             if identity and identity not in output["configurations"]:
                 output["configurations"][identity] = configuration(pair)
             public["pairs"].append(record)
         for name, source in group["scenarios"].items():
             row = numbers(source, ("eligible_pairs", "planned_pairs"))
-            row["arms"] = {s: {k: numbers(a[k], DISTRIBUTION) for k in METRICS if k in a}
+            row["arms"] = {s: {k: numbers(a[k], DISTRIBUTION) for k in METRICS + DRAIN_COUNTS if k in a}
                            for s, a in source["arms"].items() if s in SERVERS}
             if "honua_over_geoserver" in source and "withheld" not in source:
                 row["honua_over_geoserver"] = {k: numbers(source["honua_over_geoserver"][k], DISTRIBUTION)
@@ -226,9 +246,9 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        public = export(json.loads(args.summary.read_text()))
+        public = export(unique_json(args.summary.read_text(), args.summary.name))
         args.output.write_text(json.dumps(public, indent=2, allow_nan=False) + "\n")
-    except (KeyError, TypeError, ValueError, OSError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
         parser.exit(2, f"{exc}\n")
 
 

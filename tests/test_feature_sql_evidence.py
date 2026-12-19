@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from feature_sql_evidence import HONUA_SEEK_PAGE, validate_source_trace
+from feature_sql_evidence import GUARDED_SEEK_PAGE, HONUA_SEEK_PAGE, validate_source_trace
 from feature_evidence import report
 
 
@@ -66,6 +66,16 @@ class SourceEvidenceTests(unittest.TestCase):
                        + '"public"."bench_points"'.join(sources[index:]))
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate_source_trace(COUNT + execution(changed), 'baseline')
+
+    def test_seek_accepts_the_stricter_key_probe_as_a_unit_only(self):
+        sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(GUARDED_SEEK_PAGE.split())
+        result = validate_source_trace(COUNT + execution(sql), 'baseline')
+        self.assertEqual(['public.bench_points'], result['feature_relations'])
+        for fragment in ('AND i.indisunique', 'AND i.indpred IS NULL', 'AND i.indexprs IS NULL',
+                         'AND a.attnotnull', 'AND NOT r.relrowsecurity'):
+            self.assertIn(fragment, sql)
+            with self.subTest(fragment=fragment), self.assertRaises(ValueError):
+                validate_source_trace(COUNT + execution(sql.replace(fragment, '')), 'baseline')
 
     def test_honua_seek_page_rejects_changed_guards_limits_and_bindings(self):
         sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split())

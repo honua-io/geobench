@@ -20,6 +20,14 @@ fi
 TIMESTAMP="${RESULT_TIMESTAMP:-$(date +%Y%m%d-%H%M%S)}"
 RESULTS_DIR="${PROJECT_DIR}/results/${TIMESTAMP}"
 IFS=' ' read -r -a SERVERS <<< "${SERVERS:-honua geoserver qgis}"
+# Fresh observations cannot certify measurements from a previous container.
+if [[ " ${SERVERS[*]} " == *" geoserver "* ]] && {
+  compgen -G "${RESULTS_DIR}/geoserver-*-run*.json" >/dev/null ||
+    compgen -G "${RESULTS_DIR}/geoserver-logging-*.json" >/dev/null
+}; then
+  echo "GeoServer logging verification needs a fresh result directory" >&2
+  exit 2
+fi
 if [ -n "${TESTS:-}" ]; then
   IFS=' ' read -r -a TESTS <<< "${TESTS}"
 else
@@ -72,7 +80,7 @@ DIAGNOSTICS="${DIAGNOSTICS:-0}"
 DIAGNOSTICS_INTERVAL_SECONDS="${DIAGNOSTICS_INTERVAL_SECONDS:-2}"
 RESUME_EXISTING="${RESUME_EXISTING:-0}"
 CACHE_TIER_DEFAULT="${CACHE_TIER_DEFAULT:-${CACHE_TIER:-baseline}}"
-WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-warm_tile_cache}"
+WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-native_tile_delivery}"
 WMTS_CACHE_POLICY="${WMTS_CACHE_POLICY:-warm}"
 if [ "${GEOSERVER_GSR_ENABLED:-0}" = "1" ]; then
   export GEOSERVER_IMAGE="${GEOSERVER_IMAGE:-docker.osgeo.org/geoserver:3.0.x}"
@@ -101,6 +109,21 @@ echo "  Resume:     ${RESUME_EXISTING}"
 echo ""
 
 cd "${PROJECT_DIR}"
+
+if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" ]]; then
+  actual=$(sha256sum data/small/init.sql)
+  if [[ "${actual%% *}" != "$GEOBENCH_POINT_FIXTURE_SHA256" ]]; then
+    echo "Point fixture differs from the pinned campaign data" >&2
+    exit 1
+  fi
+  python3 -B scripts/point_counts.py data/small/init.sql src/tests/point-counts.bin
+fi
+
+case " ${TESTS[*]} " in
+  *" wmts "*|*" mvt-tiles "*)
+    export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}config/docker-compose.tiles.yml"
+    ;;
+esac
 
 STACK_ACTIVE=0
 DIAGNOSTICS_MONITOR_PID=""
@@ -346,6 +369,8 @@ build_k6_env_flags() {
     HONUA_WMTS_LAYER
     HONUA_WMTS_TILE_MATRIX_SET
     HONUA_WMTS_TILE_MATRIX_PREFIX
+    GEOSERVER_WMTS_LAYER
+    GEOSERVER_WMTS_TILE_MATRIX_SET
     WCS_DURATION
     WCS_WARMUP
     WCS_VUS
@@ -402,6 +427,10 @@ build_k6_env_flags() {
     BBOX_TOLERANCE_DEG
   )
 
+  case "${1:-}" in
+    wfs-getfeature|wfs-filtered) names+=(HONUA_WFS_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+    attribute-filter|spatial-bbox|concurrent|pagination) names+=(HONUA_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+  esac
   if [[ "${1:-}" == wms-* ]]; then
     names+=(
       HONUA_WMS_LAYER HONUA_WMS_PATH
@@ -435,10 +464,27 @@ get_server_url() {
   esac
 }
 
+# A Compose .env or override may publish a different port from the invoking
+# shell. Resolve the live service before sending any adapter credentials.
+bind_geoserver_url() {
+  local bindings binding
+  bindings="$(docker compose --profile geoserver port geoserver 8080)" || return 1
+  while IFS= read -r binding; do
+    if [[ "$binding" =~ ^(0\.0\.0\.0|127\.0\.0\.1):([1-9][0-9]{0,4})$ ]] &&
+       (( BASH_REMATCH[2] <= 65535 )); then
+      GEOSERVER_URL="http://127.0.0.1:${BASH_REMATCH[2]}"
+      export GEOSERVER_URL
+      return 0
+    fi
+  done <<< "$bindings"
+  echo "ERROR: GeoServer has no published port accessible on IPv4 loopback" >&2
+  return 1
+}
+
 get_server_probe_url() {
   case "$1" in
     honua)     echo "http://localhost:${HONUA_PORT:-8081}/healthz/live" ;;
-    geoserver) echo "http://localhost:${GEOSERVER_PORT:-8082}/geoserver/ogc/features/v1/collections" ;;
+    geoserver) echo "${GEOSERVER_URL}/geoserver/ogc/features/v1/collections" ;;
     qgis)      echo "http://localhost:${QGIS_PORT:-8083}/wfs3/collections" ;;
   esac
 }
@@ -512,12 +558,16 @@ run_adapter() {
   local server="$1"
   local adapter="${PROJECT_DIR}/adapters/${server}/setup.sh"
   if [ ! -f "${adapter}" ]; then
+    if [ "${server}" = geoserver ]; then
+      echo "  Missing GeoServer setup adapter" >&2
+      return 1
+    fi
     echo "  No adapter for ${server}, skipping"
     return 0
   fi
 
   echo "  Running ${server} adapter..."
-  # Run adapter from inside k6 container (has network access to all services)
+  # Adapters run on the host, through the published ports.
   case "${server}" in
     honua)
       # Honua needs psql for feature import — run from host with mapped port
@@ -535,7 +585,7 @@ run_adapter() {
     geoserver)
       local wmts_cache_policy
       wmts_cache_policy="${WMTS_CACHE_POLICY:-warm}"
-      GS_URL="http://localhost:${GEOSERVER_PORT:-8082}" \
+      GS_URL="${GEOSERVER_URL}" \
       GEOBENCH_TESTS="${TESTS[*]}" \
       WMTS_CACHE_POLICY="${wmts_cache_policy}" \
       bash "${adapter}" 2>&1 | sed 's/^/    /'
@@ -545,6 +595,11 @@ run_adapter() {
       bash "${adapter}" 2>&1 | sed 's/^/    /'
       ;;
   esac
+}
+
+record_geoserver_logging() {
+  GS_URL="${GEOSERVER_URL}" \
+    python3 -B "${SCRIPT_DIR}/geoserver_logging.py" --output "${RESULTS_DIR}/geoserver-logging-$1.json"
 }
 
 run_response_shape_audit() {
@@ -603,14 +658,16 @@ write_run_metadata() {
   GEOBENCH_QGIS_IMAGE="${QGIS_IMAGE:-qgis/qgis-server:3.38}" \
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
-  python3 - "${output_path}" <<'PY2'
+  PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
+from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
+from point_query_evidence import query_env
 import json
 import os
 import sys
 
 output_path = sys.argv[1]
 default_cache_tier = os.environ.get("GEOBENCH_CACHE_TIER_DEFAULT", "baseline")
-wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "warm_tile_cache")
+wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "native_tile_delivery")
 wmts_cache_policy = os.environ.get("GEOBENCH_WMTS_CACHE_POLICY", "warm")
 default_concurrent_workloads = ["bbox", "equality", "range", "like"]
 default_concurrent_mix = {
@@ -675,7 +732,8 @@ tests = os.environ.get("GEOBENCH_TESTS", "").split()
 test_metadata = {}
 for test in tests:
     entry = {
-        "cache_tier": wmts_cache_tier if test == "wmts" else default_cache_tier,
+        "cache_tier": (wmts_cache_tier if test == "wmts" else
+                       "native_tile_delivery" if test == "mvt-tiles" else default_cache_tier),
     }
     profile = TEST_PROFILES.get(test)
     if profile:
@@ -690,6 +748,7 @@ for test in tests:
         entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
         entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
         entry["per_product_warmup"] = True
+        entry["separate_drain"] = True
         entry["timeout_seconds"] = int(os.environ.get("RASTER_TIMEOUT_SECONDS") or "60")
     if test == "wms-filtered":
         entry["filter_encoding"] = os.environ.get("WMS_FILTERED_ENCODING", "xml")
@@ -714,6 +773,8 @@ for test in tests:
         entry["concurrent_workloads"] = selected_workloads
         entry["concurrent_workload_profile"] = workload_profile
         entry["concurrent_mix"] = workload_mix
+    if controls := query_env(test):
+        entry["point_query_env"] = {name: os.environ.get(name) for name in controls}
     test_metadata[test] = entry
 
 metadata = {
@@ -752,6 +813,7 @@ metadata = {
             "number_matched_policy": os.environ.get("HONUA_NUMBER_MATCHED_POLICY", "OmitWhenExpensive"),
         },
         "geoserver": {
+            "logging_profile": GEOSERVER_LOGGING_PROFILE,
             "gsr_enabled": env_bool("GEOBENCH_GEOSERVER_GSR_ENABLED"),
             "max_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_CONNECTIONS", "6")),
             "min_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MIN_CONNECTIONS", "3")),
@@ -836,6 +898,9 @@ for server in "${SERVERS[@]}"; do
   echo "[1/4] Starting isolated stack (PostGIS + ${server} + k6)..."
   docker compose --profile "${server}" up -d 2>&1 | tail -5 | sed 's/^/  /'
   STACK_ACTIVE=1
+  if [ "${server}" = geoserver ]; then
+    bind_geoserver_url
+  fi
   wait_for_server "${server}"
   cleanup_k6_runs
   python3 "${SCRIPT_DIR}/capture-runtime.py" --server "${server}" \
@@ -844,6 +909,9 @@ for server in "${SERVERS[@]}"; do
   # 2. Run adapter
   echo "[2/4] Setting up ${server}..."
   run_adapter "${server}"
+  if [ "${server}" = geoserver ]; then
+    record_geoserver_logging before
+  fi
   if [ "${server}" = honua ] && [[ " ${TESTS[*]} " == *" wcs "* ]]; then
     HONUA_WCS_COVERAGE="$(jq -er '.wcs_coverage' "${RESULTS_DIR}/honua-raster-publication.json")"
     export HONUA_WCS_COVERAGE
@@ -883,9 +951,12 @@ for server in "${SERVERS[@]}"; do
         python3 "${SCRIPT_DIR}/raster_db_io.py" start "${server}" "${RASTER_IO_PATH}"
       fi
       if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_GENERATOR_HOST:-}" ]]; then
-        # Compose may publish both IPv4 and IPv6; both have the same configured host port.
-        published="$(docker compose --profile "${server}" port "${server}" 8080)"
-        published="${published%%$'\n'*}"
+        if [ "${server}" = geoserver ]; then
+          published="${GEOSERVER_URL}"
+        else
+          published="$(docker compose --profile "${server}" port "${server}" 8080)"
+          published="${published%%$'\n'*}"
+        fi
         if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}" ]]; then
           K6_COMMAND=(python3 "${SCRIPT_DIR}/raster_remote_k6.py" run --server "${server}" --suite "${test}"
             --run "${run}" --sut-port "${published##*:}" --output "${HOST_RESULT_PATH}")
@@ -899,25 +970,46 @@ for server in "${SERVERS[@]}"; do
           --summary-export "${RESULT_PATH}" --env "SERVER=${server}" "${K6_ENV_FLAGS[@]}"
           --tag "server=${server}" --tag "test=${test}" --tag "run=${run}" --quiet "/tests/${test}.js")
       fi
+      if [[ "${server}/${test}" == geoserver/wms-getfeatureinfo ]]; then
+        # Mark this invocation without enabling query tracing or changing k6.
+        WMS_INFO_START="${EPOCHSECONDS:-$(date +%s || true)}"
+      fi
       set +e
       "${K6_COMMAND[@]}" 2>&1 | tee "${HOST_RESULT_PATH%.json}.log" | grep -E 'checks|errors\b|http_reqs\b|http_req_duration\b|level=(error|warning)' | sed 's/^/    /'
-      k6_status=${PIPESTATUS[0]}
+      pipeline_status=("${PIPESTATUS[@]}")
       set -e
+      k6_status=${pipeline_status[0]}
       if [[ -n "${RASTER_IO_PATH}" ]]; then
         python3 "${SCRIPT_DIR}/raster_db_io.py" finish "${server}" "${RASTER_IO_PATH}"
       fi
 
+      if [[ "${pipeline_status[1]}" -ne 0 ]]; then
+        echo "    ERROR: tee failed to capture ${HOST_RESULT_PATH%.json}.log" >&2
+        exit 1
+      fi
       if [ "${k6_status}" -ne 0 ] || ! result_file_successful "${HOST_RESULT_PATH}"; then
         FAILED_RUNS=$((FAILED_RUNS + 1))
         echo "    ERROR: k6 exited with status ${k6_status}"
+        if [[ "${server}/${test}" == geoserver/wms-getfeatureinfo ]]; then
+          # Capture only categorical evidence before the failing stack disappears.
+          python3 -B "${SCRIPT_DIR}/geoserver_wms_signals.py" --since "${WMS_INFO_START}" \
+            --output "$(diagnostics_dir_for_server "${server}")/${test}-run${run}.signals.json" 2>/dev/null ||
+            echo "    Warning: could not capture GetFeatureInfo failure signals" >&2
+        fi
         if [ "${CONTINUE_ON_K6_FAILURE:-0}" = "1" ]; then
           echo "    Continuing because CONTINUE_ON_K6_FAILURE=1; result JSON is retained for diagnostics"
         else
           exit 1
         fi
+      elif [[ -n "${GEOBENCH_GENERATOR_HOST:-}" ]]; then
+        python3 "${SCRIPT_DIR}/benchmark_remote_k6.py" seal-log --output "${HOST_RESULT_PATH}"
       fi
     done
   done
+
+  if [ "${server}" = geoserver ]; then
+    record_geoserver_logging after
+  fi
 
   # 4. Tear down completely — release all resources
   echo ""

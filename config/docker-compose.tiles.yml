@@ -1,0 +1,7 @@
+# Selected only by the standard tile-delivery workloads. Keep all source
+# attributes on dense tiles and match the GeoWebCache point clipping margin.
+services:
+  honua:
+    environment:
+      Limits__Tiles__MaxTileSize: "8388608"
+      TileOptions__TileBuffer: "108"

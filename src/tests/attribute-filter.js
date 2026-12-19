@@ -81,7 +81,7 @@ export function equalityFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "eq", field: "category", value: cat },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
@@ -106,7 +106,7 @@ export function rangeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "between", field: "temperature", low: low, high: high },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);
@@ -118,7 +118,7 @@ export function likeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "prefix", field: "feature_name", prefix: prefix },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);

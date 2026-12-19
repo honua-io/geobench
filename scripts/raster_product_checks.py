@@ -8,6 +8,7 @@ import runpy
 from pathlib import Path
 
 import k6_results
+from raster_window import window_counts
 
 REPORT = runpy.run_path(str(Path(__file__).with_name("generate-report.py")))
 
@@ -121,6 +122,33 @@ def raster_delivery(raw, rows, selected, dimensions, *, digest_checked, isolated
     return reasons
 
 
+def audit_drain(metrics, rows, settings):
+    """Match each measured completion to one side of the cutoff, excluding warmup."""
+    measured = settings.get("separate_drain", False)
+    require(measured is any(k.startswith("raster_drain") for k in metrics),
+            "raster drain evidence differs from workload")
+    if not measured:
+        return
+    require(type(settings.get("vus")) is int and settings["vus"] > 0, "missing raster concurrency")
+    counters = {"raster_drain_errors": "drained_errors", "raster_drain_body_bytes": "drained_body_bytes",
+                "raster_drain_pixels": "drained_pixels"}
+    tags = {"{bbox_size:" + row["scenario"] + "}" for row in rows}
+    expected = {metric + tag for metric in ("raster_drain", *counters) for tag in tags | {""}}
+    require({k for k in metrics if k.startswith("raster_drain")} == expected,
+            "missing or unexpected raster drain metrics")
+    for row in rows:
+        window_counts(row, separate_drain=True, vus=settings["vus"])
+        tag = "{bbox_size:" + row["scenario"] + "}"
+        require(raster_errors(metrics, row["requests"], "raster_drain", tag) == row["drained_requests"],
+                "inconsistent tagged raster drain")
+    requests = sum(r["requests"] for r in rows)
+    require(raster_errors(metrics, requests, "raster_drain") == sum(r["drained_requests"] for r in rows),
+            "inconsistent aggregate raster drain")
+    for metric, field in counters.items():
+        total = metrics[metric]["count"]
+        require(type(total) is int and total == sum(r[field] for r in rows), f"inconsistent aggregate {metric}")
+
+
 def audit_file(file, server, track, settings, shapes):
     """Reconcile every sample with the preflight product before splitting any failed report."""
     raw = json.loads(file.read_bytes())
@@ -152,6 +180,7 @@ def audit_file(file, server, track, settings, shapes):
         require(len(selected) * period - drain - 1 <= elapsed <= len(selected) * period + 2,
                 f"k6 elapsed {elapsed:.2f}s inconsistent with isolated raster schedule")
     failed = raster_delivery(raw, rows, selected, dimensions, digest_checked=checked, isolated=isolated)
+    audit_drain(raw["metrics"], rows, settings)
     if isolated is not None:
         # A failed zero-error threshold produces k6 status 99. Other
         # non-zero exits can indicate an interrupted generator process.

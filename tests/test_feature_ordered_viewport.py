@@ -19,6 +19,22 @@ SETTING = ("SELECT CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'au
 TAG = 'SELECT ALL /* honua:custom-ordered-viewport */'
 COUNT = (f'{TAG} COUNT(*)::bigint FROM "public"."bench_parcels" '
          'WHERE (ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))')
+SERIAL_WORKERS = ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
+JIT_OFF = ", pg_catalog.set_config('jit', 'off', true)"
+SERIAL_SETTING = SETTING + SERIAL_WORKERS + JIT_OFF
+SERIAL_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-count */'
+SERIAL_COUNT = COUNT.replace(TAG, SERIAL_TAG)
+SERIAL_PAGE_TAG = 'SELECT ALL /* honua:serial-ordered-viewport-page */'
+INSIDE_COUNT = one_line('''
+    SELECT ALL /* honua:custom-ordered-viewport */ COUNT(*)::bigint FROM "public"."bench_parcels"
+    WHERE (("geom"::geometry @ ST_MakeEnvelope($5, $6, $7, $8, 4326)
+    AND ST_SRID("geom"::geometry) = 4326 AND NOT ST_IsEmpty("geom"::geometry)
+    AND CASE GeometryType("geom"::geometry)
+    WHEN 'LINESTRING' THEN ST_Length("geom"::geometry) WHEN 'MULTILINESTRING' THEN ST_Length("geom"::geometry)
+    WHEN 'POLYGON' THEN ST_Perimeter("geom"::geometry) WHEN 'MULTIPOLYGON' THEN ST_Perimeter("geom"::geometry)
+    ELSE 'Infinity'::float8 END < 'Infinity'::float8)
+    OR ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))
+''')
 # Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
 # type checks and the two Web Mercator point cases without copying whole logs.
 NATIVE = one_line('''
@@ -65,13 +81,30 @@ def planner(trace, source='bench_parcels', profile='automatic-bounded', **option
 
 
 class OrderedViewportTests(unittest.TestCase):
+    def test_ordered_pages_distinguish_omitted_geometry_from_null(self):
+        for projection in (NATIVE, MERCATOR):
+            guarded = projection.replace('ST_AsBinary(', 'COALESCE(ST_AsBinary(')
+            guarded += """, CASE WHEN "geom" IS NOT NULL THEN ''::bytea END)"""
+            page = PAGE.replace(NATIVE, guarded)
+            for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
+                trace = LEGACY + execution(setting) + execution(page.replace(TAG, tag))
+                with self.subTest(tag=tag, transformed=projection == MERCATOR):
+                    self.assertEqual(1, planner(trace)['scoped_feature_queries'])
+                    for before, after in (('IS NOT NULL', 'IS NULL'), ("''::bytea", "'0'::bytea"),
+                                          ('"geom" IS NOT NULL', '"id" IS NOT NULL'),
+                                          ('COALESCE(ST_AsBinary(', 'COALESCE(NULL, ST_AsBinary(')):
+                        with self.subTest(change=after), self.assertRaisesRegex(ValueError, 'geometry projection'):
+                            planner(trace.replace(before, after))
+
     def test_counts_and_pages_can_be_scoped_independently_on_interleaved_backends(self):
         pair = execution(SETTING, 42) + execution(SETTING, 99) + execution('SELECT 1', 73)
         pair += execution(PAGE, 99) + execution(COUNT, 42)
+        mixed = execution(SERIAL_SETTING, 74) + pair + execution(SERIAL_COUNT, 74)
         for source, first, second in (('bench_parcels', 'area_sqm', 'assessed_value'),
                                       ('bench_roads', 'length_m', 'speed_limit_kph'),
                                       ('bench_admin_boundaries', 'area_sqkm', 'population')):
             for trace, counts in [(LEGACY, (0, 0)), (LEGACY + pair, (1, 1)),
+                                  (mixed, (2, 1)),
                                   (LEGACY + execution(SETTING) + execution(COUNT), (1, 0)),
                                   (LEGACY + execution(SETTING) + execution(PAGE), (0, 1))]:
                 with self.subTest(source=source, counts=counts):
@@ -84,13 +117,43 @@ class OrderedViewportTests(unittest.TestCase):
         transformed = transformed.replace('ST_MakeEnvelope(', 'ST_Transform(ST_MakeEnvelope(')
         transformed = transformed.replace('4326)', '3857), 4326)')
         self.assertEqual(1, planner(transformed, profile='baseline')['scoped_count_queries'])
+        serial = transformed.replace(SETTING, SERIAL_SETTING, 1).replace(TAG, SERIAL_TAG, 1)
+        self.assertEqual(1, planner(serial)['scoped_count_queries'])
         page = PAGE.replace(NATIVE, MERCATOR)
         self.assertEqual(1, planner(execution(SETTING) + execution(page),
                                     gsr=True, require_counts=False)['scoped_feature_queries'])
         filtered = page.replace('WHERE (', 'WHERE (TRUE) AND (')
         planner(execution(filtered.replace(TAG, 'SELECT')), gsr=True, require_counts=False)
-        with self.assertRaises(ValueError):
-            planner(execution(SETTING) + execution(filtered), gsr=True, require_counts=False)
+        for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
+            trace = execution(setting) + execution(filtered.replace(TAG, tag))
+            self.assertEqual(1, planner(trace, gsr=True, require_counts=False)['scoped_feature_queries'])
+            with self.assertRaises(ValueError):
+                planner(LEGACY + trace)
+            for before, after in (('(TRUE)', '(FALSE)'), (' AND (ST_', ' OR (ST_'),
+                                  ('(TRUE)', '(TRUE) AND ("id" > 1)'), ('ASC', 'DESC'),
+                                  ('LIMIT $16', 'LIMIT $17'), ('"id"::bigint', '1::bigint')):
+                with self.subTest(tag=tag, change=after), self.assertRaises(ValueError):
+                    planner(trace.replace(before, after), gsr=True, require_counts=False)
+
+    def test_serial_pages_require_their_own_policy_and_exact_query(self):
+        page = PAGE.replace(TAG, SERIAL_PAGE_TAG)
+        trace = LEGACY + execution(SERIAL_SETTING) + execution(page)
+        for profile in ('automatic-bounded', 'serial-reads'):
+            self.assertEqual(1, planner(trace, profile=profile)['scoped_feature_queries'])
+        for profile in ('baseline', 'serial-counts', 'serial-reads-counts'):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                planner(trace, profile=profile)
+        for invalid in (execution(page), execution(SETTING) + execution(page),
+                        execution(SERIAL_SETTING, 99) + execution(page),
+                        execution(SERIAL_SETTING) + execution(COUNT.replace(TAG, SERIAL_PAGE_TAG)),
+                        execution(SERIAL_SETTING) + execution(page.replace('LIMIT $16', 'LIMIT 1')),
+                        execution(SERIAL_SETTING) + execution(page.replace(' ASC', ' DESC')),
+                        execution(SERIAL_SETTING) + execution(page.replace('ST_Intersects', 'ST_Touches'))):
+            with self.subTest(trace=invalid), self.assertRaises(ValueError):
+                planner(LEGACY + invalid)
+        both = trace + execution(SERIAL_SETTING) + execution(SERIAL_COUNT)
+        summary = planner(both, profile='serial-reads-counts')
+        self.assertEqual((1, 1), (summary['scoped_feature_queries'], summary['scoped_count_queries']))
 
     def test_tag_and_exact_guarded_setting_must_execute_consecutively_on_the_same_backend(self):
         for statement in (PAGE, COUNT):
@@ -106,7 +169,8 @@ class OrderedViewportTests(unittest.TestCase):
                 planner(LEGACY + execution(SETTING) + execution(statement.replace(TAG, 'SELECT ALL')))
 
     def test_unpaired_or_nonlocal_plan_mode_changes_are_rejected_without_a_tag(self):
-        for sql in (SETTING, SETTING.replace('true', 'false'), 'SET LOCAL plan_cache_mode = force_custom_plan',
+        for sql in (SETTING, SERIAL_SETTING, SETTING.replace('true', 'false'),
+                    'SET LOCAL plan_cache_mode = force_custom_plan',
                     "SELECT set_config('plan_cache_mode', 'force_custom_plan', false)",
                     "SET SESSION plan_cache_mode = force_custom_plan", 'RESET plan_cache_mode'):
             with self.subTest(sql=sql), self.assertRaises(ValueError):
@@ -115,10 +179,68 @@ class OrderedViewportTests(unittest.TestCase):
         planner(LEGACY + execution("SELECT 1 /* SET LOCAL plan_cache_mode = force_custom_plan */"))
 
     def test_tagged_count_starting_on_a_continuation_line_requires_the_selected_corpus(self):
-        before = LEGACY + execution(SETTING)
-        self.assertEqual(1, planner(before + execution('\n\t' + COUNT))['scoped_count_queries'])
+        for setting, count in ((SETTING, COUNT), (SERIAL_SETTING, SERIAL_COUNT)):
+            before = LEGACY + execution(setting)
+            self.assertEqual(1, planner(before + execution('\n\t' + count))['scoped_count_queries'])
+            with self.assertRaises(ValueError):
+                planner(before + execution('\n\t' + count.replace('bench_parcels', 'bench_roads')))
+
+    def test_serial_count_requires_exact_local_settings_on_the_same_backend(self):
+        for before in ('', execution(SETTING), execution(SERIAL_SETTING, 99),
+                       execution(SERIAL_SETTING, phase='bind _auto0'), execution(SERIAL_SETTING) * 2,
+                       execution(SERIAL_SETTING) + execution('COMMIT'),
+                       execution(SERIAL_SETTING) + execution('SELECT 1'),
+                       execution(SERIAL_SETTING.replace("'off', true", "'off', false")),
+                       execution(SERIAL_SETTING.replace("'0', true", "'0', false")),
+                       execution(SERIAL_SETTING.replace("'0'", "'1'")),
+                       execution(SETTING + SERIAL_WORKERS), execution(SETTING + JIT_OFF),
+                       execution(SETTING + JIT_OFF + SERIAL_WORKERS)):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                planner(LEGACY + before + execution(SERIAL_COUNT))
+
+    def test_contained_counts_keep_the_exact_fallback_and_backend_settings(self):
+        for source in ('bench_parcels', 'bench_roads', 'bench_admin_boundaries'):
+            for tag, setting in [(TAG, SETTING), (SERIAL_TAG, SERIAL_SETTING)]:
+                sql = INSIDE_COUNT.replace(TAG, tag)
+                trace = LEGACY + execution(setting) + execution(sql)
+                with self.subTest(source=source, tag=tag):
+                    summary = planner(trace.replace('bench_parcels', source), source)
+                    self.assertEqual(1, summary['scoped_count_queries'])
+                    self.assertEqual(0, summary['scoped_feature_queries'])
+
+    def test_contained_counts_reject_other_sources_binds_shortcuts_or_markers(self):
+        for sql in (INSIDE_COUNT.replace('bench_parcels', 'bench_points'),
+                    INSIDE_COUNT.replace('$5', '$1'), INSIDE_COUNT.replace('$4', '$8'),
+                    INSIDE_COUNT.replace(' @ ', ' && '), INSIDE_COUNT.replace(' = 4326', ' = 3857'),
+                    INSIDE_COUNT.replace('NOT ST_IsEmpty', 'ST_IsEmpty'),
+                    INSIDE_COUNT.replace('ST_Perimeter', 'ST_Area'),
+                    INSIDE_COUNT.replace('< ', '<= '), INSIDE_COUNT.replace('ST_Intersects', 'ST_Touches'),
+                    INSIDE_COUNT.split(' OR ST_Intersects')[0] + ')', INSIDE_COUNT + ' OR TRUE'):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
+                planner(LEGACY + execution(SETTING) + execution(sql))
+        for tag, setting in [(TAG, SERIAL_SETTING), (SERIAL_TAG, SETTING), (SERIAL_PAGE_TAG, SERIAL_SETTING)]:
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                planner(LEGACY + execution(setting) + execution(INSIDE_COUNT.replace(TAG, tag)))
+
+    def test_serial_setting_requires_its_own_exact_count_and_never_a_page(self):
+        for sql in (COUNT, PAGE, PAGE.replace(TAG, SERIAL_TAG), SERIAL_COUNT.replace(SERIAL_TAG, 'SELECT'),
+                    SERIAL_COUNT.replace('COUNT(*)', 'COUNT(id)'), SERIAL_COUNT.replace('$4', '$1'),
+                    SERIAL_COUNT.replace('ST_Intersects', 'ST_Touches'), SERIAL_COUNT + ' AND TRUE'):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
+                planner(LEGACY + execution(SERIAL_SETTING) + execution(sql))
+
+    def test_serial_ordered_counts_respect_count_opt_out_and_other_profile_requirements(self):
+        trace = LEGACY + execution(SERIAL_SETTING) + execution(SERIAL_COUNT)
+        for profile in ('automatic-bounded', 'serial-counts', 'count-jit-off-serial-counts'):
+            with self.subTest(profile=profile):
+                self.assertEqual(1, planner(trace, profile=profile)['scoped_count_queries'])
+        for profile in ('baseline', 'count-jit-off', 'serial-reads', 'serial-reads-counts'):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                planner(trace, profile=profile)
         with self.assertRaises(ValueError):
-            planner(before + execution('\n\t' + COUNT.replace('bench_parcels', 'bench_roads')))
+            planner(LEGACY + execution(SETTING) + execution(COUNT), profile='serial-counts')
+        with self.assertRaises(ValueError):
+            planner(trace.replace('bench_parcels', 'bench_points'), 'bench_points')
 
     def test_outer_projection_must_preserve_ids_geometry_and_attribute_binds(self):
         for original, altered in (('"id"::bigint', '0 * "id"::bigint'),

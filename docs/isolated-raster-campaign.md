@@ -127,7 +127,7 @@ Keep every probe, including its request manifest, event log, response bodies and
 
 ## WCS and GeoTIFF export
 
-The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. Honua imports the cells into PostGIS raster blocks. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
+The source is one 7,200 × 3,600 UInt16 band in EPSG:4326 with 0.05° pixels, nodata value 0, DEFLATE compression, 256 × 256 tiles and no overviews. During setup the adapter verifies the pinned file and calls Honua's PostGIS function `honua.insert_raster_data` to write the original cells into native blocks. The file exceeds the admin upload limit. The function also builds its standard lower-resolution blocks at factors 2, 4, 8, 16 and 32. The adapter creates no display tiles. The measured requests exclude loading time. GeoServer opens the same file through a GeoTIFF store. This compares the two complete service paths, including their storage and encoding choices.
 
 Each aligned product repeats one fixed window. The two tracks send identical GeoServer requests for `small`, `medium` and `native256`. Honua serves them through two different endpoints. Keep the track labels and inspect both sets of checks at the same load. Count a shared window only once when describing workload coverage.
 
@@ -181,9 +181,9 @@ measure_exports raster-preflight 4 "${products[@]}" \
   --duration 2 --warmup 1 --repetitions 1 --vus 16
 ```
 
-The timed series uses five paired repeats at each client count. For each product, k6 warms the exact request for 15 seconds at the smaller of the target client count and five clients. It then reserves 10 seconds to finish outstanding requests. The measured interval starts at the target concurrency and runs for 30 seconds. Another 10 seconds allows in-flight requests to finish before the next warmup. The final drain ends as soon as the last request finishes.
+The timed series uses five paired repeats at each client count. For each product, k6 warms the exact request for 15 seconds at the smaller of the target client count and five clients. It then reserves 10 seconds to finish outstanding requests. The measured interval starts at the target concurrency and runs for 30 seconds. Another 10 seconds allows in-flight requests to finish before the next warmup. After recording a response that arrived at or after the cutoff, the client yields for 100 ms so that k6 can stop scheduling requests. This pause falls outside the measured window and HTTP latency. The audit rejects a product if more responses finish in the drain than there were clients.
 
-Compute throughput from the measured product’s tagged request count divided by 30 seconds. Include requests started in the measured interval that complete during its drain, at most one per client. Exclude warmup requests. The raw k6 summary rate uses the duration of the whole multi-product trial. For a paired comparison, compute the rate ratio within each repeat and report the median of those five ratios.
+For campaigns with `separate_drain` enabled, subtract responses completed at or after the cutoff from each measured product’s tagged request count and divide by 30 seconds. Include those responses in latency, delivery totals, content validation and failure checks. Exclude warmup requests. Older campaigns counted completions in the drain toward throughput. Keep those results separate. The raw k6 summary rate uses the duration of the whole multi-product trial. For a paired comparison, compute the rate ratio within each repeat and report the median of those five ratios.
 
 The manifest links to the paired run directories. Confirm that each track declares `per_product_warmup` in `benchmark-metadata.json`. The generator receipts record the preflight hashes, k6 exit status and SHA-256 of the exported summary. Reconcile request counts, errors and HTTP failures for every `warmup_product` and measured `bbox_size` tag. A failed content check on an otherwise isolated HTTP 200 response disqualifies the corresponding product for that client count. An HTTP 500 exception also disqualifies its product. Keep other products only if every non-200 response is an explicit 500 with k6 code 1500 and a nonempty application/xml body, and the tagged totals match all failed requests. A transport error, any other status, missing evidence or an inconsistent total invalidates the pair. For the primary table apply the 16-client calibration for each product across all three loads. Check one and four clients separately in the additional table below.
 
@@ -251,6 +251,10 @@ measure_imagery preflight 4 512 --clients 1 4 16 --preflight-only
 ```
 
 Recheck every fixed image against the hash of a verified PNG for the same arm. Moving windows share a deterministic sequence across arms. Validate each response against its own expected pixels. Run six repetitions so each server goes first three times in each cell.
+
+Keep the original PNGs and `oracles.json` for preflight and each run. Every timed moving run also writes `moving-bodies.bin` on the coordinator after each block. It contains the successful measured PNGs, once per SHA-256 in first-seen order in `attempts.csv.gz`. Keep these files together for all measurements and calibrations. The [full-suite verifier](full-suite.md#checking-wms-imagery) uses the request numbers, lengths and hashes to check the original pixels for every window. Earlier moving evidence without these images is diagnostic only.
+
+Allow space for up to 92,160 moving responses in the measurement and 245,760 per 4,096-attempt calibration, before deduplication. For the three client counts and two generator CPU budgets that totals 1,566,720 responses, about 7.5 GiB if each is a distinct 5 KiB PNG. Use observed response sizes when budgeting for archives, retries and private failure records.
 
 ```bash
 calibrate_imagery() {

@@ -79,6 +79,10 @@ from feature_runtime import (
     validate_ogc_work_mem,
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
+from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
+from geoserver_logging import geoserver_logging, require_geoserver_logging_env
+from geoserver_runtime import runtime_jars
+from honua_runtime import coreclr_mapped
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -98,9 +102,31 @@ def source_fingerprint():
                         for path in paths if (ROOT / path).is_file()})
 
 
-def tree_hashes(directory):
-    return {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in directory.rglob("*") if p.is_file()}
+def tree_hashes(directory, *, relative_to=None):
+    hashes = {}
+    for path in directory.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as stream:
+                hashes[str(path.relative_to(relative_to or directory))] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
+def capture_container_log(path, identity):
+    """Retain raw stdout and stderr, promoting only a complete Docker log."""
+    partial = path.with_name(path.name + ".partial")
+    args = ["docker", "logs", identity]
+    with partial.open("xb") as output, subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            shutil.copyfileobj(process.stdout, output, length=1024 * 1024)
+        except BaseException:
+            # A failed local write must not leave Docker blocked on a full pipe.
+            process.kill()
+            raise
+        if status := process.wait():
+            raise subprocess.CalledProcessError(status, args)
+        output.flush()
+        os.fsync(output.fileno())
+    partial.replace(path)
 
 
 def verify_snapshot(directory, manifest):
@@ -182,8 +208,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
            "HONUA_MAX_CONCURRENT_QUERIES": "6",
            "HONUA_MAX_CONNECTION_POOL_SIZE": "6", "HONUA_MIN_CONNECTION_POOL_SIZE": "3",
            "GEOSERVER_EXTRA_JAVA_OPTS": GEOSERVER_EXTRA_JAVA_OPTS,
-           "GEOSERVER_INSTALL_EXTENSIONS": "false", "GEOSERVER_STABLE_EXTENSIONS": "",
-           "GEOSERVER_COMMUNITY_EXTENSIONS": "", "POSTGIS_LOG_MIN_DURATION_STATEMENT": "-1"}
+           "POSTGIS_LOG_MIN_DURATION_STATEMENT": "-1"}
     original = json.loads(command("docker", "compose", "-f", str(ROOT / "docker-compose.yml"),
                                   "--profile", server, "config", "--format", "json", env=env, cwd=ROOT))
     services = {key: original["services"][key] for key in (server, "postgis-" + server, "k6")}
@@ -228,6 +253,11 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         if name == "k6":
             service["user"] = f"{os.getuid()}:{os.getgid()}"
     networks = {"default": {"labels": labels}}
+    if server == "geoserver":
+        # Set these after interpolation, since Compose's :- default replaces an empty list.
+        services[server]["environment"].update({
+            "INSTALL_EXTENSIONS": "false", "STABLE_EXTENSIONS": "", "COMMUNITY_EXTENSIONS": "",
+        })
     if server == "geoserver" and corpus_key == "raster":
         # The renderer can fail while clearing concurrent GetFeatureInfo layers.
         # Use GeoServer's bounding-box path with a three-pixel hit radius.
@@ -297,6 +327,8 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
     result = {"docker_engine": docker_engine_identity(), **local_observer_placement()}
     for name, identity in ids.items():
         info = inspect(identity)
+        if name == "geoserver":
+            require_geoserver_logging_env(info["Config"].get("Env"))
         role = "postgis" if name.startswith("postgis-") else name
         result[name] = {"container": identity, "image": info["Image"],
                         "cpus": info["HostConfig"]["NanoCpus"] / 1e9,
@@ -318,11 +350,8 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
                     dict(planner_entries) != HONUA_PROFILES[honua_profile]):
                 raise ValueError(f"Honua planner configuration drift: {honua_profile}")
             helper = images.get("postgis", {}).get("id")
-            maps = read_process_file(identity, "/proc/1/maps", helper)
-            result[name]["coreclr_mapped"] = "libcoreclr" in maps or "libclrjit" in maps
+            result[name]["coreclr_mapped"] = coreclr_mapped(identity, helper, images[role]["labels"])
             result[name]["command"] = read_process_file(identity, "/proc/1/cmdline", helper).replace("\x00", " ").strip()
-            if images[role]["labels"].get("honua.runtime.compilation") == "native-aot" and result[name]["coreclr_mapped"]:
-                raise ValueError("Honua runtime contradicts its Native AOT image label")
         budget = load_budget if name == "k6" else BUDGET
         if info["Image"] != images[role]["id"] or result[name]["cpus"] != budget["cpus"] or result[name]["memory"] != budget["memory_bytes"]:
             raise ValueError(f"Runtime image/resource drift: {name}")
@@ -348,6 +377,17 @@ def geoserver_store(base, password):
     return {key: value for key, value in params.items() if key not in {"passwd", "password", "user"}}
 
 
+def response_contract(protocol, checks):
+    """Compare semantics across renderers, keeping the actual images in each preflight receipt."""
+    result = []
+    for row in checks:
+        excluded = {"failure"}
+        if protocol == "wms" and row.get("operation") == "GetMap":
+            excluded.update({"png", "sha256"})
+        result.append({key: value for key, value in row.items() if key not in excluded})
+    return result
+
+
 def preflight_results(log):
     for line in log.splitlines():
         # k6 JSON console output keeps messages machine-readable.
@@ -360,27 +400,9 @@ def preflight_results(log):
     raise ValueError("Missing semantic preflight receipt")
 
 
-def ssh_base_args(remote):
-    args = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-p", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
-
-
-def scp_base_args(remote):
-    args = ["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-P", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
-
-
 def k6_script_files(protocol):
     if protocol == "wms":
-        return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "deterministic.js"]
+        return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
     return ["feature-campaign.js", "feature-validation.js"]
 
 
@@ -431,20 +453,31 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     output = directory / (name + ".jsonl")
     recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
                  and name.endswith(("-warmup", "-measurement")))
-    verify_transfer = verify_transfer or recording
-    if verify_transfer and (output.exists() or output.is_symlink()):
-        raise ValueError(f"{name}: refusing to replace existing point stream")
+    gsr_window = config.get("protocol") == "gsr" and name.endswith(("-warmup", "-measurement"))
+    # Verify every transfer, but keep the replay format for windows without status receipts.
+    write_status = verify_transfer or recording or config.get("protocol") == "wms" or gsr_window
+    status_path = directory / (name + "-status.json")
     log_file = directory / (name + ".log")
+    preflight_path = directory / (name + "-preflight.json")
+    gaps_path = directory / "coverage-gaps.json"
+    # A failed preflight may leave only its log or diagnostics. GSR page
+    # capture intentionally prepares the input file before calling k6.
+    for path in (output, status_path, log_file, preflight_path, gaps_path):
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"{name}: refusing to replace existing {path.name}")
     write(config_file, config)
     host = remote["generator_host"]
-    work_dir = f"/tmp/geobench-remote-{uuid.uuid4().hex[:12]}"
-    ssh = ssh_base_args(remote)
+    container = f"geobench-remote-{uuid.uuid4().hex}"
+    work_dir = f"/tmp/{container}"
+    ssh = [*ssh_base_args(remote), host]
     scp = scp_base_args(remote)
     scripts = k6_script_files(config.get("protocol", "ogc"))
     entry_script = f"/tests/{scripts[0]}"
+    pending = None
+    successful = False
+    subprocess.run([*ssh, f"mkdir -m 700 {work_dir}"], check=True, timeout=30)
     try:
-        subprocess.run([*ssh, host, f"mkdir -p {shlex.quote(work_dir + '/tests')} {shlex.quote(work_dir + '/results')}"],
-                       check=True, timeout=30)
+        subprocess.run([*ssh, f"mkdir {work_dir}/tests {work_dir}/results"], check=True, timeout=30)
         subprocess.run([*scp, *[str(tests_dir / fname) for fname in scripts],
                         f"{host}:{work_dir}/tests/"], check=True, timeout=60)
         if config.get("expected_file"):
@@ -452,7 +485,7 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
                            check=True, timeout=120)
         subprocess.run([*scp, str(config_file), f"{host}:{work_dir}/results/{config_file.name}"], check=True, timeout=60)
         docker_cmd = " ".join([
-            "docker", "run", "--rm", "--pull=never",
+            "docker", "run", "--rm", "--pull=never", "--name", container,
             "--user", '"$(id -u):$(id -g)"',
             f"--cpus={int(load_budget['cpus'])}",
             f"--memory={int(load_budget['memory_bytes'])}",
@@ -464,33 +497,36 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
             "--env", shlex.quote(f"CAMPAIGN_INPUT=/results/{config_file.name}"),
             entry_script,
         ])
-        with log_file.open("w") as log:
-            process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
+        with log_file.open("x") as log:
+            pending = output
+            process = subprocess.run([*ssh, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
                                      timeout=config["duration"] + DRAIN_SECONDS + 180)
-        remote_points = f"{work_dir}/results/{output.name}"
-        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=verify_transfer, timeout=120)
-        if verify_transfer:
-            source_digest = subprocess.check_output(
-                [*ssh, host, "sha256sum " + shlex.quote(remote_points)], text=True, timeout=60).split()[0]
-            with output.open("rb") as points:
-                if hashlib.file_digest(points, "sha256").hexdigest() != source_digest:
-                    raise ValueError(f"{name}: generator point stream transfer mismatch")
+        transfer_error = None
+        try:
+            digest = copy_verified(ssh, scp, f"{work_dir}/results/{output.name}", output,
+                                   k6_status=process.returncode)
+            pending = None
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            # Failed preflights may have a diagnostic receipt in the log but no stream.
+            transfer_error = exc
+        checks = preflight_results(log_file.read_text())
+        write(preflight_path, checks)
+        expected_ids = {r["id"] for r in config["requests"] + config.get("preflight_requests", [])}
+        observed_ids = [row["id"] for row in checks]
+        if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
+            raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
+        if write_status and transfer_error is None:
+            write(status_path, {"k6_status": process.returncode, "points_sha256": digest})
+        if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
+            if config["protocol"] == "gsr" or config.get("expected_file"):
+                write(gaps_path, [{"request": r["id"], "reason": r["failure"]} for r in checks if r["failure"]])
+            raise ValueError(f"{name}: semantic preflight/load failed; see retained log") from transfer_error
+        if transfer_error is not None:
+            raise transfer_error
+        successful = True
+        return output, checks
     finally:
-        subprocess.run([*ssh, host, f"rm -rf {shlex.quote(work_dir)}"], check=False, timeout=30)
-    checks = preflight_results(log_file.read_text())
-    write(directory / (name + "-preflight.json"), checks)
-    expected_ids = {r["id"] for r in config["requests"] + config.get("preflight_requests", [])}
-    observed_ids = [row["id"] for row in checks]
-    if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
-        raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
-    if verify_transfer:
-        write(directory / (name + "-status.json"), {"k6_status": process.returncode, "points_sha256": source_digest})
-    if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
-        if config["protocol"] == "gsr" or config.get("expected_file"):
-            write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
-                  for r in checks if r["failure"]])
-        raise ValueError(f"{name}: semantic preflight/load failed; see retained log")
-    return output, checks
+        cleanup_generator(ssh, container, pending, successful)
 
 
 def run_k6(ids, directory, config, name):
@@ -600,8 +636,8 @@ def validate_database(database, corpus_key):
 
 
 def gate_comparison(directory, manifest):
-    """Do not collect diagnostic windows when either shared control failed."""
-    if record_invalid_windows(manifest):
+    """Require replayed controls before collecting a comparison with rotation."""
+    if balanced_calibration(manifest) or record_invalid_windows(manifest):
         from paired_features import verify_calibrations
         verify_calibrations(directory, manifest)
 
@@ -670,6 +706,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     compose = ["docker", "compose", "-p", owner, "-f", str(compose_file)]
     identities = {}
     ids = {}
+    gsr_logging_pending = False
     attempt.update({"status": "running", "owner": owner, "rows": {}, "fairness_failures": []})
     save()
     try:
@@ -689,8 +726,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             if runtime["docker_engine"] != manifest["host_identity"]["docker_engine"]:
                 raise ValueError("Docker engine identity/resource drift from prepared campaign")
             if server == "geoserver":
-                jars = command("docker", "exec", ids[server], "sh", "-c",
-                               "find /usr/local/tomcat/webapps/geoserver/WEB-INF/lib -name '*.jar' -exec sha256sum {} +").splitlines()
+                jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
                 versions = validate_plugin_jars(jars, manifest["protocol"] == "gsr")
                 write(path / "plugins.json", {"versions": versions, "sha256": sorted(jars),
                       "java": command("docker", "exec", ids[server], "java", "-version", stderr=subprocess.STDOUT)})
@@ -713,6 +749,9 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 setup_timeout = 2400 if corpus_key == "v2" else 180
                 subprocess.run(["bash", str(directory / "harness" / "adapters" / server / "setup.sh")], env=env, cwd=ROOT,
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=setup_timeout)
+        if server == "geoserver":
+            write(path / "geoserver-logging-before.json", geoserver_logging(base, env["GS_PASS"]))
+            gsr_logging_pending = manifest["protocol"] == "gsr"
         store = geoserver_store(base, env["GS_PASS"]) if server == "geoserver" else None
         service = None
         if store:
@@ -785,11 +824,12 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         profile = manifest.get("honua_profile", "baseline") if server == "honua" else None
         write(path / "source-query.json", validate_source_trace(trace, profile, **source_trace_options(manifest)))
-        attempt["response_contract"] = [{k: v for k, v in row.items() if k != "failure"} for row in checks]
+        attempt["response_contract"] = response_contract(manifest["protocol"], checks)
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})
         with Observer(path, list(ids.values()), db) as pressure_observer:
-            execute_k6(config, "pressure-probe")
+            probe = {**config, "renderer_passes": 256} if manifest["protocol"] == "wms" else config
+            execute_k6(probe, "pressure-probe")
         pressure_receipt = pressure_observer.summary()
         write(path / "pressure-probe.json", pressure_receipt)
         pressure = pressure_receipt["max_database_pressure"]
@@ -819,8 +859,9 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms")) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
             attempt["fairness_failures"].append("runtime/database configuration drift")
         if server == "geoserver":
-            current_jars = command("docker", "exec", ids[server], "sh", "-c",
-                "find /usr/local/tomcat/webapps/geoserver/WEB-INF/lib -name '*.jar' -exec sha256sum {} +").splitlines()
+            gsr_logging_pending = False  # Never retry a failed readback.
+            write(path / "geoserver-logging-after.json", geoserver_logging(base, env["GS_PASS"]))
+            current_jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
             if sorted(jars) != sorted(current_jars) or geoserver_store(base, env["GS_PASS"]) != store:
                 attempt["fairness_failures"].append("GeoServer plugin or datastore configuration drift")
             if service is not None:
@@ -834,6 +875,13 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
             attempt["status"] = "invalid_measurements"
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
         attempt.update({"status": "failed", "error": str(exc)})
+        if gsr_logging_pending:
+            # A failed GSR preflight or oversized page can itself be diagnostic evidence.
+            # Record the live profile before teardown without replacing the primary failure.
+            try:
+                write(path / "geoserver-logging-after.json", geoserver_logging(base, env["GS_PASS"]))
+            except (OSError, ValueError) as check:
+                attempt["fairness_failures"].append(f"GeoServer logging readback failed after GSR failure: {check}")
         if (path / "coverage-gaps.json").exists():
             attempt["coverage_gaps"] = json.loads((path / "coverage-gaps.json").read_text())
         print(f"{attempt['id']}: {exc}", flush=True)
@@ -841,26 +889,35 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         attempt.update({"status": "interrupted", "error": "interrupted; retained as failed evidence"})
         raise
     finally:
-        for name, identity in ids.items():
-            if name != "k6":
-                with contextlib.suppress(subprocess.SubprocessError):
-                    (path / (name + "-container.log")).write_text(command("docker", "logs", identity, stderr=subprocess.STDOUT))
-        # Recover IDs even when provisioning was interrupted. Never remove other projects.
-        identities = record_resources(owner)
-        attempt["resources"] = identities
-        save()
-        if manifest.get("reuse_fixture") and attempt["status"] == "passed":
-            command("docker", "stop", *identities["container"])
-            manifest["fixtures"][server] = {"owner": owner, "resources": identities, "runtime": runtime,
-                "binding": manifest["binding"], "database_fingerprint": attempt["database_fingerprint"]}
-            write(directory / "campaign.json", manifest)
-            attempt["cleaned"] = False
-        else:
-            cleanup(owner, identities)
-            manifest.get("fixtures", {}).pop(server, None)
-            attempt["cleaned"] = True
-        attempt["artifact_sha256"] = {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
-                                      for p in path.rglob("*") if p.is_file()}
+        retained = False
+        try:
+            for name, identity in ids.items():
+                if name == "k6":
+                    continue
+                try:
+                    capture_container_log(path / (name + "-container.log"), identity)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    attempt.setdefault("container_log_errors", {})[name] = str(exc)
+                    attempt.setdefault("error", f"Failed to retain {name} container log: {exc}")
+                    if attempt["status"] != "interrupted":
+                        attempt["status"] = "failed"
+            # Recover IDs even when provisioning was interrupted. Never remove other projects.
+            identities = record_resources(owner)
+            attempt["resources"] = identities
+            save()
+            if manifest.get("reuse_fixture") and attempt["status"] == "passed":
+                command("docker", "stop", *identities["container"])
+                manifest["fixtures"][server] = {"owner": owner, "resources": identities, "runtime": runtime,
+                    "binding": manifest["binding"], "database_fingerprint": attempt["database_fingerprint"]}
+                write(directory / "campaign.json", manifest)
+                retained = True
+        finally:
+            # Evidence capture can exhaust the disk, including the space needed by save().
+            if not retained:
+                cleanup(owner, identities)
+                manifest.get("fixtures", {}).pop(server, None)
+            attempt["cleaned"] = not retained
+        attempt["artifact_sha256"] = tree_hashes(path, relative_to=directory)
         save()
 
 
@@ -931,10 +988,14 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Diagnostic only: one repetition, 2s warmup and 3s measurement (60s each for v2 OGC)")
     parser.add_argument("--record-invalid-windows", action="store_true",
                         help="Retain fully drained failed windows for a complete isolated v2 OGC comparison")
+    parser.add_argument("--rotate-v1-controls", action="store_true",
+                        help="Rotate all three controls on each fixture for a complete isolated v1 OGC comparison")
     parser.add_argument("--calibration", type=Path)
     for key in ("honua", "geoserver", "postgis", "k6"):
         parser.add_argument("--" + key + "-image", default=os.environ.get(key.upper() + "_IMAGE", ""))
     args = parser.parse_args()
+    if args.rotate_v1_controls and (args.protocol != "ogc" or args.corpus != "v1" or args.record_invalid_windows):
+        parser.error("--rotate-v1-controls requires v1 OGC with strict window validation")
     if args.v2_ogc_work_mem_mib is not None and (args.protocol != "ogc" or args.corpus != "v2"):
         parser.error("--v2-ogc-work-mem-mib requires --protocol ogc --corpus v2")
     tuned_comparison = args.v2_ogc_work_mem_mib is not None and args.mode == "comparison"
@@ -1026,7 +1087,8 @@ def main():
                 "budget": BUDGET, "generator_budget": load_budget,
                 "seed": args.seed, "images": images, "corpus": corpus,
                 "host_identity": host_identity(),
-                "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint()},
+                "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint(),
+                            "dirty": bool(command("git", "status", "--porcelain", "--untracked-files=no"))},
                 "dataset_sha256": dataset_sha256,
                 "honua_compilation": images.get("honua", {}).get("labels", {}).get("honua.runtime.compilation", "unverified-diagnostic"),
                 "effective_compose": {s: make_compose(
@@ -1069,6 +1131,7 @@ def main():
         manifest.update(smoke_schedule(corpus_key, args.protocol))
     if args.record_invalid_windows:
         manifest["record_invalid_windows"] = True
+    if args.record_invalid_windows or args.rotate_v1_controls:
         manifest["calibration_design"] = BALANCED_DESIGN
         balanced_calibration(manifest)
     manifest["binding"] = fingerprint(manifest)
@@ -1085,8 +1148,8 @@ def main():
                     or existing.get("v2_ogc_work_mem_mib") != args.v2_ogc_work_mem_mib):
                 raise ValueError("Resume refused before writing artifacts: configuration/harness fingerprint differs, or --resume missing")
             validate_ogc_work_mem(existing)
-            if tuned_comparison and not balanced_calibration(existing):
-                raise ValueError("Resume refused: tuned comparisons require balanced calibration")
+            if (tuned_comparison or args.rotate_v1_controls) and not balanced_calibration(existing):
+                raise ValueError("Resume refused: expected balanced calibration")
         if args.calibration:
             calibration = json.loads(args.calibration.read_text())
             archive = directory / "calibration"

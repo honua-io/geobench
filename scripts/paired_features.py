@@ -14,14 +14,17 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evidence_json import unique_json
 from feature_calibration import GROUPS
 from feature_contract import MODES
 from feature_evidence import (
     artifact_matches,
     balanced_calibration,
     calibration_failures,
+    geoserver_logging_failures,
 )
 from feature_runtime import validate_ogc_work_mem
+from geoserver_plugins import plugin_inventory
 
 SERVERS = ["honua", "geoserver"]
 
@@ -35,7 +38,7 @@ def require(test, message):
 
 
 def read(file):
-    return json.loads(file.read_text())
+    return unique_json(file.read_text(encoding="utf-8"), "evidence")
 
 
 def write(file, data):
@@ -120,6 +123,21 @@ def verify_plan(plan, remote, job, revision):
             and honua["labels"]["honua.runtime.compilation"] == "native-aot", "Wrong AOT image or source")
 
 
+def plugin_identity(directory, attempt, protocol):
+    key = attempt["id"]
+    path = directory / key / "plugins.json"
+    require(Path(key).name == key and key not in {"", ".."} and not path.parent.is_symlink()
+            and path.is_file() and not path.is_symlink(), "Invalid GeoServer plugin evidence path")
+    hashes = attempt.get("artifact_sha256")
+    require(isinstance(hashes, dict) and hashes.get(f"{key}/plugins.json") == digest(path),
+            "GeoServer plugin receipt changed or missing hash")
+    plugins = read(path)
+    require(isinstance(plugins, dict), "Invalid GeoServer plugin receipt")
+    versions, jars = plugin_inventory(plugins.get("sha256"), protocol)
+    require(versions == plugins.get("versions"), "GeoServer JAR inventory mismatch")
+    return versions, jars
+
+
 def verify_attempts(directory, report, order, protocol, *, allow_accounted=False):
     recorded = (allow_accounted and protocol == "ogc" and report.get("accounted") is True
                 and report.get("invalid_scenarios") and report["valid"] is False and report["publishable"] is False)
@@ -127,17 +145,28 @@ def verify_attempts(directory, report, order, protocol, *, allow_accounted=False
     require((report["valid"] is True or recorded) and [(a["repetition"], a["server"]) for a in attempts]
             == [(i, s) for i, servers in enumerate(order, 1) for s in servers], "Invalid attempt ledger")
     require(len({a["id"] for a in attempts}) == len(attempts), "Duplicate attempt ID")
+    identities = []
     for a in attempts:
         require(Path(a["id"]).name == a["id"] and a["id"] not in {"", ".."}
                 and not (directory / a["id"]).is_symlink(), "Invalid attempt ID")
         require((a["status"] == "passed" or (recorded and a["status"] == "invalid_measurements"))
                 and not a.get("fairness_failures"), "Attempt failed")
         if a["server"] == "geoserver":
-            versions = read(directory / a["id"] / "plugins.json")["versions"]
-            if protocol == "gsr":
-                require(versions["gs-main"] == versions["gs-gsr"], "GSR version mismatch")
-            require(versions["gs-main"] == versions["gs-ogcapi-features"]
-                    == ("3.0.3-SNAPSHOT" if protocol == "gsr" else "3.0.2"), "Unexpected GeoServer release")
+            failures = geoserver_logging_failures(directory, a)
+            require(not failures, f"Invalid GeoServer logging evidence: {failures}")
+            identities.append(plugin_identity(directory, a, protocol))
+    if identities:
+        # Each ledger is checked separately. Anchor isolated and measured runs
+        # to the same observer fixture, including the GSR diagnostic if retained.
+        controls = [] if order == ORDER[:3] else list(directory.glob("observer-*-report.json"))
+        if protocol == "gsr" and (directory / "gsr-smoke/report.json").exists():
+            controls.append(directory / "gsr-smoke/report.json")
+        for path in controls:
+            require(not path.is_symlink() and not path.parent.is_symlink(), "Invalid GeoServer control path")
+            rows = [a for a in read(path)["attempts"] if a["server"] == "geoserver"]
+            require(rows, "Missing GeoServer control")
+            identities.extend(plugin_identity(path.parent, a, protocol) for a in rows)
+        require(all(identity == identities[0] for identity in identities), "GeoServer plugin drift across attempts")
 
 
 def verify_receipts(directory, plan, observer, generator):
@@ -191,9 +220,12 @@ def observer_report(directory, plan):
     return observer_path, observer
 
 
-def require_design(plan):
-    required = plan["protocol"] == "ogc" and plan.get("corpus_key") == "v2"
-    require(balanced_calibration(plan) == required, "Complex OGC comparisons require within-fixture rotation")
+def require_design(plan, *, allow_legacy_v1=False):
+    # Only offline replay can read pre-rotation v1 receipts.
+    if allow_legacy_v1 and plan.get("corpus_key") == "v1" and "calibration_design" not in plan:
+        return False
+    required = plan["protocol"] == "ogc" and plan.get("corpus_key") in ("v1", "v2")
+    require(balanced_calibration(plan) == required, "Paired OGC comparisons require within-fixture rotation")
     return required
 
 
@@ -222,7 +254,7 @@ def verify_calibration_archive(directory, plan):
 def verify_calibrations(directory, plan):
     directory = directory.resolve()
     generator = read(directory / "generator-probe.json")
-    if require_design(plan):
+    if require_design(plan, allow_legacy_v1=True):
         summary = verify_balanced(directory, plan, generator)
         verify_calibration_archive(directory, plan)
     else:
@@ -266,6 +298,8 @@ def campaign(directory, step, job, revision):
     args = [*common, "--mode", "comparison", "--scenarios", ",".join(scenarios), "--output", directory]
     if job["corpus"] == "v2" and job["protocol"] == "ogc":
         args.append("--record-invalid-windows")
+    elif job["corpus"] == "v1" and job["protocol"] == "ogc":
+        args.append("--rotate-v1-controls")
     if "v2_ogc_work_mem_mib" in job:
         args.extend(["--v2-ogc-work-mem-mib", str(job["v2_ogc_work_mem_mib"])])
     step("prepare")
@@ -302,7 +336,7 @@ def campaign(directory, step, job, revision):
     try:
         run(directory, FEATURE, *args, "--resume", "--calibration", directory / "calibration-honua.json")
     finally:
-        if plan.get("record_invalid_windows"):
+        if balanced_calibration(plan):
             write(directory / "generator-probe-after.json", probe(remote, plan["images"]["k6"]))
     step("verify-comparison")
     require(probe(remote, plan["images"]["k6"]) == generator, "Generator drift after comparison")

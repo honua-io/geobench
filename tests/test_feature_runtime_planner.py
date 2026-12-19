@@ -1,7 +1,7 @@
 import importlib.util
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +16,7 @@ def runner_module():
 
 
 class RuntimePlannerEvidenceTests(unittest.TestCase):
-    def receipt(self, runner, environment, profile=None, schema_entries=None):
+    def receipt(self, runner, environment, profile=None, schema_entries=None, maps='100-200 r-xp 00000000 00:00 0 /app/Honua.Server'):
         if schema_entries is None:
             schema_entries = ["HONUA_TEST_SCHEMA_HEADERS=false"]
         environment = environment + schema_entries
@@ -25,10 +25,16 @@ class RuntimePlannerEvidenceTests(unittest.TestCase):
         images = {'honua': {'id': 'sha256:pinned', 'labels': {'honua.runtime.compilation': 'native-aot'}}}
         with patch.object(runner, 'inspect', return_value=info), \
                 patch.object(runner, 'docker_engine_identity', return_value={}), \
-                patch.object(runner, 'read_process_file', side_effect=['native mappings', '/app/Honua.Server\x00']):
+                patch('honua_runtime.read_process_file', return_value=maps), \
+                patch.object(runner, 'read_process_file', return_value='/app/Honua.Server\x00'):
             if profile is None:
                 return runner.runtime_receipt({'honua': 'owned-container'}, images)
             return runner.runtime_receipt({'honua': 'owned-container'}, images, honua_profile=profile)
+
+    def test_runtime_rejects_absent_executable_mapping(self):
+        for maps in ("", "malformed", "100-200 rw-p 00000000 00:00 0 [heap]"):
+            with self.subTest(maps=maps), self.assertRaisesRegex(ValueError, "executable mappings"):
+                self.receipt(runner_module(), [], maps=maps)
 
     def test_receipt_records_exact_shared_profile_keys_without_database_secrets(self):
         runner = runner_module()

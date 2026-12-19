@@ -42,7 +42,96 @@ def first_page(predicate=BOUND):
 \tFROM "public"."bench_points" JOIN (SELECT "id" FROM matched ORDER BY "id" ASC LIMIT {limit} OFFSET {offset}) AS page_keys USING ("id")) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
 
 
+def guarded_page(predicate=BOUND, *, wms=False):
+    index = 13 if predicate == BOUND else 16
+    source = first_page(predicate).partition(' JOIN (SELECT "id" FROM matched')[0]
+    sql = f'''{source} AS page_rows JOIN (SELECT "id" FROM matched WHERE EXISTS (
+\tSELECT FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+\tJOIN pg_catalog.pg_class r ON r.oid = i.indrelid WHERE i.indrelid = pg_catalog.to_regclass(${index})
+\tAND i.indisprimary AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+\tAND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND a.attname = ${index+1} AND a.attnotnull
+\tAND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
+\tAND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity ) ORDER BY "id" ASC LIMIT ${index+2}'''
+    if wms:
+        return sql + f') AS page_keys USING ("id") LIMIT ${index+3}) AS page_source ORDER BY page_source."__honua_page_order_0"'
+    return sql + f' OFFSET ${index+3}) AS page_keys USING ("id") LIMIT ${index+4}) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'
+
+
+def tiny_point_batch():
+    setting = ("SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true), "
+               "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' "
+               "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END")
+    tag = 'SELECT ALL /* honua:tiny-point-page */'
+    page = f'''{tag} ST_AsBinary("geom"::geometry) AS geometry FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0" FROM "public"."bench_points" WHERE ({SMALL}) ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
+    return setting, tag, page
+
+
 class PlannerProfileTests(unittest.TestCase):
+    def test_only_the_paired_tiny_viewport_can_prefer_a_generic_plan(self):
+        setting, tag, page = tiny_point_batch()
+        before = execution(COMBINED_SETTING) + execution(first_page())
+        scoped = execution(setting) + execution('SELECT 1', 77) + execution(page)
+        result = validate_source_trace(before + scoped, 'automatic-bounded')
+        self.assertEqual(2, result['planner_profile']['scoped_feature_queries'])
+        for invalid in (
+            execution(page), execution(setting), execution(setting) + execution(page, 77),
+            execution(setting) + execution('SELECT 1') + execution(page),
+            scoped.replace('force_generic_plan', 'force_custom_plan'), scoped.replace('true', 'false'),
+            scoped.replace("'auto'", "'force_custom_plan'"), scoped.replace(tag, 'SELECT ALL'),
+            scoped.replace('$16', '$15'), scoped.replace('ST_X', 'ST_Y'),
+            scoped.replace('ST_AsBinary', 'ST_AsEWKB'),
+            scoped.replace(' AS geometry', ' AS geometry, (SELECT id FROM other.records)'),
+        ):
+            with self.subTest(invalid=invalid[:100]), self.assertRaises(ValueError):
+                validate_source_trace(before + invalid, 'automatic-bounded')
+        with self.assertRaises(ValueError):
+            validate_source_trace(scoped, 'baseline')
+
+    def test_only_get_feature_info_allows_a_tiny_point_page_without_offset_or_asc(self):
+        setting, _, page = tiny_point_batch()
+        info = page.replace(" ASC LIMIT $16 OFFSET $17)", " LIMIT $16)").removesuffix(" ASC")
+        first = execution(COMBINED_SETTING) + execution(guarded_page(SMALL, wms=True))
+        scoped = execution(setting) + execution(info)
+        result = validate_source_trace(first + scoped, 'automatic-bounded', wms=True)
+        self.assertEqual(2, result['planner_profile']['scoped_feature_queries'])
+        ordinary = execution(COMBINED_SETTING) + execution(first_page())
+        with self.assertRaises(ValueError):
+            validate_source_trace(ordinary + scoped, 'automatic-bounded')
+        for invalid in (execution(setting) + execution(page), execution(info),
+                        scoped.replace('LIMIT $16', 'LIMIT $17'), scoped.replace('ST_X', 'ST_Y'),
+                        scoped.replace('LIMIT $16', 'DESC LIMIT $16'), scoped.replace('bench_points', 'other')):
+            with self.subTest(invalid=invalid[-100:]), self.assertRaises(ValueError):
+                validate_source_trace(first + invalid, 'automatic-bounded', wms=True)
+
+    def test_guarded_page_only_permits_exact_primary_key_checks_and_rejoin_bounds(self):
+        for predicate in (INTERSECTS, SMALL, BOUND):
+            trace = execution(COMBINED_SETTING) + execution(guarded_page(predicate))
+            with self.subTest(predicate=predicate):
+                result = validate_source_trace(trace, 'automatic-bounded')
+                self.assertEqual(['public.bench_points'], result['feature_relations'])
+                self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
+        trace = execution(COMBINED_SETTING) + execution(guarded_page(BOUND))
+        for old, new in (
+                ('pg_catalog.pg_index', 'public.pg_index'),
+                ('i.indisvalid', 'true'), ('NOT r.relrowsecurity', 'true'),
+                ('i.indnkeyatts = 1', 'i.indnkeyatts = 2'),
+                ('pg_catalog.to_regclass($13)', 'pg_catalog.to_regclass($14)'),
+                ('AND a.attname = $14', 'AND a.attname = $13'),
+                ('LIMIT $17)', ')'), ('LIMIT $17)', 'LIMIT $16)'),
+                ('WHERE EXISTS', 'WHERE true OR EXISTS'),
+                ('page_source.__honua_matched_total', '(SELECT id FROM pg_catalog.pg_class), page_source.__honua_matched_total')):
+            self.assertIn(old, trace)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                validate_source_trace(trace.replace(old, new), 'automatic-bounded')
+
+    def test_only_wms_accepts_the_guarded_page_without_offset(self):
+        trace = execution(COMBINED_SETTING) + execution(guarded_page(SMALL, wms=True))
+        validate_source_trace(trace, 'automatic-bounded', wms=True)
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace, 'automatic-bounded')
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace.replace('LIMIT $19)', 'LIMIT $20)'), 'automatic-bounded', wms=True)
+
     def test_only_wms_accepts_the_unpaged_info_query_and_jit_off_projected_points(self):
         info = first_page(SMALL).replace(" OFFSET $17", "").removesuffix(" ASC")
         projected = READ.replace("SELECT ALL", "SELECT ALL /* honua:projected-point-viewport */")

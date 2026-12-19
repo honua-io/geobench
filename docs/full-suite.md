@@ -244,10 +244,16 @@ included point geometry. No sort order was specified. Treat all map
 lookups and the four mixed WMS rows as diagnostics. The mix cycles through
 three map extents, two reprojections and two lookups.
 
-For this test the client checks status, encoding, content type and response
-size on every request. Preflight and sampled checks also inspect PNG
-dimensions or the JSON feature array. Map rendering times do not establish
-pixel equality. Imagery from a raster source has separate pixel checks.
+For new sustained runs, the client compares each map with that server's
+preflight PNG using SHA-256. The verifier regenerates the seeded points
+and projects them into the requested view. It checks for missing points
+and unexpected marks, allowing for symbol size and antialiasing. This
+checks coverage without requiring identical styles. The standard map
+tracks use the same coverage check on the first three measured responses
+and then every 256th iteration starting at index 256. The filtered track
+also checks the requested subset. A missing or invalid sample disqualifies
+the run. Feature lookups have separate checks on the JSON feature array.
+Imagery from a raster source has separate pixel checks.
 
 Both servers logged individual requests during the sustained WMS test.
 In the third pair, both recorded map and lookup requests at the INFO
@@ -259,34 +265,37 @@ how much reached disk or how logging affected the timings.
 
 ## Checking WMS imagery
 
-The verifier checks both servers’ request paths, HTTP status, PNG
-dimensions, size and hash, and grayscale and opacity statistics for
-each of the five products and the untimed edge control. It reconstructs
-each timed block from the compressed request log and checks each failed
-response against its retained body. The harness checks moving images
-against the expected pixels after each timed block. Only failed bodies and the
-original control images are retained.
+The verifier uses Pillow and NumPy to decode the PNGs again during
+review. Each server supplies a reference image for each of the five
+products and the untimed edge control. The verifier checks the request
+path, HTTP status, size, SHA-256 and dimensions, then recomputes the
+pixel statistics from each image. It calculates the expected grayscale
+values from the source raster at the output pixel centers. A valid map
+is opaque and nonconstant, with every pixel within two grayscale levels
+of its expected value.
 
-To decode and compare all 72 control PNGs independently, set `WMS_ROOT`
-to the directory containing the two measured runs and their four
-calibration runs. For each of the two additional client counts, the four
-extra calibration runs provide another 48 PNGs, bringing the total to 168.
-From the repository root, run
+For each measured run and each calibration, the verifier reconstructs
+the blocks from `attempts.csv.gz`. Fixed responses and warmups must match
+the size and hash of that server’s reference PNG. For a moving request,
+the verifier derives the window from the repetition, client count and
+request number. It checks the retained image against the pixels for that
+window. It can reuse a successful pixel check in the same review only
+when the product, window offset and image hash all match. It checks the
+bytes in each archive even on a cache hit.
+
+Retain `moving-bodies.bin` for every timed moving run. It contains one
+copy of each distinct successful measured PNG, in order of first appearance
+in the request log. The log records each length and SHA-256. Missing,
+altered or extra bytes invalidate the evidence. Failed bodies are stored
+separately in `failed-bodies/` and matched to the failed requests. Earlier
+moving runs without a PNG archive are useful for diagnostics only and
+cannot qualify for a published comparison.
+
+To check the full private index, including both measurements and all
+primary and lower-load controls, run
 
 ```bash
-uv run --no-project --with numpy --with pillow python - "$WMS_ROOT" <<'PY'
-import sys
-from pathlib import Path
-sys.path.insert(0, "scripts")
-import full_suite
-
-for mode in ("fixed", "moving"):
-    for suffix in ("-cal-4", "-cal-8", ""):
-        directory = Path(sys.argv[1]) / (mode + suffix)
-        proofs = full_suite.load(directory / "oracles.json")
-        full_suite.check_wms_proofs(directory, proofs, pixels=True)
-        print(directory, "passed")
-PY
+uv run --no-project --with numpy --with pillow python -B scripts/full_suite.py --verify "$INDEX"
 ```
 
 ## Qualifying numeric raster downloads
@@ -423,7 +432,7 @@ preflight, SQL, calibration and runtime records with each campaign.
 
 ### Complex OGC database settings
 
-The December runs used PostgreSQL `work_mem` of 4 MiB. A
+The December 15–16 runs used PostgreSQL `work_mem` of 4 MiB. A
 [fresh comparison](feature-campaigns.md#complex-ogc-api-features-comparison)
 can use 16 MiB for both databases. This choice applies only to the 15
 complex OGC API Features rows. It leaves the 4 GiB database limits and
@@ -468,6 +477,14 @@ verifier, we checked the recorded hashes and replayed the point trace and
 all four complex traces. All five passed the applicable SQL checks.
 A valid trace cannot compensate for incorrect results from either server.
 
+Check both implementations against the same loaded data and ordered
+answers. For complex features the two independent attempts must also
+agree on the reference answers. Check that both image IDs match the
+images used for the standard GeoServices query. A failed ordering check
+excludes the associated campaign, even if a subset of filters returned
+the requested page. Report the failed requests separately from the cases
+that never ran.
+
 ## Reviewing the evidence
 
 Archive the raw results privately, including failures and retries. Verify
@@ -475,6 +492,35 @@ the transfer hashes before releasing the hosts. Keep the plan, deployed
 harness snapshots, runtime settings and original output together. The
 [verifier](../scripts/full_suite.py) documents the private index format in
 `--help`. Paths in it are relative to the index file.
+
+For a new GeoServer 3.0.3 campaign, freeze a `release` object in the index
+before running. Set `geoserver_version` to `3.0.3`, `geobench_commit` and
+`honua_revision` to the full 40-character Git revisions, and `images` to an
+object containing the actual Docker image IDs for `honua`, `geoserver`,
+`postgis` and `k6`. Each ID includes `sha256:` and 64 hex digits. Set
+`GEOBENCH_RETAIN_RASTER_PREFLIGHT=1` for the GeoTIFF runs. Keep the source
+TIFF, its checksum, publication metadata and preflight TIFFs in the private
+archive for pixel replay.
+
+Run `python3 -B scripts/full_suite.py --verify "$INDEX" --require-release`
+on the review host. This option rejects missing pins. Every index with
+pins triggers the same deployment checks, including the controls and
+excluded results. Older indexes without pins can still be reviewed but
+cannot qualify as a verified release. Check `release_verified` in
+`review.json` and compare the pins against the independently retained
+deployment records. A true value means the deployment checks passed and
+all planned cases are accounted for. Some may be invalid or unsupported.
+The command exits with a nonzero status unless every case has valid
+measurements.
+
+The reviewer rejects duplicate JSON keys and non-finite values in the
+index and metadata. For raster downloads it compares the calibration and
+measurement records for the same product, request, server configuration
+and generator. Imagery review requires Pillow and NumPy to check the
+reference PNGs and moving images against the source. The four- and
+eight-CPU controls intentionally use
+different generator CPU allocations. Reusing a raw load-test file or a
+block of measured imagery request times invalidates the evidence.
 
 To check all the raw evidence once, choose a new private directory outside
 the checkout. This writes the coverage check (`review.json`), per-row results
@@ -489,10 +535,44 @@ Add `--replay-workers 5` to check five feature attempts at a time on
 a machine with enough memory. The default is one. This only changes
 how the archived evidence is read. The verifier still checks every
 file and compares the reconstructed report with the original.
+For GeoTIFF, the review also checks calibration using the original k6 p95
+measurements. Both the submitted comparison and this unrounded comparison
+must pass. The draft computes latency ratios within each pair before rounding
+for display.
 
-To diagnose an incomplete run, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
-It prints the coverage check and returns a nonzero status for any exclusion
-or gap.
+For a private progress check, run the following command on the same raw
+archive index. It prints JSON to standard output and exits nonzero until
+every planned comparison qualifies.
+
+```bash
+python3 -B scripts/full_suite_readiness.py "$INDEX"
+```
+
+Each planned case appears once with its client count and primary status.
+
+- `timed` requires verified measurements and all expected pairs.
+- `unsupported` identifies the server and the verified paired probe receipt
+  in the index. For GeoServices PBF, the server must explicitly reject the
+  requested format. The other server must return a decodable point page
+  with unique IDs. Both images must match the standard GeoServices query.
+  A JSON feature page, an unrelated error, or a rejection specific to one
+  geometry leaves format support unresolved.
+- `invalid` gives a reason for a rejected measurement, preflight or calibration.
+  An unresolved archive issue also withholds all candidate timings because
+  it can affect several cases. Check `issues` before attributing a failure
+  to a server.
+- `missing` means no verified evidence accounts for the case.
+
+Use `equal_work` to count the timed rows that support a direct comparison.
+Rows with a `diagnostic_reason` include map lookups where the servers can
+select different features and tiles where the cache policies differ.
+Rows with `cautions` have conflicting evidence from an extra check or
+another test that used the same GeoServer request. These rows remain in
+`counts.timed` for traceability. Omit both groups from speed claims.
+
+Supplemental trials cannot replace primary measurements. This diagnostic
+does not generate comparison tables or approve publication. For the
+underlying verifier details, use `python3 -B scripts/full_suite.py --verify "$INDEX"`.
 
 `accounted` requires evidence for every planned row. `complete` additionally
 requires every row to qualify for a comparison. Review the per-pair range,

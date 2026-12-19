@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from feature_contract import fingerprint, immutable_image, oracle, request_url, requires_exact_count, validate_plugin_jars
 from feature_evidence import artifact_matches, calibration_failures, calibration_sample_failures, distribution, report, summarize
 from feature_runtime import LABEL, cleanup, owned_ids
+from geoserver_logging import expected_logging
 
 
 def load(name):
@@ -26,7 +27,184 @@ def load(name):
     return module
 
 
+class ContainerLogTests(unittest.TestCase):
+    def setUp(self):
+        self.runner = load('run-feature-campaign')
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / 'arm'
+        self.attempt = {'server': 'honua', 'id': 'arm'}
+        self.resources = {'container': ['honua', 'postgis-honua', 'k6']}
+        self.cleanup = Mock()
+        self.output = b' \r\n\x00\xffdata\r\n '
+        self.processes = []
+
+    def execute(self, *, exit_code=0, read_error=None, prior_error=None, reuse=False, save=None):
+        runner = self.runner
+        manifest = {'owner': 'owned', 'protocol': 'wms', 'corpus': {'requests': [{'id': 'map'}]},
+                    'images': {}, 'snapshot_sha256': {}, 'reuse_fixture': reuse, 'binding': 'snapshot',
+                    'effective_compose': {'honua': {'services': {}}}, 'host_identity': {'docker_engine': 'a'}}
+        compose = {'services': {'k6': {'volumes': []}, 'honua': {'environment': {}}}}
+        summary = {'failures': [], 'samples': 1, 'max_database_pressure': {'source_sessions': 0, 'source_active': 0}}
+        observer = MagicMock()
+        observer.return_value.__enter__.return_value.summary.return_value = summary
+
+        def command(*args, **kwargs):
+            if args[:2] == ('docker', 'logs') and '--since' not in args:
+                if exit_code:
+                    raise subprocess.CalledProcessError(exit_code, args)
+                return 'text'
+            return args[-1]
+
+        def popen(args, *, stdout, stderr):
+            self.assertEqual(['docker', 'logs'], list(args[:2]))
+            self.assertEqual((subprocess.PIPE, subprocess.STDOUT), (stdout, stderr))
+            process = MagicMock(args=args)
+            process.__enter__.return_value = process
+            process.wait.return_value = exit_code if args[-1] == 'honua' else 0
+            chunks = iter([self.output[:3], self.output[3:], b''])
+
+            def read(size=-1):
+                self.assertTrue(0 < size <= 1024 * 1024)
+                self.assertFalse((self.path / (args[-1] + '-container.log')).exists())
+                if args[-1] == 'honua' and read_error:
+                    raise read_error
+                return next(chunks)
+
+            process.stdout.read.side_effect = read
+            self.processes.append(process)
+            return process
+
+        with (patch.multiple(runner, make_compose=Mock(return_value=compose), wait_ready=Mock(),
+                             record_resources=Mock(return_value=self.resources), cleanup=self.cleanup,
+                             command=command, runtime_receipt=Mock(return_value={'docker_engine': 'a'}, side_effect=prior_error),
+                             inspect=Mock(return_value={'NetworkSettings': {'Ports': {'8080/tcp': [{'HostPort': '1'}]}}}),
+                             prepare_statistics=Mock(), sql=Mock(return_value={}), validate_database=Mock(),
+                             request_url=Mock(return_value='http://example.test'), run_k6=Mock(return_value=(None, [])),
+                             validate_source_trace=Mock(return_value={}), Observer=observer),
+              patch.object(subprocess, 'run'), patch.object(subprocess, 'Popen', side_effect=popen)):
+            runner.execute_attempt(self.root, manifest, self.attempt, save or Mock(), Mock(return_value=summary))
+        return manifest
+
+    def test_container_log_binary_stream_and_hash_are_bounded(self):
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('whole-file read')):
+            self.execute()
+        self.assertEqual('passed', self.attempt['status'])
+        self.assertEqual(2, len(self.processes))
+        for service in ('honua', 'postgis-honua'):
+            log = self.path / (service + '-container.log')
+            self.assertEqual(self.output, log.read_bytes())
+            self.assertEqual(hashlib.sha256(self.output).hexdigest(), self.attempt['artifact_sha256']['arm/' + log.name])
+        self.assertFalse(list(self.path.glob('*.tmp')))
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+    def test_container_log_failed_docker_keeps_diagnostics_and_disallows_reuse(self):
+        manifest = self.execute(exit_code=9, reuse=True)
+        self.assertEqual('failed', self.attempt['status'])
+        self.assertIn('9', self.attempt['container_log_errors']['honua'])
+        self.assertFalse((self.path / 'honua-container.log').exists())
+        self.assertEqual(self.output, (self.path / 'honua-container.log.partial').read_bytes())
+        self.assertIn('arm/honua-container.log.partial', self.attempt['artifact_sha256'])
+        self.assertEqual(self.output, (self.path / 'postgis-honua-container.log').read_bytes())
+        self.assertFalse(manifest['fixtures'])
+        self.cleanup.assert_called_once_with('owned-fixture-honua', self.resources)
+
+    def test_container_log_io_failure_preserves_earlier_error_and_cleans_up(self):
+        self.execute(read_error=OSError('stream interrupted'), prior_error=ValueError('bad runtime'))
+        self.assertEqual('bad runtime', self.attempt['error'])
+        self.assertIn('stream interrupted', self.attempt['container_log_errors']['honua'])
+        self.assertFalse((self.path / 'honua-container.log').exists())
+        self.assertTrue(self.attempt['cleaned'])
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+    def test_container_log_cleanup_runs_even_if_failure_receipt_cannot_be_saved(self):
+        def save():
+            if self.attempt.get('container_log_errors'):
+                raise OSError('disk full')
+
+        with self.assertRaisesRegex(OSError, 'disk full'):
+            self.execute(exit_code=1, save=save)
+        self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+
+class GsrDiagnosticLoggingTests(unittest.TestCase):
+    def execute(self, readbacks):
+        runner = load('run-feature-campaign')
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        attempt = {'server': 'geoserver', 'id': 'arm'}
+        resources = {'container': ['geoserver', 'postgis-geoserver', 'k6']}
+        manifest = {'owner': 'owned', 'protocol': 'gsr', 'corpus': {'requests': [{'id': 'page'}]},
+                    'images': {'geoserver': {'reference': 'image'}}, 'snapshot_sha256': {},
+                    'effective_compose': {'geoserver': {'services': {}}}, 'host_identity': {'docker_engine': 'a'}}
+        compose = {'services': {'k6': {'volumes': []}, 'geoserver': {'environment': {}}}}
+        logging = Mock(side_effect=readbacks)
+        cleanup = Mock()
+        preflight = Mock(side_effect=ValueError('semantic failure'))
+        with (patch.multiple(runner, make_compose=Mock(return_value=compose), wait_ready=Mock(),
+                             record_resources=Mock(return_value=resources), cleanup=cleanup,
+                             command=Mock(return_value='id'), runtime_receipt=Mock(return_value={'docker_engine': 'a'}),
+                             inspect=Mock(return_value={'NetworkSettings': {'Ports': {'8080/tcp': [{'HostPort': '1'}]}}}),
+                             runtime_jars=Mock(return_value=[]), validate_plugin_jars=Mock(return_value={}),
+                             geoserver_store=Mock(return_value={}), geoserver_logging=logging,
+                             prepare_statistics=Mock(), sql=Mock(return_value={}), validate_database=Mock(),
+                             oracle=Mock(return_value={'limit': 100, 'requests': [{'id': 'page'}]}),
+                             request_url=Mock(return_value='http://example.test'), run_k6=preflight,
+                             capture_container_log=Mock()), patch.object(subprocess, 'run')):
+            runner.execute_attempt(root, manifest, attempt, Mock())
+        self.assertEqual('failed', attempt['status'])
+        self.assertEqual(len(readbacks), logging.call_count)
+        self.assertTrue(attempt['cleaned'])
+        cleanup.assert_called_once_with('owned-arm', resources)
+        return root, attempt, preflight
+
+    def test_failed_preflight_seals_both_logging_readbacks(self):
+        root, attempt, preflight = self.execute([expected_logging(), expected_logging()])
+        preflight.assert_called_once()
+        self.assertEqual('semantic failure', attempt['error'])
+        self.assertEqual([], attempt['fairness_failures'])
+        for when in ('before', 'after'):
+            name = f'arm/geoserver-logging-{when}.json'
+            data = (root / name).read_bytes()
+            self.assertEqual(expected_logging(), json.loads(data))
+            self.assertEqual(hashlib.sha256(data).hexdigest(), attempt['artifact_sha256'][name])
+
+    def test_unavailable_readback_preserves_preflight_failure(self):
+        _, attempt, preflight = self.execute([expected_logging(), ValueError('unavailable')])
+        preflight.assert_called_once()
+        self.assertEqual('semantic failure', attempt['error'])
+        self.assertNotIn('arm/geoserver-logging-after.json', attempt['artifact_sha256'])
+        self.assertIn('unavailable', ' '.join(attempt['fairness_failures']))
+
+    def test_failed_initial_readback_is_never_retried(self):
+        _, attempt, preflight = self.execute([ValueError('wrong profile')])
+        preflight.assert_not_called()
+        self.assertEqual('wrong profile', attempt['error'])
+        self.assertNotIn('arm/geoserver-logging-after.json', attempt['artifact_sha256'])
+
+
 class FeatureCampaignTests(unittest.TestCase):
+    def test_wms_response_contract_retains_semantics_across_png_encoders(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        runner = load('run-feature-campaign')
+        image = Image.new('RGBA', (16, 16), (29, 60, 255, 255))
+        semantic = dict(id='world', operation='GetMap', crs='EPSG:4326',
+                        contentType='image/png', encoding='identity')
+        receipts = []
+        for compression in (0, 9):
+            stream = BytesIO()
+            image.save(stream, format='PNG', compress_level=compression)
+            data = stream.getvalue()
+            receipts.append(dict(semantic, failure=None, png=base64.b64encode(data).decode(),
+                                 sha256=hashlib.sha256(data).hexdigest()))
+        for row in receipts:
+            self.assertEqual(runner.response_contract('wms', [row]), [semantic])
+            self.assertEqual(runner.response_contract('ogc', [row])[0]['sha256'], row['sha256'])
+        self.assertNotEqual(receipts[0]['png'], receipts[1]['png'])
+        self.assertNotEqual(receipts[0]['sha256'], receipts[1]['sha256'])
+        changed = dict(receipts[0], crs='EPSG:3857')
+        self.assertNotEqual(runner.response_contract('wms', [changed]), [semantic])
+
     def test_gsr_page_capture_preserves_input_and_response_for_independent_count(self):
         runner = load('run-feature-campaign')
         url = 'http://example.test/FeatureServer/1/query?resultRecordCount=100'
@@ -492,6 +670,34 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
                           'equality-observer_on-measurement', 'observer-drained'], events)
         self.assertEqual(2, result['samples'])
         self.assertEqual({'observer_on','observer_off'}, set(attempt['calibration_rows']['equality']))
+
+    def test_container_log_calibration_rechecks_binary_evidence_without_whole_file_reads(self):
+        module = load('run-observer-calibration')
+        manifest = {'servers': ['honua'], 'binding': 'x', 'host_identity': {'node': 'wsl'},
+                    'mode': 'diagnostic', 'warmup': 30, 'measurement': 30}
+        payload = b'\xffmixed\r\n'
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            path = directory / 'honua-container.log'
+            path.write_bytes(payload)
+            attempts = [{'id': 'arm', 'server': 'honua', 'repetition': 1, 'status': 'interrupted',
+                         'artifact_sha256': {path.name: hashlib.sha256(payload).hexdigest()}}]
+            reason = 'arm: missing or changed artifact honua-container.log'
+            with patch.object(Path, 'read_bytes', side_effect=AssertionError('whole log read')):
+                before = module.local_report(directory, manifest, attempts, ['equality'])
+                self.assertNotIn(reason, before['failures'])
+                path.write_bytes(payload + b'changed')
+                after = module.local_report(directory, manifest, attempts, ['equality'])
+                self.assertIn(reason, after['failures'])
+
+    def test_production_logging_required_for_geoserver_calibration(self):
+        module = load('run-observer-calibration')
+        manifest = {'servers': ['geoserver'], 'binding': 'x', 'host_identity': {'node': 'wsl'},
+                    'mode': 'diagnostic', 'warmup': 30, 'measurement': 30}
+        attempt = {'id': 'arm', 'server': 'geoserver', 'repetition': 1, 'status': 'passed'}
+        with tempfile.TemporaryDirectory() as temp:
+            result = module.local_report(Path(temp), manifest, [attempt], ['equality'])
+        self.assertTrue(any('logging' in reason for reason in result['failures']))
 
     def test_observer_report_retains_interruption_and_cannot_approve_publication(self):
         module = load('run-observer-calibration')

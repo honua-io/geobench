@@ -25,8 +25,10 @@ from feature_calibration import (
     verify_distinct_generator,
 )
 from feature_evidence import (
+    artifact_matches,
     balanced_calibration,
     calibration_sample_failures,
+    geoserver_logging_failures,
     summarize,
 )
 from feature_runtime import Observer
@@ -120,11 +122,13 @@ def local_report(directory, manifest, attempts, scenarios):
                          "within_five_percent": not stats["failures"]})
     # Recheck every retained artifact, including runtime, oracle, warmup and telemetry.
     for attempt in attempts:
+        if attempt["status"] == "passed":
+            failures.extend(geoserver_logging_failures(directory, attempt))
         if not attempt.get("artifact_sha256"):
             failures.append(f"{attempt['id']}: missing artifact integrity receipt")
         for relative, digest in attempt.get("artifact_sha256", {}).items():
             path = (directory / relative).resolve()
-            if not path.is_relative_to(directory) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            if not path.is_relative_to(directory) or not path.is_file() or not artifact_matches(path, digest):
                 failures.append(f"{attempt['id']}: missing or changed artifact {relative}")
     reason = "calibration alone is not a comparison" if balanced else "isolated generator calibration is still required"
     publication_failures = [reason, *sorted(set(failures))]

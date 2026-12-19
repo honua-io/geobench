@@ -1,20 +1,22 @@
 """Run an anonymous, read-only GeoBench workload on a separate SSH load generator."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 from benchmark_config import KNOWN_TRACKS, supports_test
 from generator_ssh import K6_IMAGE, generator_config, probe_generator, run_k6
 
-SUPPORT_SCRIPTS = ("helpers", "deterministic", "duration-helpers", "wms-helpers",
-                   "wfs-helpers", "geoservices-helpers", "raster-helpers")
+SUPPORT_SCRIPTS = ("helpers", "point-counts", "deterministic", "duration-helpers", "wms-helpers",
+                   "wfs-helpers", "geoservices-helpers", "raster-helpers", "map-samples", "tile-samples")
 READ_ONLY = KNOWN_TRACKS - {"mixed-read-write", "rbac-rls", "wcs", "cog-export"}
 
 
@@ -76,10 +78,36 @@ def monitor(ssh, name, command, cpus):
                            "saturated": not samples or max(peak_cpu, peak_memory) >= 90}
 
 
+def seal_log(output):
+    """Bind the complete tee capture to the generator's original summary receipt."""
+    if output.suffix != ".json":
+        raise ValueError("expected a k6 summary JSON path")
+    path = output.parent / "generators" / output.name
+    receipt = json.loads(path.read_bytes())
+    if not isinstance(receipt, dict) or type(receipt.get("k6_status")) is not int or receipt["k6_status"] != 0:
+        raise ValueError("missing successful k6 status in generator receipt")
+    if "log_sha256" in receipt:
+        raise ValueError("generator receipt already has a log digest")
+    with output.open("rb") as summary:
+        if receipt.get("summary_sha256") != hashlib.file_digest(summary, "sha256").hexdigest():
+            raise ValueError("k6 summary digest does not match generator receipt")
+    with output.with_suffix(".log").open("rb") as log:
+        if not os.fstat(log.fileno()).st_size:
+            raise ValueError("empty k6 log")
+        receipt["log_sha256"] = hashlib.file_digest(log, "sha256").hexdigest()
+    # Preserve the original receipt if writing the updated one fails.
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        staged.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
+        staged.replace(path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("metadata", help="verify isolation and report generator identity")
+    seal = commands.add_parser("seal-log", help="record the completed k6 log digest")
+    seal.add_argument("--output", type=Path, required=True)
     run = commands.add_parser("run")
     run.add_argument("--server", choices=("honua", "geoserver", "qgis"), required=True)
     run.add_argument("--suite", choices=sorted(READ_ONLY), required=True)
@@ -88,6 +116,9 @@ def main(argv=None):
     run.add_argument("flags", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     try:
+        if args.command == "seal-log":
+            seal_log(args.output)
+            return 0
         config = generator_config(os.getenv("GEOBENCH_GENERATOR_HOST"), os.getenv("GEOBENCH_SUT_HOST"),
                                   os.getenv("K6_IMAGE") or K6_IMAGE, os.getenv("GEOBENCH_GENERATOR_CPUS") or 4)
         if args.command == "metadata":

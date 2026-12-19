@@ -50,6 +50,7 @@ def make_manifest(args):
         "warmup_seconds": args.warmup,
         "scenario_seconds": args.duration,
         "timeout_seconds": args.timeout,
+        "separate_drain": True,
         "scenarios": {"wcs": args.wcs, "cog-export": args.export},
         "pairs": pairs,
     }

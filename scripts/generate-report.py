@@ -18,6 +18,7 @@ from pathlib import Path
 from benchmark_config import supports_test
 from k6_results import file_failures, rate_value, validation_failures
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
+from raster_window import DRAIN_COUNTS, window_counts
 
 SERVERS = ("honua", "geoserver", "qgis")
 CONCURRENT_LEVELS = ("1", "10", "50", "100")
@@ -430,7 +431,8 @@ RASTER_METRICS = {
     "output_mpix_per_second": "output Mpix/s",
     "body_bytes_per_second": "delivered body bytes/s",
 }
-RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels"}
+RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels",
+                 "raster_drain", "raster_drain_errors", "raster_drain_body_bytes", "raster_drain_pixels"}
 
 
 def valid_raster_value(value):
@@ -451,7 +453,18 @@ def raster_metrics(count, seconds, waiting, receiving, body_bytes, pixels):
     return {key: value for key, value in values.items() if valid_raster_value(value)}
 
 
-def raster_point_metrics(series, count, seconds):
+def raster_window_metrics(counts, seconds, waiting, receiving, separate_drain):
+    if separate_drain is None:
+        separate_drain = "drained_requests" in counts
+    window = window_counts(counts, separate_drain=separate_drain)
+    metrics = raster_metrics(window["requests"], seconds, waiting, receiving,
+                             window["delivered_body_bytes"], window["delivered_pixels"])
+    if separate_drain:
+        metrics["rps"] = round_metric(window["requests"] / seconds) if seconds else None
+    return metrics
+
+
+def raster_point_metrics(series, count, seconds, separate_drain=None):
     def p95(name):
         values = sorted(series.get(name, []))
         if len(values) != count:
@@ -463,10 +476,20 @@ def raster_point_metrics(series, count, seconds):
 
     def total(name):
         samples = series.get(name, [])
-        return sum(samples) if len(samples) == count else None
+        if len(samples) != count or any(int(value) != value for value in samples):
+            return None
+        if name in ("raster_drain", "raster_drain_errors") and any(value not in (0, 1) for value in samples):
+            return None
+        return int(sum(samples))
 
-    return raster_metrics(count, seconds, p95("http_req_waiting"), p95("http_req_receiving"),
-                          total("raster_response_body_bytes"), total("raster_output_pixels"))
+    counts = {"requests": count, "delivered_body_bytes": total("raster_response_body_bytes"),
+              "delivered_pixels": total("raster_output_pixels")}
+    if any(name.startswith("raster_drain") for name in series):
+        # Point streams are parsed only after all checks, including drain, pass.
+        counts.update(errors=0, http_failures=0, drained_requests=total("raster_drain"),
+                      drained_errors=total("raster_drain_errors"), drained_body_bytes=total("raster_drain_body_bytes"),
+                      drained_pixels=total("raster_drain_pixels"))
+    return raster_window_metrics(counts, seconds, p95("http_req_waiting"), p95("http_req_receiving"), separate_drain)
 
 
 def parse_k6_point_stream(filepath, run_metadata=None):
@@ -533,7 +556,8 @@ def parse_k6_point_stream(filepath, run_metadata=None):
         metrics = compute_metrics(values, scenario_duration_seconds)
         if metrics:
             if test in RASTER_TRACKS:
-                metrics.update(raster_point_metrics(raster_points[scenario], len(values), scenario_duration_seconds))
+                separate = (run_metadata or {}).get("tests", {}).get(test, {}).get("separate_drain")
+                metrics.update(raster_point_metrics(raster_points[scenario], len(values), scenario_duration_seconds, separate))
             parsed[scenario] = metrics
     return parsed
 
@@ -547,15 +571,13 @@ def measured_overall_from_summary(metrics):
     return
 
 
-def raster_summary_metrics(metrics, tags, requests, duration_seconds):
+def raster_summary_metrics(metrics, tags, requests, duration_seconds, separate_drain=None):
     def field(name, key):
         return (metric_for_tags(metrics, name, tags) or {}).get(key)
 
-    return raster_metrics(
-        requests, duration_seconds,
-        field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
-        field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
-    )
+    counts = raster_delivery_counts(metrics, tags, requests)
+    return raster_window_metrics(counts, duration_seconds, field("http_req_waiting", "p(95)"),
+                                 field("http_req_receiving", "p(95)"), separate_drain)
 
 
 def raster_counter(metrics, tags, name, field="count"):
@@ -564,11 +586,29 @@ def raster_counter(metrics, tags, name, field="count"):
     return value if type(value) is int and value >= 0 else None
 
 
-def raster_failure_count(metrics, tags, name, requests):
-    # k6 Rate "passes" counts true samples. True means a failed request.
+def raster_true_count(metrics, tags, name, requests):
+    # k6 Rate "passes" counts true samples, including failures or late completions.
     yes = raster_counter(metrics, tags, name, "passes")
     no = raster_counter(metrics, tags, name, "fails")
     return yes if yes is not None and no is not None and yes + no == requests else None
+
+
+def raster_delivery_counts(metrics, tags, requests):
+    counts = {
+        "requests": requests,
+        "errors": raster_true_count(metrics, tags, "errors", requests),
+        "http_failures": raster_true_count(metrics, tags, "http_req_failed", requests),
+        "delivered_body_bytes": raster_counter(metrics, tags, "raster_response_body_bytes"),
+        "delivered_pixels": raster_counter(metrics, tags, "raster_output_pixels"),
+    }
+    if any(name.startswith("raster_drain") for name in metrics):
+        counts.update(
+            drained_requests=raster_true_count(metrics, tags, "raster_drain", requests),
+            drained_errors=raster_counter(metrics, tags, "raster_drain_errors"),
+            drained_body_bytes=raster_counter(metrics, tags, "raster_drain_body_bytes"),
+            drained_pixels=raster_counter(metrics, tags, "raster_drain_pixels"),
+        )
+    return counts
 
 
 def raster_delivery_rows(path, test):
@@ -588,11 +628,8 @@ def raster_delivery_rows(path, test):
         if requests is None:
             continue
         rows.append({
-            "run": path.name, "scenario": definition["id"], "requests": requests,
-            "errors": raster_failure_count(metrics, tags, "errors", requests),
-            "http_failures": raster_failure_count(metrics, tags, "http_req_failed", requests),
-            "delivered_body_bytes": raster_counter(metrics, tags, "raster_response_body_bytes"),
-            "delivered_pixels": raster_counter(metrics, tags, "raster_output_pixels"),
+            "run": path.name, "scenario": definition["id"],
+            **raster_delivery_counts(metrics, tags, requests),
         })
     return rows
 
@@ -627,6 +664,7 @@ def parse_k6_summary(data, test, run_metadata=None):
             if test in RASTER_TRACKS:
                 parsed.update(raster_summary_metrics(
                     metrics, {tag_key: tag_value}, request_metric.get("count"), scenario_duration_seconds,
+                    (run_metadata or {}).get("tests", {}).get(test, {}).get("separate_drain"),
                 ))
             by_scenario[scenario_id] = parsed
 
@@ -1306,6 +1344,16 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                                    "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
         ))
         lines.append("")
+        drained = [row for row in raster_delivery if "drained_requests" in row]
+        if drained:
+            lines.append("Delivery totals, latency and checks include responses completed at or after the cutoff. "
+                         "Rates exclude the drain counts shown below.")
+            lines.append("")
+            lines.append(format_table(
+                ["Run", "Scenario", "Drain requests", "Drain errors", "Drain bytes", "Drain pixels"],
+                [[row[key] for key in ("run", "scenario", *DRAIN_COUNTS)] for row in drained],
+            ))
+            lines.append("")
 
     add_cache_tier_section(lines, report_metadata)
     add_server_images_section(lines, report_metadata, servers)
@@ -1385,7 +1433,9 @@ def load_run_metadata(results_dir):
     # that failed before producing their first result file.
     for test in ordered_tests(set(raw_tests) | set(observed_tests)):
         raw_entry = raw_tests.get(test) if isinstance(raw_tests.get(test), dict) else {}
-        cache_tier = raw_entry.get("cache_tier") or ("warm_tile_cache" if test == "wmts" else default_cache_tier)
+        cache_tier = raw_entry.get("cache_tier") or (
+            "native_tile_delivery" if test in ("wmts", "mvt-tiles") else default_cache_tier
+        )
         entry = dict(raw_entry)
         entry["cache_tier"] = cache_tier
         wmts_cache_policy = raw_entry.get("wmts_cache_policy") or metadata.get("wmts_cache_policy")
@@ -1405,7 +1455,7 @@ def add_cache_tier_section(lines, run_metadata):
 
     lines.append("## Cache Tiers")
     lines.append("")
-    lines.append(f"Default non-WMTS tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
+    lines.append(f"Default non-tile tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
     lines.append("")
     lines.append("| Test | Cache tier | Notes |")
     lines.append("| --- | --- | --- |")

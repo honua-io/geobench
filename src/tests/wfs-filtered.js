@@ -96,7 +96,7 @@ export var options = {
 
 function runFilteredQuery(filterSpec) {
   var req = buildFilteredGetFeatureRequest({ filterSpec: filterSpec });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, wfsChecks(req));
   errorRate.add(!ok);
   responseTime.add(res.timings.duration);

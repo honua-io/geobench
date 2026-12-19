@@ -7,10 +7,13 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import full_suite as suite
+import geoserver_logging
+
 try:
     import numpy as np
     from PIL import Image
@@ -93,6 +96,102 @@ class WmsRasterReplayTests(unittest.TestCase):
                 self.assertEqual((dest / (row["sha256"] + ".body")).read_bytes(), body)
             self.assertEqual(rows[-1]["error"], "HTTP 503")
 
+    def test_replay_decodes_every_control_even_if_lengths_and_digests_agree(self):
+        images = {wms.route(arm, product): self.png(wms.expected_gray(product))
+                  for product in wms.WINDOWS for arm in wms.LAYERS}
+
+        def answer(base, route, *args, **kwargs):
+            return [{"body": images[route], "error": "", "status": 200}]
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            proofs = wms.audit(wms.LAYERS, root, answer)
+            suite.check_wms_proofs(root, proofs)
+            extra = root / "extra.png"
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "extra WMS control"):
+                suite.check_wms_proofs(root, proofs)
+            extra.unlink()
+            path = root / "edge_control-geoserver.png"
+            path.write_bytes(self.png(wms.expected_gray("edge_control")[::-1]))
+            proof = proofs["edge_control"]["arms"]["geoserver"]
+            proof.update(sha256=suite.sha256(path), bytes=path.stat().st_size)
+            with self.assertRaisesRegex(ValueError, "grayscale"):
+                suite.check_wms_proofs(root, proofs)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "missing or extra WMS control"):
+                suite.check_wms_proofs(root, proofs)
+
+    def test_cached_moving_pixels_are_bound_to_product_and_request_window(self):
+        body = self.png(wms.expected_gray("native256", 1))
+        row = {"sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
+        cache = set()
+        images = suite.WmsMovingReplay(io.BytesIO(body), cache)
+        images.check(row, "native256", 1)
+        self.assertEqual(cache, {("native256", 1, row["sha256"])})
+        for product, offset in (("native256", 5), ("zoom256", 1)):
+            with self.subTest(product=product, offset=offset), self.assertRaisesRegex(ValueError, "grayscale"):
+                images.check(row, product, offset)
+        self.assertEqual(len(cache), 1)
+
+    def test_moving_archive_replays_by_request_with_distinct_successes_and_separate_failures(self):
+        product = "native256"
+        spec = {"repetitions": 1, "products": [product], "clients": [2], "attempts": 4, "warm_per_client": 1}
+        pngs = [self.png(wms.expected_gray(product, n)) for n in range(5)]
+        proof = {"sha256": hashlib.sha256(pngs[0]).hexdigest(), "bytes": len(pngs[0])}
+        proofs = {product: {"arms": dict.fromkeys(wms.LAYERS, proof)}}
+        replay = {"order": wms.replay.order, "block_metrics": wms.replay.block_metrics}
+        blocks, cache = [], set()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = root / "attempts.csv.gz"
+            failures = root / "failed-bodies"
+            store = wms.MovingBodies(root)
+            schedule = wms.replay.order(1, products=[product], levels=[2])
+            for duration, (rep, clients, name, arm) in enumerate(schedule, 10):
+                labels = dict(repeat=rep, clients=clients, product=name, arm=arm)
+                rows = []
+                for worker in range(clients):
+                    # Workers return their own rows together, not in request number order.
+                    for index, request in enumerate((0, worker + 1, worker + 3)):
+                        start = worker + index * 30
+                        body = b"<ServiceException/>" if duration == 10 and request == 3 else pngs[request]
+                        rows.append(dict(worker=worker, request=request or 1, phase="measure" if request else "warm",
+                                         status=200, error="", start_ns=start, end_ns=start + duration, headers_ns=4,
+                                         total_ns=duration, bytes=len(body), body=body))
+                offsets = wms.moving_offsets(rep, clients, 4, [2])
+                wms.validate(rows, proof, product, offsets, failures, moving_bodies=store)
+                wms.replay.append_attempts(ledger, labels, rows)
+                blocks.append({**labels, "offsets": list(offsets), **wms.replay.block_metrics(rows)})
+
+            def verify():
+                suite.check_wms_attempts(ledger, blocks, proofs, True, replay, spec, pixel_cache=cache)
+
+            archive = root / "moving-bodies.bin"
+            data = archive.read_bytes()
+            self.assertEqual(data, b"".join(dict.fromkeys(pngs[i] for i in (1, 2, 4, 3))))
+            self.assertEqual([b["passed"] for b in blocks], [3, 4])
+            failed, = failures.iterdir()
+            self.assertEqual(failed.read_bytes(), b"<ServiceException/>")
+            verify()
+            self.assertEqual(len(cache), 4)
+            with patch.object(suite, "check_wms_png", side_effect=AssertionError("cache missed")):
+                verify()
+            with patch.dict(proof, bytes=1), self.assertRaisesRegex(ValueError, "fixed PNG"):
+                verify()
+            extra = failures / "extra.body"
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "failed body inventory"):
+                verify()
+            extra.unlink()
+            for damaged in (data[:-1], data + b"extra", b"!" + data[1:]):
+                archive.write_bytes(damaged)
+                with self.assertRaisesRegex(ValueError, "WMS moving body"):
+                    verify()
+            archive.unlink()
+            with self.assertRaisesRegex(ValueError, "diagnostic only"):
+                verify()
+
     def test_replay_assigns_window_per_request_and_keeps_fixed_warmup(self):
         def record(conn, route, index, worker, phase, **options):
             return phase, index, route
@@ -108,6 +207,8 @@ class WmsRasterReplayTests(unittest.TestCase):
         gray = wms.expected_gray("native256")
         self.assertEqual((gray[0, 0], gray[-1, -1]), (188, 252))
         self.assertEqual(wms.audit_png(self.png(gray), "native256")["max_error"], 0)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            wms.audit_png(self.png(gray)[:-12], "native256")
         self.assertGreater(wms.audit_png(self.png(gray[::-1]), "native256")["max_error"], 2)
         self.assertRaises(ValueError, wms.audit_png, self.png(gray[:100]), "native256")
 
@@ -127,25 +228,66 @@ class WmsRasterReplayTests(unittest.TestCase):
         samples = wms.expected_gray("edge_control")[128, 111:116]
         np.testing.assert_allclose(samples, [245, 176, 107, 60, 30], atol=1)
 
+    def scan_memory_logs(self, chunks, status=0):
+        since = "2026-12-13T06:30:00+00:00"
+        snapshot = {arm: {"container_id": arm + "-id"} for arm in wms.LAYERS}
+
+        def popen(args, *, stdout, stderr):
+            self.assertEqual(["docker", "logs", "--since", since], args[:-1])
+            self.assertEqual((wms.subprocess.PIPE, wms.subprocess.STDOUT), (stdout, stderr))
+            process = MagicMock()
+            process.__enter__.return_value = process
+            stream = iter([*chunks[args[-1]], b""])
+
+            def read(size=-1):
+                self.assertTrue(0 < size <= 1024 * 1024)
+                return next(stream)
+
+            def wait():
+                self.assertIsNone(next(stream, None), "must drain logs before checking Docker exit")
+                return status if args[-1] == "geoserver-id" else 0
+
+            process.stdout.read.side_effect = read
+            process.wait.side_effect = wait
+            return process
+
+        with (patch.object(wms.subprocess, "check_output", side_effect=AssertionError("whole log read")),
+              patch.object(wms.subprocess, "Popen", side_effect=popen)):
+            return wms.check_memory_logs(snapshot, since)
+
     def test_managed_heap_errors_in_logs_disqualify_responses(self):
-        snapshot = {arm: {"container_id": arm} for arm in wms.LAYERS}
-        logs = [b"normal", b"java.lang.OutOfMemoryError: Java heap space"]
-        with patch.object(wms.subprocess, "check_output", side_effect=logs):
-            errors = wms.check_memory_logs(snapshot, "2026-12-13T06:30:00+00:00")
-        self.assertEqual(errors, ["geoserver logged a memory failure during replay"])
+        for marker in (b"OutOfMemoryError", b"OutOfMemoryException", b"Out of memory."):
+            with self.subTest(marker=marker):
+                logs = {"honua-id": [b"normal\xff", marker[:3]],
+                        "geoserver-id": [marker[3:], b"java.lang." + marker[:2], marker[2:-1],
+                                         marker[-1:] + b": Java heap space", b"more output"]}
+                self.assertEqual(self.scan_memory_logs(logs), ["geoserver logged a memory failure during replay"])
+
+    def test_memory_logs_keep_arms_separate_and_reject_failed_docker(self):
+        split = {"honua-id": [b"OutOfMemory"], "geoserver-id": [b"Exception"]}
+        self.assertEqual(self.scan_memory_logs(split), [])
+        self.assertEqual(self.scan_memory_logs({"honua-id": [b"OutOfMemoryException", b"Out of memory."],
+                                                "geoserver-id": []}), ["honua logged a memory failure during replay"])
+        with self.assertRaises(wms.subprocess.CalledProcessError) as error:
+            self.scan_memory_logs({**split, "geoserver-id": [b"OutOfMemoryError", b"late failure"]}, status=7)
+        self.assertEqual(7, error.exception.returncode)
 
     def test_wms_heap_does_not_change_wcs_default(self):
         common = {"cpu_nanos": 4_000_000_000, "memory_bytes": 4 * 1024**3,
                   "state": "running", "oom_killed": False, "restarts": 0}
         db = dict(common, image_id="postgis", postgres_options=[])
         snapshot = {"honua": dict(common, settings=wms.replay.HONUA_SETTINGS),
-                    "geoserver": dict(common, settings=wms.GS_SETTINGS),
+                    "geoserver": dict(common, settings=wms.GS_SETTINGS, logging=geoserver_logging.expected_logging()),
                     "honua-db": db, "geoserver-db": db}
         self.assertIn("-Xmx2g", wms.GS_SETTINGS["EXTRA_JAVA_OPTS"])
         self.assertEqual(wms.replay.resource_errors(snapshot, geoserver_settings=wms.GS_SETTINGS), [])
         self.assertEqual(wms.replay.resource_errors(snapshot), ["unexpected app settings"])
         snapshot["geoserver"]["settings"] = wms.replay.GS_SETTINGS
         self.assertEqual(wms.replay.resource_errors(snapshot), [])
+        snapshot["geoserver"]["logging"]["sha256"] = "0" * 64
+        self.assertIn("logging", " ".join(wms.replay.resource_errors(snapshot)))
+        del snapshot["geoserver"]["logging"]
+        self.assertIn("logging", " ".join(wms.replay.resource_errors(snapshot)))
 
     def test_origin_must_match_inspected_loopback_port(self):
         snapshot = {"honua": {"container_id": "test"}}

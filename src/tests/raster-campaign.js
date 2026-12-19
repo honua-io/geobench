@@ -3,6 +3,8 @@
 // feature_evidence.py summarizes and validates raster campaigns identically.
 
 import http from 'k6/http';
+import crypto from 'k6/crypto';
+import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { parsePngDimensions, toBytes } from './raster-helpers.js';
@@ -30,6 +32,7 @@ const scenario = config.rate ? {
 } : {executor: 'constant-vus', vus: config.vus};
 
 export const options = {
+  setupTimeout: '135s',
   scenarios: {feature: {...scenario, duration: config.duration + 's', gracefulStop: config.drain + 's'}},
   summaryTrendStats: ['min', 'med', 'p(95)', 'p(99)', 'max'],
   thresholds: {feature_invalid: ['count==0']},
@@ -79,23 +82,66 @@ function validateRasterResponse(response, request, fullValidate) {
   return null;
 }
 
-function query(request, fullValidate) {
+function requestParams(request, fullValidate) {
   const isJson = request.operation === 'GetFeatureInfo';
-  const response = http.get(request.url, {
+  return {
     headers: {Accept: isJson ? 'application/json, application/geo+json' : 'image/png',
       'Accept-Encoding': compressionPolicy},
     timeout: '30s',
     responseType: isJson && fullValidate ? 'text' : 'binary',
     redirects: 0,
-  });
-  const failure = validateRasterResponse(response, request, fullValidate);
+  };
+}
+
+function query(request, fullValidate, digests) {
+  const isJson = request.operation === 'GetFeatureInfo';
+  const response = http.get(request.url, requestParams(request, fullValidate));
+  let failure = validateRasterResponse(response, request, fullValidate);
+  if (!failure && !isJson && digests && crypto.sha256(response.body, 'hex') !== digests[request.id]) {
+    failure = 'PNG differs from preflight';
+  }
   return {response, failure};
 }
 
+// Both renderers get the same untimed traffic, once per fresh fixture. A JVM
+// may switch rasterization paths after compilation. Keep every distinct PNG
+// for independent pixel checks. Never adapt the baseline in a timed window.
+function conditionRenderers(passes) {
+  const maps = config.requests.filter(request => request.operation === 'GetMap');
+  const batch = maps.map(request => ['GET', request.url, null, requestParams(request, true)]);
+  const variants = maps.map(() => new Map());
+  for (let round = 0; round < passes; round++) {
+    const responses = http.batch(batch);
+    if (responses.length !== maps.length) throw new Error('Incomplete renderer preparation');
+    responses.forEach((response, i) => {
+      const failure = validateRasterResponse(response, maps[i], true);
+      if (failure) throw new Error('Renderer preparation: ' + failure);
+      const sha256 = crypto.sha256(response.body, 'hex');
+      if (!variants[i].has(sha256)) {
+        if (variants[i].size >= 4) throw new Error('Unstable renderer during preparation');
+        variants[i].set(sha256, {sha256, png: encoding.b64encode(response.body), count: 0});
+      }
+      variants[i].get(sha256).count++;
+    });
+  }
+  const evidence = variants.map((v, i) => ({id: maps[i].id, variants: Array.from(v.values())}));
+  console.log('RENDERER_PREPARATION ' + JSON.stringify(evidence));
+}
+
 export function setup() {
+  if (config.renderer_passes) conditionRenderers(config.renderer_passes);
+  const digests = {};
   const results = config.requests.map(request => {
     const result = query(request, true);
+    const evidence = {};
+    if (request.operation === 'GetMap' && !result.failure) {
+      const body = result.response.body;
+      evidence.sha256 = crypto.sha256(body, 'hex');
+      evidence.png = encoding.b64encode(body);
+      digests[request.id] = evidence.sha256;
+    }
     return {
+      ...evidence,
       id: request.id,
       operation: request.operation,
       crs: request.crs,
@@ -106,15 +152,16 @@ export function setup() {
   });
   console.log('PREFLIGHT ' + JSON.stringify(results));
   if (results.some(r => r.failure)) throw new Error('Raster corpus validation failed');
+  return digests;
 }
 
-export default function () {
+export default function (digests) {
   const iteration = exec.scenario.iterationInTest;
   const request = requests[selected[iteration % selected.length]];
   const fullValidate = shouldFullValidate(iteration);
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate);
+  const result = query(request, fullValidate, digests || {});
   const finish = exec.scenario.progress;
   const phase = finish < 1 ? config.phase : 'drain';
   const tags = {phase, request: request.id, valid: String(!result.failure)};

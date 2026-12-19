@@ -37,3 +37,6 @@ Thumbs.db
 /artifacts/
 /.gc-cohort-keyring/
 /docker-compose.loadsize-*.yml
+
+# Generated locally on the benchmark host from the pinned SQL
+/src/tests/point-counts.bin

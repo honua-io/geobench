@@ -28,8 +28,9 @@ class OgcWorkMemRunnerTests(unittest.TestCase):
         self.root = Path.cwd()
         for folder in ("src/tests", "scripts", "config", "data/small", "data/complex", "adapters/honua"):
             Path(folder).mkdir(parents=True)
-        corpus = Path(runner.CORPORA["v2"])
-        corpus.write_bytes((ROOT / corpus).read_bytes())
+        for key in ("v1", "v2"):
+            corpus = Path(runner.CORPORA[key])
+            corpus.write_bytes((ROOT / corpus).read_bytes())
         for name in ("data/small/init.sql", "data/complex/init.sql", "adapters/honua/init-raster.sh", "docker-compose.yml"):
             Path(name).touch()
             Path(name).chmod(0o755)
@@ -103,10 +104,18 @@ class OgcWorkMemRunnerTests(unittest.TestCase):
             self.assertEqual(live["services"][name]["command"], command)
 
     def test_paired_tuning_keeps_fresh_balanced_controls_and_binds_plan(self):
+        self.check_paired_rotation("v2")
+
+    def test_v1_rotation_is_bound_to_prepare_and_resume_without_recording_invalid_windows(self):
+        self.check_paired_rotation("v1")
+
+    def check_paired_rotation(self, corpus):
         output = self.root / "results/paired"
         remote = {"generator_host": "generator", "sut_host": "sut", "sut_bind_ip": "10.0.0.1"}
-        job = feature_job("ogc", "v2")
-        tuned = dict(job, v2_ogc_work_mem_mib=16)
+        job = feature_job("ogc", corpus)
+        tuned = dict(job, v2_ogc_work_mem_mib=16) if corpus == "v2" else job
+        self.assertEqual("--rotate-v1-controls" in job["argv"], corpus == "v1")
+        self.assertNotIn("--rotate-v1-controls", feature_job("gsr", corpus)["argv"])
         steps = []
 
         def run(directory, name, *args):
@@ -114,8 +123,14 @@ class OgcWorkMemRunnerTests(unittest.TestCase):
                 self.assertEqual(args, ("--campaign", directory, "--scenarios", "mixed:vus:10"))
                 return
             self.assertEqual(name, paired.FEATURE)
-            self.assertEqual(args[args.index(FLAG) + 1], "16")
-            self.assertIn("--record-invalid-windows", args)
+            if corpus == "v2":
+                self.assertEqual(args[args.index(FLAG) + 1], "16")
+                self.assertIn("--record-invalid-windows", args)
+                self.assertNotIn("--rotate-v1-controls", args)
+            else:
+                self.assertIn("--rotate-v1-controls", args)
+                self.assertNotIn(FLAG, args)
+                self.assertNotIn("--record-invalid-windows", args)
             if "--prepare-only" in args:
                 self.prepare(*args)
                 return
@@ -131,6 +146,12 @@ class OgcWorkMemRunnerTests(unittest.TestCase):
               self.assertRaisesRegex(RuntimeError, "comparison reached")):
             paired.campaign(output, steps.append, tuned, REVISION)
         self.assertEqual(steps, ["prepare", "observer", "verify-calibration", "comparison"])
+        if corpus == "v1":
+            plan = paired.read(output / "campaign.json")
+            self.assertTrue(paired.require_design(plan))
+            self.assertNotIn("record_invalid_windows", plan)
+            self.assertTrue((output / "generator-probe-after.json").is_file())
+            return
         with patch("feature_managed_kms.kms_binding", return_value={"region": "test"}), \
                 self.assertRaisesRegex(ValueError, "work_mem"):
             paired.verify_plan(paired.read(output / "campaign.json"), remote, job, REVISION)
