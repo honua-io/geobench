@@ -26,6 +26,7 @@ from feature_contract import (
     validation_sample_rate,
 )
 from feature_managed_kms import require_managed_source
+from geoserver_logging import require_geoserver_logging
 from feature_runtime import validate_ogc_work_mem
 from feature_sql_evidence import source_trace_options, validate_source_trace
 
@@ -504,6 +505,25 @@ def verify_ogc_database(directory, manifest, attempt):
     return database
 
 
+def geoserver_logging_failures(directory, attempt):
+    """Check the values as well as the arm-local digests checked by both report paths."""
+    if attempt["server"] != "geoserver":
+        return []
+    failures = []
+    root = Path(directory).resolve()
+    for when in ("before", "after"):
+        key = f"{attempt['id']}/geoserver-logging-{when}.json"
+        path = root / key
+        try:
+            if (key not in attempt.get("artifact_sha256", {}) or path.parent.parent != root
+                    or path.parent.is_symlink() or path.is_symlink()):
+                raise ValueError("missing attempt-local receipt")
+            require_geoserver_logging(_load_json(path))
+        except (OSError, ValueError, TypeError) as exc:
+            failures.append(f"{attempt['id']}: invalid GeoServer logging {when}: {exc}")
+    return failures
+
+
 def _check_attempt(directory, manifest, replay_windows, attempt):
     """Replay one archived attempt without modifying the report or its inputs."""
     failures = []
@@ -538,6 +558,7 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                 failures.append(f"attempt {attempt['id']}: missing or invalid managed KMS evidence")
         if attempt["server"] == "geoserver":
             required.update({"plugins.json", "effective-store.json"})
+            failures.extend(geoserver_logging_failures(directory, attempt))
         for scenario in manifest["scenarios"]:
             for phase in ("warmup", "measurement"):
                 required.update({f"{scenario}-{phase}.jsonl", f"{scenario}-{phase}-input.json", f"{scenario}-{phase}-preflight.json"})

@@ -57,6 +57,7 @@ from feature_evidence import (
     summarize_window,
 )
 from feature_geoserver import geoserver_sorting
+from geoserver_logging import geoserver_logging
 from feature_managed_kms import (
     inspected_kms_binding,
     kms_binding,
@@ -745,6 +746,8 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
                 setup_timeout = 2400 if corpus_key == "v2" else 180
                 subprocess.run(["bash", str(directory / "harness" / "adapters" / server / "setup.sh")], env=env, cwd=ROOT,
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=setup_timeout)
+        if server == "geoserver":
+            write(path / "geoserver-logging-before.json", geoserver_logging(base, env["GS_PASS"]))
         store = geoserver_store(base, env["GS_PASS"]) if server == "geoserver" else None
         service = None
         if store:
@@ -852,6 +855,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if runtime_receipt(ids, manifest["images"], manifest.get("honua_profile", "baseline"), generator_cpus, manifest.get("managed_kms")) != runtime or fingerprint(sql(db, db_sql)) != attempt["database_fingerprint"]:
             attempt["fairness_failures"].append("runtime/database configuration drift")
         if server == "geoserver":
+            write(path / "geoserver-logging-after.json", geoserver_logging(base, env["GS_PASS"]))
             current_jars = runtime_jars(ids[server], manifest["images"][server]["reference"])
             if sorted(jars) != sorted(current_jars) or geoserver_store(base, env["GS_PASS"]) != store:
                 attempt["fairness_failures"].append("GeoServer plugin or datastore configuration drift")

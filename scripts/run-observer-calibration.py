@@ -28,6 +28,7 @@ from feature_evidence import (
     artifact_matches,
     balanced_calibration,
     calibration_sample_failures,
+    geoserver_logging_failures,
     summarize,
 )
 from feature_runtime import Observer
@@ -121,6 +122,8 @@ def local_report(directory, manifest, attempts, scenarios):
                          "within_five_percent": not stats["failures"]})
     # Recheck every retained artifact, including runtime, oracle, warmup and telemetry.
     for attempt in attempts:
+        if attempt["status"] == "passed":
+            failures.extend(geoserver_logging_failures(directory, attempt))
         if not attempt.get("artifact_sha256"):
             failures.append(f"{attempt['id']}: missing artifact integrity receipt")
         for relative, digest in attempt.get("artifact_sha256", {}).items():
