@@ -23,7 +23,12 @@ from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qs, urlsplit
 
-from geoserver_logging import credentials, geoserver_logging, require_geoserver_logging
+from geoserver_logging import (
+    credentials,
+    geoserver_logging,
+    require_geoserver_logging,
+    require_geoserver_logging_env,
+)
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, oci_labels
 from raster_evidence import decoded_raster_pixels, raster_shape
@@ -70,6 +75,7 @@ def resource_snapshot(names):
             "cpuset": record["HostConfig"].get("CpusetCpus"),
         }
         if role == "geoserver":
+            require_geoserver_logging_env(record["Config"]["Env"])
             # Bind admin reads to the inspected local service, never the workload URL.
             ports = {int(binding["HostPort"]) for binding in record["NetworkSettings"]["Ports"].get("8080/tcp") or []
                      if binding["HostIp"] in ("0.0.0.0", "127.0.0.1")}

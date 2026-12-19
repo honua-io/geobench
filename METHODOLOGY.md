@@ -67,6 +67,9 @@ read the active level, console setting and profile digest before and after measu
 outside timed requests. Standard and GeoTIFF runs save `geoserver-logging-before.json`
 and `geoserver-logging-after.json`. WMS raster runs include these observations in each
 GeoServer resource snapshot. Missing or changed settings invalidate a comparison.
+Standard and raster runs also reject explicit JVM overrides that transfer logging
+control away from GeoServer or select a different Log4j configuration. Heap and
+garbage collection settings remain tunable.
 Use a fresh results directory for GeoServer. Earlier measurements cannot be certified
 by inspecting a new container.
 

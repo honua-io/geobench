@@ -9,6 +9,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from geoserver_logging import require_geoserver_logging_env
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, oci_labels
 from point_query_evidence import count_policies
@@ -48,9 +49,11 @@ def main():
             if settings:
                 services[service]["tile_settings"] = settings
         if service == "geoserver":
+            env = container["Config"]["Env"]
+            require_geoserver_logging_env(env)
             # An opt-in raster profile controls native allocations outside the Java heap.
             allocator = {}
-            for entry in container["Config"].get("Env") or ():
+            for entry in env:
                 name, _, value = entry.partition("=")
                 if name in ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_") and value.isascii() and value.isdecimal():
                     allocator[name] = int(value)

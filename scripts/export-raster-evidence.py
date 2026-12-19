@@ -218,7 +218,8 @@ def export(summary):
             if ratios and not (identity and record["fairness_passed"]):
                 raise ValueError("paired ratios require a verified configuration and logging audit")
             if (identity and record["fairness_passed"]) or "logging" in service:
-                require_geoserver_logging(service.get("logging"))
+                opts = pair["server_tuning"].get("geoserver", {}).get("extra_java_opts", "")
+                require_geoserver_logging(service.get("logging"), extra_java_opts=opts)
             if identity and identity not in output["configurations"]:
                 output["configurations"][identity] = configuration(pair)
             public["pairs"].append(record)
@@ -247,7 +248,7 @@ def main():
     try:
         public = export(unique_json(args.summary.read_text(), args.summary.name))
         args.output.write_text(json.dumps(public, indent=2, allow_nan=False) + "\n")
-    except (KeyError, TypeError, ValueError, OSError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
         parser.exit(2, f"{exc}\n")
 
 

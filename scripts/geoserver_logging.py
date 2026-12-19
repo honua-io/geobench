@@ -22,9 +22,41 @@ def expected_logging():
     return {"profile": PROFILE, "level": LEVEL, "stdOutLogging": True, "sha256": PROFILE_SHA256}
 
 
-def require_geoserver_logging(receipt):
+def _check_control(key, value):
+    # Log4j accepts both dot-separated JVM properties and uppercase environment names.
+    name = key.lower().replace(".", "").replace("_", "")
+    if ((name == "relinquishlog4jcontrol" and value.strip().lower() == "true")
+            or name in ("log4jconfiguration", "log4j2configuration", "log4jconfigurationfile",
+                        "log4j2configurationfile", "log4jconfigurationfactory", "log4j2configurationfactory")):
+        raise ValueError("GeoServer logging override conflicts with the stock profile")
+
+
+def _check_java_options(options):
+    if not isinstance(options, str):
+        raise ValueError("invalid GeoServer logging options")
+    for option in options.replace('"', "").replace("'", "").split():
+        if option.startswith("-D"):
+            key, _, value = option[2:].partition("=")
+            _check_control(key, value)
+
+
+def require_geoserver_logging_env(entries):
+    """Check the actual container's logging controls without saving any environment values."""
+    if not isinstance(entries, (list, tuple)) or not all(isinstance(item, str) for item in entries):
+        raise ValueError("invalid GeoServer logging environment")
+    for entry in entries:
+        name, _, value = entry.partition("=")
+        if name in ("EXTRA_JAVA_OPTS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                    "_JAVA_OPTIONS", "CATALINA_OPTS"):
+            _check_java_options(value)
+        else:
+            _check_control(name, value)
+
+
+def require_geoserver_logging(receipt, *, extra_java_opts=""):
     if not isinstance(receipt, dict) or receipt != expected_logging() or receipt["stdOutLogging"] is not True:
         raise ValueError("missing or incorrect GeoServer production logging evidence")
+    _check_java_options(extra_java_opts)
 
 
 def verified_geoserver_logging(directory, metadata):
@@ -40,7 +72,7 @@ def verified_geoserver_logging(directory, metadata):
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"missing GeoServer logging evidence {stage} measurement")
         receipt = unique_json(path.read_text(encoding="utf-8"), path.name)
-        require_geoserver_logging(receipt)
+        require_geoserver_logging(receipt, extra_java_opts=geoserver.get("extra_java_opts", ""))
     return receipt
 
 
