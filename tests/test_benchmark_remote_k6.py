@@ -54,17 +54,24 @@ class BenchmarkRemoteTests(unittest.TestCase):
                     "--output", str(output), "--", "--env", "GEOSERVER_GSR_ENABLED=1",
                     "--env", "GEOSERVER_URL=localhost", "--env", "GEOSERVICES_QUERY_SCENARIOS=small"]
 
+            payload = b'{"metrics":{"http_reqs":{"count":1000}}}'
+
             def transport(command, **kwargs):
                 if command[0] == "scp" and command[-2].startswith("load:"):
-                    Path(command[-1]).write_text('{"metrics":{"http_reqs":{"count":1000}}}')
+                    Path(command[-1]).write_bytes(payload)
                 return subprocess.CompletedProcess(command, 0)
 
             with patch.object(subprocess, "check_output", side_effect=[
-                    "sut-engine", f"load-boot\nload-engine 8\n1000\n1000\n{digest}\n"]), \
+                    "sut-engine", f"load-boot\nload-engine 8\n1000\n1000\n{digest}\n",
+                    hashlib.sha256(payload).hexdigest() + "  -\n"]) as probe, \
                     patch.object(subprocess, "run", side_effect=transport), \
                     patch.object(remote, "monitor", return_value=(0, {"samples": [1]})) as monitor:
                 self.assertEqual(remote.main(args), 0)
-            _, _, command, cpus = monitor.call_args.args
+            ssh, name, command, cpus = monitor.call_args.args
+            digest_command = probe.call_args.args[0]
+            self.assertEqual(digest_command[:-1], ssh)
+            self.assertIn("sha256sum", digest_command[-1])
+            self.assertIn(f"/tmp/{name}/results/summary.json", digest_command[-1])
             self.assertEqual(cpus, 8)
             self.assertIn("--cpus=8", command)
             self.assertIn("GEOSERVER_URL=http://192.0.2.1:8082", command)

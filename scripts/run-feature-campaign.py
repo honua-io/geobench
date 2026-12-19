@@ -79,6 +79,7 @@ from feature_runtime import (
     validate_ogc_work_mem,
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
+from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped
 
@@ -374,24 +375,6 @@ def preflight_results(log):
     raise ValueError("Missing semantic preflight receipt")
 
 
-def ssh_base_args(remote):
-    args = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-p", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
-
-
-def scp_base_args(remote):
-    args = ["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
-    if remote.get("ssh_port"):
-        args.extend(["-P", str(remote["ssh_port"])])
-    if remote.get("ssh_key"):
-        args.extend(["-i", str(remote["ssh_key"])])
-    return args
-
-
 def k6_script_files(protocol):
     if protocol == "wms":
         return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
@@ -446,20 +429,30 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
     recording = (config.get("record_invalid_windows") is True and config["protocol"] == "ogc"
                  and name.endswith(("-warmup", "-measurement")))
     gsr_window = config.get("protocol") == "gsr" and name.endswith(("-warmup", "-measurement"))
-    verify_transfer = verify_transfer or recording or config.get("protocol") == "wms" or gsr_window
-    if verify_transfer and (output.exists() or output.is_symlink()):
-        raise ValueError(f"{name}: refusing to replace existing point stream")
+    # Verify every transfer, but keep the replay format for windows without status receipts.
+    write_status = verify_transfer or recording or config.get("protocol") == "wms" or gsr_window
+    status_path = directory / (name + "-status.json")
     log_file = directory / (name + ".log")
+    preflight_path = directory / (name + "-preflight.json")
+    gaps_path = directory / "coverage-gaps.json"
+    # A failed preflight may leave only its log or diagnostics. GSR page
+    # capture intentionally prepares the input file before calling k6.
+    for path in (output, status_path, log_file, preflight_path, gaps_path):
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"{name}: refusing to replace existing {path.name}")
     write(config_file, config)
     host = remote["generator_host"]
-    work_dir = f"/tmp/geobench-remote-{uuid.uuid4().hex[:12]}"
-    ssh = ssh_base_args(remote)
+    container = f"geobench-remote-{uuid.uuid4().hex}"
+    work_dir = f"/tmp/{container}"
+    ssh = [*ssh_base_args(remote), host]
     scp = scp_base_args(remote)
     scripts = k6_script_files(config.get("protocol", "ogc"))
     entry_script = f"/tests/{scripts[0]}"
+    pending = None
+    successful = False
+    subprocess.run([*ssh, f"mkdir -m 700 {work_dir}"], check=True, timeout=30)
     try:
-        subprocess.run([*ssh, host, f"mkdir -p {shlex.quote(work_dir + '/tests')} {shlex.quote(work_dir + '/results')}"],
-                       check=True, timeout=30)
+        subprocess.run([*ssh, f"mkdir {work_dir}/tests {work_dir}/results"], check=True, timeout=30)
         subprocess.run([*scp, *[str(tests_dir / fname) for fname in scripts],
                         f"{host}:{work_dir}/tests/"], check=True, timeout=60)
         if config.get("expected_file"):
@@ -467,7 +460,7 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
                            check=True, timeout=120)
         subprocess.run([*scp, str(config_file), f"{host}:{work_dir}/results/{config_file.name}"], check=True, timeout=60)
         docker_cmd = " ".join([
-            "docker", "run", "--rm", "--pull=never",
+            "docker", "run", "--rm", "--pull=never", "--name", container,
             "--user", '"$(id -u):$(id -g)"',
             f"--cpus={int(load_budget['cpus'])}",
             f"--memory={int(load_budget['memory_bytes'])}",
@@ -479,33 +472,36 @@ def run_remote_k6(remote, k6_image, load_budget, tests_dir, directory, config, n
             "--env", shlex.quote(f"CAMPAIGN_INPUT=/results/{config_file.name}"),
             entry_script,
         ])
-        with log_file.open("w") as log:
-            process = subprocess.run([*ssh, host, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
+        with log_file.open("x") as log:
+            pending = output
+            process = subprocess.run([*ssh, docker_cmd], check=False, stdout=log, stderr=subprocess.STDOUT,
                                      timeout=config["duration"] + DRAIN_SECONDS + 180)
-        remote_points = f"{work_dir}/results/{output.name}"
-        subprocess.run([*scp, f"{host}:{remote_points}", str(output)], check=verify_transfer, timeout=120)
-        if verify_transfer:
-            source_digest = subprocess.check_output(
-                [*ssh, host, "sha256sum " + shlex.quote(remote_points)], text=True, timeout=60).split()[0]
-            with output.open("rb") as points:
-                if hashlib.file_digest(points, "sha256").hexdigest() != source_digest:
-                    raise ValueError(f"{name}: generator point stream transfer mismatch")
+        transfer_error = None
+        try:
+            digest = copy_verified(ssh, scp, f"{work_dir}/results/{output.name}", output,
+                                   k6_status=process.returncode)
+            pending = None
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            # Failed preflights may have a diagnostic receipt in the log but no stream.
+            transfer_error = exc
+        checks = preflight_results(log_file.read_text())
+        write(preflight_path, checks)
+        expected_ids = {r["id"] for r in config["requests"] + config.get("preflight_requests", [])}
+        observed_ids = [row["id"] for row in checks]
+        if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
+            raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
+        if write_status and transfer_error is None:
+            write(status_path, {"k6_status": process.returncode, "points_sha256": digest})
+        if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
+            if config["protocol"] == "gsr" or config.get("expected_file"):
+                write(gaps_path, [{"request": r["id"], "reason": r["failure"]} for r in checks if r["failure"]])
+            raise ValueError(f"{name}: semantic preflight/load failed; see retained log") from transfer_error
+        if transfer_error is not None:
+            raise transfer_error
+        successful = True
+        return output, checks
     finally:
-        subprocess.run([*ssh, host, f"rm -rf {shlex.quote(work_dir)}"], check=False, timeout=30)
-    checks = preflight_results(log_file.read_text())
-    write(directory / (name + "-preflight.json"), checks)
-    expected_ids = {r["id"] for r in config["requests"] + config.get("preflight_requests", [])}
-    observed_ids = [row["id"] for row in checks]
-    if set(observed_ids) != expected_ids or len(observed_ids) != len(expected_ids):
-        raise ValueError(f"{name}: incomplete or duplicated semantic preflight receipt")
-    if verify_transfer:
-        write(directory / (name + "-status.json"), {"k6_status": process.returncode, "points_sha256": source_digest})
-    if (process.returncode and not (recording and process.returncode == 99)) or any(row["failure"] for row in checks):
-        if config["protocol"] == "gsr" or config.get("expected_file"):
-            write(directory / "coverage-gaps.json", [{"request": r["id"], "reason": r["failure"]}
-                  for r in checks if r["failure"]])
-        raise ValueError(f"{name}: semantic preflight/load failed; see retained log")
-    return output, checks
+        cleanup_generator(ssh, container, pending, successful)
 
 
 def run_k6(ids, directory, config, name):

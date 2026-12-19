@@ -27,6 +27,7 @@ class RasterRemoteTests(unittest.TestCase):
         self.args = Namespace(output=self.output, server="honua", suite="wcs", sut_port=18081, run=1)
         self.commands = []
         self.summary = {"metrics": {"http_reqs": {"count": 1}}}
+        self.source_digest = None
         self.k6_status = 0
         self.route_status = 0
         self.copy_status = 0
@@ -80,14 +81,33 @@ class RasterRemoteTests(unittest.TestCase):
         return subprocess.CompletedProcess(cmd, code)
 
     def run_workload(self, remote_engine="other-engine", remote_cpus=16):
+        digest = self.source_digest or hashlib.sha256(json.dumps(self.summary).encode()).hexdigest()
         env = {"WCS_COVERAGE": "qualified:layer with spaces", "RASTER_WINDOW_MODE": "aligned",
                "COG_EXPORT_FORMAT": "geotiff", "COG_EXPORT_SCENARIOS": "small", "WCS_SCENARIOS": "small",
                "HONUA_URL": "http://localhost:8081", "HONUA_API_KEY": "should-never-be-forwarded"}
         with patch.dict(os.environ, env, clear=True), \
                 patch.object(remote.subprocess, "check_output", side_effect=[
-                    "local-engine\n", f"other-boot\n{remote_engine} {remote_cpus}\n1001\n1002\nsha256:{'e' * 64}\n"]), \
+                    "local-engine\n", f"other-boot\n{remote_engine} {remote_cpus}\n1001\n1002\nsha256:{'e' * 64}\n",
+                    digest + "  -\n"]), \
                 patch.object(remote.subprocess, "run", side_effect=self.transport):
             return remote.run(self.args, self.config)
+
+    def next_attempt(self):
+        self.args.run += 1
+        self.output = self.output.with_name(f"honua-wcs-run{self.args.run}.json")
+        self.args.output = self.output
+        self.commands.clear()
+
+    def assert_retained(self, errors):
+        stage = self.commands[0][-1].split()[-1]
+        self.assertIn("docker rm -f " + Path(stage).name, self.commands[-1][-1])
+        self.assertFalse(any("rm -rf" in cmd[-1] for cmd in self.commands))
+        self.assertIn(Path(stage).name, errors.getvalue())
+        self.assertIn(self.output.name, errors.getvalue())
+        self.assertFalse(self.output.exists())
+        receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
+        self.assertTrue(receipt["route_probe"]["passed"])
+        self.assertNotIn("summary_sha256", receipt)
 
     def test_stages_workload_and_all_imports_and_returns_standard_summary(self):
         for suite, server in (("wcs", "honua"), ("cog-export", "geoserver")):
@@ -137,6 +157,19 @@ class RasterRemoteTests(unittest.TestCase):
         receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
         self.assertEqual(receipt["k6_status"], 99)
         self.assertEqual(receipt["summary_sha256"], hashlib.sha256(self.output.read_bytes()).hexdigest())
+        self.assertIn("rm -rf", self.commands[-1][-1])
+
+    def test_unconfirmed_remote_exit_never_installs_a_matching_summary(self):
+        for status in (255, -15, 137, 1):
+            with self.subTest(status=status):
+                self.k6_status = status
+                with redirect_stderr(StringIO()) as errors:
+                    self.assertEqual(self.run_workload(), status)
+                self.assertFalse(any(c[0] == "scp" and c[-2].startswith("tester@load:") for c in self.commands))
+                self.assert_retained(errors)
+                receipt = json.loads((self.output.parent / "generators" / self.output.name).read_text())
+                self.assertEqual(receipt["k6_status"], status)
+            self.next_attempt()
 
     def test_failed_route_prevents_timed_requests_and_receipt(self):
         self.route_status = 99
@@ -164,7 +197,7 @@ class RasterRemoteTests(unittest.TestCase):
         self.cleanup_status = 255
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_workload()
-        self.output.unlink()
+        self.next_attempt()
         self.k6_status = 99
         with redirect_stderr(StringIO()) as errors:
             self.assertEqual(self.run_workload(), 99)
@@ -187,32 +220,40 @@ class RasterRemoteTests(unittest.TestCase):
 
     def test_copy_failures_leave_no_partial_summary_or_success(self):
         self.copy_status = 23
-        with self.assertRaises(subprocess.CalledProcessError) as failure:
+        with redirect_stderr(StringIO()) as errors, self.assertRaises(subprocess.CalledProcessError) as failure:
             self.run_workload()
         self.assertEqual(failure.exception.returncode, 23)
-        self.assertFalse(self.output.exists())
+        self.assert_retained(errors)
+        self.next_attempt()
         self.k6_status = 99
         with redirect_stderr(StringIO()) as errors:
             self.assertEqual(self.run_workload(), 99)
+            self.assert_retained(errors)
+            self.next_attempt()
             self.copy_status = 0
             self.summary = {"metrics": {}}
             self.assertEqual(self.run_workload(), 99)
         self.assertIn("no metrics", errors.getvalue())
-        self.assertFalse(self.output.exists())
-        self.assertIn("docker rm -f", self.commands[-1][-1])
+        self.assert_retained(errors)
 
-    def test_empty_summary_and_failed_upload_clean_remote_stage(self):
-        self.summary = {"metrics": {}}
-        with self.assertRaisesRegex(ValueError, "no metrics"):
+    def test_valid_json_with_different_metrics_is_not_transferred(self):
+        self.source_digest = hashlib.sha256(b'{"metrics":{"http_reqs":{"count":2}}}').hexdigest()
+        with redirect_stderr(StringIO()) as errors, self.assertRaisesRegex(ValueError, "transfer mismatch"):
             self.run_workload()
-        self.assertFalse(self.output.exists())
-        self.assertIn("docker rm -f", self.commands[-1][-1])
-        self.commands.clear()
+        self.assert_retained(errors)
+
+    def test_empty_summary_retains_remote_stage_but_failed_upload_cleans_it(self):
+        self.summary = {"metrics": {}}
+        with redirect_stderr(StringIO()) as errors, self.assertRaisesRegex(ValueError, "no metrics"):
+            self.run_workload()
+        self.assert_retained(errors)
+        self.next_attempt()
         self.upload_status = 1
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_workload()
         self.assertFalse(any(c[-1].startswith("docker run") for c in self.commands))
         self.assertIn("docker rm -f", self.commands[-1][-1])
+        self.assertIn("rm -rf", self.commands[-1][-1])
 
     def test_same_engine_refused_before_staging(self):
         with self.assertRaisesRegex(ValueError, "separate host and Docker engine"):

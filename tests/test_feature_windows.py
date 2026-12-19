@@ -413,50 +413,131 @@ class RecordWindowTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate|unsafe window"):
                     evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement")
 
-    def test_remote_windows_require_fresh_complete_point_transfer(self):
-        config = dict(self.base, record_invalid_windows=True, duration=180)
-        label = "mixed:vus:10-warmup"
-        raw = self.directory / f"{label}.jsonl"
-        receipt = self.directory / f"{label}-status.json"
-        transfer = "failed"
-        payload = b'{"point":1}\n{"point":2}\n'
+    def remote_window(self, label, *, protocol="ogc", record=False, status=0, transfer="ok", failure=None):
+        config = {"protocol": protocol, "duration": 1, "requests": [{"id": "page"}], "record_invalid_windows": record}
+        checks = [{"id": "page", "failure": failure}]
+        self.payload = b'{"point":1}\n{"point":2}\n'
+        self.digest = hashlib.sha256(self.payload).hexdigest()
+        self.commands = []
+        self.errors = io.StringIO()
 
         def fake_run(command, **kwargs):
-            if command[0] == "scp" and command[-1] == str(raw):
-                self.assertIs(kwargs["check"], True)
-                raw.write_bytes(payload if transfer == "complete" else payload[:12])
-                if transfer == "failed":
+            self.commands.append(command)
+            if command[-1].startswith("docker run"):
+                kwargs["stdout"].write(json.dumps({"msg": "PREFLIGHT " + json.dumps(checks)}) + "\n")
+                if transfer == "interrupt":
+                    raise KeyboardInterrupt
+                return SimpleNamespace(returncode=status)
+            if command[0] == "scp" and command[-2].startswith("test:"):
+                if transfer == "missing":
+                    raise subprocess.CalledProcessError(1, command)
+                target = Path(command[-1])
+                target.write_bytes(self.payload[:12] if transfer == "truncated" else self.payload)
+                if transfer == "failed" and kwargs["check"]:
                     raise subprocess.CalledProcessError(1, command)
             return SimpleNamespace(returncode=0)
 
-        def run():
-            RUNNER["run_remote_k6"]({"generator_host": "test"}, "image", {"cpus": 8, "memory_bytes": 4096},
-                                     self.directory, self.directory, config, label)
+        def digest(command, **kwargs):
+            self.commands.append(command)
+            self.assertIn("sha256sum", command[-1])
+            self.assertIn(f"/results/{label}.jsonl", command[-1])
+            if transfer == "timeout":
+                raise subprocess.TimeoutExpired("ssh", 60)
+            return self.digest + "  -\n" + ("extra\n" if transfer == "malformed" else "")
 
-        digest = hashlib.sha256(payload).hexdigest()
         with patch.object(subprocess, "run", side_effect=fake_run), \
-                patch.object(subprocess, "check_output", return_value=digest + " file"), \
-                patch.dict(RUNNER["run_remote_k6"].__globals__, preflight_results=lambda _: self.checks):
-            with self.assertRaises(subprocess.CalledProcessError):
-                run()
-            self.assertFalse(receipt.exists())
-            with self.assertRaisesRegex(ValueError, "existing point stream"):
-                run()
-            raw.unlink()
-            transfer = "truncated"
-            with self.assertRaisesRegex(ValueError, "transfer mismatch"):
-                run()
-            self.assertFalse(receipt.exists())
-            raw.unlink()
-            transfer = "complete"
-            run()
-            self.assertEqual(json.loads(receipt.read_text()), {"k6_status": 0, "points_sha256": digest})
-            # A successful GSR window requires the same receipt without opting in to retaining failed windows.
-            raw.unlink()
-            receipt.unlink()
-            config = dict(self.base, protocol="gsr", require_exact_count=False, duration=180)
-            run()
-            self.assertEqual(json.loads(receipt.read_text()), {"k6_status": 0, "points_sha256": digest})
+                patch.object(subprocess, "check_output", side_effect=digest), contextlib.redirect_stderr(self.errors):
+            RUNNER["run_remote_k6"]({"generator_host": "test"}, "image", {"cpus": 8, "memory_bytes": 4096},
+                                    self.directory, self.directory, config, label)
+
+    def test_remote_windows_require_fresh_complete_point_transfer(self):
+        for label, protocol, record, transfer, error in [
+            ("mixed:vus:10-warmup", "ogc", True, "failed", subprocess.CalledProcessError),
+            ("page-measurement", "ogc", False, "failed", subprocess.CalledProcessError),
+            ("page-isolated-warmup", "ogc", False, "truncated", ValueError),
+            ("pressure-probe", "gsr", False, "timeout", subprocess.TimeoutExpired),
+            ("preflight", "gsr", False, "failed", subprocess.CalledProcessError),
+            ("map-measurement", "wms", False, "malformed", ValueError),
+            ("page-warmup", "ogc", True, "interrupt", KeyboardInterrupt),
+        ]:
+            with self.subTest(label=label, transfer=transfer):
+                with self.assertRaises(error):
+                    self.remote_window(label, protocol=protocol, record=record, transfer=transfer)
+                self.assertFalse((self.directory / f"{label}.jsonl").exists())
+                self.assertFalse((self.directory / f"{label}-status.json").exists())
+                stage = self.commands[0][-1].split()[-1]
+                self.assertIn("mkdir -m 700", self.commands[0][-1])
+                self.assertFalse(any("rm -rf" in cmd[-1] for cmd in self.commands))
+                self.assertIn("docker rm -f " + Path(stage).name, self.commands[-1][-1])
+                self.assertIn(Path(stage).name, self.errors.getvalue())
+                self.assertIn(label + ".jsonl", self.errors.getvalue())
+
+    def test_verified_transfer_preserves_status_selection_and_threshold_semantics(self):
+        for label, protocol, record, status, receipt in [
+            ("page-warmup", "ogc", False, 0, False),
+            ("page-isolated-measurement", "ogc", False, 0, False),
+            ("mixed:vus:10-measurement", "ogc", True, 99, True),
+            ("page-measurement", "gsr", False, 0, True),
+            ("preflight", "gsr", False, 0, False),
+            ("map-measurement", "wms", False, 0, True),
+        ]:
+            with self.subTest(label=label):
+                self.remote_window(label, protocol=protocol, record=record, status=status)
+                self.assertEqual((self.directory / f"{label}.jsonl").read_bytes(), self.payload)
+                self.assertTrue(any("sha256sum" in cmd[-1] for cmd in self.commands))
+                self.assertIn("rm -rf", self.commands[-1][-1])
+                path = self.directory / f"{label}-status.json"
+                self.assertEqual(path.exists(), receipt)
+                if receipt:
+                    self.assertEqual(json.loads(path.read_text()), {"k6_status": status, "points_sha256": self.digest})
+
+    def test_unconfirmed_remote_exit_never_installs_a_matching_prefix(self):
+        root = self.directory
+        for status in (255, -15, 137, 1):
+            with self.subTest(status=status):
+                self.directory = root / str(status)
+                self.directory.mkdir()
+                label = f"aborted-{status}-measurement"
+                with self.assertRaises(ValueError):
+                    self.remote_window(label, protocol="gsr", status=status, failure="wrong page")
+                self.assertFalse(any(c[0] == "scp" and c[-2].startswith("test:") for c in self.commands))
+                self.assertFalse((self.directory / f"{label}.jsonl").exists())
+                self.assertFalse((self.directory / f"{label}-status.json").exists())
+                self.assertEqual(json.loads((self.directory / f"{label}-preflight.json").read_text()),
+                                 [{"id": "page", "failure": "wrong page"}])
+                stage = self.commands[0][-1].split()[-1]
+                self.assertIn("docker rm -f " + Path(stage).name, self.commands[-1][-1])
+                self.assertFalse(any("rm -rf" in cmd[-1] for cmd in self.commands))
+                self.assertIn(stage, self.errors.getvalue())
+
+    def test_missing_stream_still_preserves_failed_semantic_preflight(self):
+        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+            self.remote_window("preflight", protocol="gsr", status=99, transfer="missing", failure="wrong page")
+        self.assertEqual(json.loads((self.directory / "preflight-preflight.json").read_text()),
+                         [{"id": "page", "failure": "wrong page"}])
+        self.assertEqual(json.loads((self.directory / "coverage-gaps.json").read_text()),
+                         [{"request": "page", "reason": "wrong page"}])
+        self.assertFalse(any("rm -rf" in cmd[-1] for cmd in self.commands))
+
+        evidence = {p.name: p.read_bytes() for p in self.directory.iterdir()}
+        with self.assertRaisesRegex(ValueError, "existing"):
+            self.remote_window("preflight", protocol="gsr")
+        self.assertFalse(self.commands)
+        self.assertEqual({p.name: p.read_bytes() for p in self.directory.iterdir()}, evidence)
+
+    def test_preexisting_stream_or_receipt_refused_before_staging(self):
+        for label, filename in [("a", "a.jsonl"), ("b", "b.jsonl"), ("c", "c-status.json"), ("d", "d.log"),
+                                ("e", "e-preflight.json"), ("f", "coverage-gaps.json")]:
+            with self.subTest(label=label):
+                path = self.directory / filename
+                if label in {"a", "d", "f"}:
+                    path.write_text("existing")
+                else:
+                    path.symlink_to("missing")
+                with self.assertRaisesRegex(ValueError, "existing"):
+                    self.remote_window(label, protocol="gsr")
+                self.assertFalse(self.commands)
+                self.assertTrue(path.is_symlink() or path.read_text() == "existing")
 
     @patch.object(evidence, "calibration_sample_failures", return_value=[])
     def test_both_calibration_thresholds_apply_to_recording_mode(self, _sample):

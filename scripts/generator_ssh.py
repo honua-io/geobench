@@ -61,14 +61,41 @@ def generator_config(host, sut, image, cpus=4):
     return {**generator_host_config(host, sut, cpus), "k6_image": image}
 
 
-def copy_summary(scp, source, output):
+def copy_verified(ssh, scp, source, output, *, k6_status, summary=False):
+    """Publish only a complete, byte-identical copy, without replacing prior evidence."""
+    # Success and threshold failures are completed runs. After an SSH disconnect
+    # or abort, even matching hashes may only describe a still-growing prefix.
+    if type(k6_status) is not int or k6_status not in (0, 99):
+        raise ValueError(f"{output.name}: unconfirmed generator completion (exit {k6_status})")
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
-        copy = Path(temp) / "summary.json"
-        subprocess.run([*scp, source, str(copy)], check=True, timeout=120)
-        summary = json.loads(copy.read_bytes())
-        if not isinstance(summary, dict) or not isinstance(summary.get("metrics"), dict) or not summary["metrics"]:
-            raise ValueError("remote k6 summary has no metrics")
-        copy.replace(output)
+        copy = Path(temp) / output.name
+        subprocess.run([*scp, f"{ssh[-1]}:{source}", str(copy)], check=True, timeout=120)
+        checksum = subprocess.check_output([*ssh, f"sha256sum < {shlex.quote(source)}"], text=True, timeout=60)
+        with copy.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if not re.fullmatch(rf"{digest}  -\n?", checksum):
+            raise ValueError(f"{output.name}: generator transfer mismatch")
+        if summary:
+            data = json.loads(copy.read_bytes())
+            if not isinstance(data, dict) or not isinstance(data.get("metrics"), dict) or not data["metrics"]:
+                raise ValueError("remote k6 summary has no metrics")
+        output.hardlink_to(copy)
+        return digest
+
+
+def cleanup_generator(ssh, name, pending, successful):
+    """Stop our container even on interruption. Keep uncollected evidence on the generator."""
+    command = f"docker rm -f {name} >/dev/null 2>&1 || true"
+    if pending is None:
+        command += f"; rm -rf -- /tmp/{name}"
+    else:
+        print(f"{pending.name}: retaining generator scratch /tmp/{name}", file=sys.stderr)
+    try:
+        subprocess.run([*ssh, command], check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        if successful:
+            raise
+        print(f"isolated k6 cleanup also failed for {name}", file=sys.stderr)
 
 
 def probe_generator(config):
@@ -100,7 +127,7 @@ def probe_generator(config):
 def run_k6(config, output, server, suite, run, port, env, support_scripts, *, route_probe=False, monitor=None):
     host = config["generator_host"]
     ssh, scp, receipt, uid_gid = probe_generator(config)
-    if output.exists():
+    if output.exists() or output.is_symlink():
         raise ValueError(f"summary path already exists: {output}")
     name = f"geobench-k6-{uuid.uuid4().hex}"
     stage = f"/tmp/{name}"
@@ -124,11 +151,12 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
     receipts = output.parent / "generators"
     receipts.mkdir(exist_ok=True)
     receipt_path = receipts / output.name
-    if not route_probe and receipt_path.exists():
+    if receipt_path.exists() or receipt_path.is_symlink():
         raise ValueError(f"generator receipt already exists: {receipt_path}")
     # Restrict each transfer and its cleanup to this invocation's private directory.
     subprocess.run([*ssh, f"mkdir -m 700 {stage}"], check=True, timeout=30)
     status = None
+    pending = None
     try:
         subprocess.run([*ssh, f"mkdir {stage}/tests {stage}/results"], check=True, timeout=30)
         sources = [str(TESTS / (script + ".js")) for script in (suite, *support_scripts)]
@@ -142,31 +170,29 @@ def run_k6(config, output, server, suite, run, port, env, support_scripts, *, ro
             receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
         command = [*container, "--summary-trend-stats", "avg,min,med,max,p(90),p(95),p(99)",
                    "--summary-export", "/results/summary.json", *workload]
+        pending = output
         if monitor:
             command[len(container):len(container)] = ["--max-redirects", "0"]
             k6_status, receipt["utilization"] = monitor(ssh, name, command, config["cpus"])
         else:
             k6_status = subprocess.run([*ssh, shlex.join(command)], check=False).returncode
+        digest = None
         try:
-            copy_summary(scp, f"{host}:{stage}/results/summary.json", output)
+            digest = copy_verified(ssh, scp, f"{stage}/results/summary.json", output,
+                                   k6_status=k6_status, summary=True)
+            pending = None
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             if not k6_status:
                 raise
             print(f"failed to collect summary after k6 exited with {k6_status}: {exc}", file=sys.stderr)
         if monitor or route_probe:
             receipt["k6_status"] = k6_status
-            if output.is_file():
-                receipt["summary_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
+            if digest is not None:
+                receipt["summary_sha256"] = digest
             receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
             if monitor and not k6_status and not receipt["utilization"]["samples"]:
                 raise ValueError("no valid generator utilization samples")
         status = k6_status
         return k6_status
     finally:
-        try:
-            subprocess.run([*ssh, f"docker rm -f {name} >/dev/null 2>&1 || true; rm -rf -- {stage}"],
-                           check=True, timeout=30)
-        except (OSError, subprocess.SubprocessError) as exc:
-            if status == 0:
-                raise
-            print(f"isolated k6 cleanup also failed: {exc}", file=sys.stderr)
+        cleanup_generator(ssh, name, pending, status == 0)
