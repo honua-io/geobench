@@ -25,6 +25,7 @@ from feature_calibration import (
     verify_distinct_generator,
 )
 from feature_evidence import (
+    artifact_matches,
     balanced_calibration,
     calibration_sample_failures,
     summarize,
@@ -124,7 +125,7 @@ def local_report(directory, manifest, attempts, scenarios):
             failures.append(f"{attempt['id']}: missing artifact integrity receipt")
         for relative, digest in attempt.get("artifact_sha256", {}).items():
             path = (directory / relative).resolve()
-            if not path.is_relative_to(directory) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            if not path.is_relative_to(directory) or not path.is_file() or not artifact_matches(path, digest):
                 failures.append(f"{attempt['id']}: missing or changed artifact {relative}")
     reason = "calibration alone is not a comparison" if balanced else "isolated generator calibration is still required"
     publication_failures = [reason, *sorted(set(failures))]
