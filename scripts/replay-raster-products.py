@@ -23,6 +23,7 @@ from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qs, urlsplit
 
+from geoserver_logging import credentials, geoserver_logging, require_geoserver_logging
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, oci_labels
 from raster_evidence import decoded_raster_pixels, raster_shape
@@ -69,6 +70,12 @@ def resource_snapshot(names):
             "cpuset": record["HostConfig"].get("CpusetCpus"),
         }
         if role == "geoserver":
+            # Bind admin reads to the inspected local service, never the workload URL.
+            ports = {int(binding["HostPort"]) for binding in record["NetworkSettings"]["Ports"].get("8080/tcp") or []
+                     if binding["HostIp"] in ("0.0.0.0", "127.0.0.1")}
+            if len(ports) != 1 or not 1 <= next(iter(ports)) <= 65535:
+                raise ValueError("missing or ambiguous GeoServer IPv4 port")
+            result[role]["logging"] = geoserver_logging(f"http://127.0.0.1:{ports.pop()}", **credentials())
             jars = runtime_jars(record["Id"], record["Config"]["Image"], pinned_only=True)
             if jars is not None:
                 result[role]["jar_sha256"] = jars
@@ -102,6 +109,10 @@ def resource_errors(snapshot, *, geoserver_settings=GS_SETTINGS):
         errors.append("different database process options")
     if snapshot["honua"]["settings"] != HONUA_SETTINGS or snapshot["geoserver"]["settings"] != geoserver_settings:
         errors.append("unexpected app settings")
+    try:
+        require_geoserver_logging(snapshot["geoserver"].get("logging"))
+    except ValueError as error:
+        errors.append(str(error))
     return errors
 
 

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import geoserver_logging
 
 try:
     import numpy as np
@@ -276,13 +277,17 @@ class WmsRasterReplayTests(unittest.TestCase):
                   "state": "running", "oom_killed": False, "restarts": 0}
         db = dict(common, image_id="postgis", postgres_options=[])
         snapshot = {"honua": dict(common, settings=wms.replay.HONUA_SETTINGS),
-                    "geoserver": dict(common, settings=wms.GS_SETTINGS),
+                    "geoserver": dict(common, settings=wms.GS_SETTINGS, logging=geoserver_logging.expected_logging()),
                     "honua-db": db, "geoserver-db": db}
         self.assertIn("-Xmx2g", wms.GS_SETTINGS["EXTRA_JAVA_OPTS"])
         self.assertEqual(wms.replay.resource_errors(snapshot, geoserver_settings=wms.GS_SETTINGS), [])
         self.assertEqual(wms.replay.resource_errors(snapshot), ["unexpected app settings"])
         snapshot["geoserver"]["settings"] = wms.replay.GS_SETTINGS
         self.assertEqual(wms.replay.resource_errors(snapshot), [])
+        snapshot["geoserver"]["logging"]["sha256"] = "0" * 64
+        self.assertIn("logging", " ".join(wms.replay.resource_errors(snapshot)))
+        del snapshot["geoserver"]["logging"]
+        self.assertIn("logging", " ".join(wms.replay.resource_errors(snapshot)))
 
     def test_origin_must_match_inspected_loopback_port(self):
         snapshot = {"honua": {"container_id": "test"}}

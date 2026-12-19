@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,26 @@ class HonuaRuntimeTests(unittest.TestCase):
 
 
 class BakedGeoServerTests(unittest.TestCase):
+    def test_raster_logging_verified_on_inspected_ipv4_port_without_secret_in_receipt(self):
+        record = container("geoserver")
+        ports = [{"HostIp": "::", "HostPort": "8099"}, {"HostIp": "0.0.0.0", "HostPort": "8123"}]
+        record["NetworkSettings"] = {"Ports": {"8080/tcp": ports}}
+        with (patch.object(subprocess, "check_output", side_effect=lambda *_: json.dumps([record])),
+              patch.object(replay, "runtime_jars", return_value=None),
+              patch.dict(os.environ, {"GS_PASS": "secret", "GS_USER": "custom"}),
+              patch.object(replay, "geoserver_logging", return_value={"checked": True}) as read):
+            snapshot = replay.resource_snapshot({"geoserver": "name"})
+            read.assert_called_once_with("http://127.0.0.1:8123", password="secret", user="custom")
+            self.assertEqual(snapshot["geoserver"]["logging"], {"checked": True})
+            self.assertNotIn("secret", json.dumps(snapshot))
+            read.reset_mock()
+            for bindings in ([], [{"HostIp": "192.0.2.1", "HostPort": "8080"}],
+                             [*ports, {"HostIp": "127.0.0.1", "HostPort": "8124"}]):
+                record["NetworkSettings"]["Ports"]["8080/tcp"] = bindings
+                with self.subTest(bindings=bindings), self.assertRaisesRegex(ValueError, "port"):
+                    replay.resource_snapshot({"geoserver": "name"})
+            read.assert_not_called()
+
     def test_feature_compose_overrides_interpolated_extension_defaults(self):
         env = {"INSTALL_EXTENSIONS": "true", "STABLE_EXTENSIONS": "ogcapi-features",
                "COMMUNITY_EXTENSIONS": "gsr", "keep": "value"}
