@@ -26,9 +26,9 @@ from feature_contract import (
     validation_sample_rate,
 )
 from feature_managed_kms import require_managed_source
-from geoserver_logging import require_geoserver_logging
 from feature_runtime import validate_ogc_work_mem
 from feature_sql_evidence import source_trace_options, validate_source_trace
+from geoserver_logging import require_geoserver_logging
 
 HOST_MEASUREMENT_LOCK = f"/tmp/geobench-feature-campaign-{os.getuid()}.lock"
 

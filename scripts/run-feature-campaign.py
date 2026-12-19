@@ -57,7 +57,6 @@ from feature_evidence import (
     summarize_window,
 )
 from feature_geoserver import geoserver_sorting
-from geoserver_logging import geoserver_logging
 from feature_managed_kms import (
     inspected_kms_binding,
     kms_binding,
@@ -81,6 +80,7 @@ from feature_runtime import (
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
 from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
+from geoserver_logging import geoserver_logging
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped
 
