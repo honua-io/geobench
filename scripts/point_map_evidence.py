@@ -309,4 +309,3 @@ def sustained(directory, manifest, attempts):
                 if row["operation"] == "GetMap":
                     require(verify_png(row, request["bbox"], request["crs"], "", cache),
                             f"{path}: unexpectedly empty map")
-

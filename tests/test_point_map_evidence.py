@@ -373,4 +373,3 @@ class SymbolTests(unittest.TestCase):
                                      ("feature_name LIKE 'feature_54%'", (192, 64))]:
                 x, y = maps.centers([0, 0, 4, 4], "CRS:84", condition)
                 self.assertEqual(list(zip(x, y)), [pixel])
-

@@ -54,4 +54,3 @@ class TestGeoServerRuntime(unittest.TestCase):
         self.assertIsNone(runtime.release_inventory(None, "old"))
         with self.assertRaises(ValueError):
             self.capture("absent", old, runtime.RECIPE)
-
