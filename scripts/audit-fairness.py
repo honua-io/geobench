@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from evidence_json import unique_json
+from geoserver_logging import verified_geoserver_logging
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 # Replay the same fixture contract without consulting the replay host's scenario overrides.
@@ -540,6 +541,11 @@ def main() -> int:
         add(findings, "FAIL", "no servers selected or recorded in metadata")
     else:
         audit_metadata(findings, metadata, servers, args)
+        if "geoserver" in servers:
+            try:
+                verified_geoserver_logging(results_dir, metadata)
+            except (OSError, ValueError) as error:
+                add(findings, "FAIL", f"GeoServer logging evidence rejected: {error}")
         audit_system_cards(findings, results_dir, servers)
         audit_run_counts(findings, results_dir, servers, metadata, args.min_runs)
         audit_nonzero_scenario_samples(findings, results_dir, servers, args.min_runs)

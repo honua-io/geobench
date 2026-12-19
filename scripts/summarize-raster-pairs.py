@@ -18,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from evidence_json import unique_json
+from geoserver_logging import verified_geoserver_logging
 from geoserver_runtime import release_inventory
 from raster_container_stats import sampled_resources
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -272,7 +273,7 @@ def read_pair(directory, plan, manifest):
             pair["issues"].append("baseline requires fixed admission and documented baseline caches")
         pair["fairness"] = fairness(directory)
         if not pair["fairness"]["passed"]:
-            pair["issues"].append("strict database-budget fairness audit failed")
+            pair["issues"].append("strict fairness audit failed")
         generator = manifest.get("generator")
         remote = (meta.get("load_generator") or {}).get("mode") == "ssh"
         if (generator is not None) != remote or (remote and generator.get("mode") != "ssh"):
@@ -282,6 +283,10 @@ def read_pair(directory, plan, manifest):
             raise ValueError("different isolated generators or quotas were used between servers")
         pair["provenance"] = pins = {s: provenance(directory, s, drivers.get(s)) for s in SERVERS}
         h, g = (pins[s] for s in SERVERS)
+        try:
+            g["services"]["server"]["logging"] = verified_geoserver_logging(directory, meta)
+        except (OSError, ValueError) as error:
+            pair["issues"].append(f"GeoServer logging evidence rejected: {error}")
         if any(h[key] != g[key] for key in ("geobench_commit", "geobench_dirty", "dataset_sha256")):
             pair["issues"].append("harness or dataset provenance differs between servers")
         for role in ("database", "driver", "server"):

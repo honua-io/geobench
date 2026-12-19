@@ -7,6 +7,8 @@ import math
 import re
 from pathlib import Path
 
+from evidence_json import unique_json
+from geoserver_logging import require_geoserver_logging
 from raster_db_io import LOCAL_WINDOW, REMOTE_WINDOW
 from raster_window import COUNTS, DRAIN_COUNTS, window_counts
 
@@ -52,6 +54,8 @@ def configuration(pair):
                 services[role].update(mode="ssh", **numbers(service, ("generator_engine_cpus",)))
             if server == "geoserver" and role == "server" and "glibc_allocator" in service:
                 services[role]["glibc_allocator"] = numbers(service["glibc_allocator"], ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"))
+            if server == "geoserver" and role == "server" and "logging" in service:
+                services[role]["logging"] = service["logging"]
             # A configured tag identifies custom server builds with no source-revision label.
             # Keep only its portable tag component. Registries and repository names stay local.
             tag = re.fullmatch(r"[^:@]+:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})",
@@ -203,9 +207,18 @@ def export(summary):
             raise ValueError("profile must be a portable identifier")
         public = {"profile": group["profile"], **numbers(group, ("vus", "planned_pairs")),
                   "issue_count": len(group["issues"]), "pairs": [], "scenarios": {}}
+        ratios = any("honua_over_geoserver" in row and "withheld" not in row for row in group["scenarios"].values())
+        if ratios and not group["pairs"]:
+            raise ValueError("paired ratios require GeoServer logging evidence")
         for pair in group["pairs"]:
             record = pair_record(pair)
             identity = record.get("configuration_sha256")
+            # Check every arm, including repeats of an already exported configuration.
+            service = pair.get("provenance", {}).get("geoserver", {}).get("services", {}).get("server", {})
+            if ratios and not (identity and record["fairness_passed"]):
+                raise ValueError("paired ratios require a verified configuration and logging audit")
+            if (identity and record["fairness_passed"]) or "logging" in service:
+                require_geoserver_logging(service.get("logging"))
             if identity and identity not in output["configurations"]:
                 output["configurations"][identity] = configuration(pair)
             public["pairs"].append(record)
@@ -232,7 +245,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        public = export(json.loads(args.summary.read_text()))
+        public = export(unique_json(args.summary.read_text(), args.summary.name))
         args.output.write_text(json.dumps(public, indent=2, allow_nan=False) + "\n")
     except (KeyError, TypeError, ValueError, OSError) as exc:
         parser.exit(2, f"{exc}\n")

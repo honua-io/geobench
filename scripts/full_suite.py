@@ -76,8 +76,7 @@ from feature_contract import (
     request_url,
 )
 from feature_runtime import validate_ogc_work_mem
-from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
-from geoserver_logging import require_geoserver_logging
+from geoserver_logging import require_geoserver_logging, verified_geoserver_logging
 from geoserver_plugins import plugin_inventory
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
@@ -515,17 +514,6 @@ def check_benchmark_log(directory, server, track, name, receipt):
     path = (directory / name).with_suffix(".log")
     require(not path.is_symlink() and path.is_file() and path.stat().st_size > 0
             and receipt["log_sha256"] == sha256(path), f"missing or changed k6 log for {name}")
-
-
-def verified_geoserver_logging(directory, metadata):
-    profile = metadata.get("server_tuning", {}).get("geoserver", {}).get("logging_profile")
-    require(profile == GEOSERVER_LOGGING_PROFILE, "missing or incorrect GeoServer logging profile")
-    for stage in ("before", "after"):
-        path = directory / f"geoserver-logging-{stage}.json"
-        require(path.is_file() and not path.is_symlink(), f"missing GeoServer logging evidence {stage} measurement")
-        receipt = load(path)
-        require_geoserver_logging(receipt)
-    return receipt
 
 
 def benchmark(directory, jobs, cpus=None):

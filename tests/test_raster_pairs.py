@@ -8,6 +8,8 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import geoserver_logging
+
 spec = importlib.util.spec_from_file_location("raster_pairs", SCRIPTS / "summarize-raster-pairs.py")
 pairs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pairs)
@@ -75,7 +77,9 @@ class RasterPairTests(unittest.TestCase):
         meta = {"runs": 1, "tests": {"wcs": settings}, "servers": order, "audit_shapes": 1,
                 "server_tuning": {"honua": {"max_concurrent_queries": 6, "max_connection_pool_size": 6,
                                           "adaptive_admission_enabled": False, "response_caching_enabled": False},
-                                  "geoserver": {"max_connections": 6}}}
+                                  "geoserver": {"max_connections": 6, "logging_profile": geoserver_logging.PROFILE}}}
+        for stage in ("before", "after"):
+            write(directory / f"geoserver-logging-{stage}.json", geoserver_logging.expected_logging())
         write(directory / "benchmark-metadata.json", meta)
         report = {"runs": 1, "valid": True, "invalid_runs": {}, "run_metadata": meta, "results": {}, "raster_delivery": []}
         for server in pairs.SERVERS:
@@ -112,6 +116,26 @@ class RasterPairTests(unittest.TestCase):
         data = json.loads(path.read_text())
         fn(data)
         write(path, data)
+
+    def test_logging_drift_invalidates_fairness_without_erasing_diagnostics(self):
+        plan = self.pair(1)
+        for stage in ("before", "after"):
+            path = self.root / plan["results_dir"] / f"geoserver-logging-{stage}.json"
+            original = path.read_text()
+            for data in (None, '{"level":"DEFAULT_LOGGING",' + original[1:], original.replace("true", "1")):
+                with self.subTest(stage=stage, data=data):
+                    if data is None:
+                        path.unlink()
+                    else:
+                        path.write_text(data)
+                    group, = self.summarize(plan)
+                    pair, = group["pairs"]
+                    self.assertFalse(pair["fairness"]["passed"])
+                    self.assertIn("logging", " ".join(pair["fairness"]["findings"]))
+                    self.assertIn("withheld", group["scenarios"]["wcs/small"])
+                    self.assertIn("arms", pair["scenarios"]["wcs/small"])
+                    self.assertNotIn("logging", pair["provenance"]["geoserver"]["services"]["server"])
+            path.write_text(original)
 
     def test_ambiguous_runtime_receipts_block_replay_and_paired_ratios(self):
         import full_suite

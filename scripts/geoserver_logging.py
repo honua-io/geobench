@@ -27,6 +27,23 @@ def require_geoserver_logging(receipt):
         raise ValueError("missing or incorrect GeoServer production logging evidence")
 
 
+def verified_geoserver_logging(directory, metadata):
+    """Require the declared production profile and both live readbacks for a completed arm."""
+    from evidence_json import unique_json
+
+    tuning = metadata.get("server_tuning")
+    geoserver = tuning.get("geoserver") if isinstance(tuning, dict) else None
+    if not isinstance(geoserver, dict) or geoserver.get("logging_profile") != PROFILE:
+        raise ValueError("missing or incorrect GeoServer logging profile")
+    for stage in ("before", "after"):
+        path = directory / f"geoserver-logging-{stage}.json"
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"missing GeoServer logging evidence {stage} measurement")
+        receipt = unique_json(path.read_text(encoding="utf-8"), path.name)
+        require_geoserver_logging(receipt)
+    return receipt
+
+
 def geoserver_logging(base, password, *, user="admin", configure=False):
     """Read live settings and profile bytes. Only adapter setup may change the level."""
     origin = urlsplit(base)

@@ -46,6 +46,8 @@ class RasterExportTests(unittest.TestCase):
         config = public["configurations"][first["configuration_sha256"]]
         self.assertEqual(config["provenance"]["honua"]["raster_source_sha256"], "b" * 64)
         self.assertEqual(config["provenance"]["geoserver"]["services"]["server"]["image_id"], "sha256:" + 64 * "1")
+        self.assertEqual(config["provenance"]["geoserver"]["services"]["server"]["logging"],
+                         fixtures.geoserver_logging.expected_logging())
         self.assertEqual(row["shape_verdict"], "Comparable")
         self.assertEqual(row["arms"]["honua"], {"p95": 8, "rps": 1, "waiting_p95_ms": 12, "receiving_p95_ms": .5,
                                                 "checked_rasters_per_second": 1, "body_bytes_per_second": 121, "output_mpix_per_second": .065536,
@@ -172,6 +174,35 @@ class RasterExportTests(unittest.TestCase):
         self.assertEqual(config["provenance"]["geoserver"]["services"]["server"]["glibc_allocator"],
                          {"MALLOC_ARENA_MAX": 2, "MALLOC_TRIM_THRESHOLD_": 131072})
         self.assertNotIn("sensitive", json.dumps(output))
+
+    def test_only_verified_production_logging_is_exported(self):
+        summary = self.summary(self.fixture.pair(1), self.fixture.pair(2))
+        first, pair = summary["groups"][0]["pairs"]
+        self.assertEqual(first["configuration_sha256"], pair["configuration_sha256"])
+        service = pair["provenance"]["geoserver"]["services"]["server"]
+        for value in (None, {**fixtures.geoserver_logging.expected_logging(), "location": "/private/secret"}):
+            if value is None:
+                service.pop("logging", None)
+            else:
+                service["logging"] = value
+            with self.assertRaisesRegex(ValueError, "logging"):
+                exporter.export(summary)
+
+        service.pop("logging")
+        pair["fairness"]["passed"] = False
+        with self.assertRaisesRegex(ValueError, "logging"):
+            exporter.export(summary)
+
+    def test_unverified_logging_exposes_only_withheld_diagnostics(self):
+        plan = self.fixture.pair(1)
+        (self.fixture.root / plan["results_dir"] / "geoserver-logging-after.json").unlink()
+        public = exporter.export(self.summary(plan))
+        group, = public["groups"]
+        pair, = group["pairs"]
+        self.assertFalse(pair["fairness_passed"])
+        self.assertTrue(group["scenarios"]["wcs/small"]["withheld"])
+        config = public["configurations"][pair["configuration_sha256"]]
+        self.assertNotIn("logging", config["provenance"]["geoserver"]["services"]["server"])
 
     def test_resource_samples_are_scoped_to_suite_and_container_lifetime(self):
         plan = self.fixture.pair(1)
