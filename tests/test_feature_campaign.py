@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from feature_contract import fingerprint, immutable_image, oracle, request_url, requires_exact_count, validate_plugin_jars
 from feature_evidence import artifact_matches, calibration_failures, calibration_sample_failures, distribution, report, summarize
 from feature_runtime import LABEL, cleanup, owned_ids
+from geoserver_logging import expected_logging
 
 
 def load(name):
@@ -123,6 +124,61 @@ class ContainerLogTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, 'disk full'):
             self.execute(exit_code=1, save=save)
         self.cleanup.assert_called_once_with('owned-arm', self.resources)
+
+
+class GsrDiagnosticLoggingTests(unittest.TestCase):
+    def execute(self, readbacks):
+        runner = load('run-feature-campaign')
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        attempt = {'server': 'geoserver', 'id': 'arm'}
+        resources = {'container': ['geoserver', 'postgis-geoserver', 'k6']}
+        manifest = {'owner': 'owned', 'protocol': 'gsr', 'corpus': {'requests': [{'id': 'page'}]},
+                    'images': {'geoserver': {'reference': 'image'}}, 'snapshot_sha256': {},
+                    'effective_compose': {'geoserver': {'services': {}}}, 'host_identity': {'docker_engine': 'a'}}
+        compose = {'services': {'k6': {'volumes': []}, 'geoserver': {'environment': {}}}}
+        logging = Mock(side_effect=readbacks)
+        cleanup = Mock()
+        preflight = Mock(side_effect=ValueError('semantic failure'))
+        with (patch.multiple(runner, make_compose=Mock(return_value=compose), wait_ready=Mock(),
+                             record_resources=Mock(return_value=resources), cleanup=cleanup,
+                             command=Mock(return_value='id'), runtime_receipt=Mock(return_value={'docker_engine': 'a'}),
+                             inspect=Mock(return_value={'NetworkSettings': {'Ports': {'8080/tcp': [{'HostPort': '1'}]}}}),
+                             runtime_jars=Mock(return_value=[]), validate_plugin_jars=Mock(return_value={}),
+                             geoserver_store=Mock(return_value={}), geoserver_logging=logging,
+                             prepare_statistics=Mock(), sql=Mock(return_value={}), validate_database=Mock(),
+                             oracle=Mock(return_value={'limit': 100, 'requests': [{'id': 'page'}]}),
+                             request_url=Mock(return_value='http://example.test'), run_k6=preflight,
+                             capture_container_log=Mock()), patch.object(subprocess, 'run')):
+            runner.execute_attempt(root, manifest, attempt, Mock())
+        self.assertEqual('failed', attempt['status'])
+        self.assertEqual(len(readbacks), logging.call_count)
+        self.assertTrue(attempt['cleaned'])
+        cleanup.assert_called_once_with('owned-arm', resources)
+        return root, attempt, preflight
+
+    def test_failed_preflight_seals_both_logging_readbacks(self):
+        root, attempt, preflight = self.execute([expected_logging(), expected_logging()])
+        preflight.assert_called_once()
+        self.assertEqual('semantic failure', attempt['error'])
+        self.assertEqual([], attempt['fairness_failures'])
+        for when in ('before', 'after'):
+            name = f'arm/geoserver-logging-{when}.json'
+            data = (root / name).read_bytes()
+            self.assertEqual(expected_logging(), json.loads(data))
+            self.assertEqual(hashlib.sha256(data).hexdigest(), attempt['artifact_sha256'][name])
+
+    def test_unavailable_readback_preserves_preflight_failure(self):
+        _, attempt, preflight = self.execute([expected_logging(), ValueError('unavailable')])
+        preflight.assert_called_once()
+        self.assertEqual('semantic failure', attempt['error'])
+        self.assertNotIn('arm/geoserver-logging-after.json', attempt['artifact_sha256'])
+        self.assertIn('unavailable', ' '.join(attempt['fairness_failures']))
+
+    def test_failed_initial_readback_is_never_retried(self):
+        _, attempt, preflight = self.execute([ValueError('wrong profile')])
+        preflight.assert_not_called()
+        self.assertEqual('wrong profile', attempt['error'])
+        self.assertNotIn('arm/geoserver-logging-after.json', attempt['artifact_sha256'])
 
 
 class FeatureCampaignTests(unittest.TestCase):

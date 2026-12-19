@@ -1220,6 +1220,8 @@ class MatrixTest(unittest.TestCase):
                                                         "image": images[server]["id"]}})
             if server == "geoserver":
                 self.save(f"{prefix}/plugins.json", plugin_receipt("3.0.3-SNAPSHOT", gsr=True))
+                for when in ("before", "after"):
+                    self.save(f"{prefix}/geoserver-logging-{when}.json", geoserver_logging.expected_logging())
             hashes = {str(p.relative_to(self.root)): suite.sha256(p) for p in (self.root / prefix).iterdir()}
             attempts.append({"cleaned": True, "database_fingerprint": suite.fingerprint(database),
                              "id": prefix, "server": server, "repetition": 1, "artifact_sha256": hashes,
@@ -1294,6 +1296,27 @@ class MatrixTest(unittest.TestCase):
         self.save("attempts.json", attempts)
         with self.assertRaisesRegex(ValueError, "Missing GeoServer JAR inventory"):
             suite.invalid_feature(self.root, self.jobs)
+
+    def test_failed_gsr_preflight_requires_sealed_production_logging(self):
+        _, attempts, _ = self.gsr_diagnostics()
+        attempt = attempts[1]
+        hashes = attempt["artifact_sha256"]
+        suite.invalid_feature(self.root, self.jobs)
+        for when in ("before", "after"):
+            name = f"{attempt['id']}/geoserver-logging-{when}.json"
+            digest = hashes.pop(name)
+            for state in ("unsealed", "modified", "wrong profile"):
+                if state == "modified":
+                    self.save(name, dict(geoserver_logging.expected_logging(), stdOutLogging=False))
+                    hashes[name] = digest
+                if state == "wrong profile":
+                    hashes[name] = suite.sha256(self.root / name)
+                self.save("attempts.json", attempts)
+                with self.subTest(when=when, state=state), self.assertRaisesRegex(ValueError, "GeoServer logging"):
+                    suite.invalid_feature(self.root, self.jobs)
+            hashes[name] = suite.sha256(self.save(name, geoserver_logging.expected_logging()))
+        self.save("attempts.json", attempts)
+        suite.invalid_feature(self.root, self.jobs)
 
     def test_failed_gsr_preflight_belongs_to_measured_images_and_harness(self):
         self.gsr_diagnostics()
@@ -1461,6 +1484,10 @@ class MatrixTest(unittest.TestCase):
         replace("geoserver-container.log", heap + "\n\tat org.geoserver.gsr.api.map.QueryController.query(...)")
         result = suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
         self.assertEqual(result["matched"], 110)
+        replace("geoserver-logging-after.json", dict(geoserver_logging.expected_logging(), stdOutLogging=False))
+        with self.assertRaisesRegex(ValueError, "GeoServer logging"):
+            suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
+        replace("geoserver-logging-after.json", geoserver_logging.expected_logging())
         replace("preflight.log", json.dumps(timeout) + '\n{"msg":"PREFLIGHT []"}')
         with self.assertRaisesRegex(ValueError, "unexpected semantic preflight"):
             suite.gsr_heap_failure(self.root, manifest, attempt, corpus)
@@ -1557,6 +1584,12 @@ class MatrixTest(unittest.TestCase):
                     suite.fatal_feature([first, self.root], self.jobs)
         result = suite.fatal_feature([first, self.root], self.jobs)
         self.assertEqual(result["failures"][1]["returned"], 101)
+        put(geoserver, "geoserver-logging-before.json", dict(geoserver_logging.expected_logging(), stdOutLogging=False))
+        self.save("attempts.json", attempts)
+        with self.assertRaisesRegex(ValueError, "GeoServer logging"):
+            suite.fatal_feature([first, self.root], self.jobs)
+        put(geoserver, "geoserver-logging-before.json", geoserver_logging.expected_logging())
+        self.save("attempts.json", attempts)
         original = body.read_bytes()
         body.write_bytes(original + b" ")
         with self.assertRaisesRegex(ValueError, "modified"):
