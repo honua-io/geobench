@@ -80,7 +80,7 @@ from feature_runtime import (
 )
 from feature_sql_evidence import source_trace_options, validate_source_trace
 from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
-from geoserver_logging import geoserver_logging
+from geoserver_logging import geoserver_logging, require_geoserver_logging_env
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped
 
@@ -327,6 +327,8 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
     result = {"docker_engine": docker_engine_identity(), **local_observer_placement()}
     for name, identity in ids.items():
         info = inspect(identity)
+        if name == "geoserver":
+            require_geoserver_logging_env(info["Config"].get("Env"))
         role = "postgis" if name.startswith("postgis-") else name
         result[name] = {"container": identity, "image": info["Image"],
                         "cpus": info["HostConfig"]["NanoCpus"] / 1e9,

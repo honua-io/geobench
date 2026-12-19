@@ -32,7 +32,7 @@ def _check_control(key, value):
 
 
 def _check_java_options(options):
-    if not isinstance(options, str):
+    if not isinstance(options, str) or "\0" in options:
         raise ValueError("invalid GeoServer logging options")
     for option in options.replace('"', "").replace("'", "").split():
         if option.startswith("-D"):
