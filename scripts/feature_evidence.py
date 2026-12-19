@@ -506,7 +506,7 @@ def verify_ogc_database(directory, manifest, attempt):
 
 
 def geoserver_logging_failures(directory, attempt):
-    """Check the values as well as the arm-local digests checked by both report paths."""
+    """Verify arm-local values and digests even on independent replay of a saved report."""
     if attempt["server"] != "geoserver":
         return []
     failures = []
@@ -518,6 +518,8 @@ def geoserver_logging_failures(directory, attempt):
             if (key not in attempt.get("artifact_sha256", {}) or path.parent.parent != root
                     or path.parent.is_symlink() or path.is_symlink()):
                 raise ValueError("missing attempt-local receipt")
+            if not artifact_matches(path, attempt["artifact_sha256"][key]):
+                raise ValueError("receipt digest mismatch")
             require_geoserver_logging(_load_json(path))
         except (OSError, ValueError, TypeError) as exc:
             failures.append(f"{attempt['id']}: invalid GeoServer logging {when}: {exc}")

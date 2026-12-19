@@ -21,6 +21,7 @@ from feature_evidence import (
     artifact_matches,
     balanced_calibration,
     calibration_failures,
+    geoserver_logging_failures,
 )
 from feature_runtime import validate_ogc_work_mem
 from geoserver_plugins import plugin_inventory
@@ -151,6 +152,8 @@ def verify_attempts(directory, report, order, protocol, *, allow_accounted=False
         require((a["status"] == "passed" or (recorded and a["status"] == "invalid_measurements"))
                 and not a.get("fairness_failures"), "Attempt failed")
         if a["server"] == "geoserver":
+            failures = geoserver_logging_failures(directory, a)
+            require(not failures, f"Invalid GeoServer logging evidence: {failures}")
             identities.append(plugin_identity(directory, a, protocol))
     if identities:
         # Each ledger is checked separately. Anchor isolated and measured runs
