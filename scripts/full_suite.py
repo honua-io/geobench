@@ -76,6 +76,8 @@ from feature_contract import (
     request_url,
 )
 from feature_runtime import validate_ogc_work_mem
+from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
+from geoserver_logging import require_geoserver_logging
 from geoserver_plugins import plugin_inventory
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
@@ -515,6 +517,17 @@ def check_benchmark_log(directory, server, track, name, receipt):
             and receipt["log_sha256"] == sha256(path), f"missing or changed k6 log for {name}")
 
 
+def verified_geoserver_logging(directory, metadata):
+    profile = metadata.get("server_tuning", {}).get("geoserver", {}).get("logging_profile")
+    require(profile == GEOSERVER_LOGGING_PROFILE, "missing or incorrect GeoServer logging profile")
+    for stage in ("before", "after"):
+        path = directory / f"geoserver-logging-{stage}.json"
+        require(path.is_file() and not path.is_symlink(), f"missing GeoServer logging evidence {stage} measurement")
+        receipt = load(path)
+        require_geoserver_logging(receipt)
+    return receipt
+
+
 def benchmark(directory, jobs, cpus=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
@@ -524,6 +537,7 @@ def benchmark(directory, jobs, cpus=None):
                                    "max_connection_pool_size": 6, "min_connection_pool_size": 3,
                                    "adaptive_admission_enabled": False, "response_caching_enabled": False})
     check_fields(tuning["geoserver"], {"max_connections": 6, "min_connections": 3})
+    verified_geoserver_logging(directory, metadata)
     generator = metadata["load_generator"]
     check_fields(generator, {"mode": "ssh", "cpus": cpus or PLAN["generator_cpus"]})
     check_isolation(generator)
@@ -660,6 +674,7 @@ def raster_pair(directory, pair, hashes, *, counts=None):
         runtime = load(directory / f"{server}-runtime.json")
         require(isinstance(runtime, dict) and runtime.get("geobench_dirty") is False,
                 f"missing or dirty GeoTIFF harness state for {server}")
+    verified_geoserver_logging(directory, metadata)
     failures, reasons, deliveries, modes = {}, [], [], set()
     for server in SERVERS:
         shapes = load(directory / f"{server}-response-shapes.json")["entries"]
@@ -935,6 +950,7 @@ def replay_wms(directory, cpus, *, calibration=False, control_vu=None, block_has
                            "clients": spec["clients"], "resource_errors": [], "resources_after": summary["resources_before"],
                            "generator": load(directory / "generator.json")})
     settings = {**replay["GS_SETTINGS"], "EXTRA_JAVA_OPTS": "-Xms2g -Xmx2g -XX:+UseG1GC"}
+    require_geoserver_logging(summary["resources_after"]["geoserver"].get("logging"))
     require(not replay["resource_errors"](summary["resources_before"], geoserver_settings=settings),
             "invalid WMS app or database budget")
     generator = summary["generator"]
@@ -1654,6 +1670,7 @@ def benchmark_identity(directory, metadata):
                    or bool(benchmark_config.GSR_TRACKS.intersection(metadata["tests"])))
             _, jars = plugin_inventory(service.get("jar_sha256"), "gsr" if gsr else "ogc")
             service["jar_sha256"] = list(jars)
+            service["logging"] = verified_geoserver_logging(directory, metadata)
     for field in ("geobench_commit", "dataset_sha256", "geobench_dirty"):
         require(runtimes[0][field] == runtimes[1][field], f"unmatched {field}")
     return {

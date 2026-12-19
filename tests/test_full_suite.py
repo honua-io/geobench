@@ -19,6 +19,7 @@ from plugin_fixture import plugin_receipt
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
 import full_suite_readiness as readiness
+import geoserver_logging
 import raster_product_checks as raster
 
 
@@ -205,7 +206,7 @@ class MatrixTest(unittest.TestCase):
     def benchmark_metadata(self, *, gsr=False):
         images = {key: "sha256:" + str(i) * 64 for i, key in enumerate((*suite.SERVERS, "postgis", "k6"))}
         metadata = {"tests": {"pagination": {}}, "server_images": images,
-                    "server_tuning": {"geoserver": {"gsr_enabled": gsr}},
+                    "server_tuning": {"geoserver": {"gsr_enabled": gsr, "logging_profile": geoserver_logging.PROFILE}},
                     "load_generator": {"cpus": 4, "generator_boot_id": "original"}}
         for server in suite.SERVERS:
             services = {key: {"configured_image": images[kind], "image_id": images[kind]}
@@ -213,9 +214,35 @@ class MatrixTest(unittest.TestCase):
             if server == "geoserver":
                 plugins = plugin_receipt("3.0.3-SNAPSHOT", gsr=True) if gsr else plugin_receipt()
                 services[server]["jar_sha256"] = plugins["sha256"]
+                for stage in ("before", "after"):
+                    self.save(f"geoserver-logging-{stage}.json", geoserver_logging.expected_logging())
             self.save(f"{server}-runtime.json", {"geobench_dirty": False, "geobench_commit": "a" * 40,
                                                "dataset_sha256": "b" * 64, "services": services})
         return metadata
+
+    def test_standard_and_geotiff_require_both_verified_logging_receipts(self):
+        metadata = self.benchmark_metadata()
+        self.save("benchmark-metadata.json", {**metadata, "servers": suite.SERVERS})
+        identity = suite.benchmark_identity(self.root, metadata)
+        service = identity["services"][suite.SERVERS.index("geoserver")]["geoserver"]
+        self.assertEqual(service["logging"], geoserver_logging.expected_logging())
+        metadata["server_tuning"]["geoserver"]["logging_profile"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "logging"):
+            suite.benchmark_identity(self.root, metadata)
+        metadata["server_tuning"]["geoserver"]["logging_profile"] = geoserver_logging.PROFILE
+        for stage in ("before", "after"):
+            path = self.root / f"geoserver-logging-{stage}.json"
+            for data in (None, {**geoserver_logging.expected_logging(), "stdOutLogging": 1}):
+                if data is None:
+                    path.unlink()
+                else:
+                    self.save(path, data)
+                with self.subTest(stage=stage, data=data):
+                    with self.assertRaisesRegex(ValueError, "logging"):
+                        suite.benchmark_identity(self.root, metadata)
+                    with self.assertRaisesRegex(ValueError, "logging"):
+                        suite.raster_pair(self.root, {"servers": suite.SERVERS}, set())
+            self.save(path, geoserver_logging.expected_logging())
 
     def test_standard_inventory_must_match_calibrated_jars_regardless_of_find_order(self):
         metadata = self.benchmark_metadata()

@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -29,6 +30,23 @@ EXPECTED = {
 
 
 class TestGeoServerLogging(unittest.TestCase):
+    def test_standard_runner_never_certifies_old_results_or_overwrites_receipts(self):
+        for name in ("geoserver-pagination-run1.json", "geoserver-logging-before.json", "geoserver-logging-after.json"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                results = root / "results" / "existing"
+                results.mkdir(parents=True)
+                (results / name).write_text("prior")
+                runner = root / "scripts" / "run-benchmark.sh"
+                runner.parent.mkdir()
+                runner.write_bytes((ROOT / "scripts" / runner.name).read_bytes())
+                env = {"PATH": os.defpath, "RESULT_TIMESTAMP": "existing", "RESUME_EXISTING": "1",
+                       "SERVERS": "honua geoserver", "TESTS": "pagination"}
+                result = subprocess.run(["bash", runner], env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("fresh result directory", result.stderr)
+                self.assertEqual((results / name).read_text(), "prior")
+
     def test_receipt_requires_exact_stock_profile_and_diagnostics(self):
         logging.require_geoserver_logging(EXPECTED)
         for invalid in [None, "PRODUCTION_LOGGING", {}, {**EXPECTED, "password": "secret"},

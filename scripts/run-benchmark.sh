@@ -20,6 +20,14 @@ fi
 TIMESTAMP="${RESULT_TIMESTAMP:-$(date +%Y%m%d-%H%M%S)}"
 RESULTS_DIR="${PROJECT_DIR}/results/${TIMESTAMP}"
 IFS=' ' read -r -a SERVERS <<< "${SERVERS:-honua geoserver qgis}"
+# Fresh observations cannot certify measurements from a previous container.
+if [[ " ${SERVERS[*]} " == *" geoserver "* ]] && {
+  compgen -G "${RESULTS_DIR}/geoserver-*-run*.json" >/dev/null ||
+    compgen -G "${RESULTS_DIR}/geoserver-logging-*.json" >/dev/null
+}; then
+  echo "GeoServer logging verification needs a fresh result directory" >&2
+  exit 2
+fi
 if [ -n "${TESTS:-}" ]; then
   IFS=' ' read -r -a TESTS <<< "${TESTS}"
 else
@@ -533,12 +541,16 @@ run_adapter() {
   local server="$1"
   local adapter="${PROJECT_DIR}/adapters/${server}/setup.sh"
   if [ ! -f "${adapter}" ]; then
+    if [ "${server}" = geoserver ]; then
+      echo "  Missing GeoServer setup adapter" >&2
+      return 1
+    fi
     echo "  No adapter for ${server}, skipping"
     return 0
   fi
 
   echo "  Running ${server} adapter..."
-  # Run adapter from inside k6 container (has network access to all services)
+  # Adapters run on the host, through the published ports.
   case "${server}" in
     honua)
       # Honua needs psql for feature import — run from host with mapped port
@@ -566,6 +578,11 @@ run_adapter() {
       bash "${adapter}" 2>&1 | sed 's/^/    /'
       ;;
   esac
+}
+
+record_geoserver_logging() {
+  GS_URL="http://localhost:${GEOSERVER_PORT:-8082}" \
+    python3 -B "${SCRIPT_DIR}/geoserver_logging.py" --output "${RESULTS_DIR}/geoserver-logging-$1.json"
 }
 
 run_response_shape_audit() {
@@ -625,6 +642,7 @@ write_run_metadata() {
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
   PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
+from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
 from point_query_evidence import query_env
 import json
 import os
@@ -778,6 +796,7 @@ metadata = {
             "number_matched_policy": os.environ.get("HONUA_NUMBER_MATCHED_POLICY", "OmitWhenExpensive"),
         },
         "geoserver": {
+            "logging_profile": GEOSERVER_LOGGING_PROFILE,
             "gsr_enabled": env_bool("GEOBENCH_GEOSERVER_GSR_ENABLED"),
             "max_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_CONNECTIONS", "6")),
             "min_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MIN_CONNECTIONS", "3")),
@@ -870,6 +889,9 @@ for server in "${SERVERS[@]}"; do
   # 2. Run adapter
   echo "[2/4] Setting up ${server}..."
   run_adapter "${server}"
+  if [ "${server}" = geoserver ]; then
+    record_geoserver_logging before
+  fi
   if [ "${server}" = honua ] && [[ " ${TESTS[*]} " == *" wcs "* ]]; then
     HONUA_WCS_COVERAGE="$(jq -er '.wcs_coverage' "${RESULTS_DIR}/honua-raster-publication.json")"
     export HONUA_WCS_COVERAGE
@@ -961,6 +983,10 @@ for server in "${SERVERS[@]}"; do
       fi
     done
   done
+
+  if [ "${server}" = geoserver ]; then
+    record_geoserver_logging after
+  fi
 
   # 4. Tear down completely — release all resources
   echo ""

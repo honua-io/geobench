@@ -90,6 +90,9 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                 scripts.mkdir()
                 harness = scripts / "run-benchmark.sh"
                 harness.write_bytes((SCRIPTS / harness.name).read_bytes())
+                adapter = root / "adapters/geoserver/setup.sh"
+                adapter.parent.mkdir(parents=True)
+                adapter.write_text("echo setup >> events\n")
                 stubs = {
                     "curl": "exit 0",
                     "mock-k6": """
@@ -108,6 +111,8 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                     "python3": """
                         case "$*" in
                           *"benchmark_remote_k6.py run "*) exec mock-k6 ;;
+                          *geoserver-logging-before.json*) echo before >> events ;;
+                          *geoserver-logging-after.json*) echo after >> events ;;
                           *k6_results.py*) exit "$VALIDATOR" ;;
                           *geoserver_wms_signals.py*) echo signals >> events; echo PRIVATE >&2; exit 2 ;;
                         esac
@@ -128,8 +133,14 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                                         timeout=10, check=False)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 events = (root / "events").read_text().splitlines()
+                if server == "geoserver":
+                    self.assertEqual(events[:3], ["setup", "before", "k6"])
+                    self.assertEqual(events.count("after"), int(expected == 0))
+                else:
+                    self.assertNotIn("before", events)
+                    self.assertNotIn("after", events)
                 after_k6 = events[events.index("k6") + 1:]
                 self.assertEqual(after_k6.count("signals"), int(capture))
-                self.assertEqual(after_k6[:2] if capture else after_k6[:1],
-                                 ["signals", "down"] if capture else ["down"])
+                order = ["signals", "down"] if capture else ["after", "down"] if expected == 0 else ["down"]
+                self.assertEqual(after_k6[:len(order)], order)
                 self.assertNotIn("PRIVATE", result.stderr)
