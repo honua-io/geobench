@@ -92,9 +92,10 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                 harness.write_bytes((SCRIPTS / harness.name).read_bytes())
                 adapter = root / "adapters/geoserver/setup.sh"
                 adapter.parent.mkdir(parents=True)
-                adapter.write_text("echo setup >> events\n")
+                adapter.write_text('echo "setup $GS_URL" >> events\n')
+                (scripts / "response-shape-audit.py").touch()
                 stubs = {
-                    "curl": "exit 0",
+                    "curl": 'echo "$*" >> probes',
                     "mock-k6": """
                         echo k6 >> events
                         echo checks
@@ -104,15 +105,16 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                     "docker": """
                         case "$*" in
                           *" k6 k6 run "*) exec mock-k6 ;;
-                          *" port "*) echo 127.0.0.1:8082 ;;
+                          *" port "*) echo 0.0.0.0:39127; echo '[::]:39127' ;;
                           *" down "*) echo down >> events ;;
                         esac
                     """,
                     "python3": """
                         case "$*" in
                           *"benchmark_remote_k6.py run "*) exec mock-k6 ;;
-                          *geoserver-logging-before.json*) echo before >> events ;;
-                          *geoserver-logging-after.json*) echo after >> events ;;
+                          *geoserver-logging-before.json*) echo "before $GS_URL" >> events ;;
+                          *geoserver-logging-after.json*) echo "after $GS_URL" >> events ;;
+                          *response-shape-audit.py*) echo "$GEOSERVER_URL" > audit ;;
                           *k6_results.py*) exit "$VALIDATOR" ;;
                           *geoserver_wms_signals.py*) echo signals >> events; echo PRIVATE >&2; exit 2 ;;
                         esac
@@ -125,6 +127,7 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                 env = {
                     "PATH": f"{root}:{os.defpath}", "SERVERS": server, "TESTS": track, "RUNS": "1",
                     "MOCK_RESULT": f"results/mock/{server}-{track}-run1.json",
+                    "GEOSERVER_URL": "http://localhost:39999", "AUDIT_SHAPES": "1",
                     "RESULT_TIMESTAMP": "mock", "K6_STATUS": str(k6), "VALIDATOR": str(validator),
                 }
                 if remote:
@@ -134,14 +137,18 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 events = (root / "events").read_text().splitlines()
                 if server == "geoserver":
-                    self.assertEqual(events[:4], ["down", "setup", "before", "k6"])
-                    self.assertEqual(events.count("after"), int(expected == 0))
+                    base = "http://127.0.0.1:39127"
+                    self.assertIn(base + "/geoserver/ogc/features/", (root / "probes").read_text())
+                    self.assertEqual(events[:4], ["down", f"setup {base}", f"before {base}", "k6"])
+                    self.assertEqual(events.count(f"after {base}"), int(expected == 0))
+                    if expected == 0:
+                        self.assertEqual((root / "audit").read_text().strip(), base)
                 else:
                     self.assertEqual(events[:2], ["down", "k6"])
                     self.assertNotIn("before", events)
                     self.assertNotIn("after", events)
                 after_k6 = events[events.index("k6") + 1:]
                 self.assertEqual(after_k6.count("signals"), int(capture))
-                order = ["signals", "down"] if capture else ["after", "down"] if expected == 0 else ["down"]
+                order = ["signals", "down"] if capture else [f"after {base}", "down"] if expected == 0 else ["down"]
                 self.assertEqual(after_k6[:len(order)], order)
                 self.assertNotIn("PRIVATE", result.stderr)
