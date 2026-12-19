@@ -30,7 +30,8 @@ def wms(cpus, vu=16):
     trial["generator"]["identity"]["python_sha256"] = "4" * 64
     trial["bases"] = {"honua": "http://sut:8080", "geoserver": "http://sut:8081"}
     trial["resources_before"] = {
-        role: {"image_id": "sha256:" + "a" * 64, "container_id": "control"}
+        role: {**trial["resources_before"].get(role, {}),
+               "image_id": "sha256:" + "a" * 64, "container_id": "control"}
         for role in ("honua", "geoserver", "honua-db", "geoserver-db")
     }
     trial["resources_after"] = copy.deepcopy(trial["resources_before"])
@@ -57,7 +58,7 @@ def geotiff(cpus, vu=16):
         pair["workload"] = {"wcs": {"vus": vu, "selected_scenarios": ["small", "large"], "timeout_seconds": 10}}
         for server in pair["provenance"].values():
             server["geobench_dirty"] = False
-            server["services"]["server"] = {"image_id": "sha256:" + "a" * 64}
+            server["services"].setdefault("server", {})["image_id"] = "sha256:" + "a" * 64
         for scenario in pair["scenarios"].values():
             scenario["product_sha256"] = "b" * 64
     return trial
