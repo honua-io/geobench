@@ -134,9 +134,10 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 events = (root / "events").read_text().splitlines()
                 if server == "geoserver":
-                    self.assertEqual(events[:3], ["setup", "before", "k6"])
+                    self.assertEqual(events[:4], ["down", "setup", "before", "k6"])
                     self.assertEqual(events.count("after"), int(expected == 0))
                 else:
+                    self.assertEqual(events[:2], ["down", "k6"])
                     self.assertNotIn("before", events)
                     self.assertNotIn("after", events)
                 after_k6 = events[events.index("k6") + 1:]
