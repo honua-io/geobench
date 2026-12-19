@@ -26,6 +26,12 @@
     "memory": "4g"
   },
   "configTier": "bounded-baseline",
+  "logging": {
+    "profile": "geoserver-production-v1",
+    "level": "PRODUCTION_LOGGING.xml",
+    "stdOutLogging": true,
+    "sha256": "d3ab7d61a32dad96d7b597f9cb33af9ec60f1028ec196c5eb85ee6c57d0f791e"
+  },
   "jvmFlags": "-Xms2g -Xmx2g -XX:+UseG1GC",
   "extensions": {
     "stable": [

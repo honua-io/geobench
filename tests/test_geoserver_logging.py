@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -48,6 +49,8 @@ class TestGeoServerLogging(unittest.TestCase):
                 self.assertEqual((results / name).read_text(), "prior")
 
     def test_receipt_requires_exact_stock_profile_and_diagnostics(self):
+        card = json.loads((ROOT / "system-cards/geoserver.json").read_text())
+        self.assertEqual(card["logging"], EXPECTED)
         logging.require_geoserver_logging(EXPECTED)
         for invalid in [None, "PRODUCTION_LOGGING", {}, {**EXPECTED, "password": "secret"},
                         {**EXPECTED, "profile": "geoserver-production-v0"},

@@ -51,6 +51,25 @@ Results can be reported at multiple named profiles:
 Every published result must name the profile and disclose exact server settings in report metadata.
 Do not describe a tuned profile as the bounded baseline if active database budgets differ.
 
+### Application logging
+
+Both servers suppress routine request logs during the bounded comparison. Honua uses
+`HONUA_BENCHMARK_QUIET_LOGS=true`. Before publishing layers, the GeoServer adapter uses
+the [logging API](https://docs.geoserver.org/latest/en/user/rest/api/logging.html) to select
+the [stock production profile](https://github.com/geoserver/geoserver/blob/b7a3cd39a088dc70f29a1928b9f072ea3e3d477b/src/main/src/main/resources/PRODUCTION_LOGGING.xml).
+This profile sets the root, GeoServer and GeoTools loggers to WARN and Spring and GeoWebCache
+to ERROR. Console and rolling file diagnostics remain enabled.
+
+GeoBench calls this setting `geoserver-production-v1`. Before activating the profile,
+the adapter checks its SHA-256 against the value pinned in `scripts/geoserver_logging.py`
+and documented in `system-cards/geoserver.json`. The runners
+read the active level, console setting and profile digest before and after measurement,
+outside timed requests. Standard and GeoTIFF runs save `geoserver-logging-before.json`
+and `geoserver-logging-after.json`. WMS raster runs include these observations in each
+GeoServer resource snapshot. Missing or changed settings invalidate a comparison.
+Use a fresh results directory for GeoServer. Earlier measurements cannot be certified
+by inspecting a new container.
+
 ## Warmup Protocol
 
 By default, every test category begins with a 60-second warmup phase under sustained load before
