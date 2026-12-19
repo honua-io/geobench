@@ -217,10 +217,22 @@ def check_origins(bases, snapshot, sut_host=None):
 def check_memory_logs(snapshot, since):
     # A managed heap failure may not kill the container or fail an HTTP request.
     errors = []
+    markers = (b"OutOfMemoryError", b"OutOfMemoryException", b"Out of memory.")
+    overlap = max(map(len, markers)) - 1
     for arm in LAYERS:
-        logs = subprocess.check_output(["docker", "logs", "--since", since, snapshot[arm]["container_id"]],
-                                       stderr=subprocess.STDOUT)
-        if b"OutOfMemoryError" in logs or b"OutOfMemoryException" in logs or b"Out of memory." in logs:
+        args = ["docker", "logs", "--since", since, snapshot[arm]["container_id"]]
+        tail = b""
+        failed = False
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            while chunk := process.stdout.read(256 * 1024):
+                # Keep boundary-spanning markers detectable and drain even after a match.
+                if not failed:
+                    block = tail + chunk
+                    failed = any(marker in block for marker in markers)
+                    tail = block[-overlap:]
+            if status := process.wait():
+                raise subprocess.CalledProcessError(status, args)
+        if failed:
             errors.append(f"{arm} logged a memory failure during replay")
     return errors
 
