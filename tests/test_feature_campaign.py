@@ -321,6 +321,88 @@ payload.features[0].properties.objectid=1;
 assert.equal(check(payload),'unexpected attribute');
 '''], cwd=ROOT, check=True)
 
+    def test_ogc_rejects_conflicting_totals_and_error_envelopes(self):
+        subprocess.run(['node', '--input-type=module', '-e', r'''
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const source = fs.readFileSync('src/tests/feature-validation.js');
+const {validateFeatureResponse} = await import('data:text/javascript;base64,' + source.toString('base64'));
+const geometry = {type:'Point', coordinates:[1,2]};
+const expected = {features:[{id:1,geometry}], matched:1250};
+const page = {type:'FeatureCollection', numberMatched:1250, numberReturned:1,
+ features:[{type:'Feature', id:'bench_points.1', properties:{}, geometry}]};
+const check = (extra, requireExactCount=true) =>
+ validateFeatureResponse({...page,...extra}, expected, 'ogc', [], {requireExactCount});
+assert.equal(check({totalFeatures:1250}), null);
+assert.equal(check({numberReturned:undefined}), null);
+assert.equal(check({numberMatched:undefined}, false), null);
+assert.ok(check({numberMatched:undefined, totalFeatures:1250}));
+assert.ok(check({numberMatched:undefined, totalFeatures:1}, false));
+for (const totalFeatures of [1, 1249, '1250', 'unknown', null]) assert.ok(check({totalFeatures}));
+for (const extra of [{numberReturned:1250}, {exceptions:[{text:'failed'}]}, {error:null}]) {
+ assert.ok(check(extra));
+}
+'''], cwd=ROOT, check=True)
+
+    def test_ogc_headers_checked_on_preflight_sampled_and_binary_responses(self):
+        subprocess.run(['node', '--input-type=module', '-e', r'''
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const validator = fs.readFileSync('src/tests/feature-validation.js');
+const validation = await import('data:text/javascript;base64,' + validator.toString('base64'));
+const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
+ .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+const request = {id:'reproject-3857', url:'http://test', output_crs:'EPSG:3857', expected:{features:[],matched:0}};
+const config = {scenario:request.id, requests:[request], fields:[], protocol:'ogc', duration:1, phase:'measurement', vus:1};
+const payload = {type:'FeatureCollection',features:[],numberMatched:0};
+const body = JSON.stringify(payload);
+const mercator = 'http://www.opengis.net/def/crs/EPSG/0/3857';
+const geographic = '<http://www.opengis.net/def/crs/OGC/1.3/CRS84>';
+const json = {'content-type':'Application/Geo+JSON; charset=UTF-8'};
+let headers = {...json,'Content-CRS':'<' + mercator + '>'};
+let invalid;
+let preflight;
+class Metric {
+ constructor(name) {this.name=name;}
+ add(value) {if (this.name==='feature_invalid') invalid=value;}
+}
+const exec = {scenario:{progress:0.5,iterationInTest:0}};
+const context = {...validation,exec,__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),
+ Counter:Metric,Trend:Metric,console:{log(line){preflight=JSON.parse(line.slice('PREFLIGHT '.length))[0];},error(){}},
+ http:{get:(_,opts)=>({status:200,headers,body:opts.responseType==='text'?body:new ArrayBuffer(body.length),
+ json:()=>{assert.equal(opts.responseType,'text');return payload;}})}};
+vm.runInNewContext(source, context);
+const data = context.setup();
+assert.equal(preflight.failureHeaders, undefined);
+headers = {...json, 'Content-CRS':'x'.repeat(500), 'Set-Cookie':'private'};
+assert.throws(()=>context.setup(), /Corpus validation failed/);
+assert.deepEqual(preflight.failureHeaders, {contentType:json['content-type'], contentCrs:'x'.repeat(160)});
+headers = {...json,'Content-CRS':'<' + mercator + '>'};
+for (const [valid, cases] of [
+ [true, [headers, {'Content-Type':'application/json'}, {...json,'content-crs':mercator}]],
+ [false, [{}, {'Content-Type':'application/jsonp'}, {'Content-Type':'text/plain; note=application/geo+json'},
+          ...[geographic,'','<' + mercator,mercator + ', ' + geographic].map(crs=>({...json,'Content-Crs':crs}))]],
+]) {
+ for (headers of cases) {
+  if (valid) context.setup();
+  else assert.throws(()=>context.setup(), /Corpus validation failed/);
+  for (const iteration of [0,1]) {
+   exec.scenario.iterationInTest=iteration;
+   invalid=undefined;
+   context.iterate(data);
+   assert.equal(invalid, valid ? 0 : 1, JSON.stringify({headers,iteration}));
+  }
+ }
+}
+headers = {...json,'Content-Crs':geographic};
+const defaultRequest = {...request,output_crs:undefined,bbox_crs:'EPSG:3857'};
+assert.equal(context.query(defaultRequest,true,0).failure, null);
+headers = {...json,'Content-Crs':mercator};
+assert.ok(context.query(defaultRequest,false,0).failure);
+'''], cwd=ROOT, check=True)
+
     def test_k6_completion_boundary_uses_executor_progress_not_wall_clock(self):
         subprocess.run(['node', '--input-type=module', '-e', r'''
 import fs from 'node:fs';
@@ -336,7 +418,8 @@ let finish=0.5;
 class Metric { constructor(name) {this.name=name;} add(value,tags) {records.push({name:this.name,value,tags});} }
 const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config),Counter:Metric,Trend:Metric,
  validateFeatureResponse:()=>null, console, Date:{now:()=>{throw Error('wall clock used');}},
- http:{get:()=>{exec.scenario.progress=finish;return {status:200,headers:{},json:()=>({type:'FeatureCollection',features:[]})};}}};
+ http:{get:()=>{exec.scenario.progress=finish;return {status:200,headers:{'Content-Type':'application/json'},
+ json:()=>({type:'FeatureCollection',features:[]})};}}};
 vm.runInNewContext(source+';this.iterate=iterate;', context);
 context.iterate();
 assert.ok(Math.abs(records.find(r=>r.name==='feature_latency').value-100)<1e-8);

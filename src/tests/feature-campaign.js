@@ -2,7 +2,7 @@ import http from 'k6/http';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
-import { validateFeatureResponse } from './feature-validation.js';
+import { validContentCrs, validateFeatureResponse } from './feature-validation.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
 // The v2 oracle can contain hundreds of thousands of vertices. Only materialize
@@ -40,19 +40,19 @@ export const options = {
   systemTags: ['scenario', 'status'],
 };
 
-function headerValue(headers, name) {
-  if (!headers) return '';
+function headerValue(headers, name, absent = '') {
+  if (!headers) return absent;
   if (headers[name] !== undefined) return String(headers[name]);
   const lower = name.toLowerCase();
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === lower) return String(headers[key]);
   }
-  return '';
+  return absent;
 }
 
 function isJsonContentType(contentType) {
-  const normalized = contentType.toLowerCase();
-  return normalized.includes('application/geo+json') || normalized.includes('application/json');
+  const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+  return mediaType === 'application/geo+json' || mediaType === 'application/json';
 }
 
 function responseByteLength(response) {
@@ -82,20 +82,23 @@ function query(request, fullValidate, expectedBytes) {
   const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
   if (!allowedEncodings.has(encoding)) failure = failure || 'unexpected compression';
   const contentType = headerValue(response.headers, 'Content-Type');
+  if ((config.protocol === 'ogc' || !fullValidate || contentType) && !isJsonContentType(contentType)) {
+    failure = failure || 'unexpected content-type';
+  }
+  if (!failure && config.protocol === 'ogc') {
+    // Content-Crs is optional here and describes the output even when bbox-crs differs.
+    const crs = headerValue(response.headers, 'Content-Crs', null);
+    if (crs !== null && !validContentCrs(crs, request.output_crs)) failure = 'wrong Content-Crs';
+  }
   let payload;
   const bytes = responseByteLength(response);
-  const requestFields = request.fields || config.fields;
-  if (fullValidate) {
-    if (contentType && !isJsonContentType(contentType)) failure = failure || 'unexpected content-type';
-    if (!failure) {
-      try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
-      const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
-      failure = failure || validateFeatureResponse(payload, expected, config.protocol, requestFields,
-        {outputCrs: request.output_crs, requireExactCount});
-    }
+  if (!failure && fullValidate) {
+    try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
+    const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
+    failure = failure || validateFeatureResponse(payload, expected, config.protocol, request.fields || config.fields,
+      {outputCrs: request.output_crs, requireExactCount});
   } else if (!failure) {
-    if (!isJsonContentType(contentType)) failure = 'unexpected content-type';
-    else if (bytes <= 0) failure = 'empty response body';
+    if (bytes <= 0) failure = 'empty response body';
     else if (expectedBytes > 0 && bytes < Math.max(2, Math.floor(expectedBytes * 0.9) - 64)) failure = 'truncated response body';
   }
   return {response, failure, payload, bytes};
@@ -110,6 +113,10 @@ export function setup() {
       returned: result.payload && Array.isArray(result.payload.features) ? result.payload.features.length : undefined,
       expected: sharedExpected ? request.expected_count : request.expected && request.expected.features.length,
       failureBody: result.failure ? String(result.response.body).slice(0, 500) : undefined,
+      failureHeaders: result.failure ? {
+        contentType: headerValue(result.response.headers, 'Content-Type').slice(0, 160),
+        contentCrs: headerValue(result.response.headers, 'Content-Crs').slice(0, 160),
+      } : undefined,
       countMetadata: result.payload && typeof result.payload.numberMatched,
       encoding: headerValue(result.response.headers, 'Content-Encoding') || 'identity'};
   });

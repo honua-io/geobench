@@ -176,7 +176,7 @@ class Metric {add() {}}
 const context = {__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),Counter:Metric,Trend:Metric,
  exec:{scenario:{progress:0.5,iterationInTest:0}},console:{log:()=>{},error:()=>{}},validateFeatureResponse,
  http:{get:url=>{called.push(url);const selected=url==='http://reverse'&&!ignoreSort?[...rows].reverse():rows;
- return {status:200,headers:{},json:()=>({type:'FeatureCollection',numberMatched:2,
+ return {status:200,headers:{'Content-Type':'application/geo+json'},json:()=>({type:'FeatureCollection',numberMatched:2,
  features:selected.map(r=>({type:'Feature',id:r.id,properties:{},geometry:r.geometry}))})};}}};
 vm.runInNewContext(source+';this.iterate=iterate;',context);
 assert.throws(()=>context.setup(),/Corpus validation failed/);
