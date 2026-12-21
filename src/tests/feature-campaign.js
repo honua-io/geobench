@@ -21,6 +21,7 @@ const selected = config.scenario === 'mixed' ? config.mixed : [config.scenario];
 const requests = Object.fromEntries(config.requests.map(r => [r.id, r]));
 const validationSampleRate = Number.isInteger(config.validation_sample_rate) && config.validation_sample_rate > 0
   ? config.validation_sample_rate : 100;
+const validationOffset = config.mixed_validation_offset || 0;
 const compressionPolicy = String(config.compression || 'identity').toLowerCase();
 const allowedEncodings = new Set(
   compressionPolicy === 'identity'
@@ -68,7 +69,7 @@ function shouldFullValidate(iteration) {
   // cycle + slot rule sampled just once in the first 919 requests at 1:100.
   if (validationSampleRate % selected.length === 0) {
     const block = Math.floor(iteration / validationSampleRate);
-    return iteration % validationSampleRate === block % selected.length;
+    return iteration % validationSampleRate === (block + validationOffset) % selected.length;
   }
   const cycle = Math.floor(iteration / selected.length);
   const slot = iteration % selected.length;

@@ -146,12 +146,18 @@ class OgcWorkMemRunnerTests(unittest.TestCase):
               self.assertRaisesRegex(RuntimeError, "comparison reached")):
             paired.campaign(output, steps.append, tuned, REVISION)
         self.assertEqual(steps, ["prepare", "observer", "verify-calibration", "comparison"])
+        plan = paired.read(output / "campaign.json")
         if corpus == "v1":
-            plan = paired.read(output / "campaign.json")
+            self.assertNotIn("mixed_validation_design", plan)
             self.assertTrue(paired.require_design(plan))
             self.assertNotIn("record_invalid_windows", plan)
             self.assertTrue((output / "generator-probe-after.json").is_file())
             return
+        self.assertEqual(plan.pop("mixed_validation_design"), "paired-slot-rotation-v1")
+        self.assertTrue(paired.require_design(plan))  # Legacy receipt replay.
+        with patch("feature_managed_kms.kms_binding", return_value={"region": "test"}), \
+                self.assertRaisesRegex(ValueError, "mixed validation"):
+            paired.verify_plan(plan, remote, tuned, REVISION)
         with patch("feature_managed_kms.kms_binding", return_value={"region": "test"}), \
                 self.assertRaisesRegex(ValueError, "work_mem"):
             paired.verify_plan(paired.read(output / "campaign.json"), remote, job, REVISION)

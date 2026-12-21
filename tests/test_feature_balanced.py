@@ -394,19 +394,31 @@ for (let i = 0; i < 1102; i++) {
   context.iterate();
 }
 const mixed = config.scenario === 'mixed';
-assert.deepEqual(selected, Array.from({length:12}, (_, i)=>100 * i + (mixed ? i % 10 : 0)));
+const offset = config.mixed_validation_offset || 0;
+assert.deepEqual(selected, Array.from({length:12}, (_, i)=>100 * i + (mixed ? (i + offset) % 10 : 0))
+  .filter(i => i < 1102));
 """
         raw = self.directory / "k6.jsonl"
-        for scenario in ("mixed", "parcel-equality"):
+        for scenario, offset in [("parcel-equality", None), ("mixed", None), *(("mixed", n) for n in range(0, 10, 2))]:
             config = dict(self.plan["corpus"], scenario=scenario, validation_sample_rate=100, phase="measurement",
                           protocol="ogc", duration=120, vus=10)
+            if offset is not None:
+                config["mixed_validation_offset"] = offset
             with raw.open("w") as points:
                 subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                                check=True, text=True, input=json.dumps(config), stdout=points)
             slots = config["mixed"] if scenario == "mixed" else [scenario]
-            result = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+            result = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots,
+                                        validation_offset=offset)
             self.assertEqual(result["failures"], [])
-            self.assertEqual(result["counts"]["validated_full"], 12)
+            self.assertEqual(result["counts"]["validated_full"], 11 if offset else 12)
+            if offset is not None:
+                self.assertEqual(set(result["full_validation_counts"]), set(slots))
+            else:
+                self.assertNotIn("full_validation_counts", result)
+            if offset:
+                with self.assertRaisesRegex(ValueError, "sample differs"):
+                    evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
 
     def test_full_validation_includes_draining_requests(self):
         slots = self.plan["corpus"]["mixed"]

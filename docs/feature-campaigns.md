@@ -14,9 +14,10 @@ Point coordinate tolerance is 1e-7 degrees, tighter than dataset precision.
 The source SQL pass creates full expected ID sequences, values and geometries.
 No oracle SQL runs during timed traffic. The same pure JavaScript validator
 runs on **100% of corpus and reverse-order probes** during preflight, and on a
-sampled subset of timed requests (default 1-in-100 via `--validation-sample-rate`,
-distributed evenly across every mixed query slot; set `--validation-sample-rate 1`
-to validate every timed response). Every non-sampled timed response is still
+sample of timed requests. At the default rate of 100, one request per full
+block of 100 starts gets a full check. A partial final block contributes
+one if it reaches the selected slot. Use `--validation-sample-rate 1` to
+check every response. Every non-sampled timed response is still
 checked for HTTP 200, identity `Content-Encoding`, JSON/GeoJSON `Content-Type`,
 and non-empty / non-truncated byte length against its preflight baseline while
 reading the full response body in binary mode so k6's Goja JS VM does not cap
@@ -445,7 +446,19 @@ comparison runs using `run-feature-campaign.py` with the larger allowance
 also require that flag. A campaign cannot change settings on resume.
 For review, follow the [suite index instructions](full-suite.md#complex-ogc-database-settings).
 
-This job uses the `within-fixture-rotation-v1` design. The two earlier controls
+New OGC v2 comparisons with `--record-invalid-windows` use
+`paired-slot-rotation-v1` for mixed measurements. The ten weighted slots
+contain eight distinct requests. Both servers check the same starting slot
+in each pair (0, 2, 4, 6, 8 across five pairs), advancing one slot per
+block of 100 starts and wrapping at ten. Request order, controls, warmups
+and fixed scenarios stay the same. Replay checks the schedule for every
+start, including requests that finish during drain. For each client level
+and server, every distinct request must pass a full check during measurement
+at least once across the five pairs. Otherwise the report names the missing
+checks and excludes that client level from comparison. Older receipts
+retain their original sampling schedule and replay rules.
+
+Calibration uses the `within-fixture-rotation-v1` design. The two earlier controls
 ran local traffic first, then isolated traffic on fresh fixtures. That left
 changes over time and fixture differences mixed in with the generator effect.
 For each product, start three fresh fixtures and run all three treatments on

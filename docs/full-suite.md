@@ -161,6 +161,10 @@ successful file transfer and checks each point stream against the
 generator's SHA-256. The verifier replays warmups and measurements for
 all ten server attempts. Missing or stale artifacts, dropped or cancelled
 requests, unexplained exit codes and truncated streams cannot qualify.
+For new OGC v2 runs, each server must also pass a full validation of each
+distinct mixed request during measurement at each client level across the
+five pairs. A missing check excludes that mixed client level for both servers.
+Warmup and drain responses cannot fill the gap.
 Any invalid response excludes the entire scenario across both servers
 and all repetitions. Its reasons remain in `invalid_scenarios` and the
 coverage index. The campaign can be accounted for with failed scenarios,

@@ -351,7 +351,7 @@ class RecordWindowTests(unittest.TestCase):
         ]
         self.checks = [dict(row, failure=None) for row in self.contract]
 
-    def execute(self, server="geoserver", rep=1, *, bad=(), mutation=None):
+    def execute(self, server="geoserver", rep=1, *, bad=(), mutation=None, drain_sample=None):
         name = f"pair{rep}-{server}"
         folder = self.directory / name
         folder.mkdir()
@@ -382,8 +382,13 @@ class RecordWindowTests(unittest.TestCase):
             write(folder / f"{label}-preflight.json", self.checks)
             scenario, phase = config["scenario"], config["phase"]
             requests = list(config["mixed"]) if scenario == "mixed" else [scenario]
+            offset = config.get("mixed_validation_offset", 0)
+            if "mixed_validation_design" in self.plan and scenario == "mixed" and phase == "measurement":
+                requests *= 11
             records = "".join(sample(request, phase, invalid=label in bad and i == 0,
-                                     validated=i == 0 and evidence.balanced_calibration(self.plan))
+                                     drain=label == drain_sample and i == 109,
+                                     validated=(i in (offset, 100 + (offset + 1) % 10)
+                                                and evidence.balanced_calibration(self.plan)))
                               for i, request in enumerate(requests))
             records += sample(requests[0], phase, drain=True)
             raw = folder / f"{label}.jsonl"
@@ -678,6 +683,41 @@ class RecordWindowTests(unittest.TestCase):
             check.assert_called_once_with(self.directory, self.plan)
         with self.assertRaises((FileNotFoundError, ValueError)):
             RUNNER["gate_comparison"](self.directory, self.plan)
+
+    @patch.object(evidence, "validate_source_trace", return_value={})
+    @patch.object(evidence, "calibration_failures", return_value=[])
+    def test_mixed_validation_rotates_by_pair_and_requires_measured_coverage(self, _calibration, _trace):
+        self.plan.update(calibration_design=evidence.BALANCED_DESIGN,
+                         mixed_validation_design="paired-slot-rotation-v1")
+        attempts = []
+        for rep, order in enumerate(paired_features.ORDER, 1):
+            for server in order:
+                drain = self.target + "-measurement" if (rep, server) == (5, "geoserver") else None
+                attempt = self.execute(server, rep, drain_sample=drain)
+                attempts.append(attempt)
+                folder = self.directory / attempt["id"]
+                for label in self.calls:
+                    config = json.loads((folder / f"{label}-input.json").read_text())
+                    if label.startswith("mixed:") and label.endswith("-measurement"):
+                        self.assertEqual(config["mixed_validation_offset"], (rep - 1) * 2)
+                    else:
+                        self.assertNotIn("mixed_validation_offset", config)
+        result = evidence.report(self.directory, self.plan, attempts, write=False)
+        self.assertTrue(result["accounted"], result["failures"])
+        self.assertFalse(result["publishable"])
+        self.assertEqual(result["invalid_scenarios"], {
+            self.target: ["geoserver: missing full validation during measurement for buffer-distance"]})
+        eligible = set(self.plan["scenarios"]) - {self.target}
+        self.assertEqual(set(result["scenarios"]), eligible)
+        self.assertEqual({p["scenario"] for p in result["paired_ratios"]}, eligible)
+        paired_features.verify_attempts(self.directory, result, paired_features.ORDER, "ogc", allow_accounted=True)
+        with self.assertRaisesRegex(ValueError, "input differs"):
+            evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement", repetition=4)
+        with self.assertRaisesRegex(ValueError, "repetition"):
+            evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement", repetition=True)
+        write(folder / "preflight-input.json", dict(self.base, mixed_validation_offset=8))
+        with self.assertRaisesRegex(ValueError, "input differs"):
+            evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement", repetition=5)
 
     @patch.object(evidence, "validate_source_trace", return_value={})
     @patch.object(evidence, "calibration_failures", return_value=[])

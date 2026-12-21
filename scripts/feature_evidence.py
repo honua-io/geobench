@@ -69,7 +69,7 @@ def point_records(path):
 
 
 def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None,
-              wms_sample_rate=None, verify_feature_http=False, optional_feature_http=False):
+              validation_offset=None, wms_sample_rate=None, verify_feature_http=False, optional_feature_http=False):
     counts = Counter()
     latencies = []
     http_durations = []
@@ -165,7 +165,12 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
         expected = Counter({key: cycles * count for key, count in Counter(validation_slots).items()})
         expected.update(validation_slots[:tail])
         if wms_sample_rate is None:
-            selected = Counter(validation_slots[b % n] for b in range((total + 99) // 100) if b * 100 + b % n < total)
+            # The final 100-start block may end before its selected slot.
+            selected = Counter()
+            for block in range((total + 99) // 100):
+                slot = (block + (validation_offset or 0)) % n
+                if block * 100 + slot < total:
+                    selected[validation_slots[slot]] += 1
         else:
             # raster-campaign.js selects (cycle + slot) % sample_rate == 0.
             selected = Counter()
@@ -192,6 +197,11 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
         failures.append("completion/latency evidence mismatch")
     summary = {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
                "latency_ms": distribution(latencies), "failures": failures}
+    if validation_offset is not None:
+        summary["full_validation_counts"] = {
+            request: count for (request, when, valid), count in validations.items()
+            if when == phase and valid == "true"
+        }
     # OGC v2 allows missing HTTP timings. Only report percentiles for the same valid mix as latency.
     if http_durations and (not optional_feature_http or (http_tags_ok and http_requests == requests)):
         summary["http_req_duration_ms"] = distribution(http_durations)
@@ -221,6 +231,7 @@ def record_invalid_windows(manifest):
 
 
 BALANCED_DESIGN = "within-fixture-rotation-v1"
+MIXED_VALIDATION_DESIGN = "paired-slot-rotation-v1"
 
 
 def balanced_calibration(manifest):
@@ -236,6 +247,25 @@ def balanced_calibration(manifest):
     return True
 
 
+def rotating_mixed_validation(manifest):
+    if "mixed_validation_design" not in manifest:
+        return False
+    if (manifest["mixed_validation_design"] != MIXED_VALIDATION_DESIGN
+            or not record_invalid_windows(manifest) or not balanced_calibration(manifest)):
+        raise ValueError("Unexpected mixed validation design")
+    return True
+
+
+def mixed_validation_offset(manifest, scenario, phase, repetition):
+    """Both products check the same slots. Legacy campaigns always start at slot zero."""
+    if not rotating_mixed_validation(manifest) or phase != "measurement" or not scenario.startswith("mixed:"):
+        return None
+    if type(repetition) is not int or not 1 <= repetition <= manifest["repetitions"]:
+        raise ValueError("Invalid mixed validation repetition")
+    # Ten weighted slots, five pairs. Even short runs vary which filters are checked.
+    return 2 * (repetition - 1)
+
+
 def completed_attempt(attempt, manifest):
     return (attempt.get("status") == "passed" or
             (attempt.get("status") == "invalid_measurements" and record_invalid_windows(manifest)))
@@ -245,7 +275,7 @@ def _load_json(path):
     return unique_json(path.read_text(encoding="utf-8"), path.name)
 
 
-def summarize_window(path, manifest, contract, scenario, phase):
+def summarize_window(path, manifest, contract, scenario, phase, *, repetition=None):
     """Replay closed-loop feature windows. Only v2 OGC can retain failed windows."""
     recording = record_invalid_windows(manifest)
     gsr = manifest.get("protocol") == "gsr"
@@ -275,7 +305,11 @@ def summarize_window(path, manifest, contract, scenario, phase):
                 "rate": None}
     if recording:
         expected["record_invalid_windows"] = True
+    offset = mixed_validation_offset(manifest, scenario, phase, repetition)
+    if offset is not None:
+        expected["mixed_validation_offset"] = offset
     if (base["drain"] != DRAIN_SECONDS or base["compression"] != "identity" or base["protocol"] != manifest["protocol"]
+            or "mixed_validation_offset" in base
             or base["require_exact_count"] is not exact_count or base["mixed"] != manifest["corpus"]["mixed"]
             or {r["id"] for r in base["requests"]} != fixed
             or [r["id"] for r in base["preflight_requests"]] != ["ordering-desc"]
@@ -283,7 +317,7 @@ def summarize_window(path, manifest, contract, scenario, phase):
         raise ValueError(f"{name}: input differs from preflight or schedule")
     slots = manifest["corpus"]["mixed"] if mixed else [scenario]
     row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected, verify_feature_http=gsr,
-                    optional_feature_http=recording,
+                    optional_feature_http=recording, validation_offset=offset,
                     validation_slots=slots if not recording or balanced_calibration(manifest) else None)
     counts = row["counts"]
     if phase == "measurement" and not selected <= set(row["requests"]):
@@ -422,7 +456,7 @@ def replay_recorded_attempt(directory, manifest, attempt):
         row = {}
         for phase in ("warmup", "measurement"):
             required.update(f"{scenario}-{phase}{suffix}" for suffix in suffixes)
-            raw = summarize_window(path, manifest, contract, scenario, phase)
+            raw = summarize_window(path, manifest, contract, scenario, phase, repetition=attempt.get("repetition"))
             if raw["failures"]:
                 invalid.setdefault(scenario, []).append(
                     f"{attempt['id']} {phase}: {raw['counts']['invalid']} invalid responses")
@@ -626,6 +660,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
     failures = []
     plan_shapes = []
     recording = record_invalid_windows(manifest)
+    rotating = rotating_mixed_validation(manifest)
     if ("v2_ogc_work_mem_mib" in manifest and manifest["mode"] == "comparison"
             and not balanced_calibration(manifest)):
         raise ValueError("Tuned OGC work_mem requires balanced calibration")
@@ -659,6 +694,17 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
     by_scenario = defaultdict(dict)
     pairs = []
     for scenario in manifest["scenarios"]:
+        if rotating and not failures and scenario.startswith("mixed:"):
+            # Count only successful responses completed inside the measured windows.
+            # Warmup, drain and the other server cannot fill a coverage gap.
+            for server in manifest["servers"]:
+                missing = set(manifest["corpus"]["mixed"])
+                for attempt in attempts:
+                    if attempt["server"] == server:
+                        missing.difference_update(attempt["rows"][scenario]["full_validation_counts"])
+                if missing:
+                    invalid_scenarios[scenario].append(
+                        f"{server}: missing full validation during measurement for {', '.join(sorted(missing))}")
         if recording and (failures or scenario in invalid_scenarios):
             continue
         for server in manifest["servers"]:

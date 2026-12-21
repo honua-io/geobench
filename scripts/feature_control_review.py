@@ -50,6 +50,7 @@ def _preflight(directory, plan, attempt):
     oracle = read(folder / "oracle.json")
     fixed = plan["corpus"]["requests"]
     require(base["drain"] == DRAIN_SECONDS and base["protocol"] == "ogc" and base["compression"] == "identity"
+            and "mixed_validation_offset" not in base
             and base["require_exact_count"] is True and base["mixed"] == plan["corpus"]["mixed"]
             and len(oracle["requests"]) == len(fixed) and len(base["requests"]) == len(fixed)
             and [r["id"] for r in base["preflight_requests"]] == ["ordering-desc"],

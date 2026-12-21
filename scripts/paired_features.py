@@ -18,6 +18,7 @@ from evidence_json import unique_json
 from feature_calibration import GROUPS
 from feature_contract import MODES
 from feature_evidence import (
+    MIXED_VALIDATION_DESIGN,
     artifact_matches,
     balanced_calibration,
     calibration_failures,
@@ -112,6 +113,11 @@ def verify_plan(plan, remote, job, revision):
     require(plan.get("v2_ogc_work_mem_mib") == job.get("v2_ogc_work_mem_mib"), "Wrong campaign work_mem profile")
     validate_ogc_work_mem(plan)
     require_design(plan)
+    if job["protocol"] == "ogc" and job["corpus"] == "v2":
+        require(plan.get("mixed_validation_design") == MIXED_VALIDATION_DESIGN,
+                "New OGC v2 comparisons require paired mixed validation")
+    else:
+        require("mixed_validation_design" not in plan, "Unexpected mixed validation design")
     require(not plan.get("smoke") and plan["corpus"]["requests"]
             and plan["generator_budget"]["cpus"] == 8 and plan["host_identity"]["logical_cpus"] >= 8,
             "Unexpected workload or CPU budget")

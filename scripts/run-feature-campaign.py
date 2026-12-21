@@ -49,9 +49,11 @@ from feature_contract import (
 from feature_evidence import (
     BALANCED_DESIGN,
     HOST_MEASUREMENT_LOCK,
+    MIXED_VALIDATION_DESIGN,
     balanced_calibration,
     calibration_failures,
     completed_attempt,
+    mixed_validation_offset,
     record_invalid_windows,
     report,
     summarize,
@@ -675,8 +677,11 @@ def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed
             raise ValueError(f"Warmup failed: {warm['failures']}")
         observer.activity = scenario + ":measurement-and-drain"
         config.update({"phase": "measurement", "duration": manifest["measurement"]})
-        measured_path, _ = execute_k6(config, scenario + "-measurement")
-        row = (summarize_window(path, manifest, attempt["response_contract"], scenario, "measurement")
+        offset = mixed_validation_offset(manifest, scenario, "measurement", attempt.get("repetition"))
+        measured = config if offset is None else dict(config, mixed_validation_offset=offset)
+        measured_path, _ = execute_k6(measured, scenario + "-measurement")
+        row = (summarize_window(path, manifest, attempt["response_contract"], scenario, "measurement",
+                                repetition=attempt.get("repetition"))
                if recording else summarize(measured_path, manifest["measurement"]))
         row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
         required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
@@ -1145,6 +1150,7 @@ def main():
         manifest.update(smoke_schedule(corpus_key, args.protocol))
     if args.record_invalid_windows:
         manifest["record_invalid_windows"] = True
+        manifest["mixed_validation_design"] = MIXED_VALIDATION_DESIGN
     if args.record_invalid_windows or args.rotate_v1_controls:
         manifest["calibration_design"] = BALANCED_DESIGN
         balanced_calibration(manifest)
@@ -1159,6 +1165,7 @@ def main():
         if existing_manifest.exists():
             existing = json.loads(existing_manifest.read_text())
             if (not args.resume or existing["binding"] != manifest["binding"]
+                    or existing.get("mixed_validation_design") != manifest.get("mixed_validation_design")
                     or existing.get("v2_ogc_work_mem_mib") != args.v2_ogc_work_mem_mib):
                 raise ValueError("Resume refused before writing artifacts: configuration/harness fingerprint differs, or --resume missing")
             validate_ogc_work_mem(existing)
@@ -1185,7 +1192,8 @@ def main():
         attempts_file = directory / "attempts.json"
         if manifest_file.exists():
             previous = json.loads(manifest_file.read_text())
-            if not args.resume or previous["binding"] != manifest["binding"]:
+            if (not args.resume or previous["binding"] != manifest["binding"]
+                    or previous.get("mixed_validation_design") != manifest.get("mixed_validation_design")):
                 raise ValueError("Resume refused: workload/image/dataset/configuration/harness fingerprint differs, or --resume missing")
             if args.calibration:
                 previous["calibration"] = manifest["calibration"]
