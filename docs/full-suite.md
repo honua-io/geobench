@@ -256,7 +256,12 @@ the run. Feature lookups have separate checks on the JSON feature array.
 Imagery from a raster source has separate pixel checks.
 
 Point symbols centered just outside a map can still be visible at its
-edge. For each pair, the full-suite verifier checks whether one server
+edge. Within six pixels of the antimeridian, the verifier also looks for
+points on the other side that match the request's filter. It accepts
+overlap only where those points project just outside the map. All
+in-view points remain required.
+
+For each pair, the full-suite verifier checks whether one server
 drew a clipped symbol where the other left the edge clear. It compares
 the same sampled request numbers in the standard tracks and the measured
 requests' preflight images in sustained WMS. A difference in any pair

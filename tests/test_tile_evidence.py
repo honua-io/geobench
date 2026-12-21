@@ -154,7 +154,7 @@ class TileReplayTests(unittest.TestCase):
             tiles.verify_wmts(buffer.getvalue(), tile)
 
         with patch.object(tiles.points, "fixture", return_value=(coords, None, None, None)):
-            self.assertEqual(set(zip(*tiles.wmts_centers(tile))), {(100, 100), (-1, 30)})
+            self.assertCountEqual(zip(*tiles.wmts_centers(tile)), [(100, 100), (-1, 30)])
             draw.ellipse((97, 97, 103, 103), fill=ink)
             verify()
             draw.ellipse((-4, 27, 2, 33), fill=ink)
@@ -162,6 +162,16 @@ class TileReplayTests(unittest.TestCase):
             draw.point((0, 40), fill=ink)
             with self.assertRaisesRegex(ValueError, "unexpected ink"):
                 verify()
+
+    @unittest.skipIf(Image is None, "needs Pillow and NumPy")
+    def test_world_tile_keeps_both_centers_and_one_copy_per_edge(self):
+        half = math.pi * 6378137
+        step = half / 128
+        coords = {"EPSG:3857": (np.array([-half + 0.5 * step, half - 0.5 * step]),
+                                np.array([half - 30.5 * step, half - 90.5 * step]))}
+        with patch.object(tiles.points, "fixture", return_value=(coords, None, None, None)):
+            self.assertCountEqual(zip(*tiles.wmts_centers((0, 0, 0))),
+                                  [(0, 30), (255, 90), (-1, 90), (256, 30)])
 
     def test_expected_cycle_is_a_prefix_across_vus(self):
         counts = metrics("z14", 13)

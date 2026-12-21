@@ -335,6 +335,41 @@ class SymbolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 maps.check_pixels(self.png(wrong), x, y)
 
+    def test_antimeridian_overlap_requires_matching_points_and_paired_edges(self):
+        for crs, half in (("CRS:84", 180), ("EPSG:3857", math.pi * 6378137)):
+            step = half / 1536  # 30-degree map, half a pixel short of the antimeridian
+            for side, col in ((-1, -1), (1, 256)):
+                west = -half + 0.5 * step if side < 0 else half - 256.5 * step
+                bounds = (west, 0, west + 256 * step, 256)
+                remote = side * (-half + 0.25 * step)
+                xs = np.array([west + 100.25 * step, remote, remote])
+                order = xs.argsort()
+                coords = {crs: (xs[order], np.array([155.75, 185.75, 125.75])[order])}
+                data = (coords, None, np.array([True, True, False])[order], None)
+                with self.subTest(crs=crs, side=side), patch.object(maps, "fixture", return_value=data):
+                    x, y = maps.centers(bounds, crs, "category = 'park'")
+                    inside, wrapped = (100, 100), (col, 70)
+                    self.assertCountEqual(zip(x, y), [inside, wrapped])
+                    clipped = maps.inspect_pixels(self.png([inside]), x, y)
+                    included = maps.inspect_pixels(self.png([inside, wrapped]), x, y)
+                    self.assertTrue(maps.different_edge_coverage(clipped, included))
+                    with self.assertRaisesRegex(ValueError, "missing point symbols"):
+                        maps.check_pixels(self.png([wrapped]), x, y)
+                    for wrong in [(col, 130), (col, 180)]:
+                        with self.assertRaisesRegex(ValueError, "unexpected ink"):
+                            maps.check_pixels(self.png([inside, wrong]), x, y)
+
+    def test_antimeridian_copies_only_in_exterior_margin(self):
+        step = 0.125
+        coords = {"CRS:84": (np.array([-180 + 0.25 * step]), np.array([100]))}
+        with patch.object(maps, "fixture", return_value=(coords, None, None, None)):
+            # A copy inside the map cannot supply a new mandatory center.
+            for gap, expected in [(-1, []), (0, [(256, 156)]), (5.5, [(261, 156)]), (5.9, []), (7, [])]:
+                east = 180 - gap * step
+                with self.subTest(gap=gap):
+                    xy = maps.centers((east - 256 * step, 0, east, 256), "CRS:84", "")
+                    self.assertEqual(list(zip(*xy)), expected)
+
     def test_paired_edges_compare_locations_on_common_iterations_only(self):
         inside = [(100, 150)]
         outside = [(-1, 65), (256, 88), (130, -1), (8, 256)]

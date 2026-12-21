@@ -90,28 +90,11 @@ def route(server, track, tile):
 
 
 def wmts_centers(tile):
-    import numpy as np
-
     z, x, y = tile
     half_world = math.pi * 6378137
     side = 2 * half_world / 2**z
     left, top = x * side - half_world, half_world - y * side
-
-    def at(offset):
-        edge = left + offset
-        return points.centers((edge, top - side, edge + side, top), "EPSG:3857", "")
-
-    cols, rows = at(0)
-    # A renderer can wrap a symbol across the antimeridian. Only include
-    # projected centers outside the tile, so every visible center remains
-    # mandatory and the existing point-map ink tolerance is unchanged.
-    for boundary, shift in ((0, 2 * half_world), (2**z - 1, -2 * half_world)):
-        if x == boundary:
-            adjacent, ys = at(shift)
-            outside = adjacent < 0 if shift > 0 else adjacent >= 256
-            cols = np.concatenate((cols, adjacent[outside]))
-            rows = np.concatenate((rows, ys[outside]))
-    return cols, rows
+    return points.centers((left, top - side, left + side, top), "EPSG:3857", "")
 
 
 def verify_wmts(body, tile):

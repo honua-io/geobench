@@ -56,7 +56,7 @@ def fixture():
             6378137 * np.arcsinh(np.tan(np.radians(lat))))}, ids.astype(int), parks.astype(bool), temp
 
 
-def centers(bounds, crs, predicate):
+def _centers(bounds, crs, predicate):
     import numpy as np
 
     xmin, ymin, xmax, ymax = bounds
@@ -82,6 +82,25 @@ def centers(bounds, crs, predicate):
         require(like, "unexpected prefix filter")
         selected &= np.char.startswith(ids[area].astype(str), like[1])
     return np.floor((x[area][selected] - xmin) / dx).astype(int), np.floor(pixels[selected]).astype(int)
+
+
+def centers(bounds, crs, predicate):
+    """Include clipped symbols from the adjacent world without adding visible centers."""
+    import numpy as np
+
+    cols, rows = _centers(bounds, crs, predicate)
+    xmin, ymin, xmax, ymax = bounds
+    half_world = 180 if crs == "CRS:84" else math.pi * 6378137
+    margin = 6 * (xmax - xmin) / 256
+    # Even a view ending just short of the antimeridian can show part of a
+    # symbol across it. Shift the search window, never the image pixels.
+    for distance, shift in ((xmin + half_world, 2 * half_world), (xmax - half_world, -2 * half_world)):
+        if abs(distance) <= margin:
+            adjacent, ys = _centers((xmin + shift, ymin, xmax + shift, ymax), crs, predicate)
+            outside = adjacent < 0 if shift > 0 else adjacent >= 256
+            cols = np.concatenate((cols, adjacent[outside]))
+            rows = np.concatenate((rows, ys[outside]))
+    return cols, rows
 
 
 def expand(mask, radius):
