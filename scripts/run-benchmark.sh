@@ -161,15 +161,30 @@ cleanup_k6_runs() {
 cleanup_stack() {
   stop_diagnostics_monitor >/dev/null 2>&1 || true
   cleanup_k6_runs
-  compose_down_all >/dev/null 2>&1 || true
+  if ! compose_down_all >/dev/null 2>&1; then
+    echo "ERROR: could not reset benchmark stack" >&2
+    return 1
+  fi
   STACK_ACTIVE=0
+}
+
+require_fresh_honua_database() {
+  # Compose can report a successful down while a volume is still in use.
+  local database volumes
+  database=$(docker compose --profile honua config --format json |
+    jq -er '.volumes["pgdata-honua"].name | strings | select(length > 0)') || return 1
+  volumes=$(docker volume ls --quiet) || return 1
+  if grep -Fxq -- "$database" <<<"$volumes"; then
+    echo "ERROR: benchmark reset left the Honua database volume in place" >&2
+    return 1
+  fi
 }
 
 teardown_stack() {
   local server="$1"
   stop_diagnostics_monitor >/dev/null 2>&1 || true
   cleanup_k6_runs
-  docker compose --profile "${server}" down -v --remove-orphans 2>&1 | tail -3 | sed 's/^/  /' || true
+  docker compose --profile "${server}" down -v --remove-orphans 2>&1 | tail -3 | sed 's/^/  /'
   STACK_ACTIVE=0
 }
 
@@ -900,7 +915,14 @@ for server in "${SERVERS[@]}"; do
 
   # 1. Start this server's isolated stack
   echo "[1/4] Starting isolated stack (PostGIS + ${server} + k6)..."
-  docker compose --profile "${server}" up -d 2>&1 | tail -5 | sed 's/^/  /'
+  (
+    if [ "${server}" = honua ]; then
+      require_fresh_honua_database || exit 1
+      GEOBENCH_AUDIT_CHAIN_KEY=$(head -c 32 /dev/urandom | base64) || exit 1
+      export GEOBENCH_AUDIT_CHAIN_KEY
+    fi
+    docker compose --profile "${server}" up -d
+  ) 2>&1 | tail -5 | sed 's/^/  /'
   STACK_ACTIVE=1
   if [ "${server}" = geoserver ]; then
     bind_geoserver_url

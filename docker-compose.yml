@@ -129,6 +129,8 @@ services:
       # operation secret channel. Production accepts only env/aws references for the secret.
       Operations__SecretChannel__KeyRingSecret: "env:GEOBENCH_OPERATION_KEYRING_SECRET"
       GEOBENCH_OPERATION_KEYRING_SECRET: "${HONUA_KEYRING_SECRET:-geobench-disposable-operation-keyring-secret-0001}"
+      # The runner supplies a disposable key only when creating the Honua container.
+      AuditLog__ChainVerification__Key: "${GEOBENCH_AUDIT_CHAIN_KEY:-}"
       Security__ConnectionEncryption__MasterKey: "geobench-master-key-at-least-32-characters-long"
       Security__ConnectionEncryption__Salt: "Z2VvYmVuY2gtc2FsdC1mb3ItZW5jcnlwdGlvbi10ZXN0aW5n"
       HostValidation__AllowedHosts__0: "localhost"

@@ -1,5 +1,6 @@
 """Runtime evidence and baked GeoServer settings shared across campaign types."""
 
+import base64
 import importlib
 import json
 import os
@@ -21,24 +22,102 @@ OCI = {"org.opencontainers.image.revision": "a" * 40, "org.opencontainers.image.
 LABELS = {**OCI, "honua.runtime.compilation": "native-aot", "honua.store.profile": "postgis"}
 IMAGE = json.dumps([{"Config": {"Labels": {**LABELS, "honua.unrelated": "secret"}}}])
 MAPS = "00400000-00500000 r-xp 00000000 08:02 1 /app/Honua.Server"
+AUDIT_KEY = base64.b64encode(b'test' * 8).decode('ascii')
 
 
 def container(name):
     return {
         "Id": name, "Image": "sha256:" + name,
         "Config": {"Image": "tag", "Cmd": [], "Labels": {**OCI, "honua.store.profile": "spoofed"},
-                   "Env": ["Password=secret", "TileOptions__TileBuffer=108"]},
+                   "Env": ["Password=secret", "TileOptions__TileBuffer=108",
+                           "AuditLog__ChainVerification__Key=" + AUDIT_KEY]},
         "State": {"Status": "running", "OOMKilled": False}, "RestartCount": 0,
         "HostConfig": {"NanoCpus": 4_000_000_000, "Memory": 4 * 1024**3},
     }
 
 
 class HonuaRuntimeTests(unittest.TestCase):
+    def cold_start(self, root, failure=""):
+        scripts = root / "scripts"
+        scripts.mkdir()
+        harness = scripts / "measure-cold-start.sh"
+        harness.write_bytes((Path(runtime.__file__).parent / harness.name).read_bytes())
+        docker = root / "docker"
+        docker.write_text("""#!/bin/sh
+echo "$COMPOSE_PROJECT_NAME" >> projects
+case "$*" in
+    *" up -d honua") echo "$GEOBENCH_AUDIT_CHAIN_KEY" >> keys ;;
+    *" ps "*) echo honua ;;
+    *" stop honua") [ "$FAIL" != stop ] ;;
+    *" down -v "*) echo done >> cleanup; [ "$FAIL" != down ] ;;
+esac
+""")
+        curl = root / "curl"
+        curl.write_text("""#!/bin/sh
+case "$*" in
+    */healthz/live*) exit 0 ;;
+    */ogc/features/collections*) echo get >> requests ;;
+    *) exit 22 ;;
+esac
+case "$FAIL" in
+    request) exit 22 ;;
+    redirect) echo '{"collections":[{}]}'; echo 302 ;;
+    empty) echo '{"collections":[]}'; echo 200 ;;
+    *) echo '{"collections":[{"id":"points"}]}'; echo 200 ;;
+esac
+""")
+        docker.chmod(0o700)
+        curl.chmod(0o700)
+        env = {"PATH": f"{root}:{os.environ['PATH']}", "COLD_START_RUNS": "2", "FAIL": failure,
+               "COMPOSE_PROJECT_NAME": "unrelated", "COLD_START_OUTPUT": str(root / "sample.json")}
+        return subprocess.run(["bash", str(harness)], env=env, cwd=root,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_cold_starts_keep_seed_key_and_dispose_only_their_project(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            result = self.cold_start(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(json.loads((root / "sample.json").read_text())["raw"]), 2)
+            self.assertEqual((root / "requests").read_text().splitlines(), ["get", "get"])
+            keys = (root / "keys").read_text().splitlines()
+            self.assertEqual(len(keys), 3)
+            self.assertEqual(len(set(keys)), 1)
+            self.assertEqual(len(base64.b64decode(keys[0], validate=True)), 32)
+            self.assertNotIn(keys[0], result.stdout + result.stderr)
+            projects = set((root / "projects").read_text().splitlines())
+            self.assertEqual(len(projects), 1)
+            self.assertNotIn("unrelated", projects)
+            self.assertEqual((root / "cleanup").read_text().splitlines(), ["done"])
+
+    def test_cold_start_rejects_failed_or_invalid_requests_and_failed_cleanup(self):
+        for failure in ("request", "redirect", "empty", "stop", "down"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                result = self.cold_start(root, failure)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((root / "cleanup").read_text().splitlines(), ["done"])
+                self.assertFalse((root / "sample.json").exists())
+                if failure == "down":
+                    self.assertIn((root / "projects").read_text().splitlines()[0], result.stderr)
+                elif failure != "stop":
+                    self.assertEqual((root / "requests").read_text().splitlines(), ["get"])
+
     def assert_receipt(self, services):
         self.assertEqual(services["honua"]["oci_labels"], LABELS)
         self.assertIs(services["honua"]["coreclr_mapped"], False)
         self.assertNotIn("secret", json.dumps(services))
+        self.assertNotIn(AUDIT_KEY, json.dumps(services))
         self.assertNotIn("/app/Honua.Server", json.dumps(services))
+
+    def test_reject_invalid_audit_key_without_showing_material(self):
+        prefix = "AuditLog__ChainVerification__Key="
+        for entries in ([], [prefix], [prefix + "private"], [prefix + "YQ=="],
+                        [prefix + AUDIT_KEY, prefix.lower() + AUDIT_KEY]):
+            with self.assertRaisesRegex(ValueError, "audit") as exc:
+                runtime.require_audit_chain_key(entries)
+            self.assertNotIn("private", str(exc.exception))
+            self.assertNotIn(AUDIT_KEY, str(exc.exception))
 
     def test_standard_and_geotiff_capture(self):
         def command(*args):

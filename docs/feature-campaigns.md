@@ -212,6 +212,15 @@ through a throwaway helper container that joins its PID namespace as the same us
 Production startup needs operation key-ring protection; the compose file supplies a
 disposable secret (`HONUA_KEYRING_SECRET` overrides it; the effective compose,
 including this value, is recorded in `campaign.json`, so never use a real secret).
+The feature, standard and cold-start runners generate a disposable Honua audit
+chain key per fresh database. The key is passed to Compose when creating the
+server container and stays out of campaign manifests and runtime receipts.
+Diagnostic fixture reuse keeps the original container. Cold starts reuse the
+same key for all cycles and remove their isolated Compose project on exit.
+The first request must return HTTP 200 and a nonempty collection list from
+`/ogc/features/collections?f=json`. Failed requests invalidate the measurement.
+For manual Compose runs, supply
+`GEOBENCH_AUDIT_CHAIN_KEY` (32 random bytes encoded as Base64) for that database.
 Images older than the shipped healthcheck probe are no longer supported. On hosts where CI hooks kill
 processes by UID (for example UID 1001), set `HONUA_CONTAINER_USER` to another
 `uid:gid`; the default is the image's own `1001:1001`.

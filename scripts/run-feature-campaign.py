@@ -10,6 +10,7 @@ import os
 import platform
 import random
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -82,7 +83,7 @@ from feature_sql_evidence import source_trace_options, validate_source_trace
 from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
 from geoserver_logging import geoserver_logging, require_geoserver_logging_env
 from geoserver_runtime import runtime_jars
-from honua_runtime import coreclr_mapped
+from honua_runtime import coreclr_mapped, require_audit_chain_key
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -204,6 +205,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
     if number_matched_policy not in NUMBER_MATCHED_POLICIES:
         raise ValueError(f"Unknown number-matched policy: {number_matched_policy}")
     env = {**os.environ, **{key.upper() + "_IMAGE": value["reference"] for key, value in images.items()},
+           "GEOBENCH_AUDIT_CHAIN_KEY": "",
            "HONUA_ADAPTIVE_ADMISSION_ENABLED": "false", "HONUA_ANONYMOUS_PRESSURE_ADMISSION_ENABLED": "false",
            "HONUA_MAX_CONCURRENT_QUERIES": "6",
            "HONUA_MAX_CONNECTION_POOL_SIZE": "6", "HONUA_MIN_CONNECTION_POOL_SIZE": "3",
@@ -268,6 +270,8 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
         )
     # Compare the same exact count-metadata policy unless OmitWhenExpensive is explicitly selected.
     if server == "honua":
+        # Record only the placeholder in the manifest and per-attempt Compose files.
+        services[server]["environment"]["AuditLog__ChainVerification__Key"] = "${GEOBENCH_AUDIT_CHAIN_KEY:-}"
         services[server]["environment"]["OgcFeatures__NumberMatchedPolicy"] = number_matched_policy
         if corpus_key == "v2":
             # Layer publication takes an initial snapshot even in source mode.
@@ -338,6 +342,7 @@ def runtime_receipt(ids, images, honua_profile=None, generator_cpus=BUDGET["cpus
         if info["HostConfig"].get("CpusetCpus"):
             result[name]["cpuset"] = info["HostConfig"]["CpusetCpus"]
         if name == "honua":
+            require_audit_chain_key(info["Config"].get("Env") or ())
             if managed_kms:
                 result[name]["managed_kms"] = inspected_kms_binding(info["Config"]["Env"], managed_kms)
             schema_entries = [e for e in result[name]["environment"]
@@ -555,9 +560,18 @@ def run_k6(ids, directory, config, name):
     return output, checks
 
 
-def wait_ready(compose, server, log, corpus_key="v1"):
+def wait_ready(compose, server, log, corpus_key="v1", *, reuse=False):
     seconds = 1800 if corpus_key == "v2" else 300
-    subprocess.run([*compose, "up", "-d", "--wait", "--wait-timeout", str(seconds)], check=True,
+    env = os.environ.copy()
+    env.pop("GEOBENCH_AUDIT_CHAIN_KEY", None)
+    options = []
+    if server == "honua":
+        if reuse:
+            # A diagnostic fixture keeps its existing container and keyed audit rows.
+            options.append("--no-recreate")
+        else:
+            env["GEOBENCH_AUDIT_CHAIN_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    subprocess.run([*compose, "up", "-d", *options, "--wait", "--wait-timeout", str(seconds)], check=True, env=env,
                    stdout=log, stderr=subprocess.STDOUT, timeout=seconds + 60)
 
 
@@ -712,7 +726,7 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
     try:
         with (path / "provision.log").open("w") as log:
             try:
-                wait_ready(compose, server, log, corpus_key)
+                wait_ready(compose, server, log, corpus_key, reuse=bool(fixture))
             finally:
                 identities = record_resources(owner)
                 attempt["resources"] = identities

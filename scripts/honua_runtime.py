@@ -1,8 +1,21 @@
 """Record Honua image and process evidence without command lines or raw mappings."""
 
+import base64
 import re
 
 from feature_runtime import read_process_file
+
+
+def require_audit_chain_key(entries):
+    """Check the runner's disposable 32-byte key without recording its value."""
+    values = [entry.partition("=")[2] for entry in entries
+              if entry.partition("=")[0].lower().replace("__", ":") == "auditlog:chainverification:key"]
+    try:
+        if len(values) == 1 and len(base64.b64decode(values[0], validate=True)) == 32:
+            return
+    except ValueError:
+        pass
+    raise ValueError("Missing or invalid Honua audit chain key")
 
 
 def oci_labels(image, *, honua=False):

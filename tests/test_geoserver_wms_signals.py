@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -76,6 +77,32 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                     signals.main()
                 self.assertEqual(output.read_text(), "original")
 
+    def test_honua_never_starts_after_incomplete_reset(self):
+        for failure in ("down", "retained"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                scripts = root / "scripts"
+                scripts.mkdir()
+                harness = scripts / "run-benchmark.sh"
+                harness.write_bytes((SCRIPTS / harness.name).read_bytes())
+                docker = root / "docker"
+                docker.write_text("""#!/bin/sh
+case "$*" in
+    *" down "*) [ "$FAIL" != down ] ;;
+    *" config --format json") echo '{"volumes":{"pgdata-honua":{"name":"leftover_pgdata-honua"}}}' ;;
+    "volume ls --quiet") echo leftover_pgdata-honua ;;
+    *" up "*) touch started; exit 1 ;;
+esac
+""")
+                docker.chmod(0o700)
+                (root / "python3").symlink_to("/bin/true")
+                env = {"PATH": f"{root}:{os.defpath}", "SERVERS": "honua", "FAIL": failure}
+                result = subprocess.run(["bash", harness], env=env, capture_output=True, text=True,
+                                        timeout=10, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("reset", result.stdout + result.stderr)
+                self.assertFalse((root / "started").exists())
+
     def test_capture_is_after_failure_only_and_cannot_change_gates(self):
         for server, track, k6, validator, remote, expected, capture in [
             ("geoserver", "wms-getfeatureinfo", 0, 0, False, 0, False),
@@ -103,8 +130,15 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                         exit "$K6_STATUS"
                     """,
                     "docker": """
+                        if [ -n "$GEOBENCH_AUDIT_CHAIN_KEY" ]; then
+                          case "$*" in
+                            "compose --profile honua up -d") echo "$GEOBENCH_AUDIT_CHAIN_KEY" >> audit-keys ;;
+                            *) echo unexpected >> audit-keys ;;
+                          esac
+                        fi
                         case "$*" in
                           *" k6 k6 run "*) exec mock-k6 ;;
+                          *" config --format json") echo '{"volumes":{"pgdata-honua":{"name":"pgdata-honua"}}}' ;;
                           *" port "*) echo 0.0.0.0:39127; echo '[::]:39127' ;;
                           *" down "*) echo down >> events ;;
                         esac
@@ -136,6 +170,12 @@ class GeoServerWmsSignalsTests(unittest.TestCase):
                                         timeout=10, check=False)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 events = (root / "events").read_text().splitlines()
+                if server == "honua":
+                    key = (root / "audit-keys").read_text().strip()
+                    self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+                    self.assertNotIn(key, result.stdout + result.stderr)
+                else:
+                    self.assertFalse((root / "audit-keys").exists())
                 if server == "geoserver":
                     base = "http://127.0.0.1:39127"
                     self.assertIn(base + "/geoserver/ogc/features/", (root / "probes").read_text())

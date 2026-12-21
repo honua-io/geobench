@@ -19,7 +19,7 @@ class RuntimePlannerEvidenceTests(unittest.TestCase):
     def receipt(self, runner, environment, profile=None, schema_entries=None, maps='100-200 r-xp 00000000 00:00 0 /app/Honua.Server'):
         if schema_entries is None:
             schema_entries = ["HONUA_TEST_SCHEMA_HEADERS=false"]
-        environment = environment + schema_entries
+        environment = environment + schema_entries + ['AuditLog__ChainVerification__Key=' + 'A' * 43 + '=']
         info = {'Image': 'sha256:pinned', 'HostConfig': {'NanoCpus': 4_000_000_000, 'Memory': 4 * 1024**3},
                 'Config': {'Env': environment}}
         images = {'honua': {'id': 'sha256:pinned', 'labels': {'honua.runtime.compilation': 'native-aot'}}}

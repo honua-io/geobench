@@ -1,3 +1,4 @@
+import base64
 import copy
 import gzip
 import hashlib
@@ -538,6 +539,34 @@ assert.equal(records.filter(r=>r.name==='feature_latency').length,0);
             file.unlink()
             with self.assertRaises(ValueError):
                 runner.verify_snapshot(root, manifest)
+
+    def test_audit_key_is_generated_only_for_fresh_honua_databases(self):
+        runner = load('run-feature-campaign')
+        variable = 'GEOBENCH_AUDIT_CHAIN_KEY'
+        setting = 'AuditLog__ChainVerification__Key'
+        services = {name: {'environment': {}} for name in ('honua', 'postgis-honua', 'k6')}
+        with patch.dict(runner.os.environ, {variable: 'inherited'}), \
+                patch.object(runner, 'command', return_value=json.dumps({'services': services})) as render:
+            config = runner.make_compose('owned', 'honua', {})
+            self.assertEqual(render.call_args.kwargs['env'][variable], '')
+            self.assertEqual(config['services']['honua']['environment'][setting], '${GEOBENCH_AUDIT_CHAIN_KEY:-}')
+            self.assertNotIn('inherited', json.dumps(config))
+
+        with patch.object(runner.subprocess, 'run') as start:
+            for _ in range(2):
+                runner.wait_ready(['compose'], 'honua', None)
+            runner.wait_ready(['compose'], 'honua', None, reuse=True)
+            runner.wait_ready(['compose'], 'geoserver', None)
+        first, second, reused, geo = start.call_args_list
+        keys = [call.kwargs['env'][variable] for call in (first, second)]
+        self.assertNotEqual(*keys)
+        for key, call in zip(keys, (first, second)):
+            self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+            self.assertNotIn(key, str(call.args))
+            self.assertNotIn('--no-recreate', call.args[0])
+        self.assertIn('--no-recreate', reused.args[0])
+        self.assertFalse((reused.kwargs.get('env') or {}).get(variable))
+        self.assertFalse((geo.kwargs.get('env') or {}).get(variable))
 
     def test_disposable_kms_is_private_to_honua_and_rejects_other_credentials(self):
         runner = load('run-feature-campaign')
