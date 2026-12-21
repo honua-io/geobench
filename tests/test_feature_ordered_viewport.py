@@ -84,6 +84,31 @@ PAGE = (f'{TAG} {NATIVE} AS geometry, {ATTRIBUTES} '
         'ORDER BY "__honua_page_order_0" ASC LIMIT $16 OFFSET $17) AS page_source '
         'ORDER BY page_source."__honua_page_order_0" ASC')
 LEGACY = execution(COUNT.replace(TAG, 'SELECT')) + execution(PAGE.replace(TAG, 'SELECT'))
+SOURCES = [('bench_parcels', 'area_sqm', 'assessed_value'),
+           ('bench_roads', 'length_m', 'speed_limit_kph'),
+           ('bench_admin_boundaries', 'area_sqkm', 'population')]
+
+
+def with_sentinel(projection):
+    return (projection.replace('ST_AsBinary(', 'COALESCE(ST_AsBinary(')
+            + """, CASE WHEN "geom" IS NOT NULL THEN ''::bytea END)""")
+
+
+# Prepared statements from mapped, ordered pages on the three complex schemas.
+# The 1,000-row counted stream shares a box. A direct 1,001-row stream does not.
+SHARED_CHECK = one_line('''
+    (SELECT COALESCE((ST_3DPerimeter(checked.shape) + ST_3DLength(checked.shape) +
+    ST_XMin(checked.bounds) + ST_XMax(checked.bounds) + ST_YMin(checked.bounds) +
+    ST_YMax(checked.bounds) + ST_ZMin(checked.bounds) + ST_ZMax(checked.bounds) +
+    CASE ST_GeometryType(checked.shape) WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid(checked.shape))
+    + ST_Y(ST_Centroid(checked.shape)) ELSE 0 END) * 0, 0) = 0
+    FROM (SELECT "geom"::geometry AS shape, "geom"::geometry::box3d AS bounds OFFSET 0) AS checked)
+''')
+NONPOINT_CHECK = NATIVE.split(' ELSE ', 1)[1].split(' END THEN ', 1)[0]
+FIELD_TYPES = ', '.join(f'pg_catalog.pg_typeof((NULL::"public"."bench_parcels")."{field}")' for field in FIELDS)
+TYPED_ATTRIBUTES = (f'CASE WHEN (SELECT ARRAY[{FIELD_TYPES}] OPERATOR(pg_catalog.<@) ARRAY[ {TYPES}]) '
+                    'THEN (jsonb_build_object($1::text, "area_sqm", $2::text, "created_at", $3::text, "updated_at")) '
+                    'ELSE ' + ATTRIBUTES.replace(' AS attributes', ' END AS attributes'))
 
 
 def planner(trace, source='bench_parcels', profile='automatic-bounded', **options):
@@ -91,11 +116,36 @@ def planner(trace, source='bench_parcels', profile='automatic-bounded', **option
 
 
 class OrderedViewportTests(unittest.TestCase):
+    def test_typed_pages_match_the_source_and_both_bounded_geometry_plans(self):
+        for source, first, second in SOURCES:
+            for projection in (NATIVE, MERCATOR):
+                for check in (NONPOINT_CHECK, SHARED_CHECK):
+                    geometry = with_sentinel(projection.replace(NONPOINT_CHECK, check))
+                    page = PAGE.replace(NATIVE, geometry).replace(ATTRIBUTES, TYPED_ATTRIBUTES)
+                    page = page.replace('area_sqm', first).replace('assessed_value', second)
+                    for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
+                        trace = execution(SETTING) + execution(COUNT) + execution(setting) + execution(page.replace(TAG, tag))
+                        with self.subTest(table=source, mercator=projection == MERCATOR, shared=check == SHARED_CHECK, tag=tag):
+                            summary = planner(trace.replace('bench_parcels', source), source)
+                            self.assertEqual(1, summary['scoped_feature_queries'])
+
+    def test_typed_pages_reject_altered_bounds_fallback_or_record_type(self):
+        shared = with_sentinel(NATIVE.replace(NONPOINT_CHECK, SHARED_CHECK))
+        page = PAGE.replace(NATIVE, shared).replace(ATTRIBUTES, TYPED_ATTRIBUTES)
+        for before, after in (('ST_ZMax(checked.bounds)', 'ST_YMax(checked.bounds)'),
+                              ('AS bounds OFFSET 0', 'AS bounds OFFSET 1'),
+                              ('::box3d', '::box2d'),
+                              ('NULL::"public"."bench_parcels"', 'NULL::"public"."bench_roads"'),
+                              ('OPERATOR(pg_catalog.<@)', 'OPERATOR(pg_catalog.@>)'),
+                              ('$3::text', '$2::text'), ('$11::text', '$1::text'),
+                              ('LIMIT $16', 'LIMIT $17'), (TYPED_ATTRIBUTES, ATTRIBUTES),
+                              (shared, NATIVE)):
+            with self.subTest(change=after[:70]), self.assertRaises(ValueError):
+                planner(execution(SETTING) + execution(COUNT) + execution(SETTING) + execution(page.replace(before, after, 1)))
+
     def test_ordered_pages_distinguish_omitted_geometry_from_null(self):
         for projection in (NATIVE, MERCATOR):
-            guarded = projection.replace('ST_AsBinary(', 'COALESCE(ST_AsBinary(')
-            guarded += """, CASE WHEN "geom" IS NOT NULL THEN ''::bytea END)"""
-            page = PAGE.replace(NATIVE, guarded)
+            page = PAGE.replace(NATIVE, with_sentinel(projection))
             for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
                 trace = LEGACY + execution(setting) + execution(page.replace(TAG, tag))
                 with self.subTest(tag=tag, transformed=projection == MERCATOR):
@@ -110,9 +160,7 @@ class OrderedViewportTests(unittest.TestCase):
         pair = execution(SETTING, 42) + execution(SETTING, 99) + execution('SELECT 1', 73)
         pair += execution(PAGE, 99) + execution(COUNT, 42)
         mixed = execution(SERIAL_SETTING, 74) + pair + execution(SERIAL_COUNT, 74)
-        for source, first, second in (('bench_parcels', 'area_sqm', 'assessed_value'),
-                                      ('bench_roads', 'length_m', 'speed_limit_kph'),
-                                      ('bench_admin_boundaries', 'area_sqkm', 'population')):
+        for source, first, second in SOURCES:
             for trace, counts in [(LEGACY, (0, 0)), (LEGACY + pair, (1, 1)),
                                   (mixed, (2, 1)),
                                   (LEGACY + execution(SETTING) + execution(COUNT), (1, 0)),

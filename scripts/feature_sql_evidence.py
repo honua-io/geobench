@@ -512,21 +512,33 @@ ORDERED_TAGS = tuple(tag for tags in ORDERED_POLICIES.values() for tag in tags)
 # that query_tokens omits. SHA-256 covers the two whitespace-normalized parts
 # on either side of ' AS geometry, '. See test_feature_ordered_viewport for
 # the SQL captured for each shape. Geometry is independent of the source table.
-ORDERED_GEOMETRY = {
+ORIGINAL_GEOMETRY = {
     '941999c3f0165b657c0cb70eb29885c79068444519d7f718b237934fbf5f3113',  # id and native geometry
     '2f6b9da9a035db8422a8dc5d4314037de0da99a4df6321421c34892854b81752',  # id and EPSG:3857 geometry
+}
+SENTINEL_GEOMETRY = {
     # The same finite-geometry checks with Honua's empty bytea sentinel for
     # omitted, non-null geometries. Pin the guard and fallback as well.
     '4b2a8e1cdb6f93addfa020065fa1c6f3b3441a63c7cde97bfc2b9c19868fc342',  # native
     '677d33f23c9cf85212c5e094b1dc218d4df4e68a768518a3413c7df8732573c6',  # EPSG:3857
+}
+SHARED_BOUNDS_GEOMETRY = {
+    # Same sentinel, with one correlated box3d for all six extrema.
+    'a7b6b4de7d7f201ab7129c45fa07ee8c7a1f4c4307f3d125ffbc89f8575da4ce',  # native
+    '930ccccc0bfc457265015f6a65e50b117124c164a40cebfb264f391d98cba22f',  # EPSG:3857
 }
 ORDERED_ATTRIBUTES = {
     'bench_parcels': 'cfed2a13579326a9f157419d82e4385b49b67eb8547ffcce300aafa3a9763e83',
     'bench_roads': 'd0be895a80cd685e2b99938eb796d5b11714af64b65735dea8b4e330be288ff2',
     'bench_admin_boundaries': '1fbf9504cbf2f181f0c8a9e1fb41ed9c0f3010e66d4c48fa5a7205049b81dba9',
 }
-# Keep the old nonempty check for replay. The current count requires
-# overlap with the exact box before checking containment in the inset.
+# These include the full per-page row type check and its per-row JSON fallback.
+TYPED_ATTRIBUTES = {
+    'bench_parcels': '69dccd1a560aa09f63ea7fd882b5355ae634955da5b7357b571f1eafea85e680',
+    'bench_roads': 'b3ab2a0f3b44a8ea3da3691c19d02e2eed20216907e6912e6ad1a657ab3f59c9',
+    'bench_admin_boundaries': 'c7b010b40a51fa8775ffe838627a97832b415ad7cad71feb04114732a7668e1f',
+}
+# Retain both inset count variants for replay alongside plain exact counts.
 # Both shapes retain an independent ST_Intersects on the exact box.
 COUNT_ENVELOPE = 'ST_MakeEnvelope($1, $2, $3, $4, 4326)'
 COUNT_INTERSECTS = f'ST_Intersects("geom"::geometry, {COUNT_ENVELOPE})'
@@ -578,9 +590,17 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
         if sql.endswith(' ' + suffix):
             projection = sql.removeprefix(tag + ' ').removesuffix(' ' + suffix)
             geometry, separator, attributes = projection.partition(' AS geometry, ')
-            if not separator or hashlib.sha256(geometry.encode()).hexdigest() not in ORDERED_GEOMETRY:
+            shape = hashlib.sha256(geometry.encode()).hexdigest()
+            if shape in ORIGINAL_GEOMETRY:
+                allowed = (ORDERED_ATTRIBUTES[table],)
+            elif shape in SENTINEL_GEOMETRY:
+                # A direct stream can include a probe in the requested size.
+                allowed = (ORDERED_ATTRIBUTES[table], TYPED_ATTRIBUTES[table])
+            elif shape in SHARED_BOUNDS_GEOMETRY:
+                allowed = (TYPED_ATTRIBUTES[table],)
+            else:
                 raise ValueError(f'Unexpected Honua ordered viewport ID or geometry projection for {table}')
-            if hashlib.sha256(attributes.encode()).hexdigest() != ORDERED_ATTRIBUTES[table]:
+            if not separator or hashlib.sha256(attributes.encode()).hexdigest() not in allowed:
                 raise ValueError(f'Unexpected Honua ordered viewport attribute projection for {table}')
             return 'feature'
     raise ValueError('Unexpected Honua ordered viewport projection, predicate or page')
