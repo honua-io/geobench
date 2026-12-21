@@ -69,7 +69,7 @@ def point_records(path):
 
 
 def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None,
-              wms_sample_rate=None, verify_feature_http=False):
+              wms_sample_rate=None, verify_feature_http=False, optional_feature_http=False):
     counts = Counter()
     latencies = []
     http_durations = []
@@ -78,6 +78,8 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     starts, ends, outcomes, samples = (Counter() for _ in range(4))
     validations = Counter()
     http_samples = Counter()
+    http_requests = Counter()
+    http_tags_ok = True
     for entry in point_records(path):
         if entry.get("type") != "Point":
             continue
@@ -130,11 +132,21 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
                     or tags.get("valid") not in ("true", "false")):
                 raise ValueError("Invalid full validation metric")
             validations[(tags["request"], tags["phase"], tags["valid"])] += 1
-        if metric == "feature_latency" and tags.get("phase") == phase and tags.get("valid") == "true":
-            latencies.append(value)
-            requests[tags["request"]] += 1
-        if metric == "feature_http_req_duration" and tags.get("phase") == phase and tags.get("valid") == "true":
-            http_durations.append(value)
+        if (metric in ("feature_latency", "feature_http_req_duration")
+                and tags.get("phase") == phase and tags.get("valid") == "true"):
+            if optional_feature_http and tags.get("scenario") != "feature":
+                http_tags_ok = False
+            if metric == "feature_latency":
+                latencies.append(value)
+                requests[tags["request"]] += 1
+            else:
+                http_durations.append(value)
+                if optional_feature_http:
+                    request = tags.get("request")
+                    if isinstance(request, str) and (window_requests is None or request in window_requests):
+                        http_requests[request] += 1
+                    else:
+                        http_tags_ok = False
     if window_requests is not None:
         completed = Counter()
         for (request, _, _), count in ends.items():
@@ -180,7 +192,8 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
         failures.append("completion/latency evidence mismatch")
     summary = {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
                "latency_ms": distribution(latencies), "failures": failures}
-    if http_durations:
+    # OGC v2 allows missing HTTP timings. Only report percentiles for the same valid mix as latency.
+    if http_durations and (not optional_feature_http or (http_tags_ok and http_requests == requests)):
         summary["http_req_duration_ms"] = distribution(http_durations)
     return summary
 
@@ -270,6 +283,7 @@ def summarize_window(path, manifest, contract, scenario, phase):
         raise ValueError(f"{name}: input differs from preflight or schedule")
     slots = manifest["corpus"]["mixed"] if mixed else [scenario]
     row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected, verify_feature_http=gsr,
+                    optional_feature_http=recording,
                     validation_slots=slots if not recording or balanced_calibration(manifest) else None)
     counts = row["counts"]
     if phase == "measurement" and not selected <= set(row["requests"]):

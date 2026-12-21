@@ -436,6 +436,44 @@ class RecordWindowTests(unittest.TestCase):
             hashes[key] = digest
         self.assertEqual([], replay())
 
+    def test_ogc_v2_optional_http_requires_the_valid_latency_mix(self):
+        folder = self.directory / self.execute()["id"]
+        raw = folder / f"{self.target}-measurement.jsonl"
+        status = folder / f"{self.target}-measurement-status.json"
+        mix = self.base["mixed"]
+
+        def replay(records, code=0):
+            raw.write_text(records)
+            write(status, {"k6_status": code, "points_sha256": paired_features.digest(raw)})
+            return evidence.summarize_window(folder, self.plan, self.contract, self.target, "measurement")
+
+        tail = "".join(sample(request, "measurement", http=True) for request in mix[1:])
+        tail += sample(mix[0], "measurement", drain=True)
+        first = sample(mix[0], "measurement", validated=True, http=True)
+        expected = replay(first + tail)
+        self.assertEqual(4, expected.pop("http_req_duration_ms")["p95"])
+        self.assertEqual([], expected["failures"])
+
+        missing = sample(mix[0], "measurement", validated=True)
+        self.assertEqual(expected, replay(missing + tail))
+        self.assertEqual(expected, replay(first + first.splitlines(keepends=True)[-1] + tail))
+        for metric, field, value in (("feature_http_req_duration", "request", mix[2]),
+                                     ("feature_http_req_duration", "phase", "drain"),
+                                     ("feature_http_req_duration", "valid", "false"),
+                                     ("feature_http_req_duration", "scenario", "other"),
+                                     ("feature_latency", "scenario", "other")):
+            with self.subTest(metric=metric, field=field):
+                points = [json.loads(line) for line in first.splitlines()]
+                timing = next(point for point in points if point["metric"] == metric)
+                timing["data"]["tags"][field] = value
+                self.assertEqual(expected, replay("".join(json.dumps(p) + "\n" for p in points) + tail))
+
+        # A failed request may have no HTTP timing. Retain its failure and the complete valid sample.
+        failed = replay(sample(mix[0], "measurement", validated=True, invalid=True) + tail, 99)
+        self.assertEqual(1, failed["counts"]["invalid"])
+        self.assertTrue(failed["failures"])
+        self.assertEqual(4, failed["http_req_duration_ms"]["p95"])
+
     def test_ogc_exit_status_requires_one_integer(self):
         attempt = self.execute()
         folder = self.directory / attempt["id"]

@@ -20,9 +20,12 @@ to validate every timed response). Every non-sampled timed response is still
 checked for HTTP 200, identity `Content-Encoding`, JSON/GeoJSON `Content-Type`,
 and non-empty / non-truncated byte length against its preflight baseline while
 reading the full response body in binary mode so k6's Goja JS VM does not cap
-high-throughput runs. Reports record both end-to-end `feature_latency` and pure
-server `http_req_duration` (`feature_http_req_duration`) in `report.json` and
-`report.md`.
+high-throughput runs. Reports use end-to-end `feature_latency` for comparisons.
+OGC v2 also reports k6 HTTP request duration (`feature_http_req_duration`)
+when its valid samples match the latency counts for every request type in the
+same phase. This timing includes sending and receiving data. Missing or
+mismatched HTTP samples suppress the optional HTTP percentiles for that window.
+An older v2 report that included partial timings can therefore fail exact replay.
 Missing/malformed payloads, ignored filters, duplicates, wrong order, incomplete
 pages and wrong geometries fail. The OGC profile requires exact `numberMatched`; returned counts must agree with
 the oracle. Count-metadata presence is also compared across products.
