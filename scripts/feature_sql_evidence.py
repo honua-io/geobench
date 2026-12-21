@@ -525,18 +525,24 @@ ORDERED_ATTRIBUTES = {
     'bench_roads': 'd0be895a80cd685e2b99938eb796d5b11714af64b65735dea8b4e330be288ff2',
     'bench_admin_boundaries': '1fbf9504cbf2f181f0c8a9e1fb41ed9c0f3010e66d4c48fa5a7205049b81dba9',
 }
-# Counts may skip the precise rectangle test only on finite, nonempty
-# lines/polygons contained in the inset. Pin both envelopes and the OR.
-CONTAINED_COUNT = (
-    '("geom"::geometry @ ST_MakeEnvelope($5, $6, $7, $8, 4326) '
-    'AND ST_SRID("geom"::geometry) = 4326 AND NOT ST_IsEmpty("geom"::geometry) '
-    'AND CASE GeometryType("geom"::geometry) '
+# Keep the old nonempty check for replay. The current count requires
+# overlap with the exact box before checking containment in the inset.
+# Both shapes retain an independent ST_Intersects on the exact box.
+COUNT_ENVELOPE = 'ST_MakeEnvelope($1, $2, $3, $4, 4326)'
+COUNT_INTERSECTS = f'ST_Intersects("geom"::geometry, {COUNT_ENVELOPE})'
+INSET_TEST = '"geom"::geometry @ ST_MakeEnvelope($5, $6, $7, $8, 4326) AND ST_SRID("geom"::geometry) = 4326'
+FINITE_MEASURE = (
+    'CASE GeometryType("geom"::geometry) '
     "WHEN 'LINESTRING' THEN ST_Length(\"geom\"::geometry) "
     "WHEN 'MULTILINESTRING' THEN ST_Length(\"geom\"::geometry) "
     "WHEN 'POLYGON' THEN ST_Perimeter(\"geom\"::geometry) "
     "WHEN 'MULTIPOLYGON' THEN ST_Perimeter(\"geom\"::geometry) "
-    "ELSE 'Infinity'::float8 END < 'Infinity'::float8) "
-    'OR ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326))'
+    "ELSE 'Infinity'::float8 END < 'Infinity'::float8"
+)
+CONTAINED_COUNTS = (
+    f'({INSET_TEST} AND NOT ST_IsEmpty("geom"::geometry) AND {FINITE_MEASURE}) OR {COUNT_INTERSECTS}',
+    (f'("geom"::geometry && {COUNT_ENVELOPE} AND CASE WHEN {INSET_TEST} '
+     f'THEN {FINITE_MEASURE} ELSE FALSE END) OR {COUNT_INTERSECTS}'),
 )
 
 
@@ -547,9 +553,10 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
     if len(tables) != 1 or not tables <= NONPOINT_SOURCES:
         raise ValueError('Unexpected ordered viewport source')
     table = next(iter(tables))[1]
-    if (tag != SERIAL_ORDERED_PAGE_TAG and
-            sql == f'{tag} COUNT(*)::bigint FROM "public"."{table}" WHERE ({CONTAINED_COUNT})'):
-        return 'count'
+    if tag != SERIAL_ORDERED_PAGE_TAG:
+        for predicate in CONTAINED_COUNTS:
+            if sql == f'{tag} COUNT(*)::bigint FROM "public"."{table}" WHERE ({predicate})':
+                return 'count'
     transformed = INTERSECTS.replace(ENVELOPE, 'ST_Transform(ST_MakeEnvelope($12, $13, $14, $15, 3857), 4326)')
     for predicate in (INTERSECTS, transformed):
         source = f'FROM "public"."{table}" WHERE ({predicate})'

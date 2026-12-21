@@ -35,6 +35,16 @@ INSIDE_COUNT = one_line('''
     ELSE 'Infinity'::float8 END < 'Infinity'::float8)
     OR ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))
 ''')
+OVERLAP_COUNT = one_line('''
+    SELECT ALL /* honua:custom-ordered-viewport */ COUNT(*)::bigint FROM "public"."bench_parcels"
+    WHERE (("geom"::geometry && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+    AND CASE WHEN "geom"::geometry @ ST_MakeEnvelope($5, $6, $7, $8, 4326)
+    AND ST_SRID("geom"::geometry) = 4326 THEN CASE GeometryType("geom"::geometry)
+    WHEN 'LINESTRING' THEN ST_Length("geom"::geometry) WHEN 'MULTILINESTRING' THEN ST_Length("geom"::geometry)
+    WHEN 'POLYGON' THEN ST_Perimeter("geom"::geometry) WHEN 'MULTIPOLYGON' THEN ST_Perimeter("geom"::geometry)
+    ELSE 'Infinity'::float8 END < 'Infinity'::float8 ELSE FALSE END)
+    OR ST_Intersects("geom"::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326)))
+''')
 # Outer SELECT lists from the v2 source-query diagnostics. Expand the repeated
 # type checks and the two Web Mercator point cases without copying whole logs.
 NATIVE = one_line('''
@@ -201,26 +211,35 @@ class OrderedViewportTests(unittest.TestCase):
     def test_contained_counts_keep_the_exact_fallback_and_backend_settings(self):
         for source in ('bench_parcels', 'bench_roads', 'bench_admin_boundaries'):
             for tag, setting in [(TAG, SETTING), (SERIAL_TAG, SERIAL_SETTING)]:
-                sql = INSIDE_COUNT.replace(TAG, tag)
-                trace = LEGACY + execution(setting) + execution(sql)
-                with self.subTest(source=source, tag=tag):
-                    summary = planner(trace.replace('bench_parcels', source), source)
-                    self.assertEqual(1, summary['scoped_count_queries'])
-                    self.assertEqual(0, summary['scoped_feature_queries'])
+                for count in (INSIDE_COUNT, OVERLAP_COUNT):
+                    trace = LEGACY + execution(setting) + execution(count.replace(TAG, tag))
+                    with self.subTest(source=source, tag=tag, overlap=count == OVERLAP_COUNT):
+                        summary = planner(trace.replace('bench_parcels', source), source)
+                        self.assertEqual(1, summary['scoped_count_queries'])
+                        self.assertEqual(0, summary['scoped_feature_queries'])
 
     def test_contained_counts_reject_other_sources_binds_shortcuts_or_markers(self):
-        for sql in (INSIDE_COUNT.replace('bench_parcels', 'bench_points'),
-                    INSIDE_COUNT.replace('$5', '$1'), INSIDE_COUNT.replace('$4', '$8'),
-                    INSIDE_COUNT.replace(' @ ', ' && '), INSIDE_COUNT.replace(' = 4326', ' = 3857'),
-                    INSIDE_COUNT.replace('NOT ST_IsEmpty', 'ST_IsEmpty'),
-                    INSIDE_COUNT.replace('ST_Perimeter', 'ST_Area'),
-                    INSIDE_COUNT.replace('< ', '<= '), INSIDE_COUNT.replace('ST_Intersects', 'ST_Touches'),
-                    INSIDE_COUNT.split(' OR ST_Intersects')[0] + ')', INSIDE_COUNT + ' OR TRUE'):
+        for count in (INSIDE_COUNT, OVERLAP_COUNT):
+            for sql in (count.replace('bench_parcels', 'bench_points'),
+                        count.replace('$5', '$1'), count.replace('$4, 4326)))', '$8, 4326)))'),
+                        count.replace(' @ ', ' && '), count.replace(' = 4326', ' = 3857'),
+                        count.replace('ST_Perimeter', 'ST_Area'),
+                        count.replace('< ', '<= '), count.replace('ST_Intersects', 'ST_Touches'),
+                        count.split(' OR ST_Intersects')[0] + ')', count + ' OR TRUE'):
+                with self.subTest(sql=sql), self.assertRaises(ValueError):
+                    planner(LEGACY + execution(SETTING) + execution(sql))
+            for tag, setting in [(TAG, SERIAL_SETTING), (SERIAL_TAG, SETTING), (SERIAL_PAGE_TAG, SERIAL_SETTING)]:
+                with self.subTest(tag=tag, overlap=count == OVERLAP_COUNT), self.assertRaises(ValueError):
+                    planner(LEGACY + execution(setting) + execution(count.replace(TAG, tag)))
+
+    def test_contained_counts_require_each_versions_complete_guard(self):
+        overlap = '"geom"::geometry && ST_MakeEnvelope($1, $2, $3, $4, 4326) AND '
+        for sql in (INSIDE_COUNT.replace('NOT ST_IsEmpty', 'ST_IsEmpty'),
+                    OVERLAP_COUNT.replace(overlap, ''), OVERLAP_COUNT.replace(' && ', ' @ '),
+                    OVERLAP_COUNT.replace('$1', '$5', 1), OVERLAP_COUNT.replace(' AND CASE', ' OR CASE'),
+                    OVERLAP_COUNT.replace('ELSE FALSE', 'ELSE TRUE')):
             with self.subTest(sql=sql), self.assertRaises(ValueError):
                 planner(LEGACY + execution(SETTING) + execution(sql))
-        for tag, setting in [(TAG, SERIAL_SETTING), (SERIAL_TAG, SETTING), (SERIAL_PAGE_TAG, SERIAL_SETTING)]:
-            with self.subTest(tag=tag), self.assertRaises(ValueError):
-                planner(LEGACY + execution(setting) + execution(INSIDE_COUNT.replace(TAG, tag)))
 
     def test_serial_setting_requires_its_own_exact_count_and_never_a_page(self):
         for sql in (COUNT, PAGE, PAGE.replace(TAG, SERIAL_TAG), SERIAL_COUNT.replace(SERIAL_TAG, 'SELECT'),
