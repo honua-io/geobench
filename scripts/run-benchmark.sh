@@ -17,6 +17,10 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 if [ -n "${BENCHMARK_MODE:-}" ]; then
   exec python3 "${SCRIPT_DIR}/run-feature-campaign.py" --mode "${BENCHMARK_MODE}" "$@"
 fi
+if [ "${GEOBENCH_CORPUS:-v1}" != "v1" ]; then
+  echo "Standard benchmarks require GEOBENCH_CORPUS=v1. Use run-feature-campaign.py --corpus v2 for complex features." >&2
+  exit 2
+fi
 TIMESTAMP="${RESULT_TIMESTAMP:-$(date +%Y%m%d-%H%M%S)}"
 RESULTS_DIR="${PROJECT_DIR}/results/${TIMESTAMP}"
 IFS=' ' read -r -a SERVERS <<< "${SERVERS:-honua geoserver qgis}"

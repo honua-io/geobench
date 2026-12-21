@@ -1,7 +1,10 @@
+import os
 import runpy
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -10,6 +13,24 @@ CALIBRATION = runpy.run_path(str(SCRIPTS / "compare-benchmark-calibration.py"))
 
 
 class StandardCampaignTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GEOBENCH_CORPUS": "v2", "GEOBENCH_GENERATOR_HOST": "load", "GEOBENCH_SUT_HOST": "sut"})
+    def test_standard_maps_always_use_the_points_corpus(self):
+        tracks = ["geoservices-export", "wms-filtered"]
+        for phase in ("smoke", "calibration", "benchmark"):
+            with self.subTest(phase=phase), patch("subprocess.run") as run, patch("builtins.print"):
+                self.assertEqual(LAUNCHER["main"](["--phase", phase, "--campaign", "corpus", "--tracks", *tracks]), 0)
+                calls = [c for c in run.call_args_list if c.args[0][0] == "bash"]
+                self.assertTrue(calls)
+                for call in calls:
+                    self.assertEqual(call.kwargs["env"]["GEOBENCH_CORPUS"], "v1")
+
+    def test_direct_standard_runner_rejects_complex_corpus_before_setup(self):
+        # The incomplete host pair also prevents setup if the corpus guard regresses.
+        env = dict(PATH=os.environ["PATH"], GEOBENCH_CORPUS="v2", GEOBENCH_GENERATOR_HOST="load")
+        result = subprocess.run(["bash", SCRIPTS / "run-benchmark.sh"], env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GEOBENCH_CORPUS", result.stderr)
+
     def test_merge_tracks_alternate_starting_server(self):
         tracks = ["attribute-filter", "spatial-bbox", "concurrent", "wfs-getfeature"]
         runs = list(LAUNCHER["plan"]("benchmark", "test", tracks))

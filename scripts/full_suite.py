@@ -110,6 +110,8 @@ def benchmark_job(track, scenarios):
     gsr = track in benchmark_config.GSR_TRACKS
     env = {
         "SERVERS": " ".join(SERVERS), "TESTS": track, "RUNS": "1",
+        # Map exports use the default visible layers. Keep v2 layers in their separate feature jobs.
+        "GEOBENCH_CORPUS": "v1",
         "GEOBENCH_GENERATOR_HOST": "<generator-host>", "GEOBENCH_SUT_HOST": "<sut-host>",
         "GEOBENCH_GENERATOR_CPUS": str(PLAN["generator_cpus"]),
         "BENCHMARK_MODE": "", "HONUA_NUMBER_MATCHED_POLICY": "Exact",
