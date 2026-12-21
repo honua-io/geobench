@@ -255,6 +255,20 @@ also checks the requested subset. A missing or invalid sample disqualifies
 the run. Feature lookups have separate checks on the JSON feature array.
 Imagery from a raster source has separate pixel checks.
 
+Point symbols centered just outside a map can still be visible at its
+edge. For each pair, the full-suite verifier checks whether one server
+drew a clipped symbol where the other left the edge clear. It compares
+the same sampled request numbers in the standard tracks and the measured
+requests' preflight images in sustained WMS. A difference in any pair
+withholds that scenario at that client level from the comparison.
+
+The check looks for strong ink (alpha at least 225) on the outermost
+pixels more than four pixels from any expected point center in the view.
+It allows faint ink (alpha at least 16) within one pixel on the other
+image to account for antialiasing. Overlapping symbols and faint fringes
+can hide a difference. Extra samples from a faster server still undergo
+the individual coverage check. Passing does not establish pixel equality.
+
 Both servers logged individual requests during the sustained WMS test.
 In the third pair, both recorded map and lookup requests at the INFO
 level. Over the five pairs, the captured output per attempt ranged from

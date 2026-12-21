@@ -7,6 +7,7 @@ import re
 import runpy
 import tempfile
 from contextlib import redirect_stderr
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -94,7 +95,26 @@ def expand(mask, radius):
     return mask
 
 
+@dataclass(frozen=True)
+class PixelEvidence:
+    visible: bool
+    solid_edge: int
+    possible_edge: int
+
+
+def edge_bits(mask):
+    """Keep only the perimeter, one bit per pixel in a fixed order."""
+    import numpy as np
+
+    border = np.concatenate((mask[0], mask[-1], mask[1:-1, 0], mask[1:-1, -1]))
+    return int.from_bytes(np.packbits(border), "little")
+
+
 def check_pixels(png, x, y):
+    return inspect_pixels(png, x, y).visible
+
+
+def inspect_pixels(png, x, y):
     """Require coverage in both directions while allowing subpixel rasterization differences."""
     import numpy as np
     from PIL import Image
@@ -132,7 +152,12 @@ def check_pixels(png, x, y):
     clip_y = (yy < 2) | (yy >= 254)
     minimum = np.where(clip_x & clip_y, 2, np.where(clip_x | clip_y, 3, 7))
     require(np.all(covered >= minimum), "insufficient point symbol area")
-    return bool(visible.any())
+    # Only ink beyond the reach of every in-bounds center can demonstrate
+    # clipping of an outside symbol. The other renderer gets a pixel of
+    # tolerance in any direction, without wrapping across opposite borders.
+    outside = ~expand(np.pad(visible, 4), 4)[4:-4, 4:-4]
+    nearby = expand(np.pad(opacity >= 16, 1), 1)[1:-1, 1:-1]
+    return PixelEvidence(bool(visible.any()), edge_bits(interior & outside), edge_bits(nearby))
 
 
 def verify_png(row, bounds, crs, predicate, cache):
@@ -141,7 +166,7 @@ def verify_png(row, bounds, crs, predicate, cache):
     require(digest == row["sha256"], "point map digest mismatch")
     key = (digest, tuple(bounds), crs, predicate)
     if key not in cache:
-        cache[key] = check_pixels(data, *centers(bounds, crs, predicate))
+        cache[key] = inspect_pixels(data, *centers(bounds, crs, predicate))
     return cache[key]
 
 
@@ -235,6 +260,7 @@ def standard(log, track, counts, server):
         count = int(count)
         expected[f"{name}_{suffix}"] = set(range(min(3, count))) | set(range(256, count, 256))
     cache = {}
+    samples = {name: {} for name in counts}
     with log.open() as stream:
         for line in stream:
             if "POINT_MAP " not in line:
@@ -250,16 +276,38 @@ def standard(log, track, counts, server):
             require(type(iteration) is int and iteration in expected.get(scenario, ()),
                     f"{log}: unexpected or duplicate point map sample")
             expected[scenario].remove(iteration)
-            plan = planned_sample(server, track, scenario.removesuffix("_" + suffix), iteration)
+            name = scenario.removesuffix("_" + suffix)
+            plan = planned_sample(server, track, name, iteration)
             require(header == plan, f"{log}: {scenario} sample {iteration}: point map request differs from plan")
             params = plan["params"]
             bounds = list(map(float, params["BBOX"].split(",")))
             try:
-                verify_png({"sha256": match[2], "png": match[3]}, bounds, params.get("CRS", "CRS:84"),
-                           params.get("CQL_FILTER", ""), cache)
+                samples[name][iteration] = verify_png(
+                    {"sha256": match[2], "png": match[3]}, bounds, params.get("CRS", "CRS:84"),
+                    params.get("CQL_FILTER", ""), cache)
             except ValueError as exc:
                 raise ValueError(f"{log}: {scenario} sample {iteration}: {exc}") from exc
     require(not any(expected.values()), f"{log}: missing timed point map samples")
+    return samples
+
+
+def different_edge_coverage(a, b):
+    return bool(a.solid_edge & ~b.possible_edge or b.solid_edge & ~a.possible_edge)
+
+
+def edge_mismatches(honua, geoserver):
+    """Compare matching requests only. Each log has already proved its full sample schedule."""
+    require(honua.keys() == geoserver.keys(), "point map scenario mismatch")
+    failures = {}
+    for name, samples in honua.items():
+        common = samples.keys() & geoserver[name].keys()
+        require(common, f"{name}: no paired point map samples")
+        for iteration in sorted(common):
+            a, b = samples[iteration], geoserver[name][iteration]
+            if different_edge_coverage(a, b):
+                failures[name] = f"point map sample {iteration}: different coverage of symbols outside the map"
+                break
+    return failures
 
 
 def renderer_preparation(log, requests, cache):
@@ -277,7 +325,7 @@ def renderer_preparation(log, requests, cache):
                 and all(type(v["count"]) is int and v["count"] > 0 for v in variants)
                 and sum(v["count"] for v in variants) == 256, f"{log}: invalid renderer warmup counts")
         for variant in variants:
-            require(verify_png(variant, request["bbox"], request["crs"], "", cache),
+            require(verify_png(variant, request["bbox"], request["crs"], "", cache).visible,
                     f"{log}: unexpectedly empty renderer warmup map")
 
 
@@ -285,13 +333,18 @@ def sustained(directory, manifest, attempts):
     corpus = unique_json((ROOT / "config/raster-corpus-v1.json").read_text(), "map corpus")
     require(manifest["corpus"] == corpus, "unexpected sustained map corpus")
     requests = {q["id"]: q for q in corpus["requests"]}
+    # All preflights include the entire corpus. Only the selected requests in a
+    # measurement window supply the image hashes checked by that timed scenario.
+    windows = [("preflight", None, ()), ("pressure-probe", None, ())]
+    for scenario in manifest["scenarios"]:
+        selected = corpus["mixed"] if scenario.startswith("mixed:") else (scenario,)
+        windows.append((f"{scenario}-warmup", scenario, ()))
+        windows.append((f"{scenario}-measurement", scenario, selected))
+    pairs = {}
     cache = {}
     for attempt in attempts:
         renderer_preparation(directory / attempt["id"] / "pressure-probe.log", requests, cache)
-        names = ["preflight", "pressure-probe"]
-        names.extend(f"{scenario}-{phase}" for scenario in manifest["scenarios"]
-                     for phase in ("warmup", "measurement"))
-        for name in names:
+        for name, scenario, selected in windows:
             prefix = directory / attempt["id"] / name
             path = Path(f"{prefix}-preflight.json")
             rows = unique_json(path.read_text(), str(path))
@@ -307,5 +360,16 @@ def sustained(directory, manifest, attempts):
                 require(row["failure"] is None and row["operation"] == request["operation"]
                         and row["crs"] == request["crs"], f"{path}: invalid map preflight")
                 if row["operation"] == "GetMap":
-                    require(verify_png(row, request["bbox"], request["crs"], "", cache),
-                            f"{path}: unexpectedly empty map")
+                    evidence = verify_png(row, request["bbox"], request["crs"], "", cache)
+                    require(evidence.visible, f"{path}: unexpectedly empty map")
+                    if row["id"] in selected:
+                        pair = pairs.setdefault((attempt["repetition"], scenario, row["id"]), {})
+                        require(attempt["server"] not in pair, f"{path}: duplicate point map measurement")
+                        pair[attempt["server"]] = evidence
+    failures = {}
+    for (rep, scenario, request_id), pair in pairs.items():
+        require(pair.keys() == {"honua", "geoserver"}, f"pair {rep}: {scenario}: unpaired map {request_id}")
+        if different_edge_coverage(pair["honua"], pair["geoserver"]):
+            failures.setdefault(scenario, []).append(
+                f"pair {rep}: {request_id}: different coverage of symbols outside the map")
+    return failures

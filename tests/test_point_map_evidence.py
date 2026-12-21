@@ -92,7 +92,7 @@ class SampleTests(unittest.TestCase):
                     maps.standard(path, "wms-getmap", {"small": 1}, "honua")
             check.assert_called_once()
 
-    @patch.object(maps, "verify_png", return_value=True)
+    @patch.object(maps, "verify_png", return_value=maps.PixelEvidence(True, 0, 0))
     def test_strict_renderer_and_preflight_receipts(self, verify):
         corpus = json.loads((maps.ROOT / "config/raster-corpus-v1.json").read_text())
         manifest = {"corpus": corpus, "scenarios": []}
@@ -132,6 +132,57 @@ class SampleTests(unittest.TestCase):
                 with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                     replay_pair()
                 path.write_text(original)
+
+    @patch.object(maps, "verify_png")
+    def test_sustained_pairs_only_selected_measurement_maps(self, verify):
+        corpus = json.loads((maps.ROOT / "config/raster-corpus-v1.json").read_text())
+        fixed, mixed, info = "wms-getmap-small", "mixed:vus:10", "wms-getfeatureinfo-small"
+        scenarios = [mixed, fixed, "mixed:vus:1", info]
+        manifest = {"corpus": corpus, "scenarios": scenarios}
+        names = ["preflight", "pressure-probe"]
+        names.extend(f"{s}-{phase}" for s in scenarios for phase in ("warmup", "measurement"))
+        verify.side_effect = lambda row, *_: maps.PixelEvidence(True, row["edge"], row["edge"])
+
+        def edge(rep, server, name, request):
+            # Every preflight includes the whole corpus, even requests outside the timed mix.
+            if (not name.endswith("-measurement") or name == f"{info}-measurement"
+                    or request == "wms-reprojection-large"
+                    or (name == f"{fixed}-measurement" and request != fixed)):
+                return int(server == "honua")
+            if name == "mixed:vus:1-measurement":
+                return rep  # Identical within each pair, different across pairs.
+            return int((rep, server, name, request) in {
+                (1, "geoserver", f"{mixed}-measurement", "wms-reprojection-small"),
+                (2, "honua", f"{mixed}-measurement", "wms-getmap-medium"),
+                (2, "honua", f"{fixed}-measurement", fixed),
+            })
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(maps, "renderer_preparation"):
+            attempts = []
+            for rep, order in enumerate((["honua", "geoserver"], ["geoserver", "honua"]), 1):
+                for server in order:
+                    folder = Path(tmp) / f"pair{rep}-{server}"
+                    folder.mkdir()
+                    attempts.append({"id": folder.name, "server": server, "repetition": rep})
+                    for name in names:
+                        rows = json.dumps([{"id": r["id"], "operation": r["operation"], "crs": r["crs"],
+                                            "failure": None, "edge": edge(rep, server, name, r["id"])}
+                                           for r in corpus["requests"]])
+                        (folder / f"{name}-preflight.json").write_text(rows)
+                        (folder / f"{name}.log").write_text(json.dumps({"msg": "PREFLIGHT " + rows}))
+            failures = maps.sustained(Path(tmp), manifest, attempts)
+            maps_per_window = sum(r["operation"] == "GetMap" for r in corpus["requests"])
+            self.assertEqual(verify.call_count, len(attempts) * len(names) * maps_per_window)
+            self.assertEqual(set(failures), {mixed, fixed})
+            self.assertEqual(len(failures[fixed]), 1)
+            self.assertRegex(failures[fixed][0], "pair 2.*wms-getmap-small")
+            self.assertEqual(len(failures[mixed]), 2)
+            self.assertRegex(failures[mixed][0], "pair 1.*wms-reprojection-small")
+            self.assertRegex(failures[mixed][1], "pair 2.*wms-getmap-medium")
+            with self.assertRaisesRegex(ValueError, "unpaired"):
+                maps.sustained(Path(tmp), manifest, attempts[:-1])
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                maps.sustained(Path(tmp), manifest, attempts + attempts[:1])
 
     @patch.object(maps, "verify_png")
     def test_reject_swapped_and_relabelled_requests_before_pixel_checks(self, check):
@@ -284,6 +335,62 @@ class SymbolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 maps.check_pixels(self.png(wrong), x, y)
 
+    def test_paired_edges_compare_locations_on_common_iterations_only(self):
+        inside = [(100, 150)]
+        outside = [(-1, 65), (256, 88), (130, -1), (8, 256)]
+        x, y = np.array(inside + outside).T
+
+        def samples(server, rows):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(maps, "centers", return_value=(x, y)):
+                log = Path(tmp) / "maps.log"
+                lines = []
+                for i, points in enumerate(rows):
+                    plan = maps.planned_sample(server, "geoservices-export", "small", i)
+                    header = base64.b64encode(json.dumps(plan).encode()).decode()
+                    png = self.png(inside + points)
+                    lines.append(f"POINT_MAP {header} {hashlib.sha256(png).hexdigest()} "
+                                 f"{base64.b64encode(png).decode()}\n")
+                log.write_text("".join(reversed(lines)))
+                return maps.standard(log, "geoservices-export", {"small": len(rows)}, server)
+
+        honua = samples("honua", [outside, [], outside])
+        self.assertEqual(maps.edge_mismatches(honua, samples("geoserver", [outside, []])), {})
+        for point in outside:
+            with self.subTest(point=point):
+                omitted = [p for p in outside if p != point]
+                mismatch = samples("geoserver", [omitted, []])
+                for first, second in ((honua, mismatch), (mismatch, honua)):
+                    self.assertIn("sample 0", maps.edge_mismatches(first, second)["small"])
+        # Equal amounts of paint at different locations are not equivalent.
+        left = samples("honua", [[], outside[:1]])
+        right = samples("geoserver", [[], outside[1:2]])
+        self.assertIn("sample 1", maps.edge_mismatches(left, right)["small"])
+
+    def test_edge_marks_near_visible_centers_are_ambiguous(self):
+        outside = (-1, 70)
+        for distance in (4, 5):
+            inside = (distance, 70)
+            x, y = np.array([inside, outside]).T
+            with self.subTest(distance=distance):
+                clipped = maps.inspect_pixels(self.png([inside]), x, y)
+                included = maps.inspect_pixels(self.png([inside, outside]), x, y)
+                self.assertEqual(maps.different_edge_coverage(clipped, included), distance > 4)
+
+    def test_edge_comparison_allows_antialiasing_but_never_wraps(self):
+        def fringe(x, y, alpha):
+            image = Image.new("RGBA", (256, 256))
+            image.putpixel((x, y), (45, 105, 165, alpha))
+            raw = io.BytesIO()
+            image.save(raw, "PNG")
+            evidence = maps.inspect_pixels(raw.getvalue(), np.array([-1, 256]), np.array([64, 64]))
+            return {"like": {256: evidence}}
+
+        solid = fringe(0, 64, 225)
+        self.assertFalse(maps.edge_mismatches(solid, fringe(1, 65, 16)))
+        self.assertFalse(maps.edge_mismatches(fringe(0, 64, 224), fringe(0, 64, 0)))
+        for other in (fringe(255, 64, 255), fringe(0, 64, 15)):
+            self.assertIn("sample 256", maps.edge_mismatches(solid, other)["like"])
+
     def test_clipped_symbols_still_need_area_and_color(self):
         # Supersample a five-pixel disc, placing its center on the outer
         # pixel boundary to exercise antialiasing and maximum clipping.
@@ -324,7 +431,7 @@ class SymbolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "point symbol"):
                 maps.check_pixels(data.getvalue(), point, point)
 
-    @patch.object(maps, "verify_png", return_value=True)
+    @patch.object(maps, "verify_png", return_value=maps.PixelEvidence(True, 0, 0))
     def test_renderer_preparation_checks_each_distinct_image_and_exact_count(self, verify):
         requests = {"map": {"id": "map", "operation": "GetMap", "bbox": [], "crs": "CRS:84"}}
         with tempfile.TemporaryDirectory() as tmp:

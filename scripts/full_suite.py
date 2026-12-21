@@ -335,8 +335,9 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
         for attempt in attempts:
             check_gsr_preflight(directory, manifest, attempt)
     paired_features.verify_calibrations(directory, manifest)
+    map_failures = {}
     if job["id"] == "feature-wms":
-        point_map_evidence.sustained(directory, manifest, attempts)
+        map_failures = point_map_evidence.sustained(directory, manifest, attempts)
     if manifest["protocol"] in ("ogc", "gsr"):
         check_query_runtime(directory, manifest, attempts)
         check_query_streams(directory, manifest, attempts)
@@ -371,6 +372,10 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
     require(report["publishable"] is True or (recording and invalid_measurements is not None and report["invalid_scenarios"]),
             f"feature evidence failed: {report['publication_failures']}")
     paired_features.verify_attempts(directory, report, manifest["order"], manifest["protocol"], allow_accounted=recording)
+    if map_failures:
+        require(invalid_measurements is not None, f"point map coverage mismatch: {map_failures}")
+        invalid_measurements.update({f"{job['id']}/{scenario}": reasons
+                                     for scenario, reasons in map_failures.items()})
     if recording and invalid_measurements is not None:
         invalid_measurements.update({f"{job['id']}/{scenario}": reasons
                                      for scenario, reasons in report["invalid_scenarios"].items()})
@@ -518,7 +523,7 @@ def check_benchmark_log(directory, server, track, name, receipt):
             and receipt["log_sha256"] == sha256(path), f"missing or changed k6 log for {name}")
 
 
-def benchmark(directory, jobs, cpus=None):
+def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
     require(metadata["servers"] in (SERVERS, SERVERS[::-1]) and metadata["tests"], "invalid servers or tracks")
@@ -562,7 +567,11 @@ def benchmark(directory, jobs, cpus=None):
                         observed = REPORT["metric_for_tags"](summary["metrics"], "http_reqs", tags)
                         require(observed, f"missing {track} request count for {tags}")
                         counts[definition["id"]] = observed["count"]
-                point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts, server)
+                samples = point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts, server)
+                # Generator calibration compares each server to itself at two CPU budgets.
+                # Only the measured series compares the renderers against each other.
+                if map_samples is not None:
+                    map_samples.setdefault(job["id"], {})[server] = samples
             digest = sha256(directory / name)
             receipt = load(directory / "generators" / name)
             port = 8081 if server == "honua" else 8082
@@ -979,16 +988,22 @@ def wms_replay(directory, jobs, *, measurements=None):
 def benchmark_series(directories, jobs):
     """Each campaign may split the standard tracks into distinct deployment groups."""
     runs = {}
+    withheld = {}
     seen = set()
     for directory in directories:
-        servers, digests = benchmark(directory, jobs)
+        map_samples = {}
+        servers, digests = benchmark(directory, jobs, map_samples=map_samples)
         for job_id, hashes in digests.items():
             require(len(set(hashes)) == len(SERVERS) and seen.isdisjoint(hashes), f"reused k6 evidence in {job_id}")
             seen.update(hashes)
             runs.setdefault(job_id, []).append(servers)
+        for job_id, samples in map_samples.items():
+            failures = point_map_evidence.edge_mismatches(samples["honua"], samples["geoserver"])
+            for name, reason in failures.items():
+                withheld.setdefault(f"{job_id}/{name}", []).append(f"pair {len(runs[job_id])}: {reason}")
     for job_id, sequence in runs.items():
         require(sequence == jobs[job_id]["orders"], f"{job_id} repetition count or server order mismatch")
-    return set(runs)
+    return set(runs), withheld
 
 
 def preflight_hashes(directory, attempt, names):
@@ -1854,8 +1869,10 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             issues.append(f"{label}: {exc}")
 
     def series():
-        for job_id in benchmark_series(benchmark_dirs, jobs):
+        measured, withheld = benchmark_series(benchmark_dirs, jobs)
+        for job_id in measured:
             add(job_id)
+        failed_measurements.update(withheld)
 
     measured_requests = {}
     raster_measurements = raster_identity.Measurements()

@@ -421,10 +421,50 @@ class MatrixTest(unittest.TestCase):
         name = "benchmark-concurrent"
         runs = [(order, {name: [f"{i}a", f"{i}b"]}) for i, order in enumerate(self.jobs[name]["orders"])]
         with patch.object(suite, "benchmark", side_effect=runs):
-            self.assertEqual(suite.benchmark_series(range(5), self.jobs), {name})
+            self.assertEqual(suite.benchmark_series(range(5), self.jobs), ({name}, {}))
         for invalid in (runs[:4], [runs[1], runs[0], *runs[2:]], [*runs[:4], runs[0]]):
             with patch.object(suite, "benchmark", side_effect=invalid), self.assertRaises(ValueError):
                 suite.benchmark_series(range(len(invalid)), self.jobs)
+
+    def test_standard_maps_withhold_only_the_mismatched_cell_across_pairs(self):
+        job = "benchmark-wms-filtered"
+        blank = suite.point_map_evidence.PixelEvidence(True, 0, 0)
+        drawn = suite.point_map_evidence.PixelEvidence(True, 1, 1)
+
+        def replay(i, jobs, *, map_samples):
+            map_samples[job] = {
+                "honua": {"like": {0: blank}, "range": {0: drawn}},
+                "geoserver": {"like": {0: drawn if i in (1, 4) else blank}, "range": {0: drawn}},
+            }
+            return jobs[job]["orders"][i], {job: [f"{i}a", f"{i}b"]}
+
+        with patch.object(suite, "benchmark", side_effect=replay):
+            measured, withheld = suite.benchmark_series(range(5), self.jobs)
+        self.assertEqual(measured, {job})
+        self.assertEqual(list(withheld), [f"{job}/like"])
+        self.assertEqual([reason.split(":")[0] for reason in withheld[f"{job}/like"]], ["pair 2", "pair 5"])
+
+    def test_sustained_maps_withhold_only_the_mismatched_cell(self):
+        job = self.jobs["feature-wms"]
+        manifest = {"protocol": "wms", "corpus_key": "raster", "order": [suite.SERVERS],
+                    "calibration": dict.fromkeys(("observer_off", "observer_on", "isolated_generator"), [])}
+        self.save("attempts.json", [{"id": f"pair1-{server}", "server": server, "repetition": 1,
+                                     "artifact_sha256": {},
+                                     "rows": {s: {"vus": n} for s, n in job["scenarios"].items()}}
+                                    for server in suite.SERVERS])
+        report = {"publishable": True, "publication_failures": []}
+        self.save("report.json", report)
+        failures = {"wms-getmap-small": ["pair 1: wms-getmap-small: different symbol coverage"]}
+        with (patch.object(suite, "feature_plan", return_value=manifest),
+              patch.object(suite.paired_features, "verify_calibrations"),
+              patch.object(suite.paired_features, "verify_attempts"),
+              patch.object(suite.point_map_evidence, "sustained", return_value=failures),
+              patch.object(suite.feature_evidence, "report", return_value=report)):
+            invalid = {}
+            self.assertEqual(suite.feature(self.root, self.jobs, invalid_measurements=invalid), "feature-wms")
+            self.assertEqual(invalid, {"feature-wms/wms-getmap-small": failures["wms-getmap-small"]})
+            with self.assertRaisesRegex(ValueError, "point map"):
+                suite.feature(self.root, self.jobs)
 
     def test_calibration_rejects_partial_duplicate_unstable_and_false_positive(self):
         rows = [{"id": k, "eligible": True, "rps_delta_pct": -5, "p95_delta_pct": 5} for k in suite.SERVERS]
@@ -1033,11 +1073,20 @@ class MatrixTest(unittest.TestCase):
             raster = stack.enter_context(patch.object(suite, "raster", return_value=("raster", {})))
             stack.enter_context(patch.object(suite, "wms_replay",
                                             side_effect=lambda p, jobs, *, measurements: (p.name, {})))
+            map_failures = {}
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
-                                             {p.name for p in dirs}))
+                                             ({p.name for p in dirs}, map_failures)))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             self.assertTrue(verify()["complete"])
+
+            map_failures["benchmark-geoservices-export/small"] = ["pair 2: point map sample 1 differs"]
+            clipped = verify()
+            self.assertFalse(clipped["complete"])
+            self.assertTrue(clipped["accounted"])
+            self.assertEqual(clipped["invalid_cells"], list(map_failures))
+            self.assertEqual(clipped["invalid_measurements"], map_failures)
+            map_failures.clear()
 
             retry = ["first", "feature-ogc-v2"]
             other_features = [job for job in groups["feature"] if job != retry[1]]
