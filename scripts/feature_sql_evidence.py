@@ -411,6 +411,14 @@ GSR_OMITTED_POINT = '''AS attributes,
     + COALESCE(ST_M("geom"::geometry), 0)) * 0, 0) = 0 THEN ("geom"::geometry)::pg_catalog.point
     WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END AS xy'''
 
+# Zeroing each ordinate before addition avoids overflow on large finite points.
+GSR_OVERFLOW_SAFE_POINT = '''AS attributes,
+    CASE WHEN GeometryType("geom"::geometry) = 'POINT' THEN CASE WHEN
+    COALESCE(ST_X("geom"::geometry) * 0 + ST_Y("geom"::geometry) * 0
+    + COALESCE(ST_Z("geom"::geometry), 0) * 0 + COALESCE(ST_M("geom"::geometry), 0) * 0, 0) = 0
+    THEN ("geom"::geometry)::pg_catalog.point
+    WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END AS xy'''
+
 
 def gsr_point_pages():
     yield HONUA_SEEK_PAGE
@@ -432,7 +440,7 @@ def gsr_point_pages():
 
 
 GSR_POINT_SUFFIXES = tuple((' '.join(sql.split()), query_tokens(sql))
-                           for projection in (GSR_POINT, GSR_OMITTED_POINT)
+                           for projection in (GSR_POINT, GSR_OMITTED_POINT, GSR_OVERFLOW_SAFE_POINT)
                            for sql in (projection + ' ' + page for page in gsr_point_pages()))
 
 
@@ -527,6 +535,13 @@ SHARED_BOUNDS_GEOMETRY = {
     'a7b6b4de7d7f201ab7129c45fa07ee8c7a1f4c4307f3d125ffbc89f8575da4ce',  # native
     '930ccccc0bfc457265015f6a65e50b117124c164a40cebfb264f391d98cba22f',  # EPSG:3857
 }
+OVERFLOW_SAFE_GEOMETRY = {
+    # Each ordinate or measure is multiplied by zero before the sum.
+    'e66b0fe48cee2f06cd9d05577b1012dbfcb60be836a19814d360135ded5ab332',  # native
+    'eb5ec8e77f8fe87dd3a2d10d22db8c454b07fb491bc232e10a37ba6d13606085',  # native, shared bounds
+    '38a1fc57785424665b413bc119cdc4ecad1da5994b9b9898c4b36c2638e6b5f7',  # EPSG:3857
+    '412b2c36ffd2deb527686ed895f1cbc7b40bba013b8ec3217eb9e8988b7905ee',  # EPSG:3857, shared bounds
+}
 ORDERED_ATTRIBUTES = {
     'bench_parcels': 'cfed2a13579326a9f157419d82e4385b49b67eb8547ffcce300aafa3a9763e83',
     'bench_roads': 'd0be895a80cd685e2b99938eb796d5b11714af64b65735dea8b4e330be288ff2',
@@ -596,7 +611,7 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
             elif shape in SENTINEL_GEOMETRY:
                 # A direct stream can include a probe in the requested size.
                 allowed = (ORDERED_ATTRIBUTES[table], TYPED_ATTRIBUTES[table])
-            elif shape in SHARED_BOUNDS_GEOMETRY:
+            elif shape in SHARED_BOUNDS_GEOMETRY or shape in OVERFLOW_SAFE_GEOMETRY:
                 allowed = (TYPED_ATTRIBUTES[table],)
             else:
                 raise ValueError(f'Unexpected Honua ordered viewport ID or geometry projection for {table}')

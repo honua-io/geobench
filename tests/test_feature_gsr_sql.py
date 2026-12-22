@@ -5,7 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import request_url
-from feature_sql_evidence import HONUA_SEEK_PAGE, source_trace_options, validate_source_trace
+from feature_sql_evidence import (
+    HONUA_SEEK_PAGE,
+    source_trace_options,
+    validate_source_trace,
+)
 
 SETTING = "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
 POINT = '''"id"::bigint AS objectid, NULL::text AS public_id, NULL::text AS attributes,
@@ -56,6 +60,18 @@ class GeoServicesPageTests(unittest.TestCase):
             'THEN "geom"::geometry END)::pg_catalog.point END',
             '''THEN ("geom"::geometry)::pg_catalog.point
             WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END''')
+        self.assert_omitted_point_pages(point)
+
+    def test_omitted_point_with_each_ordinate_zeroed_before_addition(self):
+        point = '''"id"::bigint AS objectid, NULL::text AS public_id, NULL::text AS attributes,
+            CASE WHEN GeometryType("geom"::geometry) = 'POINT' THEN CASE WHEN
+            COALESCE(ST_X("geom"::geometry) * 0 + ST_Y("geom"::geometry) * 0
+            + COALESCE(ST_Z("geom"::geometry), 0) * 0 + COALESCE(ST_M("geom"::geometry), 0) * 0, 0) = 0
+            THEN ("geom"::geometry)::pg_catalog.point
+            WHEN "geom"::geometry IS NOT NULL THEN '(NaN,NaN)'::pg_catalog.point END END AS xy'''
+        self.assert_omitted_point_pages(point)
+
+    def assert_omitted_point_pages(self, point):
         sql = VIEWPORT.replace(POINT, point)
         seek = SEEK.replace(POINT, point)
         self.assertIn('(NaN,NaN)', seek)
@@ -63,7 +79,7 @@ class GeoServicesPageTests(unittest.TestCase):
                                        'automatic-bounded', **GSR)
         self.assertEqual(result['feature_queries'], 2)
         self.assertEqual(result['planner_profile']['scoped_feature_queries'], 1)
-        for bad in (sql.replace('IS NOT NULL', 'IS NULL'), sql.replace('NaN,NaN', '0,0'),
+        for bad in (sql.replace(' * 0', '', 1), sql.replace('IS NOT NULL', 'IS NULL'), sql.replace('NaN,NaN', '0,0'),
                     sql.replace('ST_M', 'ST_Z'), sql.replace('LIMIT $5', 'LIMIT 0'),
                     seek.replace('i.indisvalid', 'TRUE'), sql.replace('pg_catalog.point', 'other.point', 1)):
             with self.subTest(sql=bad), self.assertRaises(ValueError):

@@ -105,10 +105,31 @@ SHARED_CHECK = one_line('''
     FROM (SELECT "geom"::geometry AS shape, "geom"::geometry::box3d AS bounds OFFSET 0) AS checked)
 ''')
 NONPOINT_CHECK = NATIVE.split(' ELSE ', 1)[1].split(' END THEN ', 1)[0]
+POINT_CHECK = NATIVE.split(' THEN ', 1)[1].split(' ELSE ', 1)[0]
+SAFE_POINT_CHECK = one_line('''
+    COALESCE(ST_X("geom"::geometry) * 0 + ST_Y("geom"::geometry) * 0
+    + COALESCE(ST_Z("geom"::geometry), 0) * 0 + COALESCE(ST_M("geom"::geometry), 0) * 0, 0) = 0
+''')
+SAFE_NONPOINT_CHECK = one_line('''
+    COALESCE(ST_3DPerimeter({g}) * 0 + ST_3DLength({g}) * 0 +
+    ST_XMin({b}) * 0 + ST_XMax({b}) * 0 + ST_YMin({b}) * 0 +
+    ST_YMax({b}) * 0 + ST_ZMin({b}) * 0 + ST_ZMax({b}) * 0 +
+    CASE ST_GeometryType({g}) WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({g})) * 0
+    + ST_Y(ST_Centroid({g})) * 0 ELSE 0 END, 0) = 0
+''')
 FIELD_TYPES = ', '.join(f'pg_catalog.pg_typeof((NULL::"public"."bench_parcels")."{field}")' for field in FIELDS)
 TYPED_ATTRIBUTES = (f'CASE WHEN (SELECT ARRAY[{FIELD_TYPES}] OPERATOR(pg_catalog.<@) ARRAY[ {TYPES}]) '
                     'THEN (jsonb_build_object($1::text, "area_sqm", $2::text, "created_at", $3::text, "updated_at")) '
                     'ELSE ' + ATTRIBUTES.replace(' AS attributes', ' END AS attributes'))
+
+
+def overflow_safe_projection(projection, shared):
+    if shared:
+        check = SAFE_NONPOINT_CHECK.format(g='checked.shape', b='checked.bounds')
+        check = f'(SELECT {check} FROM (SELECT "geom"::geometry AS shape, "geom"::geometry::box3d AS bounds OFFSET 0) AS checked)'
+    else:
+        check = SAFE_NONPOINT_CHECK.format(g='"geom"::geometry', b='"geom"::geometry')
+    return with_sentinel(projection.replace(POINT_CHECK, SAFE_POINT_CHECK).replace(NONPOINT_CHECK, check))
 
 
 def planner(trace, source='bench_parcels', profile='automatic-bounded', **options):
@@ -119,15 +140,28 @@ class OrderedViewportTests(unittest.TestCase):
     def test_typed_pages_match_the_source_and_both_bounded_geometry_plans(self):
         for source, first, second in SOURCES:
             for projection in (NATIVE, MERCATOR):
-                for check in (NONPOINT_CHECK, SHARED_CHECK):
-                    geometry = with_sentinel(projection.replace(NONPOINT_CHECK, check))
+                for plan, geometry in (
+                    ('direct', with_sentinel(projection)),
+                    ('shared', with_sentinel(projection.replace(NONPOINT_CHECK, SHARED_CHECK))),
+                    ('safe-direct', overflow_safe_projection(projection, False)),
+                    ('safe-shared', overflow_safe_projection(projection, True)),
+                ):
                     page = PAGE.replace(NATIVE, geometry).replace(ATTRIBUTES, TYPED_ATTRIBUTES)
                     page = page.replace('area_sqm', first).replace('assessed_value', second)
                     for setting, tag in ((SETTING, TAG), (SERIAL_SETTING, SERIAL_PAGE_TAG)):
                         trace = execution(SETTING) + execution(COUNT) + execution(setting) + execution(page.replace(TAG, tag))
-                        with self.subTest(table=source, mercator=projection == MERCATOR, shared=check == SHARED_CHECK, tag=tag):
+                        with self.subTest(table=source, mercator=projection == MERCATOR, plan=plan, tag=tag):
                             summary = planner(trace.replace('bench_parcels', source), source)
                             self.assertEqual(1, summary['scoped_feature_queries'])
+
+    def test_overflow_safe_pages_require_each_guard_and_typed_attributes(self):
+        for shared in (False, True):
+            page = PAGE.replace(NATIVE, overflow_safe_projection(NATIVE, shared)).replace(ATTRIBUTES, TYPED_ATTRIBUTES)
+            for before, after in ((SAFE_POINT_CHECK, POINT_CHECK), (' * 0', ''),
+                                  ('ST_YMax', 'ST_XMax'), ('END, 0) = 0', 'END, 1) = 0'),
+                                  (TYPED_ATTRIBUTES, ATTRIBUTES)):
+                with self.subTest(shared=shared, change=before[:30]), self.assertRaisesRegex(ValueError, 'projection'):
+                    planner(execution(SETTING) + execution(COUNT) + execution(SETTING) + execution(page.replace(before, after, 1)))
 
     def test_typed_pages_reject_altered_bounds_fallback_or_record_type(self):
         shared = with_sentinel(NATIVE.replace(NONPOINT_CHECK, SHARED_CHECK))
