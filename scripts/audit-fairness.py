@@ -19,7 +19,11 @@ from raster_source_evidence import audited_shape_entries, compare_raster_evidenc
 # Replay the same fixture contract without consulting the replay host's scenario overrides.
 shapes = importlib.import_module("response-shape-audit")
 # Shape probes run on the SUT, even when the timed generator connects via SSH.
-POINT_ORIGINS = {"honua": "http://localhost:8081", "geoserver": "http://localhost:8082"}
+# The runner binds GeoServer to IPv4 loopback. Standalone probes also use localhost.
+POINT_ORIGINS = {
+    "honua": ("http://localhost:8081",),
+    "geoserver": ("http://localhost:8082", "http://127.0.0.1:8082"),
+}
 POINT_SERVERS = set(POINT_ORIGINS)
 
 SPATIAL_CACHE_SENSITIVE_TESTS = {
@@ -115,7 +119,8 @@ def point_sample_error(
         offset = shapes.page_offset(scenario, controls) if suite == "pagination" else 0
     except ValueError as exc:
         return str(exc)
-    spec = shapes.point_request(shapes.ServerConfig(server, POINT_ORIGINS[server]), suite, scenario, offset)
+    origins = POINT_ORIGINS[server]
+    spec = shapes.point_request(shapes.ServerConfig(server, origins[0]), suite, scenario, offset)
     if entry.get("family") != "feature" or entry.get("protocol") != spec["protocol"]:
         return "Unexpected point protocol"
     content_type = entry.get("content_type")
@@ -133,7 +138,7 @@ def point_sample_error(
             return "Invalid point request URL"
         url = urlsplit(raw)
         target = urlsplit(spec["url"])
-        if (strict or "point_fixture_sha256" in entry) and (url.scheme, url.netloc) != (target.scheme, target.netloc):
+        if (strict or "point_fixture_sha256" in entry) and f"{url.scheme}://{url.netloc}" not in origins:
             return "Point request differs from the standard server endpoint"
         if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
                 or url.fragment or url.path != target.path

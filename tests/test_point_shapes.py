@@ -178,6 +178,20 @@ class PointShapeTests(unittest.TestCase):
             probe["url"] = probe["url"].replace("localhost", "example.test")
             self.assertTrue(any("endpoint" in note for _, note in findings(samples, tests, strict=False)))
 
+    def test_geoserver_loopback_binding_replays_only_on_the_standard_port(self):
+        with pinned_fixture("pagination", "shallow") as (tests, _):
+            samples = {server: [sample(server, "pagination", "shallow")] for server in SERVERS}
+            probe = samples["geoserver"][0]
+            with patch.dict(os.environ, GEOSERVER_URL="http://127.0.0.1:8082"):
+                spec = shapes.point_request(shapes.server_config("geoserver"), "pagination", "shallow")
+            for strict in (True, False):
+                with self.subTest(strict=strict):
+                    probe["url"] = spec["url"]
+                    self.assertEqual(findings(samples, tests, strict=strict), [])
+                    for origin in ("http://127.0.0.1:8081", "http://127.0.0.2:8082", "https://127.0.0.1:8082"):
+                        probe["url"] = spec["url"].replace("http://127.0.0.1:8082", origin)
+                        self.assertTrue(any("endpoint" in note for _, note in findings(samples, tests, strict=strict)))
+
     def test_receipt_requires_json_media_positive_byte_count_and_body_digest(self):
         tests = selected("wfs-getfeature", "small")
         samples = {server: [sample(server, "wfs-getfeature", "small")] for server in SERVERS}
