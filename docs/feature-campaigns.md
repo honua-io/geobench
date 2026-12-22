@@ -371,8 +371,11 @@ queries when a long projection placed the table name beyond the first 1 KiB.
 
 `source-query.json` summarizes executed geometry-encoding SELECTs and source
 counts from the SQL trace. Feature projections must read only the corpus's
-qualified source tables, including inside pagination subqueries. For v1 this
-is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
+qualified source tables, including inside pagination subqueries. The trace
+must include an executed single-source feature projection for every layer
+requested in preflight. A count in a subquery cannot prove a second layer.
+A diagnostic subset only needs coverage of its selected layers.
+For v1 this is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
 coordinates. The verifier checks the guarded conversion, filter, ordering
 and pagination SQL, including the deep-page seek. GSR page requests omit
 `returnCountOnly`. For the automatic point profile, the trace must still

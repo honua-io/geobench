@@ -635,18 +635,24 @@ def projection_relations(statement, tokens, honua_profile):
 def source_trace_options(manifest):
     """Use the same protocol and source checks during capture and report replay."""
     corpus = manifest.get('corpus') or {}
+    default_table = corpus.get('table', 'bench_points')
     tables = {('public', name) for name in corpus.get('tables', {})}
-    return {'allowed_tables': tables or {('public', corpus.get('table', 'bench_points'))},
+    # A diagnostic subset keeps metadata for layers outside the selected requests.
+    requested = {('public', request.get('table', default_table)) for request in corpus.get('requests', ())}
+    return {'allowed_tables': tables or {('public', default_table)},
+            'required_tables': requested,
             'require_counts': requires_exact_count(manifest),
             'wms': manifest.get('protocol') == 'wms', 'gsr': manifest.get('protocol') == 'gsr'}
 
 
-def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *, wms=False, gsr=False):
+def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *,
+                          required_tables=(), wms=False, gsr=False):
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
     native_points = False
     observed = set()
+    missing = set(required_tables)
     for statement in executed_statements(trace):
         tokens = query_tokens(statement)
         if not tokens or tokens[0] != ('word', 'select'):
@@ -671,6 +677,9 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
                 raise ValueError(f'Feature projection did not read only allowed source tables: {sorted(tables)}')
             feature_queries += 1
             observed.update(tables)
+            # A nested count can mention another layer without projecting its geometry.
+            if len(tables) == 1:
+                missing.difference_update(tables)
         if 'count' in functions and tables and tables <= sources:
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
@@ -679,6 +688,8 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         raise ValueError('SQL trace requires executed source feature projections')
     if not feature_queries or (require_counts and not source_counts):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
+    if missing:
+        raise ValueError(f'Missing executed feature projections for requested sources: {sorted(missing)}')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,
               'feature_relations': sorted('.'.join(table) for table in observed),
               'scope': 'Executed geometry-encoding SELECT statements in the pinned source-backed profiles'}

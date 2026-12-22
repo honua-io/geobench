@@ -1,12 +1,17 @@
-import sys
 import json
+import sys
 import tempfile
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from feature_sql_evidence import GUARDED_SEEK_PAGE, HONUA_SEEK_PAGE, validate_source_trace
 from feature_evidence import report
+from feature_sql_evidence import (
+    GUARDED_SEEK_PAGE,
+    HONUA_SEEK_PAGE,
+    source_trace_options,
+    validate_source_trace,
+)
 
 
 def execution(sql, phase='execute <unnamed>'):
@@ -15,6 +20,69 @@ def execution(sql, phase='execute <unnamed>'):
 
 COUNT = execution('SELECT count(*) FROM "public"."bench_points"')
 FEATURES = execution('SELECT ST_AsBinary(geom) FROM (SELECT geom FROM "public"."bench_points" LIMIT 100) page')
+
+
+class ManifestSourceEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[1] / 'config' / 'feature-corpus-v2.json'
+        self.corpus = json.loads(path.read_text())
+        self.pages = {req['table']: FEATURES.replace('bench_points', req['table'])
+                      for req in self.corpus['requests']}
+
+    def test_count_without_projection_does_not_prove_a_requested_layer(self):
+        options = source_trace_options({'protocol': 'ogc', 'corpus': self.corpus})
+        for missing in self.pages:
+            trace = COUNT.replace('bench_points', missing)
+            trace += ''.join(page for table, page in self.pages.items() if table != missing)
+            for profile in (None, 'automatic-bounded'):
+                with self.subTest(missing=missing, profile=profile), self.assertRaises(ValueError):
+                    validate_source_trace(trace, profile, **options)
+
+    def test_nested_count_does_not_prove_a_second_projection(self):
+        options = source_trace_options({'protocol': 'ogc', 'corpus': self.corpus})
+        combined = execution('SELECT ST_AsBinary(geom), (SELECT count(*) FROM "public"."bench_roads") '
+                             'FROM "public"."bench_parcels"')
+        with self.assertRaisesRegex(ValueError, 'bench_roads'):
+            validate_source_trace(COUNT.replace('bench_points', 'bench_parcels')
+                                  + self.pages['bench_admin_boundaries'] + combined, **options)
+
+    def test_short_pages_need_no_separate_count_per_layer(self):
+        options = source_trace_options({'protocol': 'ogc', 'corpus': self.corpus})
+        trace = COUNT.replace('bench_points', 'bench_parcels') + ''.join(self.pages.values())
+        result = validate_source_trace(trace, **options)
+        self.assertEqual(1, result['source_count_queries'])
+        self.assertEqual(sorted(f'public.{name}' for name in self.pages), result['feature_relations'])
+
+    def test_subset_requires_only_requested_layers_even_with_full_table_metadata(self):
+        roads = [req for req in self.corpus['requests'] if req['table'] == 'bench_roads']
+        subset = {**self.corpus, 'table': 'bench_roads', 'requests': roads}
+        options = source_trace_options({'protocol': 'ogc', 'corpus': subset})
+        trace = COUNT.replace('bench_points', 'bench_roads') + self.pages['bench_roads']
+        self.assertEqual(['public.bench_roads'], validate_source_trace(trace, **options)['feature_relations'])
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace.replace('bench_roads', 'bench_parcels'), **options)
+
+    def test_optional_counts_still_require_projections_of_every_requested_layer(self):
+        for policy in ({'protocol': 'gsr'}, {'protocol': 'ogc', 'number_matched_policy': 'OmitWhenExpensive'}):
+            with self.subTest(policy=policy):
+                options = source_trace_options({**policy, 'corpus': self.corpus})
+                result = validate_source_trace(''.join(self.pages.values()), **options)
+                self.assertEqual(0, result['source_count_queries'])
+                with self.assertRaises(ValueError):
+                    validate_source_trace(self.pages['bench_parcels'], **options)
+
+    def test_requests_inherit_the_corpus_table(self):
+        corpus = {**self.corpus, 'table': 'bench_roads', 'requests': [{}]}
+        options = source_trace_options({'protocol': 'ogc', 'corpus': corpus})
+        validate_source_trace(COUNT.replace('bench_points', 'bench_roads') + self.pages['bench_roads'], **options)
+        with self.assertRaisesRegex(ValueError, 'bench_roads'):
+            validate_source_trace(COUNT.replace('bench_points', 'bench_parcels')
+                                  + self.pages['bench_parcels'], **options)
+
+    def test_legacy_single_table_manifest_without_requests(self):
+        options = source_trace_options({'corpus': {'version': 1}})
+        result = validate_source_trace(COUNT + FEATURES, **options)
+        self.assertEqual(['public.bench_points'], result['feature_relations'])
 
 
 class SourceEvidenceTests(unittest.TestCase):
