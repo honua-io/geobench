@@ -190,7 +190,15 @@ Use `--scenarios equality,bbox-small,mixed:vus:10` to select rows. Closed-loop
 mixed tests use 1/10/50/100 VUs; arrival diagnostics use 10/30/60/120/240 req/s.
 Arrival tests allocate at most 100 VUs and disclose dropped iterations. They do
 not claim all offered load was achieved. `--smoke` is always diagnostic and uses
-one pair, two-second warmup and three-second measurement.
+one repetition. OGC v2 uses 60 seconds each for warmup and measurement. Other
+profiles use two seconds of warmup and three seconds of measurement.
+
+At the default 1-in-100 validation rate, OGC v2 `mixed:vus:N` smoke runs check
+the weighted request starts and scheduled full checks in both phases, including
+responses that finish during drain. Each phase in `report.json` records successful
+in-phase checks by request in `full_validation_counts`. The `missing_full_validation`
+list names requests without such a check. A short smoke can have gaps even when
+sampling follows the schedule. Comparison runs retain their separate coverage rules.
 
 Diagnostic defaults are three repetitions, 30-second warmup and 30-second
 measurement per scenario. Comparison defaults are five paired repetitions,

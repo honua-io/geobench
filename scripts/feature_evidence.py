@@ -208,6 +208,22 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     return summary
 
 
+def summarize_phase(path, manifest, scenario, phase):
+    """Use the same evidence checks at collection and replay, including for legacy runs."""
+    if "diagnostic_mixed_evidence" not in manifest or not scenario.startswith("mixed:vus:"):
+        return summarize(path, manifest[phase], phase)
+    slots = manifest["corpus"]["mixed"]
+    if (manifest["diagnostic_mixed_evidence"] is not True or manifest.get("smoke") is not True
+            or manifest["mode"] != "diagnostic" or manifest["protocol"] != "ogc"
+            or manifest["corpus_key"] != "v2" or manifest["validation_sample_rate"] != 100 or len(slots) != 10):
+        raise ValueError("Unexpected mixed smoke configuration")
+    # A single smoke repetition starts at slot zero. A short phase may legitimately
+    # finish before every distinct request receives a full check within the phase.
+    row = summarize(path, manifest[phase], phase, window_requests=set(slots), validation_slots=slots,
+                    validation_offset=0, optional_feature_http=True)
+    row["missing_full_validation"] = sorted(set(slots) - row["full_validation_counts"].keys())
+    return row
+
 
 def _complete_ogc_comparison(manifest, corpus_key):
     fixed = {r["id"] for r in manifest["corpus"]["requests"]}
@@ -641,8 +657,17 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
         else:
             for scenario, row in attempt.get("rows", {}).items():
                 try:
-                    raw = summarize(Path(directory) / attempt["id"] / f"{scenario}-measurement.jsonl", manifest["measurement"])
-                    if raw["failures"] or any(raw.get(key) != row.get(key) for key in ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")):
+                    path = Path(directory) / attempt["id"]
+                    raw = summarize_phase(path / f"{scenario}-measurement.jsonl", manifest, scenario, "measurement")
+                    keys = ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")
+                    if "full_validation_counts" in raw:
+                        warm = summarize_phase(path / f"{scenario}-warmup.jsonl", manifest, scenario, "warmup")
+                        if warm["failures"] or warm != row.get("warmup"):
+                            failures.append(f"attempt {attempt['id']}: invalid or mismatched warmup {scenario}")
+                        if not set(manifest["corpus"]["mixed"]) <= set(raw["requests"]):
+                            raw["failures"].append("missing measured corpus requests")
+                        keys += ("full_validation_counts", "missing_full_validation", "failures")
+                    if raw["failures"] or any(raw.get(key) != row.get(key) for key in keys):
                         failures.append(f"attempt {attempt['id']}: invalid or mismatched raw scenario {scenario}")
                 except (OSError, ValueError, KeyError, TypeError):
                     failures.append(f"attempt {attempt['id']}: malformed raw scenario {scenario}")

@@ -56,7 +56,8 @@ from feature_evidence import (
     mixed_validation_offset,
     record_invalid_windows,
     report,
-    summarize,
+    summarize,  # noqa: F401 - Re-exported for the bbox follow-up scripts.
+    summarize_phase,
     summarize_window,
 )
 from feature_geoserver import geoserver_sorting
@@ -672,7 +673,7 @@ def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed
         config.update({"phase": "warmup", "duration": manifest["warmup"]})
         warm_path, _ = execute_k6(config, scenario + "-warmup")
         warm = (summarize_window(path, manifest, attempt["response_contract"], scenario, "warmup")
-                if recording else summarize(warm_path, manifest["warmup"], "warmup"))
+                if recording else summarize_phase(warm_path, manifest, scenario, "warmup"))
         if warm["failures"] and not recording:
             raise ValueError(f"Warmup failed: {warm['failures']}")
         observer.activity = scenario + ":measurement-and-drain"
@@ -682,7 +683,7 @@ def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed
         measured_path, _ = execute_k6(measured, scenario + "-measurement")
         row = (summarize_window(path, manifest, attempt["response_contract"], scenario, "measurement",
                                 repetition=attempt.get("repetition"))
-               if recording else summarize(measured_path, manifest["measurement"]))
+               if recording else summarize_phase(measured_path, manifest, scenario, "measurement"))
         row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
         required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
         if not recording and not required <= set(row["requests"]):
@@ -940,10 +941,13 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         save()
 
 
-def smoke_schedule(corpus, protocol):
+def smoke_schedule(corpus, protocol, *, sample_rate=None, scenarios=()):
     # The short window can end before every complex GET in the mix has returned.
     if (corpus, protocol) == ("v2", "ogc"):
-        return {"repetitions": 1, "warmup": 60, "measurement": 60, "smoke": True}
+        schedule = {"repetitions": 1, "warmup": 60, "measurement": 60, "smoke": True}
+        if sample_rate == 100 and any(s.startswith("mixed:vus:") for s in scenarios):
+            schedule["diagnostic_mixed_evidence"] = True
+        return schedule
     return {"repetitions": 1, "warmup": 2, "measurement": 3, "smoke": True}
 
 
@@ -1147,7 +1151,7 @@ def main():
     if "honua" in args.servers and manifest["honua_compilation"] != "native-aot":
         manifest["profile"] += "-honua-jit-or-unverified-diagnostic"
     if args.smoke:
-        manifest.update(smoke_schedule(corpus_key, args.protocol))
+        manifest.update(smoke_schedule(corpus_key, args.protocol, sample_rate=sample_rate, scenarios=scenarios))
     if args.record_invalid_windows:
         manifest["record_invalid_windows"] = True
         manifest["mixed_validation_design"] = MIXED_VALIDATION_DESIGN

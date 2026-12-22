@@ -411,6 +411,60 @@ class RecordWindowTests(unittest.TestCase):
             attempt["status"] = "invalid_measurements"
         return attempt
 
+    def mixed_smoke(self):
+        self.plan.pop("record_invalid_windows")
+        self.plan.update(mode="diagnostic", scenarios=[self.target],
+                         **RUNNER["smoke_schedule"]("v2", "ogc", sample_rate=100, scenarios=[self.target]))
+
+    @patch.object(evidence, "validate_source_trace", return_value={})
+    def test_mixed_smoke_replays_phase_coverage_without_counting_drain(self, _trace):
+        self.mixed_smoke()
+        slots = self.base["mixed"]
+
+        def short_window(folder, label):
+            phase = label.rsplit("-", 1)[1]
+            # The third sample is scheduled correctly, but completes during drain.
+            records = "".join(sample(slots[i % 10], phase, validated=i in (0, 101, 202),
+                                     drain=i == 202, http=i == 0) for i in range(203))
+            (folder / f"{label}.jsonl").write_text(records)
+
+        attempt = self.execute(mutation=short_window)
+        row = attempt["rows"][self.target]
+        for result in (row, row["warmup"]):
+            self.assertEqual({slots[0]: 2}, result["full_validation_counts"])
+            self.assertEqual(sorted(set(slots) - {slots[0]}), result["missing_full_validation"])
+            self.assertNotIn("http_req_duration_ms", result)
+        self.assertEqual([], evidence._check_attempt(self.directory, self.plan, False, attempt)[0])
+        row["missing_full_validation"] = []
+        row["warmup"]["full_validation_counts"][slots[2]] = 1
+        errors = evidence._check_attempt(self.directory, self.plan, False, attempt)[0]
+        self.assertIn("mismatched warmup", str(errors))
+        self.assertIn("mismatched raw scenario", str(errors))
+
+    def test_mixed_smoke_rejects_missing_samples_and_incorrect_weights(self):
+        self.mixed_smoke()
+        with self.assertRaisesRegex(ValueError, "full validation sample"):
+            self.execute()  # All request types appear, but the scheduled sample is absent.
+
+        def skew(folder, label):
+            phase = label.rsplit("-", 1)[1]
+            slots = list(self.base["mixed"])
+            if phase == "measurement":
+                slots[1] = slots[2]  # All request types still appear.
+            (folder / f"{label}.jsonl").write_text(
+                "".join(sample(request, phase, validated=i == 0) for i, request in enumerate(slots)))
+
+        with self.assertRaisesRegex(ValueError, "Request mix"):
+            self.execute(server="honua", mutation=skew)
+
+    def test_mixed_smoke_preserves_legacy_and_other_sampling_schedules(self):
+        self.mixed_smoke()
+        self.plan.pop("diagnostic_mixed_evidence")
+        self.assertNotIn("full_validation_counts", self.execute()["rows"][self.target])
+        for rate, scenario in ((1, self.target), (100, "mixed:rate:10"), (100, "parcel-equality")):
+            schedule = RUNNER["smoke_schedule"]("v2", "ogc", sample_rate=rate, scenarios=[scenario])
+            self.assertNotIn("diagnostic_mixed_evidence", schedule)
+
     @patch.object(evidence, "validate_source_trace", return_value={})
     def test_production_logging_requires_both_attempt_local_receipts_and_rechecks_values(self, _trace):
         attempt = self.execute()
