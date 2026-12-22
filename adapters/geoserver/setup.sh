@@ -182,8 +182,10 @@ if [ "${ENABLE_WCS}" = "1" ]; then
   rm -rf "${TMPDIR}"
 fi
 
+echo "[5/6] Checking GeoWebCache for bench_points..."
+GS_URL="$GS_URL" GS_USER="$GS_USER" GS_PASS="$GS_PASS" \
+  python3 -B "$SCRIPT_DIR/../../scripts/geoserver_gwc.py" "$ENABLE_GWC"
 if [ "${ENABLE_GWC}" = "1" ]; then
-  echo "[5/6] Keeping GeoWebCache enabled for bench_points..."
   if [ "${ENABLE_MVT}" = "1" ]; then
     # The vector tiles extension registers the encoder. GeoWebCache must
     # also advertise this MIME type on the published layer.
@@ -204,13 +206,6 @@ if [ "${ENABLE_GWC}" = "1" ]; then
       exit 1
     fi
   fi
-else
-  echo "[5/6] Disabling GeoWebCache for bench_points..."
-  curl -sf -X PUT "${GS_URL}/geoserver/gwc/rest/layers/geobench:bench_points" \
-    "${AUTH[@]}" \
-    -H "Content-Type: application/json" \
-    -d '{"GeoServerLayer":{"enabled":false}}' \
-    -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (GWC disable may have failed — non-critical)"
 fi
 
 # Step 6: Verify OGC API Features endpoint

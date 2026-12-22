@@ -23,8 +23,8 @@ from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qs, urlsplit
 
+from geoserver_admin import credentials
 from geoserver_logging import (
-    credentials,
     geoserver_logging,
     require_geoserver_logging,
     require_geoserver_logging_env,

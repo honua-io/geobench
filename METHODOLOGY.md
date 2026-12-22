@@ -92,6 +92,9 @@ are excluded from reported metrics.
 ## Caching Policy
 
 - **GeoWebCache / tile caches**: Enabled only for explicit tile-cache rows such as `wmts`.
+  During setup the GeoServer adapter reads the full `geobench:bench_points` layer,
+  sets its cache flag according to the selected tracks (WMTS or MVT needs it enabled),
+  and fails if it cannot verify the setting. This check covers the point layer at setup time.
   Non-tile rows do not use tile-cache results as a baseline feature/query or render result.
 - **Exact response and generic query-result caching**: Default off for baseline rows. Arbitrary
   bbox, geometry, nearest/distance, spatial predicates, OData `geo.*`, static map bbox, and export
