@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_evidence import report
 from feature_sql_evidence import (
+    EXACT_TOTAL_SEEK_PAGE,
     GUARDED_SEEK_PAGE,
     HONUA_SEEK_PAGE,
     source_trace_options,
@@ -20,6 +21,7 @@ def execution(sql, phase='execute <unnamed>'):
 
 COUNT = execution('SELECT count(*) FROM "public"."bench_points"')
 FEATURES = execution('SELECT ST_AsBinary(geom) FROM (SELECT geom FROM "public"."bench_points" LIMIT 100) page')
+EXACT_SEEK = 'SELECT ST_AsBinary(geom), page_source.__honua_matched_total ' + ' '.join(EXACT_TOTAL_SEEK_PAGE.split())
 
 
 class ManifestSourceEvidenceTests(unittest.TestCase):
@@ -144,6 +146,63 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertIn(fragment, sql)
             with self.subTest(fragment=fragment), self.assertRaises(ValueError):
                 validate_source_trace(COUNT + execution(sql.replace(fragment, '')), 'baseline')
+
+    def test_exact_seek_proves_both_the_page_and_count_in_one_execution(self):
+        trace = execution(EXACT_SEEK)
+        result = validate_source_trace(trace, 'baseline')
+        self.assertEqual(1, result['feature_queries'])
+        self.assertEqual(1, result['source_count_queries'])
+        self.assertEqual(['public.bench_points'], result['feature_relations'])
+        native = EXACT_SEEK.replace(' FROM (WITH', ', "category" FROM (WITH')
+        for index in range(1, 5):
+            native = native.replace(f'${index}', f'${index + 11}')
+        self.assertEqual(result, validate_source_trace(execution(native), 'baseline'))
+        # The server appends the derived table's closing parenthesis directly to the OFFSET branch.
+        for statement in (EXACT_SEEK, native):
+            compact = statement.replace(') ) AS page_source', ')) AS page_source')
+            self.assertIn(')) AS page_source', compact)
+            self.assertEqual(result, validate_source_trace(execution(compact), 'baseline'))
+        mixed = validate_source_trace(COUNT + FEATURES + trace, 'baseline')
+        self.assertEqual(2, mixed['feature_queries'])
+        self.assertEqual(2, mixed['source_count_queries'])
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace)  # GeoServer
+        with self.assertRaises(ValueError):
+            validate_source_trace(trace, 'baseline', allowed_tables={('public', 'roads')})
+
+    def test_exact_seek_requires_the_count_both_anchors_and_both_page_sources(self):
+        source = '"public"."bench_points"'
+        parts = EXACT_SEEK.split(source)
+        self.assertEqual(6, len(parts))
+        for index in range(1, len(parts)):
+            changed = source.join(parts[:index]) + 'other.cached_points' + source.join(parts[index:])
+            with self.subTest(source=index), self.assertRaises(ValueError):
+                validate_source_trace(COUNT + FEATURES + execution(changed), 'baseline')
+
+    def test_mixed_trace_cannot_hide_an_incorrect_exact_seek(self):
+        for original, replacement in (
+            ('ST_AsBinary(geom)', 'NULL'),
+            ('page_source.__honua_matched_total', '0 /* , page_source.__honua_matched_total, */'),
+            ('page_source.__honua_matched_total', 'page_source.__honua_matched_total + 1'),
+            ('page_source.__honua_matched_total', '-page_source.__honua_matched_total'),
+            ('page_source.__honua_matched_total', 'greatest(1, page_source.__honua_matched_total, 2)'),
+            ('ST_AsBinary(geom)', 'ST_AsBinary(geom), (SELECT id FROM pg_catalog.pg_class)'),
+            ('page_source.__honua_matched_total', 'page_source.__honua_matched_total, 0 -- note\n\t, (SELECT count(*) FROM other.cached_points)'),
+            ('COUNT(*)::bigint', 'COUNT(*)::bigint + 1'),
+            ('total_rows <= $1', 'total_rows < $1'),
+            ('total_rows - 1 - $1 < $1', 'total_rows - 1 - $1 < $2'),
+            ('DESC LIMIT 1', 'ASC LIMIT 1'),
+            ('OFFSET (SELECT total_rows - 1 - $1', 'OFFSET (SELECT total_rows - $1'),
+            ('LIMIT 1 OFFSET $1', 'LIMIT 1 OFFSET $12'),
+            ('AND i.indisunique', ''),
+            ('to_regclass($3)', 'to_regclass($4)'),
+            ('(SELECT total_rows FROM honua_exact_total) AS', '0 AS'),
+            ('LIMIT $2 OFFSET $1', 'LIMIT $2 OFFSET $2'),
+        ):
+            self.assertIn(original, EXACT_SEEK)
+            changed = EXACT_SEEK.replace(original, replacement, 1)
+            with self.subTest(original=original), self.assertRaises(ValueError):
+                validate_source_trace(COUNT + FEATURES + execution(changed), 'baseline')
 
     def test_honua_seek_page_rejects_changed_guards_limits_and_bindings(self):
         sql = 'SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split())

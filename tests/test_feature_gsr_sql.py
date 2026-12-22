@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import request_url
 from feature_sql_evidence import (
+    GUARDED_SEEK_PAGE,
     HONUA_SEEK_PAGE,
     source_trace_options,
     validate_source_trace,
@@ -54,6 +55,18 @@ class GeoServicesPageTests(unittest.TestCase):
         self.assertEqual(result['feature_relations'], ['public.bench_points'])
         self.assertEqual(result['planner_profile'], {'profile': 'automatic-bounded',
                          'scoped_feature_queries': 1, 'scoped_count_queries': 0})
+
+    def test_compact_deep_seek_preserves_gsr_binds_and_guard(self):
+        for template in (HONUA_SEEK_PAGE, GUARDED_SEEK_PAGE):
+            page = ' '.join(template.split()).replace(') ) AS page_source', ')) AS page_source')
+            seek = f'SELECT {POINT} {page}'
+            with self.subTest(page=page):
+                result = validate_source_trace(BATCH + execution(seek), 'automatic-bounded', **GSR)
+                self.assertEqual(result['feature_queries'], 2)
+                self.assertEqual(result['source_count_queries'], 0)
+                for bad in (seek.replace('i.indisvalid', 'TRUE'), seek.replace('OFFSET $1', 'OFFSET $12')):
+                    with self.assertRaises(ValueError):
+                        validate_source_trace(BATCH + execution(bad), 'automatic-bounded', **GSR)
 
     def test_omitted_point_sentinel_is_specific_to_the_pinned_guard_and_page(self):
         point = POINT.replace('THEN (CASE', 'THEN CASE').replace(

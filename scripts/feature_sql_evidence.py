@@ -302,20 +302,34 @@ LEGACY_SEEK_CHECK = '''SELECT FROM pg_catalog.pg_index i
                   AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity'''
 
 
-def seek_page(guard):
-    return f'''
-    FROM (
-        WITH key_seek AS MATERIALIZED (
-            SELECT (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1) AS start_key
+def seek_page(guard, *, exact_total=False):
+    forward = '(SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $1)'
+    anchor = f'FROM ( WITH key_seek AS MATERIALIZED ( SELECT {forward} AS start_key'
+    projection = HONUA_PAGE_SELECT
+    if exact_total:
+        # One count supplies both the reverse offset and the response total,
+        # including the ordinary OFFSET fallback when the key check fails.
+        anchor = f'''FROM (WITH honua_exact_total(total_rows) AS MATERIALIZED (SELECT COUNT(*)::bigint FROM "public"."bench_points")
+            , key_seek AS MATERIALIZED (
+            SELECT CASE
+                WHEN total_rows <= $1 THEN NULL
+                WHEN total_rows - 1 - $1 < $1 THEN
+                    (SELECT "id" FROM "public"."bench_points" ORDER BY "id" DESC LIMIT 1
+                     OFFSET (SELECT total_rows - 1 - $1 FROM honua_exact_total))
+                ELSE {forward}
+            END AS start_key FROM honua_exact_total'''
+        projection = f'''{HONUA_PAGE_COLUMNS.strip()}, (SELECT total_rows FROM honua_exact_total) AS __honua_matched_total
+            FROM "public"."bench_points"'''
+    return f'''{anchor}
             WHERE EXISTS (
                 {guard}
             )
         )
-        ({HONUA_PAGE_SELECT}
+        ({projection}
          WHERE EXISTS (SELECT FROM key_seek) AND "id" OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)
          ORDER BY "id" LIMIT $2)
         UNION ALL
-        ({HONUA_PAGE_SELECT}
+        ({projection}
          WHERE NOT EXISTS (SELECT FROM key_seek)
          ORDER BY "id" LIMIT $2 OFFSET $1)
     ) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
@@ -324,18 +338,26 @@ def seek_page(guard):
 # Keep the earlier probe for replay. The current seek uses the same guard as
 # first-page totals, with parameter positions specific to the seek statement.
 HONUA_SEEK_PAGE = seek_page(LEGACY_SEEK_CHECK)
-GUARDED_SEEK_PAGE = seek_page(PRIMARY_KEY_CHECK.format(table='$3', column='$4'))
+SEEK_CHECK = PRIMARY_KEY_CHECK.format(table='$3', column='$4')
+GUARDED_SEEK_PAGE = seek_page(SEEK_CHECK)
+EXACT_TOTAL_SEEK_PAGE = seek_page(SEEK_CHECK, exact_total=True)
+
+
+def seek_suffixes(sql):
+    # AppendPageOrder can close the derived table on the same line as OFFSET.
+    suffix = ' '.join(sql.split())
+    return suffix, suffix.replace(') ) AS page_source', ')) AS page_source')
 
 
 def seek_layout(page):
     # The native attribute projection binds eleven parameters before the
     # four seek parameters. Match both fallback binds as well.
-    suffix = ' ' + ' '.join(page.split())
-    native = re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', suffix)
-    return query_tokens(page), (suffix, native)
+    native = re.sub(r'\$(\d+)', lambda m: f'${int(m[1]) + 11}', page)
+    return query_tokens(page), tuple(' ' + suffix for sql in (page, native) for suffix in seek_suffixes(sql))
 
 
 HONUA_SEEK_LAYOUTS = tuple(map(seek_layout, (HONUA_SEEK_PAGE, GUARDED_SEEK_PAGE)))
+EXACT_TOTAL_SEEK_LAYOUT = seek_layout(EXACT_TOTAL_SEEK_PAGE)
 
 
 # The v1 first page reads matched IDs and their count in a single statement.
@@ -421,8 +443,8 @@ GSR_OVERFLOW_SAFE_POINT = '''AS attributes,
 
 
 def gsr_point_pages():
-    yield HONUA_SEEK_PAGE
-    yield GUARDED_SEEK_PAGE
+    yield from seek_suffixes(HONUA_SEEK_PAGE)
+    yield from seek_suffixes(GUARDED_SEEK_PAGE)
     filters = [
         ('(TRUE)', 'ASC', 1), ('(TRUE)', 'DESC', 1),
         ('(("category")::text = $1)', 'ASC', 2),
@@ -488,17 +510,29 @@ def validate_first_page(statement, *, wms=False):
     page = ' '.join((start + rest).split())
     if page not in HONUA_TOTAL_PAGES + GUARDED_TOTAL_PAGES and not (wms and page in WMS_TOTAL_PAGES):
         raise ValueError('Unexpected Honua first-page total source or viewport')
-    # Native attributes may follow the count. A trailing comma gives the
-    # last column the same boundary as every intermediate projection.
-    tokens = query_tokens(projection + ',')
+    validate_total_projection(projection)
 
-    def contains(sql):
-        part = query_tokens(sql)
-        return any(tokens[i:i + len(part)] == part for i in range(len(tokens)))
 
-    if (relations(tokens) or ('punct', ';') in tokens or not contains('ST_AsBinary(') or
-            not contains(', page_source.__honua_matched_total,')):
-        raise ValueError('Unexpected Honua first-page total projection')
+def projects_plain_total(projection):
+    # Use the raw top-level field. Relation tokens omit signs, arithmetic and constants.
+    start = depth = 0
+    for match in TOKEN.finditer(projection + ','):
+        if match[0] == '(':
+            depth += 1
+        elif match[0] == ')':
+            depth -= 1
+        elif match[0] == ',' and depth == 0:
+            if projection[start:match.start()].strip() == 'page_source.__honua_matched_total':
+                return True
+            start = match.end()
+    return False
+
+
+def validate_total_projection(projection):
+    tokens = query_tokens(projection)
+    if (relations(tokens) or ('punct', ';') in tokens or 'st_asbinary' not in query_functions(tokens) or
+            not projects_plain_total(projection)):
+        raise ValueError('Unexpected Honua page total projection')
 
 
 # The optional v2 policy keeps ordered viewport queries on separate prepared statements.
@@ -624,6 +658,14 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
 def projection_relations(statement, tokens, honua_profile):
     # Relation tokens alone omit comparisons, constants and bind positions.
     if honua_profile is not None:
+        if ('word', 'honua_exact_total') in tokens:
+            page, suffixes = EXACT_TOTAL_SEEK_LAYOUT
+            projection, start, rest = statement.rpartition(' FROM (WITH honua_exact_total(')
+            if (not start or tokens[-len(page):] != page or
+                    ' ' + ' '.join((start + rest).split()) not in suffixes):
+                raise ValueError('Unexpected Honua exact-total seek page')
+            validate_total_projection(projection)
+            return {('public', 'bench_points')}
         for page, suffixes in HONUA_SEEK_LAYOUTS:
             if tokens[-len(page):] == page and ' '.join(statement.split()).endswith(suffixes):
                 # Scan the outer projection separately so nested reads there
