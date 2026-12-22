@@ -61,19 +61,29 @@ function validateRasterResponse(response, request, fullValidate) {
   const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
   if (!allowedEncodings.has(encoding)) return 'unexpected compression';
   const contentType = headerValue(response.headers, 'Content-Type').toLowerCase();
-  const bytes = toBytes(response.body);
   if (request.operation === 'GetFeatureInfo') {
-    if (!contentType.includes('json')) return 'unexpected content-type';
-    if (bytes.length <= 0) return 'empty response body';
-    if (fullValidate) {
-      let parsed;
-      try { parsed = response.json(); } catch (_) { return 'malformed JSON'; }
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.features)) return 'missing features array';
+    // A WMS exception can arrive as HTTP 200. Check every small lookup body.
+    // Hits are unsorted, so valid JSON need not match preflight byte for byte.
+    const mediaType = contentType.split(';', 1)[0].trim();
+    if (mediaType !== 'application/json' && mediaType !== 'application/geo+json') return 'unexpected content-type';
+    if (!response.body) return 'empty response body';
+    let parsed;
+    try { parsed = response.json(); } catch (_) { return 'malformed JSON'; }
+    if (!parsed || parsed.type !== 'FeatureCollection' || !Array.isArray(parsed.features)) {
+      return 'missing feature collection';
+    }
+    if (parsed.error !== undefined || parsed.errors !== undefined ||
+        parsed.exception !== undefined || parsed.exceptions !== undefined) {
+      return 'WMS error response';
+    }
+    for (const feature of parsed.features) {
+      if (!feature || feature.type !== 'Feature') return 'malformed feature';
     }
     return null;
   }
   // GetMap / WMS Reprojection
   if (!contentType.includes('image/png')) return 'unexpected content-type';
+  const bytes = toBytes(response.body);
   if (bytes.length <= 32) return 'empty or truncated PNG';
   if (fullValidate) {
     const dims = parsePngDimensions(bytes);
@@ -82,20 +92,20 @@ function validateRasterResponse(response, request, fullValidate) {
   return null;
 }
 
-function requestParams(request, fullValidate) {
+function requestParams(request) {
   const isJson = request.operation === 'GetFeatureInfo';
   return {
     headers: {Accept: isJson ? 'application/json, application/geo+json' : 'image/png',
       'Accept-Encoding': compressionPolicy},
     timeout: '30s',
-    responseType: isJson && fullValidate ? 'text' : 'binary',
+    responseType: isJson ? 'text' : 'binary',
     redirects: 0,
   };
 }
 
 function query(request, fullValidate, digests) {
   const isJson = request.operation === 'GetFeatureInfo';
-  const response = http.get(request.url, requestParams(request, fullValidate));
+  const response = http.get(request.url, requestParams(request));
   let failure = validateRasterResponse(response, request, fullValidate);
   if (!failure && !isJson && digests && crypto.sha256(response.body, 'hex') !== digests[request.id]) {
     failure = 'PNG differs from preflight';
@@ -108,7 +118,7 @@ function query(request, fullValidate, digests) {
 // for independent pixel checks. Never adapt the baseline in a timed window.
 function conditionRenderers(passes) {
   const maps = config.requests.filter(request => request.operation === 'GetMap');
-  const batch = maps.map(request => ['GET', request.url, null, requestParams(request, true)]);
+  const batch = maps.map(request => ['GET', request.url, null, requestParams(request)]);
   const variants = maps.map(() => new Map());
   for (let round = 0; round < passes; round++) {
     const responses = http.batch(batch);

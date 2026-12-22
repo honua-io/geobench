@@ -183,6 +183,63 @@ class GsrDiagnosticLoggingTests(unittest.TestCase):
 
 
 class FeatureCampaignTests(unittest.TestCase):
+    def test_wms_feature_info_checks_preflight_and_every_timed_response(self):
+        subprocess.run(['node', '--input-type=module', '-e', r'''
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const source = fs.readFileSync('src/tests/raster-campaign.js', 'utf8')
+ .replace(/^import .*;$/gm, '').replace('export default function (digests)', 'function iterate(digests)')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+const request = {id:'wms-getfeatureinfo-small', operation:'GetFeatureInfo', url:'http://test'};
+const config = {scenario:request.id, requests:[request], duration:1, phase:'measurement', vus:1, validation_sample_rate:100};
+const exec = {scenario:{progress:0.5,iterationInTest:0}};
+const metrics = new Map();
+class Metric {
+ constructor(name) {this.name=name;}
+ add(value,tags) {metrics.set(this.name,{value,tags});}
+}
+const json = 'application/json';
+const empty = {type:'FeatureCollection',features:[]};
+let body = JSON.stringify(empty), mime = json;
+const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config), Counter:Metric, Trend:Metric,
+ console:{log(){},error(){}}, http:{get:(_,opts)=>{
+  assert.equal(opts.responseType,'text');
+  assert.equal(opts.redirects,0);
+  assert.equal(opts.headers['Accept-Encoding'],'identity');
+  return {status:200,headers:{'content-type':mime},body,json:()=>JSON.parse(body)};
+ }}};
+vm.runInNewContext(source, context);
+const digests = context.setup();
+const hit = {type:'Feature',properties:{error:'attribute'},geometry:null};
+for (const [valid,contentType,payload] of [
+ [true,json,empty],
+ [true,'Application/Geo+JSON; charset=UTF-8',{...empty,features:[hit]}],
+ [true,json,{...empty,features:[{...hit,geometry:{type:'Point',coordinates:[1,2]}}]}],
+ [false,'text/xml','<ServiceExceptionReport/>'],
+ [false,'text/plain; note=application/json',empty],
+ [false,json,'<ServiceExceptionReport/>'], [false,json,''], [false,json,'{"features":'],
+ [false,json,{error:{code:503}}], [false,json,{exceptions:[{text:'busy'}]}],
+ [false,json,{...empty,error:null}], [false,json,{...empty,errors:['busy']}],
+ [false,json,{...empty,exception:'busy'}], [false,json,{...empty,exceptions:[{text:'busy'}]}],
+ [false,json,{...empty,type:'ExceptionReport'}], [false,json,{...empty,features:{}}],
+ [false,json,{...empty,features:[null]}], [false,json,{...empty,features:[{error:'busy'}]}],
+]) {
+ mime = contentType;
+ body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+ if (valid) context.setup();
+ else assert.throws(()=>context.setup(), /Raster corpus validation failed/);
+ for (const iteration of [0,1]) {
+  exec.scenario.iterationInTest = iteration;
+  metrics.clear();
+  context.iterate(digests);
+  assert.equal(metrics.get('feature_invalid').value, valid ? 0 : 1, body);
+  assert.equal(metrics.get('feature_completed').tags.valid,String(valid),body);
+  assert.equal(metrics.has('feature_validated_full'),iteration===0);
+ }
+}
+'''], cwd=ROOT, check=True)
+
     def test_wms_response_contract_retains_semantics_across_png_encoders(self):
         import base64
         from io import BytesIO
