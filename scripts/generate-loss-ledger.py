@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from benchmark_config import (
-    cache_assistance,
     cache_tier_mismatch,
+    honua_lead_limit,
 )
 
 BASELINE_SERVER = "honua"
@@ -373,8 +373,8 @@ def compare_report(
             # Honua lead or a tie. It never excuses a Honua loss.
             unconfirmed = test in TILE_TRACKS and not {baseline, competitor} <= {
                 server for server, tier in tiers.items() if tier in CONFIRMED_TILE_TIERS}
-            # Only Honua has this setting. It can explain a lead, never excuse a loss.
-            assisted = cache_assistance(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
+            # Only Honua has these settings. They can explain a lead, never excuse a loss.
+            assisted = honua_lead_limit(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
                 baseline_status = audit_status(audit_index, baseline, test, scenario)
@@ -658,6 +658,8 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
          "with the reason in `notes`. Losses are listed. `unverified` rows follow the same rule: the container receipt or the "
          "table total probe is missing or failed."),
+        ("- `omitted_totals` rows come from a diagnostic configuration in which Honua left out page totals that GeoServer counts "
+         "for every page. They follow the same rule."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

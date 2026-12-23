@@ -29,15 +29,18 @@ from benchmark_config import (
     UNVERIFIED,
 )
 from evidence_json import unique_json
-from feature_sql_evidence import PROBE_END, raise_log, validate_total_probe
+from feature_sql_evidence import (
+    PROBE_END,
+    raise_log,
+    redact_probe_log,
+    validate_total_probe,
+)
 from point_query_evidence import POLICIES
 from sql_tracing import psql, traced_statements
 
 RUNTIME = "honua-runtime.json"
 PROBE_LOG = "honua-table-total-probe.log"
 PROBE_RECEIPT = "honua-table-total-probe.json"
-GEOSERVER_RUNTIME = "geoserver-runtime.json"
-GEOSERVER_RECEIPT = "geoserver-table-total-requests.json"
 # These tracks request an exact total of the whole table. Every other track
 # filters, uses a bounding box or returns no total.
 WFS_BASE = ("wfs-getfeature", "base")
@@ -53,7 +56,6 @@ class CountPolicy(NamedTuple):
     omits_total: str
 
 
-# The omitting values are also the docker-compose.yml defaults.
 OGC_POLICY = CountPolicy("number_matched_policy", "HONUA_NUMBER_MATCHED_POLICY",
                          POLICIES["HONUA_NUMBER_MATCHED_POLICY"], "OmitWhenExpensive")
 WFS_POLICY = CountPolicy("wfs_number_matched_policy", "HONUA_WFS_NUMBER_MATCHED_POLICY",
@@ -61,8 +63,17 @@ WFS_POLICY = CountPolicy("wfs_number_matched_policy", "HONUA_WFS_NUMBER_MATCHED_
 
 
 def requested_policies(environment):
-    return {policy.metadata_key: environment.get(policy.environment) or policy.omits_total
+    return {policy.metadata_key: environment.get(policy.environment) or "Exact"
             for policy in (OGC_POLICY, WFS_POLICY)}
+
+
+def runtime_name(server):
+    return f"{server}-runtime.json"
+
+
+def requests_name(server):
+    """The receipt of the untraced requests that match Honua's probe."""
+    return f"{server}-table-total-requests.json"
 
 
 def needs_probe(metadata):
@@ -104,25 +115,30 @@ def container_setting(directory, metadata):
     return actual
 
 
-def route_policies(directory, metadata):
-    """The count policy that the container received for each probed route. Reject one that differs from the request."""
+def container_policies(directory, metadata):
+    """The count policies that the container received. Reject one that is unknown or differs from the request."""
     actual = load(directory, RUNTIME)["services"]["honua"]["count_policies"]
     found = {}
-    for route in required_routes(metadata):
-        policy = WFS_POLICY if route.startswith("wfs-") else OGC_POLICY
+    for policy in (OGC_POLICY, WFS_POLICY):
         value, requested = actual.get(policy.setting), metadata["server_tuning"]["honua"].get(policy.metadata_key)
         if value not in ("Exact", policy.omits_total):
             raise ValueError(f"Unsupported or missing Honua count policy {policy.setting}={value}")
         if value != requested:
             raise ValueError(f"The run requested {policy.setting}={requested} but the Honua container received {value}")
-        found[route] = value
+        found[policy.setting] = value
     return found
 
 
-def run_identity(directory, metadata, server, runtime):
+def route_policies(directory, metadata):
+    policies = container_policies(directory, metadata)
+    return {route: policies[(WFS_POLICY if route.startswith("wfs-") else OGC_POLICY).setting] for route in required_routes(metadata)}
+
+
+def run_identity(directory, metadata, server):
     """What ties a receipt to one run: its nonce, the measured container and the harness commit."""
-    receipt = load(directory, runtime)
-    nonce, container, commit = metadata.get("run_nonce"), receipt["containers"][server], receipt["geobench_commit"]
+    runtime = load(directory, runtime_name(server))
+    service = "qgis-server" if server == "qgis" else server
+    nonce, container, commit = metadata.get("run_nonce"), runtime["containers"][service], runtime["geobench_commit"]
     if not NONCE.fullmatch(nonce or "") or not container or not commit:
         raise ValueError(f"The run does not record its nonce, {server} container or harness commit")
     return {"run_nonce": nonce, "container_id": container, "geobench_commit": commit}
@@ -147,11 +163,11 @@ def request_paths(metadata, server):
     return paths
 
 
-def check_receipt(directory, metadata, server, runtime, name):
+def check_receipt(directory, metadata, server, name):
     receipt = load(directory, name)
     if (receipt["routes"], receipt["requests_per_route"]) != (required_routes(metadata), required_requests(metadata)):
         raise ValueError(f"The {name} receipt does not cover every measured request")
-    for key, value in run_identity(directory, metadata, server, runtime).items():
+    for key, value in run_identity(directory, metadata, server).items():
         if receipt.get(key) != value:
             raise ValueError(f"The {name} receipt belongs to another run ({key})")
     sent = {route: urllib.parse.urlsplit(url) for route, url in receipt["urls"].items()}
@@ -163,7 +179,7 @@ def check_receipt(directory, metadata, server, runtime, name):
 
 
 def check_probe(directory, metadata):
-    receipt = check_receipt(directory, metadata, "honua", RUNTIME, PROBE_RECEIPT)
+    receipt = check_receipt(directory, metadata, "honua", PROBE_RECEIPT)
     if receipt["honua_image_id"] != load(directory, RUNTIME)["services"]["honua"]["image_id"]:
         raise ValueError("The table total probe ran on another Honua image")
     policies = route_policies(directory, metadata)
@@ -179,8 +195,8 @@ def check_probe(directory, metadata):
 def verify(directory, metadata, *, honua_only=False):
     """Replay the receipts of one run. Return None when Honua does not take part.
 
-    honua_only leaves out the receipt of the matching GeoServer requests, which
-    may not exist while the run is still in progress.
+    honua_only leaves out the receipts of the matching requests to the other
+    servers, which may not exist while the run is still in progress.
     """
     servers = metadata.get("servers", ["honua"])
     if "honua" not in servers:
@@ -188,16 +204,18 @@ def verify(directory, metadata, *, honua_only=False):
     if not needs_probe(metadata):
         return {"tier": NOT_APPLICABLE, "reason": None}
     try:
-        if container_setting(directory, metadata):
-            return {"tier": CACHE_ASSISTED, "reason": REMEMBERED_TOTALS_REASON}
+        reused, policies = container_setting(directory, metadata), container_policies(directory, metadata)
+        if reused:
+            return {"tier": CACHE_ASSISTED, "reason": REMEMBERED_TOTALS_REASON, "count_policies": policies}
         check_probe(directory, metadata)
-        if "geoserver" in servers and not honua_only:
-            check_receipt(directory, metadata, "geoserver", GEOSERVER_RUNTIME, GEOSERVER_RECEIPT)
+        for server in servers:
+            if server != "honua" and not honua_only:
+                check_receipt(directory, metadata, server, requests_name(server))
     except FileNotFoundError as exc:
         return {"tier": UNVERIFIED, "reason": f"Missing evidence that Honua reused no table total ({Path(exc.filename).name})"}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return {"tier": UNVERIFIED, "reason": f"No valid evidence that Honua reused no table total: {exc}"}
-    return {"tier": "baseline", "reason": None}
+    return {"tier": "baseline", "reason": None, "count_policies": policies}
 
 
 def contradiction(found, metadata):
@@ -259,23 +277,23 @@ def check_total(body, policy, url):
         raise ValueError(f"A total under the {policy} count policy in the response from {url}")
 
 
-def write_receipt(directory, metadata, server, runtime, name, urls, **details):
+def write_receipt(directory, metadata, server, name, urls, **details):
     receipt = {"routes": list(urls), "requests_per_route": required_requests(metadata), "urls": urls,
-               **run_identity(directory, metadata, server, runtime), **details}
+               **run_identity(directory, metadata, server), **details}
     (directory / name).write_text(json.dumps(receipt, indent=2) + "\n")
 
 
-def match_requests(directory, metadata):
-    """Send GeoServer the requests that Honua receives in its probe. Nothing is traced."""
+def match_requests(directory, metadata, server):
+    """Send another server the requests that Honua receives in its probe. Nothing is traced."""
     directory = Path(directory)
     if metadata["server_tuning"]["honua"].get("reuse_table_totals") or not needs_probe(metadata):
         return
-    urls = request_urls(metadata, "geoserver")
+    urls = request_urls(metadata, server)
     for url in urls.values():
         for _ in range(required_requests(metadata)):
             fetch(url)
-    write_receipt(directory, metadata, "geoserver", GEOSERVER_RUNTIME, GEOSERVER_RECEIPT, urls)
-    check_receipt(directory, metadata, "geoserver", GEOSERVER_RUNTIME, GEOSERVER_RECEIPT)
+    write_receipt(directory, metadata, server, requests_name(server), urls)
+    check_receipt(directory, metadata, server, requests_name(server))
 
 
 def probe(directory, metadata, *, resumed_image=None):
@@ -287,7 +305,7 @@ def probe(directory, metadata, *, resumed_image=None):
     if container_setting(directory, metadata) or not needs_probe(metadata):
         return
     policies = route_policies(directory, metadata)
-    nonce = run_identity(directory, metadata, "honua", RUNTIME)["run_nonce"]
+    nonce = run_identity(directory, metadata, "honua")["run_nonce"]
     urls = request_urls(metadata, "honua")
     database = run("docker", "compose", "--profile", "honua", "ps", "-q", "postgis-honua")
     show = ("docker", "exec", database, "psql", "-U", "geobench", "-d", "geobench", "-Atc", "SHOW log_min_duration_statement")
@@ -305,7 +323,11 @@ def probe(directory, metadata, *, resumed_image=None):
         mark(PROBE_END, 0)
     if run(*show) != previous:
         raise ValueError("Statement logging was not restored after the table total probe")
-    write_receipt(directory, metadata, "honua", RUNTIME, PROBE_RECEIPT, urls, honua_image_id=image, count_policies=policies,
+    raw = (directory / PROBE_LOG).read_text(encoding="utf-8")
+    # Replay sees only the redacted log, so check everything PostgreSQL ran first.
+    validate_total_probe(raw, nonce, {route: policy == "Exact" for route, policy in policies.items()}, required_requests(metadata))
+    (directory / PROBE_LOG).write_text(redact_probe_log(raw), encoding="utf-8")
+    write_receipt(directory, metadata, "honua", PROBE_RECEIPT, urls, honua_image_id=image, count_policies=policies,
                   log_sha256=hashlib.sha256((directory / PROBE_LOG).read_bytes()).hexdigest())
     found = verify(directory, metadata, honua_only=True)
     if found["tier"] != "baseline":
@@ -316,6 +338,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("probe", "match-requests", "check-resume"))
     parser.add_argument("--results-dir", type=Path, required=True)
+    parser.add_argument("--server", choices=("geoserver", "qgis"), default="geoserver")
     parser.add_argument("--reuse", choices=("true", "false"), default="false")
     parser.add_argument("--resumed-image", default="")
     args = parser.parse_args()
@@ -323,7 +346,7 @@ def main():
         if args.action == "check-resume":
             print(check_resume(args.results_dir, args.reuse == "true", os.environ) or "")
         elif args.action == "match-requests":
-            match_requests(args.results_dir, load(args.results_dir, "benchmark-metadata.json"))
+            match_requests(args.results_dir, load(args.results_dir, "benchmark-metadata.json"), args.server)
             print("  Matching requests complete")
         else:
             probe(args.results_dir, load(args.results_dir, "benchmark-metadata.json"), resumed_image=args.resumed_image)

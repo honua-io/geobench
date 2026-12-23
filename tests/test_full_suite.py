@@ -170,7 +170,7 @@ class MatrixTest(unittest.TestCase):
 
     def test_benchmark_requires_the_declared_pool_minimum_on_both_servers(self):
         for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
-            tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
+            tuning = {"honua": {"number_matched_policy": "Exact", "wfs_number_matched_policy": "Exact", "max_concurrent_queries": 6,
                                "max_connection_pool_size": 6, "min_connection_pool_size": 3,
                                "adaptive_admission_enabled": False, "response_caching_enabled": False,
                                "reuse_table_totals": False},

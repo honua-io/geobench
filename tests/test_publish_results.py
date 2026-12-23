@@ -13,7 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
+from feature_sql_evidence import redact_probe_log
+from test_table_total_reuse import METADATA, RunEvidence, executed, line, probe_log
+
 SPEC = importlib.util.spec_from_file_location("publish_results", ROOT / "scripts/publish-results.py")
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
@@ -68,27 +71,22 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse((self.root / "published").exists())
         self.assertEqual((self.raw / "report.md").read_text(), "Reviewed benchmark report\n")
 
-    def add_probe(self, log):
-        self.write("benchmark-metadata.json", {"servers": ["honua"], "runs": 5, "run_nonce": "a" * 32, "tests": {"pagination": {}},
-                                               "server_tuning": {"honua": {"reuse_table_totals": False}}})
-        self.write("honua-table-total-probe.log", log)
-        self.write("honua-table-total-probe.json", {"log_sha256": hashlib.sha256(log.encode()).hexdigest()})
-        self.write("honua-runtime.json", {"services": {}})
+    def add_probe(self, log=None, **receipt):
+        run = RunEvidence()
+        run.root = self.raw
+        metadata = {**METADATA, "servers": ["honua"], "runs": 5}
+        run.write(metadata=metadata, log=redact_probe_log(probe_log(["pagination/shallow", "pagination/deep"])) if log is None else log, **receipt)
         return [*self.names, "honua-table-total-probe.log", "honua-table-total-probe.json", "honua-runtime.json"]
 
     def test_probe_log_is_published_whole_or_the_raw_evidence_is_cited(self):
-        log = 'LOG:  duration: 1.0 ms  statement: SELECT COUNT(*) FROM "public"."bench_points" WHERE "password_hash" = $1\n'
-        names = self.add_probe(log)
-        review = self.approve(names)
+        names = self.add_probe()
+        self.approve(names)
         self.promote(apply=True)
-        self.assertEqual(log, (self.root / "published" / self.run_id / "honua-table-total-probe.log").read_text())
+        self.assertEqual("verified", publisher.verify_package(self.root / "published" / self.run_id, self.run_id)["mode"])
         shutil.rmtree(self.root / "published")
         for missing in names[-3:]:
             with self.assertRaisesRegex(ValueError, "also needs"):
                 publisher.review_plan(self.root, self.run_id, [name for name in names if name != missing])
-        self.write("honua-table-total-probe.json", {"log_sha256": "0" * 64})
-        with self.assertRaisesRegex(ValueError, "does not match its receipt"):
-            publisher.review_plan(self.root, self.run_id, names)
         review = self.approve()
         self.promote()
         review["raw_evidence_reference"] = None
@@ -96,11 +94,21 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "raw evidence reference"):
             self.promote()
 
-    def test_probe_log_with_a_credential_or_another_host_is_refused(self):
-        for text in ("ALTER ROLE geobench PASSWORD 'hunter2'", "Host=localhost;Username=geobench;Password=hunter2", "SELECT 'api_key: \"hunter2\"'",
-                     "SELECT 'https://internal.example/path'", "connection received: host=172.18.0.4 port=5432", "SELECT dblink('host=db.internal')"):
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "raw evidence|credential"):
-                publisher.review_plan(self.root, self.run_id, self.add_probe(f"LOG:  statement: {text}\n"))
+    def test_packaged_probe_is_replayed(self):
+        for change in ({"run_nonce": "f" * 32}, {"container_id": "honua-2"}, {"log_sha256": "0" * 64}, {"urls": {}}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "does not verify"):
+                publisher.review_plan(self.root, self.run_id, self.add_probe(**change))
+        names = self.add_probe()
+        self.write("honua-runtime.json", {})
+        with self.assertRaisesRegex(ValueError, "does not verify"):
+            publisher.review_plan(self.root, self.run_id, names)
+
+    def test_probe_log_with_any_other_text_is_refused(self):
+        log = redact_probe_log(probe_log(["pagination/shallow", "pagination/deep"]))
+        for text in ("hunter2", "eyJhbGciOi.eyJzdWIi.c2ln", "AKIAIOSFODNN7EXAMPLE", "Bearer abc123", "db7.internal", "fd00::12"):
+            for extra in (f"{text}\n", line(50, text), executed(f"SELECT '{text}'"), executed(f'SELECT COUNT(*) AS "{text}" FROM "public"."bench_points"')):
+                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "cite the raw evidence"):
+                    publisher.review_plan(self.root, self.run_id, self.add_probe(log + extra))
 
     def test_pending_decision_or_missing_approval_fields_never_publish(self):
         original = json.loads(self.approval.read_text())

@@ -92,6 +92,11 @@ ATTRIBUTE_FILTER_DURATION=10s \
 ./scripts/run-benchmark.sh
 ```
 
+Honua counts the matches for every page by default, as GeoServer does. Setting
+`HONUA_NUMBER_MATCHED_POLICY=OmitWhenExpensive` or
+`HONUA_WFS_NUMBER_MATCHED_POLICY=UnknownWhenExpensive` selects a diagnostic
+configuration in which Honua's leads are never wins (see [METHODOLOGY.md](METHODOLOGY.md)).
+
 Each run writes raw k6 JSON, copied system cards, `benchmark-metadata.json`,
 response-shape audits, and a generated report. Optionally copy `.env.example`
 to `.env` to change image tags, host ports, credentials, and defaults —

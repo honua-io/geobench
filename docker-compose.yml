@@ -144,9 +144,10 @@ services:
       # Newer servers remember unfiltered table totals on the database session by default.
       # Baseline rows keep that off. Older images ignore the key.
       Database__ReuseTableTotals: "${HONUA_REUSE_TABLE_TOTALS:-false}"
-      OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-OmitWhenExpensive}"
+      # GeoServer counts the matches for every page. Any value but Exact is a diagnostic configuration.
+      OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-Exact}"
       OgcFeatures__IncludeFeatureLinks: "false"
-      Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-UnknownWhenExpensive}"
+      Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-Exact}"
       Limits__Query__MaxRecordCount: "10000"
       Limits__Query__DefaultRecordCount: "1000"
       Limits__Connections__MaxConcurrentQueries: "${HONUA_MAX_CONCURRENT_QUERIES:-6}"

@@ -18,8 +18,11 @@ from pathlib import Path
 import table_total_evidence
 from benchmark_config import (
     NO_HIT_OBSERVED,
-    cache_assistance,
+    OMITTED_TOTALS,
+    PAGE_TRACKS,
     cache_tier_mismatch,
+    honua_lead_limit,
+    omitted_totals,
     supports_test,
 )
 from k6_results import file_failures, rate_value, validation_failures
@@ -1297,7 +1300,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
     if "honua" in aggregated:
         reuse = table_total_evidence.verify(results_dir, run_metadata)
         report_metadata["verified_table_total_reuse"] = reuse
-        if problem := table_total_evidence.contradiction(reuse, run_metadata):
+        problem = table_total_evidence.contradiction(reuse, run_metadata)
+        if problem:
             invalid_runs["honua-table-total-reuse"] = [problem]
 
     lines = []
@@ -1314,6 +1318,10 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         lines.append("")
         for name, reasons in sorted(invalid_runs.items()):
             lines.append(f"- `{name}`: {'; '.join(reasons)}")
+        lines.append("")
+    if "honua" in aggregated and not problem and PAGE_TRACKS.intersection(run_metadata.get("tests", {})) and (gap := omitted_totals(reuse)):
+        report_metadata["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
+        lines.append(f"**DIAGNOSTIC CONFIGURATION `{OMITTED_TOTALS}`** — {gap}. Honua leads and ties on page tracks are not wins.")
         lines.append("")
     add_benchmark_semantics_section(lines, report_metadata)
 
@@ -1394,7 +1402,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {
-                    test: ((cache_assistance(report_metadata, test) if "honua" in aggregated else None)
+                    test: ((honua_lead_limit(report_metadata, test) if "honua" in aggregated else None)
                            or [entry.get("cache_tier")])[0]
                     for test, entry in report_metadata.get("tests", {}).items()
                 },
@@ -1491,7 +1499,7 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
-        if assisted := "verified_table_total_reuse" in run_metadata and cache_assistance(run_metadata, test):
+        if assisted := "verified_table_total_reuse" in run_metadata and honua_lead_limit(run_metadata, test):
             notes.append(f"Honua `{assisted[0]}`, its leads are diagnostic only: {assisted[1]}")
         declared = entry.get("server_cache_tiers") or {}
         verified = run_metadata.get("confirmed_tile_cache_tiers", {}).get(test, {})

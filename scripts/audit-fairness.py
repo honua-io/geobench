@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import table_total_evidence
+from benchmark_config import OMITTED_TOTALS, PAGE_TRACKS, omitted_totals
 from evidence_json import unique_json
 from geoserver_logging import verified_geoserver_logging
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -351,6 +352,8 @@ def audit_table_totals(findings: list[tuple[str, str]], results_dir: Path, metad
     found = table_total_evidence.verify(results_dir, {**metadata, "servers": servers})
     if problem := table_total_evidence.contradiction(found, metadata):
         add(findings, "FAIL", f"Honua table total reuse: {problem}")
+    elif PAGE_TRACKS.intersection(metadata.get("tests") or {}) and (gap := omitted_totals(found)):
+        add(findings, "WARN", f"Diagnostic configuration {OMITTED_TOTALS}: {gap}. Honua leads and ties on page tracks are not wins")
 
 
 def audit_system_cards(findings: list[tuple[str, str]], results_dir: Path, servers: list[str]) -> None:

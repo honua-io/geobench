@@ -49,10 +49,11 @@ After an operator actually approves these bytes, edit the plan to record:
 
 A baseline run that probed Honua's table totals needs either that reference or
 the probe itself in the package: honua-table-total-probe.log,
-honua-table-total-probe.json and honua-runtime.json, and with GeoServer also
+honua-table-total-probe.json and honua-runtime.json, and for each other server
+its table-total-requests.json and runtime.json files, such as
 geoserver-table-total-requests.json and geoserver-runtime.json. The command
-refuses a log in which it finds a credential or another host. It cannot
-recognize every secret in a bound value, so read the log before approval.
+replays the probe from the packaged files. It refuses a log that holds anything
+but the probe's markers, pinned statements and numeric binds.
 
 The operator's reference records the scientific approval. The command validates
 that explicit record and its bound artifact hashes; it does not authenticate

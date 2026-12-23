@@ -44,6 +44,11 @@ NO_TOTAL_TRACKS = {"wmts", "mvt-tiles", "wcs", "cog-export"}
 REMEMBERED_TOTALS_REASON = ("Honua may answer unfiltered exact totals from a value remembered on the database session "
                             "(Database__ReuseTableTotals=true)")
 
+# GeoServer counts the matches for every page. A run in which Honua leaves the
+# total out is a diagnostic configuration, whatever else it has in common.
+OMITTED_TOTALS = "omitted_totals"
+PAGE_TRACKS = {*CORE_TRACKS, "pagination", "wfs-getfeature", "wfs-filtered", *HONUA_ONLY_TRACKS}
+
 
 def tile_cache_tiers(test):
     """Return the declared cache tier of each server, or None outside the tile tracks."""
@@ -78,6 +83,25 @@ def cache_assistance(run_metadata, test):
         return None
     return (verified.get("tier") or UNVERIFIED,
             verified.get("reason") or "The report holds no evidence that Honua counted the table for each request")
+
+
+def omitted_totals(verified):
+    """Why Honua did less work per page than GeoServer, or None when it counted every page."""
+    policies = (verified or {}).get("count_policies")
+    if not policies:
+        return "The report does not record whether Honua counted the matches for each page"
+    if omitting := [f"{name}={value}" for name, value in sorted(policies.items()) if value != "Exact"]:
+        return f"Honua left out page totals that GeoServer counts for every page ({', '.join(omitting)})"
+    return None
+
+
+def honua_lead_limit(run_metadata, test):
+    """Return the tier and reason that make every Honua lead and tie of a track diagnostic, or None."""
+    if limit := cache_assistance(run_metadata, test):
+        return limit
+    if test in PAGE_TRACKS and (reason := omitted_totals(run_metadata.get("verified_table_total_reuse"))):
+        return OMITTED_TOTALS, reason
+    return None
 
 
 def resolve_workflow_image(env):

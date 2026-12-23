@@ -545,7 +545,7 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
     require(metadata["servers"] in (SERVERS, SERVERS[::-1]) and metadata["tests"], "invalid servers or tracks")
     tuning = metadata["server_tuning"]
-    check_fields(tuning["honua"], {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
+    check_fields(tuning["honua"], {"number_matched_policy": "Exact", "wfs_number_matched_policy": "Exact", "max_concurrent_queries": 6,
                                    "max_connection_pool_size": 6, "min_connection_pool_size": 3,
                                    "adaptive_admission_enabled": False, "response_caching_enabled": False,
                                    "reuse_table_totals": False})

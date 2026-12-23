@@ -493,6 +493,17 @@ def point_bounds(suite: str, scenario: str) -> tuple[float, ...]:
 def point_request(server: ServerConfig, suite: str, scenario: str, offset: int | None = None) -> dict[str, str]:
     honua = server.name == "honua"
     bbox = point_bbox(suite, scenario)
+    if server.name == "qgis" and (suite, scenario) == ("wfs-getfeature", "base"):
+        project = urllib.parse.quote(env("QGIS_MAP_PATH", "") or "/etc/qgisserver/geobench.qgs", safe="")
+        url = (f"{server.base_url}/ows/?MAP={project}&SERVICE=WFS&VERSION=1.1.0&REQUEST=GetFeature&TYPENAME=bench_points"
+               "&MAXFEATURES=100&OUTPUTFORMAT=application%2Fvnd.geo%2Bjson")
+        return {"family": "feature", "protocol": "wfs", "suite": suite, "request": scenario, "url": url}
+    if server.name == "qgis" and suite == "pagination":
+        offset = PAGE_OFFSETS[scenario] if offset is None else offset
+        url = f"{server.base_url}/wfs3/collections/bench_points/items?f=json&limit=100&offset={offset}&SORTBY=id"
+        return {"family": "feature", "protocol": "ogc-api", "suite": suite, "request": scenario, "url": url}
+    if server.name == "qgis":
+        raise ValueError(f"No QGIS point request for {suite}/{scenario}")
     if suite.startswith("wfs-"):
         protocol = "wfs"
         path, layer = ("/wfs", "bench_points") if honua else ("/geoserver/wfs", "geobench:bench_points")

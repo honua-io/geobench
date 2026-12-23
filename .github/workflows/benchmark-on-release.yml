@@ -191,6 +191,8 @@ jobs:
           SPATIAL_BBOX_DURATION="${SPATIAL_BBOX_DURATION}" \
           CONCURRENT_WARMUP="${CONCURRENT_WARMUP}" \
           CONCURRENT_DURATION="${CONCURRENT_DURATION}" \
+          HONUA_NUMBER_MATCHED_POLICY=Exact \
+          HONUA_WFS_NUMBER_MATCHED_POLICY=Exact \
           CONTINUE_ON_K6_FAILURE=1 \
           bash scripts/run-benchmark.sh
 

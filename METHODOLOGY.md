@@ -172,22 +172,41 @@ roles answer different questions and must be published separately.
     Honua before the load. The probe turns on statement logging and sends each measured request for a
     whole-table page more often than Honua has pooled connections. Any use of a remembered total, or a
     failed or incomplete probe, stops the run.
+  - GeoServer counts the matches for every page it returns. It has no setting to leave the count out
+    (see `docs/evidence/geoserver-source-review-20260928.md`). Equal work therefore requires Honua to count
+    as well, so `Exact` is the default for both of Honua's count policies in every comparison path.
+  - A run under `OmitWhenExpensive` (OGC API Features) or `UnknownWhenExpensive` (WFS) is the separate
+    diagnostic configuration `omitted_totals`. On every track that returns feature pages, Honua's leads and
+    ties are then `diagnostic` and its losses are still listed. The report, the fairness audit and the loss
+    ledger give the reason. A run whose container policy is not recorded is treated the same way.
   - The count policy that the container received decides what the probe expects, and the receipt records
     it for each route in `count_policies`. Under `Exact`, each response needs an exact total, and PostgreSQL
     must count the table for that page: in the page statement or on the same database session. One session
-    must answer each route at least twice. Under `OmitWhenExpensive` (OGC API Features) and
-    `UnknownWhenExpensive` (WFS), which are the `docker-compose.yml` defaults, no response may hold a total
-    and each request needs a page read that carries none. Such rows measure pages without totals.
+    must answer each route at least twice. Under an omitting policy, no response may hold a
+    total. Under every policy each request needs a page read in one of the pinned statement layouts.
   - Each run has a random nonce. The receipt and the log markers hold it, and the receipt also holds the
     container ID, the harness commit, the request URLs and the SHA-256 of the log. Replay checks all of them.
-  - GeoServer receives the same number of matching requests before its load, without statement logging. Its
-    receipt is `geoserver-table-total-requests.json`. Honua's requests run with statement logging on, which
+  - The published log keeps only the markers, the pinned statements and their numeric binds. The probe checks
+    the full log first, then replaces every other entry. Publishing refuses a log that holds anything else
+    and replays the packaged probe from the package's own files.
+  - Every other server of the run receives the same number of matching requests before its load, without
+    statement logging. The receipts are `geoserver-table-total-requests.json` and
+    `qgis-table-total-requests.json`. Honua's requests run with statement logging on, which
     is restored before the load.
   - Reports, the fairness audit and the loss ledger take the tier from those receipts, not from the
     requested setting. Without valid receipts the tier is `unverified`. Honua's losses are then listed
     and its leads and near-ties are `diagnostic`, and the report is not valid. This includes archives that
     predate the probe.
     Tile, WCS and COG export tracks request no table total and need no probe.
+  - Known limits of this evidence:
+    - The probe allows extra counts. They cost Honua time and cannot help it.
+    - The k6 result files do not hold the run's nonce. Metadata, runtime receipt and probe that were moved
+      together from another run would still verify beside them.
+    - Only the probe itself checks the entries that it replaces in its log. Replay cannot see what they held.
+    - A failed fairness audit stops a run only in strict mode. The report is invalid all the same, and
+      publishing refuses an audit with a `FAIL`.
+    - No statement log checks GeoServer's counts. They rest on the source review and on k6, which
+      requires an exact total in GeoServer's responses under `Exact`. QGIS responses are not checked for totals.
   - A run cannot resume Honua results that were measured with another setting or image, or without valid
     receipts.
   - Runs with reuse on are a separate `Cache-Assisted Product Track`. Select a feature campaign

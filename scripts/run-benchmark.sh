@@ -92,6 +92,16 @@ case "${HONUA_REUSE_TABLE_TOTALS}" in
   true) CACHE_TIER_DEFAULT="cache_assisted" ;;
   *) echo "HONUA_REUSE_TABLE_TOTALS must be true or false" >&2; exit 2 ;;
 esac
+# GeoServer counts the matches for every page, so Honua must as well. Any other
+# policy is a diagnostic configuration whose Honua leads are never wins.
+export HONUA_NUMBER_MATCHED_POLICY="${HONUA_NUMBER_MATCHED_POLICY:-Exact}"
+export HONUA_WFS_NUMBER_MATCHED_POLICY="${HONUA_WFS_NUMBER_MATCHED_POLICY:-Exact}"
+case "${HONUA_NUMBER_MATCHED_POLICY}/${HONUA_WFS_NUMBER_MATCHED_POLICY}" in
+  Exact/Exact) ;;
+  Exact/UnknownWhenExpensive|OmitWhenExpensive/Exact|OmitWhenExpensive/UnknownWhenExpensive)
+    echo "Honua omits page totals: diagnostic configuration omitted_totals" >&2 ;;
+  *) echo "HONUA_NUMBER_MATCHED_POLICY must be Exact or OmitWhenExpensive, HONUA_WFS_NUMBER_MATCHED_POLICY Exact or UnknownWhenExpensive" >&2; exit 2 ;;
+esac
 WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-native_tile_delivery}"
 WMTS_CACHE_POLICY="${WMTS_CACHE_POLICY:-warm}"
 if [ "${GEOSERVER_GSR_ENABLED:-0}" = "1" ]; then
@@ -454,9 +464,13 @@ build_k6_env_flags() {
     BBOX_TOLERANCE_DEG
   )
 
+  # Under Exact, k6 fails a response without an exact total. QGIS filters through
+  # WFS 1.1.0, whose responses need not hold one.
   case "${1:-}" in
-    wfs-getfeature|wfs-filtered) names+=(HONUA_WFS_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
-    attribute-filter|spatial-bbox|concurrent|pagination) names+=(HONUA_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+    wfs-getfeature|wfs-filtered) names+=(GEOBENCH_POINT_FIXTURE_SHA256)
+      [ "${server:-}" = qgis ] || names+=(HONUA_WFS_NUMBER_MATCHED_POLICY) ;;
+    attribute-filter|spatial-bbox|concurrent|pagination) names+=(GEOBENCH_POINT_FIXTURE_SHA256)
+      [ "${server:-}" = qgis ] || names+=(HONUA_NUMBER_MATCHED_POLICY) ;;
   esac
   if [[ "${1:-}" == wms-* ]]; then
     names+=(
@@ -984,9 +998,9 @@ for server in "${SERVERS[@]}"; do
   if [ "${server}" = honua ]; then
     HONUA_URL="http://localhost:${HONUA_PORT:-8081}" python3 "${SCRIPT_DIR}/table_total_evidence.py" probe \
       --results-dir "${RESULTS_DIR}" --resumed-image "${RESUMED_HONUA_IMAGE}"
-  elif [ "${server}" = geoserver ] && [[ " ${SERVERS[*]} " == *" honua "* ]]; then
-    # The same requests, without tracing, so both servers start the load after equal traffic.
-    python3 "${SCRIPT_DIR}/table_total_evidence.py" match-requests --results-dir "${RESULTS_DIR}"
+  elif [[ " ${SERVERS[*]} " == *" honua "* ]]; then
+    # The same requests, without tracing, so every server starts the load after equal traffic.
+    python3 "${SCRIPT_DIR}/table_total_evidence.py" match-requests --server "${server}" --results-dir "${RESULTS_DIR}"
   fi
   start_diagnostics_monitor "${server}"
 

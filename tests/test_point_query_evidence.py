@@ -33,6 +33,20 @@ class PointQueryTests(unittest.TestCase):
                 self.assertEqual(actual[name], value)
             for name in points.POLICIES.keys() - points.query_env(track).keys():
                 self.assertNotIn(name, actual)
+            # QGIS responses need not hold an exact total, so k6 does not require one.
+            qgis = subprocess.check_output(["bash", "-c", "server=qgis\n" + function + '\nbuild_k6_env_flags "$1"', "_", track],
+                                           env=env, text=True)
+            self.assertFalse([name for name in points.POLICIES if name in qgis])
+
+    def test_runner_defaults_to_exact_counts_and_refuses_unknown_policies(self):
+        script = (SCRIPTS / "run-benchmark.sh").read_text()
+        block = script[script.index("export HONUA_NUMBER_MATCHED_POLICY="):]
+        block = block[:block.index("\nesac") + 5] + '\necho "$HONUA_NUMBER_MATCHED_POLICY $HONUA_WFS_NUMBER_MATCHED_POLICY"'
+        for env, code, output in (({}, 0, "Exact Exact"), ({"HONUA_NUMBER_MATCHED_POLICY": "OmitWhenExpensive"}, 0, "OmitWhenExpensive Exact"),
+                                  ({"HONUA_WFS_NUMBER_MATCHED_POLICY": "Never"}, 2, "")):
+            result = subprocess.run(["bash", "-c", block], env=env, capture_output=True, text=True)
+            self.assertEqual((code, output), (result.returncode, result.stdout.strip()))
+            self.assertEqual("OmitWhenExpensive" in output, "diagnostic configuration omitted_totals" in result.stderr)
 
     def test_receipts_prove_the_timed_validators_received_their_settings(self):
         for track in ("wfs-getfeature", "wfs-filtered", "pagination", "spatial-bbox", "attribute-filter", "concurrent"):
