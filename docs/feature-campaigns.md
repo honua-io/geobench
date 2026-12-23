@@ -425,11 +425,14 @@ rejects a statement that can read or store such a total. In the two `remembered-
 profiles, the validator accepts only the pinned lookup together with its `COUNT(*)` fallback on the same source table.
 `count_capable_queries` counts those statements, which may each reuse a remembered total.
 `source_count_queries` excludes them and counts only plain counts. `remembered_total_stores`
-counts the commands that store a total after a scan. Each store must follow its own count on the
-same database session. With reuse on, the server sends that count only as the lookup's fallback,
-so the pinned lookup counts here. When exact counts are required, the trace needs at least one
-plain count or one such store. Any other `current_setting` in a
-Honua source read is rejected. The SQL is the same whether the total was remembered or scanned, and preflight
+counts the commands that store a total after a scan. The harness logs the
+OID of each source table, and each store must follow its own unfiltered count of that table on the same
+database session. A second store in the same database snapshot is rejected, because the lookup before
+it could have reused the first total. With reuse on, the server sends that count only as the lookup's
+fallback, so the pinned lookup counts here. When exact counts are required, the trace needs at least one
+plain count or one such store. It also needs a whole-table count for each request without a filter, and
+for each unfiltered page in the log. Any statement that uses a custom setting, reads the settings
+catalog or reads a relation with "total" in its name is rejected. The SQL is the same whether the total was remembered or scanned, and preflight
 plans carry no execution counts, so the receipt cannot say how many statements scanned.
 `source_plans` can likewise include a planned count that never ran. Traces without
 these statements omit the keys.

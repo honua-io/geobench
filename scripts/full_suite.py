@@ -61,6 +61,7 @@ import point_map_evidence
 import point_query_evidence
 import raster_identity
 import release_evidence
+import table_total_evidence
 import tile_evidence
 from evidence_json import unique_json
 from feature_contract import (
@@ -558,6 +559,8 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     results = check_raw(directory, metadata)
     honua = load(directory / "honua-runtime.json")["services"]["honua"]
     require(honua.get("reuse_table_totals") is False, "Honua container was not told to turn remembered table totals off")
+    reuse = table_total_evidence.verify(directory, metadata)
+    require(reuse["tier"] in {"baseline", benchmark_config.NOT_APPLICABLE}, reuse["reason"])
     if any(point_query_evidence.query_env(track) for track in metadata["tests"]):
         point_query_evidence.verify(metadata["tests"], honua)
     if tile_evidence.TRACKS.intersection(metadata["tests"]):
@@ -1270,8 +1273,14 @@ def additional_failure(attempt, failed):
             "The SQL trace did not verify the planner profile",
         "SQL trace requires a plain source count or a stored total":
             "The SQL trace did not show any source count",
-        "Stored table total without an earlier count on its database session":
+        "Stored table total without a known table and database session":
+            "The SQL trace stored a table total that it could not bind to a table",
+        "Stored table total without an earlier count of its table on its database session":
             "The SQL trace stored a table total that it never counted",
+        "Stored table total twice in one database snapshot":
+            "The SQL trace stored a table total again without showing a new count",
+        "SQL trace has fewer whole-table counts than unfiltered total requests for public.bench_points":
+            "The SQL trace showed fewer whole-table counts than requests for a whole-table total",
         "Remembered table total in a Honua run that must not reuse totals":
             "The SQL trace showed table totals reused from the database session in a baseline run",
     }

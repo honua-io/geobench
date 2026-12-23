@@ -266,10 +266,10 @@ the declaration into `benchmark-metadata.json` as `server_cache_tiers`.
 Replay checks it against the cache headers in the `TILE_SAMPLE` log records
 and rejects a contradicted run. See the [cache tier rules](../METHODOLOGY.md#cache-tier-rules)
 for the 90% hit threshold. `generate-report.py` applies the same check and
-writes the supported tiers to `verified_tile_cache_tiers`.
+writes the supported tiers to `confirmed_tile_cache_tiers`.
 
-The loss ledger lists every Honua loss under `no_hit_observed`, and marks its
-leads and near-ties diagnostic. The suite review keeps both tracks out of
+Unless headers confirm a tier for both servers, the loss ledger lists every
+Honua loss and marks Honua's leads and near-ties diagnostic. The suite review keeps both tracks out of
 `equal_work`. If a server sends an explicit miss for every measured sample,
 declare `render_per_request`. Against a warmed cache, throughput and latency
 rows then have no winner, with the reason `cache tier mismatch: warmed tile

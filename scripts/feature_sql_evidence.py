@@ -10,6 +10,7 @@ from feature_contract import (
 )
 
 HEADER = re.compile(r'^\d{4}-\d\d-\d\d .*?\[(?P<pid>\d+)\] ')
+DETAIL = re.compile(r'DETAIL:\s+(.*)$')
 EXECUTION = re.compile(r'LOG:\s+.*?(?:execute [^:]+|statement):\s*(.*)$')
 TOKEN = re.compile(
     r"(?P<comment>--[^\n]*|/\*.*?\*/)"
@@ -24,22 +25,36 @@ def one_line(sql):
     return ' '.join(sql.split())
 
 
-def executed_records(trace):
-    """Read PostgreSQL duration-log executions, excluding parse/bind/DETAIL messages."""
+def executed_records_with_binds(trace):
+    """Read PostgreSQL duration-log executions with their DETAIL text, excluding parse and bind messages."""
     current = []
+    detail = []
     backend = None
+    target = current
     for line in trace.splitlines():
         header = HEADER.match(line)
         if header:
+            bound = DETAIL.match(line, header.end())
+            if bound and current and not detail and header['pid'] == backend:
+                detail.append(bound[1])
+                target = detail
+                continue
             if current:
-                yield backend, '\n'.join(current).strip()
+                yield backend, '\n'.join(current).strip(), '\n'.join(detail)
             match = EXECUTION.search(line)
             current = [match[1]] if match else []
+            detail = []
+            target = current
             backend = header['pid']
         elif current and line.startswith('\t'):
-            current.append(line[1:])
+            target.append(line[1:])
     if current:
-        yield backend, '\n'.join(current).strip()
+        yield backend, '\n'.join(current).strip(), '\n'.join(detail)
+
+
+def executed_records(trace):
+    for backend, statement, _ in executed_records_with_binds(trace):
+        yield backend, statement
 
 
 def executed_statements(trace):
@@ -928,6 +943,93 @@ def calls_foreign_function(statement):
     return any(match[1].strip('"').lower() != 'pg_catalog' for match in QUALIFIED_CALL.finditer(code))
 
 
+# The harness writes these lines with RAISE LOG while it traces statements.
+SOURCE_OID = re.compile(r'LOG:\s+geobench source table (?P<table>\w+) has OID (?P<oid>\d+)$', re.MULTILINE)
+PROBE_MARK = re.compile(rf'{HEADER.pattern}LOG:\s+geobench table total probe (?P<route>[\w-]+/[\w-]+) request (?P<number>\d+)$', re.MULTILINE)
+PROBE_END = 'end/end'
+STORED_TOTAL = re.compile(r"Parameters: \$1 = '(?P<oid>\d+)', \$2 = '(?P<pid>\d+) (?P<snapshot>\d+:\d+:[\d,]*) \d+'", re.IGNORECASE)
+
+
+def raise_log(message):
+    """A statement that writes one line to the server log, whichever session runs it."""
+    return f"DO $$ BEGIN RAISE LOG '%', {message}; END $$"
+
+
+def record_source_oids(tables):
+    return [raise_log(f"'geobench source table {name} has OID ' || '{schema}.{name}'::regclass::oid") for schema, name in tables]
+
+
+SETTING_CALL = re.compile(r'\b(?:current_setting|set_config)"?\s*\(\s*')
+BUILTIN_SETTING = re.compile(r"'[a-z_]+'\s*[,)]")
+CUSTOM_SET = re.compile(r'(?:^|;)\s*(?:set|reset|show)\s+(?:(?:local|session)\s+)?"?\w+"?\s*\.')
+TOTALS_RELATION = re.compile(r'\b(?:from|join)\s+(?:only\s+)?(?:"?\w+"?\s*\.\s*)?"?(\w*total\w*)')
+SETTINGS_CATALOG = re.compile(r'\b(?:pg_settings|pg_show_all_settings|pg_db_role_setting)\b')
+
+
+def may_use_kept_total(statement):
+    """Whether any statement reads or writes state that could hold a total between requests.
+
+    PostgreSQL only accepts a new setting whose name contains a dot. The name
+    must be a literal without one, whatever the case, verb or position.
+    """
+    code = TOKEN.sub(lambda match: ' ' if match.lastgroup == 'comment' else match[0], statement).lower()
+    return ('table_total' in code or '__honua_total_basis' in code or
+            CUSTOM_SET.search(code) is not None or SETTINGS_CATALOG.search(code) is not None or
+            any(not BUILTIN_SETTING.match(code, call.end()) for call in SETTING_CALL.finditer(code)) or
+            any(match[1] != 'honua_exact_total' for match in TOTALS_RELATION.finditer(code)))
+
+
+def whole_table_count(statement, sources):
+    """The table that a statement counts without a filter, or None.
+
+    The count must be the statement or the total column of a page. One that is
+    only a fallback for something else does not show that PostgreSQL scanned.
+    """
+    sql = one_line(statement).removesuffix(';')
+    for source in sorted(sources):
+        table = '"{}"."{}"'.format(*source)
+        count = f'SELECT COUNT(*)::bigint FROM {table}'
+        if source in COUNTING_COLUMNS:
+            sql = aggregate_skipping_count(table, COUNTING_COLUMNS[source]).sub(count, sql)
+        if re.fullmatch(r'SELECT(?: ALL)?(?: /\* honua:[\w-]+ \*/)? COUNT\(\*\)(?:::bigint)?(?: AS "?\w+"?)? FROM '
+                        + re.escape(table), sql, re.IGNORECASE):
+            return source
+        embedded = [f', ({count}) AS {MATCHED_TOTAL}', f'{EXACT_TOTAL_START}{count})']
+        row = re.search(r', CASE WHEN ROW_NUMBER\(\) OVER \(\) = \$\d+ THEN \(', sql)
+        if row:
+            embedded.append(f'{row[0]}{count}) ELSE 0 END AS {MATCHED_TOTAL}')
+        if any(replace_once(sql, fragment, fragment) for fragment in embedded):
+            return source
+    return None
+
+
+def reads_unfiltered_page(statement, tokens):
+    sql = one_line(statement)
+    return (('word', 'honua_exact_total') in tokens or
+            UNFILTERED_PAGE.search(sql) is not None or
+            any(tokens[-len(page):] == page and sql.endswith(suffixes) for page, suffixes in HONUA_SEEK_LAYOUTS))
+
+
+def validate_total_probe(trace, routes, requests):
+    """Require a source count for every identical request, twice or more on one database session."""
+    marks = list(PROBE_MARK.finditer(trace))
+    expected = [(route, number) for route in routes for number in range(1, requests + 1)]
+    if not routes or requests < 2 or [(m['route'], int(m['number'])) for m in marks] != [*expected, (PROBE_END, 0)]:
+        raise ValueError('Table total probe log does not hold every planned request')
+    if any(may_use_kept_total(statement) for statement in executed_statements(trace)):
+        raise ValueError(REUSE_NOT_ALLOWED)
+    sessions = {route: Counter() for route in routes}
+    for (route, number), start, end in zip(expected, marks, marks[1:], strict=False):
+        counted = {backend for backend, statement in executed_records(trace[start.end():end.start()])
+                   if whole_table_count(statement, {('public', 'bench_points')})}
+        if not counted:
+            raise ValueError(f'{route} request {number} returned a total without a source count')
+        sessions[route].update(counted)
+    for route, counts in sessions.items():
+        if max(counts.values()) < 2:
+            raise ValueError(f'No database session answered {route} twice')
+
+
 def projection_relations(statement, tokens, honua_profile):
     # Relation tokens alone omit comparisons, constants and bind positions.
     if honua_profile is not None:
@@ -959,17 +1061,24 @@ def source_trace_options(manifest):
     tables = {('public', name) for name in corpus.get('tables', {})}
     # A diagnostic subset keeps metadata for layers outside the selected requests.
     requested = {('public', request.get('table', default_table)) for request in corpus.get('requests', ())}
+    # Preflight sends each request, and one more unfiltered page in reverse order.
+    unfiltered = Counter(('public', request.get('table', default_table))
+                         for request in (*corpus.get('requests', ()), {'id': 'ordering-desc'})
+                         if not request.keys() & {'bbox', 'filter', 'spatial_predicate', 'boundary_id'})
     return {'allowed_tables': tables or {('public', default_table)},
             'required_tables': requested,
             'require_counts': requires_exact_count(manifest),
+            'unfiltered_totals': unfiltered if requires_exact_count(manifest) and corpus.get('requests') else {},
             'wms': manifest.get('protocol') == 'wms', 'gsr': manifest.get('protocol') == 'gsr'}
 
 
 def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *,
-                          required_tables=(), wms=False, gsr=False):
+                          required_tables=(), unfiltered_totals=None, wms=False, gsr=False):
     """Check every executed source read of one server. honua_profile is None for the other server.
 
     Only the cache-assisted profiles may use a total remembered on the session.
+    Honua must count a whole table at least once for each request in
+    unfiltered_totals and for each unfiltered page in the log.
     """
     assisted = honua_profile in CACHE_ASSISTED_PROFILES
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
@@ -981,30 +1090,43 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
     native_points = False
     observed = set()
     missing = set(required_tables)
-    counted_backends = set()
-    for backend, statement in executed_records(trace):
+    whole_counts = Counter()
+    unfiltered_pages = Counter()
+    # Tables counted on each session since it last stored their total.
+    counted = {}
+    stored = set()
+    source_oids = {match['oid']: ('public', match['table']) for match in SOURCE_OID.finditer(trace)}
+    for backend, statement, detail in executed_records_with_binds(trace):
         tokens = query_tokens(statement)
+        if honua_profile is not None and not assisted and may_use_kept_total(statement):
+            raise ValueError(REUSE_NOT_ALLOWED)
         planning = count_planning_kind(statement, tokens, sources, honua_profile) if tokens else None
         if planning:
             count_planning[planning] += 1
             continue
         if not tokens or tokens[0] != ('word', 'select'):
+            if assisted and may_use_kept_total(statement):
+                raise ValueError('Unexpected Honua remembered table total')
             continue
         if honua_profile is not None and ' '.join(statement.split()) == STORE_REMEMBERED_TOTAL:
             # A session command over the catalog. It reads no feature storage. The
             # server sends it only after a statement on the same session counted.
-            if not assisted:
-                raise ValueError(REUSE_NOT_ALLOWED)
-            if backend not in counted_backends:
-                raise ValueError('Stored table total without an earlier count on its database session')
-            counted_backends.remove(backend)
+            bound = STORED_TOTAL.fullmatch(detail)
+            table = source_oids.get(bound['oid']) if bound else None
+            if table is None or bound['pid'] != backend:
+                raise ValueError('Stored table total without a known table and database session')
+            if table not in counted.get(backend, ()):
+                raise ValueError('Stored table total without an earlier count of its table on its database session')
+            # A lookup in the same snapshot would have returned the first total, so nothing shows a second scan.
+            if (backend, table, bound['snapshot']) in stored:
+                raise ValueError('Stored table total twice in one database snapshot')
+            stored.add((backend, table, bound['snapshot']))
+            counted[backend].remove(table)
             remembered_total_stores += 1
             continue
         remembered = mentions_remembered_total(statement, tokens, source_names)
         if remembered and honua_profile is None:
             raise ValueError('Unexpected Honua remembered table total')
-        if remembered and not assisted:
-            raise ValueError(REUSE_NOT_ALLOWED)
         skipping = skips_aggregate(statement, tokens, source_names, honua_profile)
         if skipping:
             if honua_profile is None:
@@ -1015,6 +1137,8 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         elif remembered:
             statement = fold_remembered_total(statement, sources)
             tokens = query_tokens(statement)
+        if assisted and may_use_kept_total(statement):
+            raise ValueError('Unexpected Honua remembered table total')
         if (honua_profile is not None and 'current_setting' in query_functions(tokens) and
                 any(value in source_names for _, value in tokens)):
             raise ValueError('Unexpected session setting in a Honua source read')
@@ -1045,8 +1169,13 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             if len(tables) == 1:
                 missing.difference_update(tables)
         counts_source = 'count' in functions and tables and tables <= sources
-        if counts_source:
-            counted_backends.add(backend)
+        if honua_profile is not None:
+            whole = whole_table_count(statement, sources)
+            if whole:
+                whole_counts[whole] += 1
+                counted.setdefault(backend, set()).add(whole)
+            if reads_unfiltered_page(statement, tokens):
+                unfiltered_pages[('public', 'bench_points')] += 1
         if remembered:
             count_capable += 1
             count_capable_skipping += skipping
@@ -1058,12 +1187,16 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
                 bounded_count_probes += 1
     if not require_counts and not feature_queries:
         raise ValueError('SQL trace requires executed source feature projections')
-    counted = source_counts or skipping_counts or remembered_total_stores
-    if not feature_queries or (require_counts and not (counted or count_capable)):
+    scanned = source_counts or skipping_counts or remembered_total_stores
+    if not feature_queries or (require_counts and not (scanned or count_capable)):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
-    if require_counts and not counted:
+    if require_counts and not scanned:
         # Every total could have come from the session. Nothing shows a scan.
         raise ValueError('SQL trace requires a plain source count or a stored total')
+    if require_counts and honua_profile is not None:
+        for table, pages in (Counter(unfiltered_totals or {}) | unfiltered_pages).items():
+            if whole_counts[table] < pages:
+                raise ValueError(f'SQL trace has fewer whole-table counts than unfiltered total requests for {".".join(table)}')
     if missing:
         raise ValueError(f'Missing executed feature projections for requested sources: {sorted(missing)}')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,

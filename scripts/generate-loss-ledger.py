@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from benchmark_config import (
-    CACHE_ASSISTED,
-    NO_HIT_OBSERVED,
     cache_assistance,
     cache_tier_mismatch,
 )
 
 BASELINE_SERVER = "honua"
+TILE_TRACKS = {"wmts", "mvt-tiles"}
+CONFIRMED_TILE_TIERS = {"warm_tile_cache", "render_per_request"}
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
 LATENCY_METRICS = {"p50", "p95", "p99"}
 TAIL_METRICS = {"p95", "p99"}
@@ -367,10 +367,12 @@ def compare_report(
             competitor_test = competitor_results.get(test, {})
             # Only tiers confirmed by sampled headers can exclude a row. Otherwise the
             # tier is unknown and every loss stands, whatever the plan declares.
-            tiers = report.get("run_metadata", {}).get("verified_tile_cache_tiers", {}).get(test, {})
+            tiers = report.get("run_metadata", {}).get("confirmed_tile_cache_tiers", {}).get(test, {})
             mismatch = cache_tier_mismatch({s: tiers[s] for s in (baseline, competitor) if s in tiers})
-            # A server without cache headers may have cached. That never excuses its losses.
-            unconfirmed = {s for s in (baseline, competitor) if tiers.get(s) == NO_HIT_OBSERVED}
+            # Without a header that confirms both tiers, a cache may explain a
+            # Honua lead or a tie. It never excuses a Honua loss.
+            unconfirmed = test in TILE_TRACKS and not {baseline, competitor} <= {
+                server for server, tier in tiers.items() if tier in CONFIRMED_TILE_TIERS}
             # Only Honua has this setting. It can explain a lead, never excuse a loss.
             assisted = cache_assistance(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
             scenarios = sorted(set(baseline_test) | set(competitor_test))
@@ -500,9 +502,9 @@ def compare_report(
                     leader = competitor if winner_kind == "competitor" else baseline
                     near_tie = abs_advantage <= near_tie_threshold
                     if assisted and (leader == "honua" or near_tie):
-                        diagnostic = assisted
-                    elif metric != "error_rate_pct" and (leader in unconfirmed or (unconfirmed and near_tie)):
-                        diagnostic = f"no cache header confirms that {label_server(min(unconfirmed))} rendered each request"
+                        diagnostic = assisted[1]
+                    elif metric != "error_rate_pct" and unconfirmed and (leader == "honua" or near_tie):
+                        diagnostic = "cache tier unconfirmed: response headers do not confirm the tile cache tier of both servers"
                     if diagnostic:
                         status = "diagnostic"
                         winner = advantage = None
@@ -540,8 +542,8 @@ def compare_report(
                         "report_id": report_path.parent.name,
                         "timestamp": report.get("timestamp"),
                         "dataset": report.get("dataset"),
-                        "cache_tier": CACHE_ASSISTED if assisted else None,
-                        "notes": diagnostic or assisted,
+                        "cache_tier": assisted[0] if assisted else None,
+                        "notes": diagnostic or (assisted[1] if assisted else None),
                     }
                     row["priority_score"] = priority_score(row)
                     rows.append(row)
@@ -651,9 +653,11 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
         ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
          "one and an explicit cache miss for every sample on the other. They have no winner or gap. Error rates are always compared. "
-         "A server that sent no cache header has no confirmed tier. Its losses are listed, and its leads and near-ties are `diagnostic`."),
+         "If headers confirm no tier for either server, contradict its declaration or are missing, Honua's losses are listed and its "
+         "leads and near-ties are `diagnostic`."),
         ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
-         "with the reason in `notes`. Losses are listed."),
+         "with the reason in `notes`. Losses are listed. `unverified` rows follow the same rule: the container receipt or the "
+         "table total probe is missing or failed."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

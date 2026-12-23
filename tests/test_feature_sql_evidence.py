@@ -16,6 +16,9 @@ from feature_sql_evidence import (
     executed_statements,
     source_trace_options,
     validate_source_trace,
+    may_use_kept_total,
+    record_source_oids,
+    whole_table_count,
 )
 
 
@@ -285,7 +288,8 @@ class SourceEvidenceTests(unittest.TestCase):
             (path / 'source-query.json').write_text(json.dumps(validate_source_trace(COUNT + FEATURES, 'baseline')))
             (path / 'source-query.log').write_text(COUNT + execution('SELECT ST_AsBinary(geometry) FROM honua.features'))
             result = report(temp, manifest, [attempt])
-            self.assertTrue(any('invalid executed source-query evidence' in value for value in result['failures']))
+            self.assertTrue(any('invalid executed source-query evidence: Unexpected feature storage in SQL trace' in value
+                                for value in result['failures']))
             (path / 'source-query.log').write_text(COUNT + FEATURES + FEATURES)
             result = report(temp, manifest, [attempt])
             self.assertTrue(any('source-query evidence mismatch' in value for value in result['failures']))
@@ -327,6 +331,21 @@ def logged(sql):
     return execution(sql.replace('\n', '\n\t'))
 
 
+SOURCE_OIDS = ''.join(f'2026-09-28 12:00:00.000 UTC [9] LOG:  geobench source table {name} has OID {oid}\n'
+                      for name, oid in (('bench_points', 16412), ('bench_roads', 16500)))
+
+
+def stored(pid=42, oid=16412, snapshot='700:700:', session=None):
+    """A store with its bound values, as PostgreSQL logs them. The capture has no DETAIL lines."""
+    prefix = f'2026-09-28 12:00:00.000 UTC [{pid}] '
+    values = f"Parameters: $1 = '{oid}', $2 = '{session or pid} {snapshot} 100000'"
+    return logged(STORE).replace('[42]', f'[{pid}]') + f'{prefix}DETAIL:  {values}\n'
+
+
+# Derived from the capture: the table OID and the bound values of the store are added.
+BOUND_CAPTURE = SOURCE_OIDS + ''.join(map(logged, (TOTAL, OFFSET_PAGE))) + stored() + ''.join(map(logged, (SEEK_PAGE, TOTAL)))
+
+
 def without_memo(sql):
     """The same statement from a server that does not reuse table totals."""
     sql = re.sub(r', \(SELECT CASE\n    WHEN NOT .*? AS __honua_total_basis', '', sql, flags=re.DOTALL)
@@ -347,7 +366,7 @@ class RememberedTotalTests(unittest.TestCase):
             validate_source_trace(COUNT + FEATURES + logged(sql), REUSE, **options)
 
     def test_captured_trace_is_accepted_and_disclosed(self):
-        result = validate_source_trace(CAPTURED, REUSE)
+        result = validate_source_trace(BOUND_CAPTURE, REUSE)
         self.assertEqual(2, result['feature_queries'])
         self.assertEqual(0, result['source_count_queries'])
         self.assertEqual(4, result['count_capable_queries'])
@@ -355,13 +374,15 @@ class RememberedTotalTests(unittest.TestCase):
         self.assertIn('does not show', result['remembered_total_resolution'])
         self.assertEqual(['public.bench_points'], result['feature_relations'])
         with self.assertRaisesRegex(ValueError, 'remembered table total'):
-            validate_source_trace(CAPTURED)  # GeoServer
+            validate_source_trace(BOUND_CAPTURE)  # GeoServer
+        with self.assertRaisesRegex(ValueError, 'without a known table'):
+            validate_source_trace(CAPTURED, REUSE)
 
     def test_totals_that_may_all_be_remembered_do_not_prove_a_count(self):
         remembered = logged(TOTAL) + logged(OFFSET_PAGE) + logged(SEEK_PAGE)
         with self.assertRaisesRegex(ValueError, 'plain source count or a stored total'):
             validate_source_trace(remembered, REUSE)
-        for evidence, plain, stores in ((COUNT, 1, 0), (logged(STORE), 0, 1)):
+        for evidence, plain, stores in ((COUNT, 1, 0), (SOURCE_OIDS + stored(), 0, 1)):
             result = validate_source_trace(remembered + evidence, REUSE)
             self.assertEqual((plain, 3, stores), (result['source_count_queries'], result['count_capable_queries'],
                                                   result['remembered_total_stores']))
@@ -373,8 +394,48 @@ class RememberedTotalTests(unittest.TestCase):
                     OFFSET_PAGE.replace('SELECT ', f'SELECT {setting}, ', 1)):
             with self.subTest(sql=sql[:80]):
                 self.assert_rejected(sql)
-        # GeoServer and settings read without a source are unaffected.
-        validate_source_trace(COUNT + FEATURES + logged(f'SELECT {setting}'), REUSE)
+        self.assert_rejected(f'SELECT {setting}')
+        validate_source_trace(COUNT + FEATURES + logged(f'SELECT {setting}'))  # GeoServer
+
+    def test_no_statement_may_keep_a_total_between_requests(self):
+        lookup = "pg_catalog.current_setting('honua.table_total_16412', true)"
+        for sql in (f'WITH kept AS (SELECT {lookup} AS total) SELECT total FROM kept', "SET honua.table_total_16412 = '100000'",
+                    "SET LOCAL honua.kept = '1'", "BEGIN; SET SESSION \"honua\".\"kept\" = '1'", 'SHOW honua.kept', 'RESET honua.kept',
+                    f'SELECT {lookup.upper()}', f'SELECT {lookup.replace("table_total_16412", "renamed")}',
+                    'SELECT "current_setting"(\'honua.kept\')', "SELECT current_setting('honua' || '.kept')", 'SELECT current_setting($1)',
+                    "SELECT set_config('honua.kept', $1, false)", "SELECT setting FROM pg_catalog.pg_settings WHERE name = $1",
+                    'SELECT row_count FROM honua.table_totals', 'SELECT row_count FROM honua."LayerTotals"',
+                    "UPDATE honua.layers SET n = pg_catalog.set_config('honua.kept', '1', false)::int"):
+            for profile in ('baseline', 'automatic-bounded', REUSE):
+                with self.subTest(sql=sql, profile=profile), self.assertRaisesRegex(ValueError, '(?i)total'):
+                    validate_source_trace(COUNT + FEATURES + logged(sql), profile)
+        for sql in ("SET application_name = 'x'", "SELECT pg_catalog.set_config('statement_timeout', $1, true)", 'SET LOCAL jit = off',
+                    '/* honua.table_total_ */ SELECT 1',
+                    'WITH s AS (SELECT 1 FROM honua.health) INSERT INTO honua.health (id, queue_total) SELECT 1, 2 FROM s'):
+            self.assertFalse(may_use_kept_total(sql), sql)
+
+    def test_each_unfiltered_request_needs_its_own_count(self):
+        filtered = logged(f'{PLAIN_TOTAL} WHERE "category" = $1')
+        options = {'unfiltered_totals': {('public', 'bench_points'): 2}}
+        for count in (PLAIN_TOTAL, SKIPPING_TOTAL):
+            validate_source_trace(FEATURES + filtered + logged(count) * 2, 'baseline', **options)
+            with self.assertRaisesRegex(ValueError, 'fewer whole-table counts'):
+                validate_source_trace(FEATURES + filtered * 3 + logged(count), 'baseline', **options)
+        # A page in the log is a request too, even when the caller planned none.
+        page = logged('SELECT ST_AsBinary(geom) ' + ' '.join(HONUA_SEEK_PAGE.split()))
+        validate_source_trace(page + logged(PLAIN_TOTAL), 'baseline')
+        with self.assertRaisesRegex(ValueError, 'fewer whole-table counts'):
+            validate_source_trace(page + filtered, 'baseline')
+        # A count that is only a fallback, or counts a part, is not a source count.
+        for sql in (f'SELECT COALESCE((SELECT n FROM honua.kept), ({PLAIN_TOTAL}))', f'{PLAIN_TOTAL} LIMIT 1',
+                    f'SELECT COUNT(*)::bigint FROM (SELECT 1 FROM {SOURCE} WHERE id < 5) AS part'):
+            self.assertIsNone(whole_table_count(sql, {('public', 'bench_points')}))
+        manifest = {'protocol': 'ogc', 'corpus': {'requests': [
+            {'id': 'page', 'offset': 0}, {'id': 'box', 'bbox': [0, 0, 1, 1]}, {'id': 'edge', 'boundary_id': 1},
+            {'id': 'equal', 'filter': 'id = 1'}]}}
+        # The page and the reverse-order request that preflight adds.
+        self.assertEqual({('public', 'bench_points'): 2}, source_trace_options(manifest)['unfiltered_totals'])
+        self.assertEqual({}, source_trace_options({**manifest, 'protocol': 'gsr'})['unfiltered_totals'])
 
     def test_every_profile_that_keeps_reuse_off_rejects_each_remembered_statement(self):
         for profile in sorted(HONUA_PROFILES.keys() - CACHE_ASSISTED_PROFILES.keys()):
@@ -388,15 +449,38 @@ class RememberedTotalTests(unittest.TestCase):
 
         # The server only ever sends the lookup with its scan as the fallback, so that statement is the count.
         for count in (TOTAL, OFFSET_PAGE, SEEK_PAGE, skipping(TOTAL, 1), PLAIN_TOTAL, SKIPPING_TOTAL):
-            validate_source_trace(FEATURES + on(7, count) + on(7, STORE), REUSE)
-            for trace in (on(7, STORE), on(7, STORE) + on(7, count), on(8, count) + on(7, STORE),
-                          on(7, count) + on(7, STORE) + on(7, STORE)):
+            base = SOURCE_OIDS + FEATURES
+            validate_source_trace(base + on(7, count) + stored(7), REUSE)
+            for trace in (stored(7), stored(7) + on(7, count), on(8, count) + stored(7),
+                          on(7, count) + stored(7) + stored(7, snapshot='701:701:')):
                 with self.subTest(count=count[:60]), self.assertRaisesRegex(ValueError, 'without an earlier count'):
-                    validate_source_trace(FEATURES + trace, REUSE)
+                    validate_source_trace(base + trace, REUSE)
+            # The second lookup can be a hit, unless another snapshot made it scan.
+            validate_source_trace(base + (on(7, count) + stored(7)) + on(7, count) + stored(7, snapshot='701:705:702'), REUSE)
+            with self.assertRaisesRegex(ValueError, 'twice in one database snapshot'):
+                validate_source_trace(base + (on(7, count) + stored(7)) * 2, REUSE)
+
+    def test_store_is_bound_to_the_table_that_was_counted(self):
+        options = {'allowed_tables': {('public', 'bench_points'), ('public', 'bench_roads')}}
+        roads = logged(TOTAL.replace('bench_points', 'bench_roads'))
+        base = SOURCE_OIDS + FEATURES
+        validate_source_trace(base + roads + stored(oid=16500), REUSE, **options)
+        for trace in (roads + stored(), logged(TOTAL) + stored(oid=16500),
+                      logged(f'{PLAIN_TOTAL} WHERE "category" = $1') + stored()):
+            with self.assertRaisesRegex(ValueError, 'without an earlier count of its table'):
+                validate_source_trace(base + trace, REUSE, **options)
+        for trace in (base + logged(TOTAL) + stored(oid=99), base + logged(TOTAL) + stored(session=8),
+                      base + logged(TOTAL) + logged(STORE), FEATURES + logged(TOTAL) + stored()):
+            with self.assertRaisesRegex(ValueError, 'without a known table'):
+                validate_source_trace(trace, REUSE, **options)
+        # The statement that asks for the OID does not name one.
+        for statement in record_source_oids([('public', 'bench_points')]):
+            with self.assertRaisesRegex(ValueError, 'without a known table'):
+                validate_source_trace(logged(statement) + FEATURES + logged(TOTAL) + stored(), REUSE)
 
     def test_automatic_profile_with_reuse_keeps_its_planner_checks(self):
         with self.assertRaisesRegex(ValueError, 'planner-profile'):
-            validate_source_trace(CAPTURED, 'automatic-bounded-remembered-totals')
+            validate_source_trace(BOUND_CAPTURE, 'automatic-bounded-remembered-totals')
 
     def test_outer_projection_is_pinned_for_every_page_and_mode(self):
         extra = ', honua.cached_total($3) AS real_total'
@@ -492,7 +576,7 @@ class RememberedTotalTests(unittest.TestCase):
                 self.assert_rejected(sql.replace(original, replacement, 1))
 
     def test_store_command_is_not_feature_or_count_evidence(self):
-        result = validate_source_trace(COUNT + FEATURES + logged(STORE), REUSE)
+        result = validate_source_trace(SOURCE_OIDS + COUNT + FEATURES + stored(), REUSE)
         self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
         self.assertEqual((0, 1), (result['count_capable_queries'], result['remembered_total_stores']))
         with self.assertRaises(ValueError):
@@ -513,8 +597,8 @@ class RememberedTotalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / attempt['id']
             path.mkdir()
-            (path / 'source-query.json').write_text(json.dumps(validate_source_trace(CAPTURED, REUSE)))
-            (path / 'source-query.log').write_text(CAPTURED)
+            (path / 'source-query.json').write_text(json.dumps(validate_source_trace(BOUND_CAPTURE, REUSE)))
+            (path / 'source-query.log').write_text(BOUND_CAPTURE)
             result = report(temp, manifest, [attempt])
             self.assertFalse([value for value in result['failures'] if 'source-query' in value])
             self.assertIn('4 Honua exact-total statements may reuse a session total', (Path(temp) / 'report.md').read_text())
@@ -613,7 +697,7 @@ class AggregateSkippingCountTests(unittest.TestCase):
     def test_scan_behind_a_remembered_total_does_not_prove_a_count(self):
         with self.assertRaisesRegex(ValueError, 'plain source count or a stored total'):
             validate_source_trace(FEATURES + logged(skipping(TOTAL, 1)), REUSE)
-        result = validate_source_trace(FEATURES + logged(skipping(TOTAL, 1)) + logged(STORE), REUSE)
+        result = validate_source_trace(SOURCE_OIDS + FEATURES + logged(skipping(TOTAL, 1)) + stored(), REUSE)
         self.assertEqual(1, result['count_capable_aggregate_skipping_queries'])
 
     def test_columns_are_the_single_column_btree_indexes_of_the_generated_tables(self):

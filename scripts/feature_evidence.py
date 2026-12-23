@@ -656,8 +656,11 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
             if "count_plan_probes" in source_receipt:
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['count_plan_probes']} Honua count plan probes and "
                                    f"{source_receipt['count_index_lookups']} index lookups, which read no features")
-        except (OSError, ValueError, KeyError, TypeError):
-            failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
+        except ValueError as exc:
+            failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence: {exc}")
+        except (OSError, KeyError, TypeError) as exc:
+            # File errors name a path on this host.
+            failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence: {type(exc).__name__}")
         replay_wms = manifest.get("protocol") == "wms" and manifest.get("mode") == "comparison"
         if replay_windows or replay_wms:
             try:

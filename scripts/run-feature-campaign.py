@@ -25,6 +25,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from feature_contract import (
     ARRIVAL_RATES,
     BUDGET,
+    CACHE_ASSISTED_PROFILES,
     COMPRESSION_POLICIES,
     CONCURRENCY,
     CORPORA,
@@ -82,11 +83,16 @@ from feature_runtime import (
     sql,
     validate_ogc_work_mem,
 )
-from feature_sql_evidence import source_trace_options, validate_source_trace
+from feature_sql_evidence import (
+    record_source_oids,
+    source_trace_options,
+    validate_source_trace,
+)
 from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
 from geoserver_logging import geoserver_logging, require_geoserver_logging_env
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, require_audit_chain_key
+from sql_tracing import psql, traced_statements
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL_HOSTS = ("localhost", "host.docker.internal")
@@ -830,20 +836,18 @@ def execute_attempt(directory, manifest, attempt, save, calibration_workload=Non
         if manifest.get("capture_gsr_page"):
             capture_gsr_page(path, config)
         # Separate SQL diagnostic pass: inspect actual reads, then disable tracing before warmup.
-        for statement in ("ALTER SYSTEM SET log_min_duration_statement=0",
-                          "ALTER SYSTEM SET auto_explain.log_min_duration=0", "SELECT pg_reload_conf()"):
-            command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
-        since = datetime.now(UTC).isoformat()
-        try:
-            _, checks = execute_k6(config, "preflight")
-        finally:
-            trace = command("docker", "logs", "--since", since, db, stderr=subprocess.STDOUT)
-            (path / "source-query.log").write_text(trace)
-            for statement in ("ALTER SYSTEM SET log_min_duration_statement=-1",
-                              "ALTER SYSTEM SET auto_explain.log_min_duration=-1", "SELECT pg_reload_conf()"):
-                command("docker", "exec", db, "psql", "-U", "geobench", "-d", "geobench", "-c", statement)
         profile = manifest.get("honua_profile", "baseline") if server == "honua" else None
-        write(path / "source-query.json", validate_source_trace(trace, profile, **source_trace_options(manifest)))
+        options = source_trace_options(manifest)
+        with traced_statements(command, db, path / "source-query.log",
+                               {"log_min_duration_statement": 0, "auto_explain.log_min_duration": 0},
+                               {"log_min_duration_statement": -1, "auto_explain.log_min_duration": -1}):
+            if profile in CACHE_ASSISTED_PROFILES:
+                # Binds each stored total in the log to its table.
+                for statement in record_source_oids(sorted(options["allowed_tables"])):
+                    psql(command, db, statement)
+            _, checks = execute_k6(config, "preflight")
+        trace = (path / "source-query.log").read_text()
+        write(path / "source-query.json", validate_source_trace(trace, profile, **options))
         attempt["response_contract"] = response_contract(manifest["protocol"], checks)
         # Pressure probe is diagnostic traffic before any timed comparison.
         config.update({"duration": 6, "vus": 10, "phase": "warmup", "validation_sample_rate": timed_sample_rate})

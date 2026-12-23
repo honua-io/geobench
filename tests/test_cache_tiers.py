@@ -25,7 +25,7 @@ class CacheTierTests(unittest.TestCase):
         entry = {"server_cache_tiers": declared} if declared else {}
         report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": honua[0], "p95": honua[1], "error_rate_pct": errors[0]}}},
                                          "geoserver": {test: {"z0": {"rps": 100, "p95": 1, "error_rate_pct": errors[1]}}}},
-                  "run_metadata": {"tests": {test: entry}, "verified_tile_cache_tiers": {test: tiers} if tiers else {}},
+                  "run_metadata": {"tests": {test: entry}, "confirmed_tile_cache_tiers": {test: tiers} if tiers else {}},
                   "response_shape_audits": {s: [{"suite": test, "request": "z0", "status": 200}]
                                             for s in ("honua", "geoserver")}}
         return LEDGER["compare_report"](Path("run/report.json"), report, "honua", None, 0.02, True)
@@ -48,6 +48,33 @@ class CacheTierTests(unittest.TestCase):
             rows = [r for r in self.rows("wmts", declared=declared) if r["metric"] in ("rps", "p95")]
             self.assertEqual([r["status"] for r in rows], ["loss", "loss"])
 
+    def test_a_lead_without_confirmed_tiers_is_not_a_win(self):
+        warm, render, silent = "warm_tile_cache", "render_per_request", "no_hit_observed"
+        for tiers in (None, {}, {"honua": render}, {"geoserver": warm}, {"honua": silent, "geoserver": warm},
+                      {"honua": warm, "geoserver": silent}):
+            for test in ("wmts", "mvt-tiles"):
+                for lead in ((900, 0.1), (100, 1)):
+                    rows = [r for r in self.rows(test, tiers, declared=CONFIRMED, honua=lead) if r["metric"] != "error_rate_pct"]
+                    self.assertEqual([("diagnostic", None)] * 2, [(r["status"], r["winner"]) for r in rows], (test, tiers, lead))
+                    self.assertIn("tier unconfirmed", rows[0]["notes"])
+                # GeoServer keeps its lead whichever tier is missing.
+                self.assertEqual(["loss"] * 2, [r["status"] for r in self.rows(test, tiers) if r["metric"] in ("rps", "p95")])
+        both = dict.fromkeys(("honua", "geoserver"), warm)
+        self.assertEqual({"win"}, {r["status"] for r in self.rows("wmts", both, honua=(900, 0.1)) if r["metric"] in ("rps", "p95")})
+
+    def test_reports_written_under_the_old_header_rule_are_unconfirmed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = {"server": "honua", "track": "wmts", "product": "z0", "scenario": "z0_tile", "gwc": ""}
+            for cache in ("", "HIT"):
+                info = base64.b64encode(json.dumps({**header, "cache": cache}).encode()).decode()
+                (Path(tmp) / "honua-wmts-run1.log").write_text(f"TILE_SAMPLE {info} {'0' * 64}\n")
+                for tier in ("render_per_request", "no_hit_observed"):
+                    metadata = {"tests": {"wmts": {"server_cache_tiers": {"honua": tier}}}}
+                    found = REPORT["verified_tile_cache_tiers"](tmp, metadata, {"honua": {"wmts": {"z0": {}}}}, 1)
+                    self.assertEqual({"wmts": {"honua": tier}} if (cache, tier) == ("", "no_hit_observed") else {}, found)
+        ledger = (ROOT / "scripts/generate-loss-ledger.py").read_text()
+        self.assertNotIn('"verified_tile_cache_tiers"', ledger)
+
     def test_a_server_without_cache_headers_keeps_its_losses(self):
         for test in ("wmts", "mvt-tiles"):
             tiers = tile_cache_tiers(test)
@@ -60,7 +87,7 @@ class CacheTierTests(unittest.TestCase):
                                                           if r["metric"] != "error_rate_pct"})
             lines = []
             REPORT["add_cache_tier_section"](lines, {"tests": {test: {"server_cache_tiers": tiers}},
-                                                     "verified_tile_cache_tiers": {test: tiers}})
+                                                     "confirmed_tile_cache_tiers": {test: tiers}})
             self.assertIn("no cache hit observed for honua", "\n".join(lines))
         ledger = (ROOT / "scripts/generate-loss-ledger.py").read_text()
         self.assertNotIn("confirmed by sampled response headers", ledger)
@@ -81,7 +108,7 @@ class CacheTierTests(unittest.TestCase):
                                    ({"wmts": {"honua": tiers["honua"]}}, "cache tier unknown for geoserver"),
                                    ({}, "cache tier unknown for geoserver, honua")):
             lines = []
-            REPORT["add_cache_tier_section"](lines, {**metadata, "verified_tile_cache_tiers": verified})
+            REPORT["add_cache_tier_section"](lines, {**metadata, "confirmed_tile_cache_tiers": verified})
             self.assertIn(expected, "\n".join(lines))
             self.assertEqual(MISMATCH in "\n".join(lines), verified == {"wmts": tiers})
 

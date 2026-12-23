@@ -37,6 +37,10 @@ TILE_CACHE_TIERS = {"warm_tile_cache": "warmed tile cache", "render_per_request"
 # Honua can answer an unfiltered exact total from a value kept on the database
 # session. Runs with that setting on are a cache-assisted product track.
 CACHE_ASSISTED = "cache_assisted"
+UNVERIFIED = "unverified"
+NOT_APPLICABLE = "not_applicable"
+# These tracks read tiles or rasters. None of their requests asks for a table total.
+NO_TOTAL_TRACKS = {"wmts", "mvt-tiles", "wcs", "cog-export"}
 REMEMBERED_TOTALS_REASON = ("Honua may answer unfiltered exact totals from a value remembered on the database session "
                             "(Database__ReuseTableTotals=true)")
 
@@ -59,13 +63,21 @@ def cache_tier_mismatch(tiers):
 
 
 def cache_assistance(run_metadata, test):
-    """Return the reason a row is cache assisted, or None. Tile tracks have their own tiers."""
+    """Return the tier and reason that keep a Honua lead from being a win, or None.
+
+    The tier comes from the replayed container receipt and probe, never from the
+    setting that the run requested. Without them, nothing shows a baseline row.
+    """
+    if test in NO_TOTAL_TRACKS:
+        return None
     entry = (run_metadata.get("tests") or {}).get(test) or {}
-    honua = (run_metadata.get("server_tuning") or {}).get("honua") or {}
-    tier = entry.get("cache_tier")
-    if tier == CACHE_ASSISTED or (tier != "native_tile_delivery" and honua.get("reuse_table_totals") is True):
-        return entry.get("cache_tier_reason") or REMEMBERED_TOTALS_REASON
-    return None
+    verified = run_metadata.get("verified_table_total_reuse") or {}
+    if entry.get("cache_tier") == CACHE_ASSISTED:
+        return CACHE_ASSISTED, entry.get("cache_tier_reason") or REMEMBERED_TOTALS_REASON
+    if verified.get("tier") == "baseline":
+        return None
+    return (verified.get("tier") or UNVERIFIED,
+            verified.get("reason") or "The report holds no evidence that Honua counted the table for each request")
 
 
 def resolve_workflow_image(env):

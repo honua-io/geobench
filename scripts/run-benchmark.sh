@@ -920,6 +920,13 @@ case " ${TESTS[*]} " in
     ;;
 esac
 
+RESUMED_HONUA_IMAGE=""
+if [[ " ${SERVERS[*]} " == *" honua "* ]]; then
+  # Metadata is rewritten below. Keep results from another setting out of this run.
+  RESUMED_HONUA_IMAGE="$(python3 "${SCRIPT_DIR}/table_total_evidence.py" check-resume \
+    --results-dir "${RESULTS_DIR}" --reuse "${HONUA_REUSE_TABLE_TOTALS}")"
+fi
+
 write_run_metadata
 copy_system_cards
 
@@ -963,6 +970,10 @@ for server in "${SERVERS[@]}"; do
 
   # 2b. Capture lightweight response shapes before timed load
   run_response_shape_audit "${server}"
+  if [ "${server}" = honua ]; then
+    HONUA_URL="http://localhost:${HONUA_PORT:-8081}" python3 "${SCRIPT_DIR}/table_total_evidence.py" probe \
+      --results-dir "${RESULTS_DIR}" --resumed-image "${RESUMED_HONUA_IMAGE}"
+  fi
   start_diagnostics_monitor "${server}"
 
   # 3. Run benchmarks

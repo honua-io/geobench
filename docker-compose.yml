@@ -28,13 +28,13 @@ services:
       - postgres
       - -c
       - max_connections=200
-      - -c
-      - "log_min_duration_statement=${POSTGIS_LOG_MIN_DURATION_STATEMENT:--1}"
     volumes:
       - pgdata-honua:/var/lib/postgresql/data
+      - ./adapters/honua/init-logging.sh:/docker-entrypoint-initdb.d/00-honua-logging.sh:ro
       - ./data/small/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - ./adapters/honua/init-raster.sh:/docker-entrypoint-initdb.d/02-honua-raster.sh:ro
     environment:
+      POSTGIS_LOG_MIN_DURATION_STATEMENT: "${POSTGIS_LOG_MIN_DURATION_STATEMENT:--1}"
       GEOBENCH_RASTER_ENABLED: ${GEOBENCH_RASTER_ENABLED:-0}
       POSTGRES_DB: geobench
       POSTGRES_USER: geobench

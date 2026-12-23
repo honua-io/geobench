@@ -142,12 +142,15 @@ roles answer different questions and must be published separately.
   `Cache-Status`, `X-Cache` or `Age`) and an explicit miss or bypass in every measured sample. A
   server that sends none of these headers can only be declared `no_hit_observed`. Honua sends none
   on the tile tracks, so the plan declares that tier for it.
-- `no_hit_observed` does not confirm a tier. The loss ledger lists every loss of such a server and
-  marks its leads and near-ties `diagnostic`. The suite review keeps the rows out of `equal_work`.
+- A tile row has unconfirmed tiers unless sampled headers confirm `warm_tile_cache` or
+  `render_per_request` for both servers. `no_hit_observed`, a missing declaration, missing headers and
+  headers that contradict the declaration are all unconfirmed. The loss ledger then lists every Honua
+  loss and marks Honua's throughput and latency leads and near-ties `diagnostic`. The same applies when
+  only GeoServer's tier is unconfirmed, because its cache may not have been warm. The suite review keeps
+  unconfirmed WMTS rows out of `equal_work`.
 - While tiers confirmed by headers differ, throughput and latency are diagnostic with the reason `cache tier
   mismatch: warmed tile cache vs render per request`, never a win or a loss. Error rates are still
-  compared, and a higher rate is a loss. A run that declared no tier, or whose headers do not support
-  its declaration, has an unknown tier. The loss ledger then keeps every loss.
+  compared, and a higher rate is a loss.
 - When both servers have the same verified tier, WMTS rows are comparisons again. Vector tile rows
   stay diagnostic at any tier because edge features and compression can differ.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
@@ -164,8 +167,19 @@ roles answer different questions and must be published separately.
   - The SQL evidence of a baseline feature campaign rejects any statement that can read or store a
     remembered total. An image that is older than the setting but remembers totals ignores the
     variable and fails this check.
-  - The `run-benchmark.sh` tracks record the setting but keep no SQL trace. They cannot show that the
-    image honored it. Run a feature campaign on the same image for that.
+  - The feature check also needs one count of the whole table for each request that asks for its total.
+  - `run-benchmark.sh` compares the requested setting with the one the container received, then probes
+    Honua before the load. The probe turns on statement logging and sends each measured request for a
+    whole-table total more often than Honua has pooled connections, so one session answers at least two.
+    It requires a source count for every request and rejects any use of a remembered total. A failed or
+    incomplete probe stops the run. The log and receipt stay with the results. GeoServer has no such
+    setting and gets no probe, so Honua receives these few extra requests before its warmup.
+  - Reports, the fairness audit and the loss ledger take the tier from those receipts, not from the
+    requested setting. Without valid receipts the tier is `unverified`. Honua's losses are then listed
+    and its leads and near-ties are `diagnostic`. This includes archives that predate the probe.
+    Tile, WCS and COG export tracks request no table total and need no probe.
+  - A run cannot resume Honua results that were measured with another setting or image, or without valid
+    receipts.
   - Runs with reuse on are a separate `Cache-Assisted Product Track`. Select a feature campaign
     profile whose name ends in `remembered-totals`, or set `HONUA_REUSE_TABLE_TOTALS=true` for
     `run-benchmark.sh`. Reports give these rows the tier `cache_assisted` with the reason. The loss

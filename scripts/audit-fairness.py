@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from benchmark_config import CACHE_ASSISTED
+import table_total_evidence
+from benchmark_config import CACHE_ASSISTED, NO_TOTAL_TRACKS, UNVERIFIED
 from evidence_json import unique_json
 from geoserver_logging import verified_geoserver_logging
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -320,11 +321,6 @@ def audit_metadata(
     if "honua" in servers and honua:
         if honua.get("response_caching_enabled") is True and default_cache_tier == "baseline":
             add(findings, "FAIL", "Honua response caching enabled in a baseline result")
-        if default_cache_tier != CACHE_ASSISTED:
-            if honua.get("reuse_table_totals") is True:
-                add(findings, "FAIL", "Honua remembered table totals enabled in a baseline result")
-            elif honua.get("reuse_table_totals") is not False:
-                add(findings, "WARN", "Honua table total reuse is unrecorded; newer images enable it by default")
         if honua.get("adaptive_admission_enabled") is True and not args.allow_adaptive:
             add(findings, "WARN", "Honua adaptive admission enabled; publish as a named adaptive profile")
         if honua.get("max_concurrent_queries") != honua.get("max_connection_pool_size"):
@@ -347,6 +343,18 @@ def audit_metadata(
                 f"Honua max_concurrent_queries={honua_budget}, "
                 f"GeoServer max_connections={geoserver_budget}",
             )
+
+
+def audit_table_totals(findings: list[tuple[str, str]], results_dir: Path, metadata: dict[str, Any], servers: list[str]) -> None:
+    """Fail unless the container receipt and the probe support the declared tier."""
+    if "honua" not in servers:
+        return
+    found = table_total_evidence.verify(results_dir, {**metadata, "servers": servers})
+    declared = {entry.get("cache_tier") for test, entry in (metadata.get("tests") or {}).items() if test not in NO_TOTAL_TRACKS}
+    if found["tier"] == UNVERIFIED:
+        add(findings, "FAIL", f"Honua table total reuse: {found['reason']}")
+    elif declared and (found["tier"] == CACHE_ASSISTED) != (CACHE_ASSISTED in declared):
+        add(findings, "FAIL", f"Honua table total reuse: the evidence shows {found['tier']} but the rows declare {', '.join(sorted(map(str, declared)))}")
 
 
 def audit_system_cards(findings: list[tuple[str, str]], results_dir: Path, servers: list[str]) -> None:
@@ -557,6 +565,7 @@ def main() -> int:
                 verified_geoserver_logging(results_dir, metadata)
             except (OSError, ValueError) as error:
                 add(findings, "FAIL", f"GeoServer logging evidence rejected: {error}")
+        audit_table_totals(findings, results_dir, metadata, servers)
         audit_system_cards(findings, results_dir, servers)
         audit_run_counts(findings, results_dir, servers, metadata, args.min_runs)
         audit_nonzero_scenario_samples(findings, results_dir, servers, args.min_runs)

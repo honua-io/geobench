@@ -308,7 +308,7 @@ def flag_endpoint_differences(primary, tile_tiers):
             row["diagnostic_reason"] = mismatch
         elif name.startswith("benchmark-mvt-tiles/"):
             row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
-        elif name.startswith("benchmark-wmts/") and (not tiers or NO_HIT_OBSERVED in tiers.values()):
+        elif name.startswith("benchmark-wmts/") and (not tiers or tiers.keys() < set(suite.SERVERS) or NO_HIT_OBSERVED in tiers.values()):
             row["diagnostic_reason"] = "WMTS includes each server’s native caching behavior. The cache tiers are unknown"
         elif name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
                             "feature-wms/mixed:")):

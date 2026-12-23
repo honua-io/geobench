@@ -15,7 +15,13 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from benchmark_config import NO_HIT_OBSERVED, cache_tier_mismatch, supports_test
+import table_total_evidence
+from benchmark_config import (
+    NO_HIT_OBSERVED,
+    cache_assistance,
+    cache_tier_mismatch,
+    supports_test,
+)
 from k6_results import file_failures, rate_value, validation_failures
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
@@ -1287,7 +1293,9 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
     report_metadata = dict(run_metadata)
     report_metadata["servers"] = servers
     # Kept apart from the declarations in "tests", which must match the run metadata.
-    report_metadata["verified_tile_cache_tiers"] = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
+    report_metadata["confirmed_tile_cache_tiers"] = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
+    if "honua" in aggregated:
+        report_metadata["verified_table_total_reuse"] = table_total_evidence.verify(results_dir, run_metadata)
 
     lines = []
     lines.append("# GeoBench Results")
@@ -1383,7 +1391,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {
-                    test: entry.get("cache_tier")
+                    test: ((cache_assistance(report_metadata, test) if "honua" in aggregated else None)
+                           or [entry.get("cache_tier")])[0]
                     for test, entry in report_metadata.get("tests", {}).items()
                 },
                 "results": {server: aggregated.get(server, {}) for server in servers},
@@ -1479,10 +1488,10 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
-        if entry.get("cache_tier_reason"):
-            notes.append(f"diagnostic only, {entry['cache_tier_reason']}")
+        if assisted := "verified_table_total_reuse" in run_metadata and cache_assistance(run_metadata, test):
+            notes.append(f"Honua `{assisted[0]}`, its leads are diagnostic only: {assisted[1]}")
         declared = entry.get("server_cache_tiers") or {}
-        verified = run_metadata.get("verified_tile_cache_tiers", {}).get(test, {})
+        verified = run_metadata.get("confirmed_tile_cache_tiers", {}).get(test, {})
         if mismatch := cache_tier_mismatch(verified):
             notes.append(f"diagnostic only, {mismatch}")
         if unconfirmed := sorted(server for server, tier in verified.items() if tier == NO_HIT_OBSERVED):
