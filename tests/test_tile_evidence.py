@@ -243,10 +243,16 @@ class TileReplayTests(unittest.TestCase):
                 replay(sample())
             hit = {"gwc": "HIT"}
             replay(sample(True, gwc="MISS") + sample(**hit), "warm_tile_cache")
-            replay(sample(True) + sample(), "render_per_request")
+            replay(sample(True) + sample(), "no_hit_observed")
+            for miss in ({"gwc": "MISS"}, {"cache": "edge; fwd=miss"}, {"cache": "TCP_MISS"}, {"cache": "BYPASS"}):
+                replay(sample(True) + sample(**miss), "render_per_request")
             replay(sample(True, gwc="MISS") + sample(gwc="MISS"))
             for tier, lines in (("warm_tile_cache", sample(True, **hit) + sample(gwc="MISS")),
                                 ("warm_tile_cache", sample(True) + sample()),
+                                ("render_per_request", sample(True) + sample()),
+                                ("render_per_request", sample(True) + sample(cache="no-hits")),
+                                ("no_hit_observed", sample(True) + sample(**hit)),
+                                ("no_hit_observed", sample(True, **hit) + sample()),
                                 ("render_per_request", sample(True) + sample(**hit)),
                                 ("render_per_request", sample(True) + sample(cache="edge; hit")),
                                 ("render_per_request", sample(True) + sample(age="0"))):

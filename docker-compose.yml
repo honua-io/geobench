@@ -141,6 +141,9 @@ services:
       # Each benchmark owns its database; request schema-isolation hooks are unnecessary.
       HONUA_TEST_SCHEMA_HEADERS: "false"
       Cache__ResponseCachingEnabled: "false"
+      # Newer servers remember unfiltered table totals on the database session by default.
+      # Baseline rows keep that off. Older images ignore the key.
+      Database__ReuseTableTotals: "${HONUA_REUSE_TABLE_TOTALS:-false}"
       OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-OmitWhenExpensive}"
       OgcFeatures__IncludeFeatureLinks: "false"
       Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-UnknownWhenExpensive}"

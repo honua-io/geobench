@@ -111,8 +111,10 @@ GeoBench treats caching as a measurement dimension, not a single yes/no setting.
 roles answer different questions and must be published separately.
 
 - **Baseline**
-  No dedicated external cache product is added for the row. In-process caches, database buffers,
-  OS page cache, and warmed execution plans are still part of steady-state behavior after warmup.
+  No dedicated external cache product is added for the row, and no server answers from a stored
+  query result. Honua's reuse of remembered table totals is therefore turned off. Metadata caches,
+  database buffers, OS page cache, and warmed execution plans are still part of steady-state
+  behavior after warmup.
 - **Warm Service State**
   The same baseline stack interpreted explicitly as warmed steady-state service behavior after the
   standard warmup period.
@@ -121,7 +123,8 @@ roles answer different questions and must be published separately.
   protocols such as WMTS and should be interpreted as a delivery/cache row, not a render row.
 - **Cache-Assisted Product Track**
   A product's natural cache layer is introduced on purpose, such as GeoWebCache blobstores,
-  Redis-backed response caches, MinIO/object-store-backed caches, or CDN-like layers. These rows
+  Redis-backed response caches, MinIO/object-store-backed caches, CDN-like layers, or Honua's
+  remembered table totals. These rows
   are useful, but they are not vendor-neutral unless each server is tested with an equivalent
   cache role.
 
@@ -136,9 +139,12 @@ roles answer different questions and must be published separately.
   tile level, at least 90% of the sampled measured requests must be cache hits for `warm_tile_cache`.
   Warmup misses fill the cache and do not count. A run with more misses is not a cache tier. A server
   declared `render_per_request` must show no hit in any sample (`Geowebcache-Cache-Result`,
-  `Cache-Status`, `X-Cache` or `Age`). If it sends none of these headers, the samples show only that
-  no hit was observed.
-- While verified tiers differ, throughput and latency are diagnostic with the reason `cache tier
+  `Cache-Status`, `X-Cache` or `Age`) and an explicit miss or bypass in every measured sample. A
+  server that sends none of these headers can only be declared `no_hit_observed`. Honua sends none
+  on the tile tracks, so the plan declares that tier for it.
+- `no_hit_observed` does not confirm a tier. The loss ledger lists every loss of such a server and
+  marks its leads and near-ties `diagnostic`. The suite review keeps the rows out of `equal_work`.
+- While tiers confirmed by headers differ, throughput and latency are diagnostic with the reason `cache tier
   mismatch: warmed tile cache vs render per request`, never a win or a loss. Error rates are still
   compared, and a higher rate is a loss. A run that declared no tier, or whose headers do not support
   its declaration, has an unknown tier. The loss ledger then keeps every loss.
@@ -150,10 +156,21 @@ roles answer different questions and must be published separately.
 - Newer Honua versions may answer an exact, unfiltered table total from a memo kept on each database
   session. The memo is reused only while the backend and the database snapshot are unchanged, so any
   completed write transaction on the database instance invalidates it. On a dataset with no writes,
-  and with nothing else writing to that instance, it always hits once a session has stored it. The
-  memo is a PostgreSQL session setting written by Honua, not an added cache product. These rows are
-  currently listed under the `Baseline` tier. Read unfiltered
-  total timings as warmed, read-only behavior. Filtered counts do not use it.
+  and with nothing else writing to that instance, it always hits once a session has stored it.
+  Filtered counts do not use it. This is a stored result, so it is not part of the `Baseline` tier:
+  - Baseline runs set `Database__ReuseTableTotals=false` on Honua. `docker-compose.yml`, every
+    ordinary feature campaign profile and the full suite plan do this. The benchmark metadata, the
+    container receipt and the system card record it.
+  - The SQL evidence of a baseline feature campaign rejects any statement that can read or store a
+    remembered total. An image that is older than the setting but remembers totals ignores the
+    variable and fails this check.
+  - The `run-benchmark.sh` tracks record the setting but keep no SQL trace. They cannot show that the
+    image honored it. Run a feature campaign on the same image for that.
+  - Runs with reuse on are a separate `Cache-Assisted Product Track`. Select a feature campaign
+    profile whose name ends in `remembered-totals`, or set `HONUA_REUSE_TABLE_TOTALS=true` for
+    `run-benchmark.sh`. Reports give these rows the tier `cache_assisted` with the reason. The loss
+    ledger marks Honua's leads and near-ties `diagnostic` and still lists its losses. They never
+    count as wins or `equal_work`.
 - Newer Honua versions may also compute an exact, unfiltered table total with a scan that skips the
   aggregate work for most rows. The previous total is only a starting hint for how many rows to skip.
   The same statement still scans every row, and the total never comes from stored state. This is not
@@ -329,8 +346,8 @@ to belong in GeoBench's cross-server matrix.
   the attempt withholds every GeoServer gap claim from that campaign.
 - **GeoServer GSR support is partial**:
   - `FeatureServer/query` is suitable for supplemental native benchmarking. It applies `where` filters and envelope
-    windows, but GeoServer 3.0.3 ignores `resultRecordCount`, `resultOffset`, `orderByFields`,
-    `distance` and `units`, and returns every matching row with HTTP 200
+    windows, but GeoServer 3.0.3 ignores `resultRecordCount`, `resultOffset` and `orderByFields`,
+    and returns every matching row with HTTP 200
   - `MapServer/export` returned PNGs on the tested 3.0.3-SNAPSHOT GSR build. Verify it on each build.
 - **WMTS and tile-based benchmarks** require an explicit cache policy. Cache-on and cache-off
   results answer different questions and should not be conflated.

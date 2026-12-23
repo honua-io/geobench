@@ -12,7 +12,7 @@ from pathlib import Path
 from geoserver_logging import require_geoserver_logging_env
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, oci_labels, require_audit_chain_key
-from point_query_evidence import count_policies
+from point_query_evidence import count_policies, table_total_reuse
 from tile_evidence import tile_settings
 
 
@@ -46,6 +46,7 @@ def main():
             env = container["Config"].get("Env") or ()
             require_audit_chain_key(env)
             services[service]["count_policies"] = count_policies(env)
+            services[service]["reuse_table_totals"] = table_total_reuse(env)
             settings = tile_settings(env)
             if settings:
                 services[service]["tile_settings"] = settings

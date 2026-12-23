@@ -12,7 +12,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from benchmark_config import cache_tier_mismatch
+from benchmark_config import (
+    CACHE_ASSISTED,
+    NO_HIT_OBSERVED,
+    cache_assistance,
+    cache_tier_mismatch,
+)
 
 BASELINE_SERVER = "honua"
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
@@ -364,6 +369,10 @@ def compare_report(
             # tier is unknown and every loss stands, whatever the plan declares.
             tiers = report.get("run_metadata", {}).get("verified_tile_cache_tiers", {}).get(test, {})
             mismatch = cache_tier_mismatch({s: tiers[s] for s in (baseline, competitor) if s in tiers})
+            # A server without cache headers may have cached. That never excuses its losses.
+            unconfirmed = {s for s in (baseline, competitor) if tiers.get(s) == NO_HIT_OBSERVED}
+            # Only Honua has this setting. It can explain a lead, never excuse a loss.
+            assisted = cache_assistance(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
                 baseline_status = audit_status(audit_index, baseline, test, scenario)
@@ -416,7 +425,7 @@ def compare_report(
                         competitor_status is not None
                         and 200 <= baseline_status < 300
                         and 200 <= competitor_status < 300
-                        and not mismatch
+                        and not mismatch and not assisted and not unconfirmed
                     ):
                         rows.append(
                             support_status_row(
@@ -488,10 +497,16 @@ def compare_report(
 
                     # A cache explains speed, never a failed request.
                     diagnostic = mismatch if metric != "error_rate_pct" else None
+                    leader = competitor if winner_kind == "competitor" else baseline
+                    near_tie = abs_advantage <= near_tie_threshold
+                    if assisted and (leader == "honua" or near_tie):
+                        diagnostic = assisted
+                    elif metric != "error_rate_pct" and (leader in unconfirmed or (unconfirmed and near_tie)):
+                        diagnostic = f"no cache header confirms that {label_server(min(unconfirmed))} rendered each request"
                     if diagnostic:
                         status = "diagnostic"
                         winner = advantage = None
-                    elif abs_advantage <= near_tie_threshold:
+                    elif near_tie:
                         status = "near-tie"
                         winner = "tie"
                     elif winner_kind == "competitor":
@@ -525,7 +540,8 @@ def compare_report(
                         "report_id": report_path.parent.name,
                         "timestamp": report.get("timestamp"),
                         "dataset": report.get("dataset"),
-                        "notes": diagnostic,
+                        "cache_tier": CACHE_ASSISTED if assisted else None,
+                        "notes": diagnostic or assisted,
                     }
                     row["priority_score"] = priority_score(row)
                     rows.append(row)
@@ -633,8 +649,11 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- Positive gap means the competitor is better for that metric.",
         "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
-        ("- `diagnostic` rows have different tile cache tiers on the two servers, confirmed by sampled response headers. "
-         "They have no winner or gap. Error rates are always compared."),
+        ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
+         "one and an explicit cache miss for every sample on the other. They have no winner or gap. Error rates are always compared. "
+         "A server that sent no cache header has no confirmed tier. Its losses are listed, and its leads and near-ties are `diagnostic`."),
+        ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
+         "with the reason in `notes`. Losses are listed."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

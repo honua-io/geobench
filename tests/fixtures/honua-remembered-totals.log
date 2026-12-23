@@ -1,3 +1,5 @@
+# Captured from one server with remembered table totals on. Tests derive the forms with reuse off, the first
+# page and the skipped-row scan from these statements.
 2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 6.990 ms  execute _auto3: SELECT COALESCE((SELECT CASE
 	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
 	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text

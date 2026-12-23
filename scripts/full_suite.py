@@ -119,7 +119,7 @@ def benchmark_job(track, scenarios):
         "HONUA_GSR_LAYER_ID": "0", "HONUA_STORAGE_PROFILE": "source", "HONUA_WFS_NUMBER_MATCHED_POLICY": "Exact",
         "GEOSERVER_GSR_ENABLED": str(int(gsr)), "AUDIT_SHAPES": "1",
         "STRICT_EQUAL_DB_BUDGET": "1", "STRICT_PAYLOAD_COMPARABLE": "1",
-        "CACHE_TIER_DEFAULT": "baseline",
+        "CACHE_TIER_DEFAULT": "baseline", "HONUA_REUSE_TABLE_TOTALS": "false",
         "RESULT_TIMESTAMP": "<campaign>",
         f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
     }
@@ -546,7 +546,8 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     tuning = metadata["server_tuning"]
     check_fields(tuning["honua"], {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
                                    "max_connection_pool_size": 6, "min_connection_pool_size": 3,
-                                   "adaptive_admission_enabled": False, "response_caching_enabled": False})
+                                   "adaptive_admission_enabled": False, "response_caching_enabled": False,
+                                   "reuse_table_totals": False})
     check_fields(tuning["geoserver"], {"max_connections": 6, "min_connections": 3})
     verified_geoserver_logging(directory, metadata)
     generator = metadata["load_generator"]
@@ -555,11 +556,11 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     for kind in ("boot_id", "docker_id"):
         require(generator[f"sut_{kind}"] != generator[f"generator_{kind}"], f"shared {kind}")
     results = check_raw(directory, metadata)
+    honua = load(directory / "honua-runtime.json")["services"]["honua"]
+    require(honua.get("reuse_table_totals") is False, "Honua container was not told to turn remembered table totals off")
     if any(point_query_evidence.query_env(track) for track in metadata["tests"]):
-        honua = load(directory / "honua-runtime.json")["services"]["honua"]
         point_query_evidence.verify(metadata["tests"], honua)
     if tile_evidence.TRACKS.intersection(metadata["tests"]):
-        honua = load(directory / "honua-runtime.json")["services"]["honua"]
         require(honua.get("tile_settings") == tile_evidence.TILE_SETTINGS,
                 "missing or incorrect Honua tile size and buffer controls")
     hashes = {}
@@ -1269,6 +1270,10 @@ def additional_failure(attempt, failed):
             "The SQL trace did not verify the planner profile",
         "SQL trace requires a plain source count or a stored total":
             "The SQL trace did not show any source count",
+        "Stored table total without an earlier count on its database session":
+            "The SQL trace stored a table total that it never counted",
+        "Remembered table total in a Honua run that must not reuse totals":
+            "The SQL trace showed table totals reused from the database session in a baseline run",
     }
     detail = messages.get(attempt.get("error"), "A subsequent campaign check failed")
     return [{"server": attempt["server"], "detail": detail}]

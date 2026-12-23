@@ -85,14 +85,16 @@ class ReviewTables(unittest.TestCase):
             return [row.get("diagnostic_reason") for row in cells.values()]
 
         planned = report.suite.PLAN["benchmark"]["native_tile_delivery"]
-        self.assertEqual(reasons(planned), ["cache tier mismatch: warmed tile cache vs render per request"] * 2)
         contents = "Vector tiles can differ in edge features and compression"
+        unknown = "WMTS includes each server’s native caching behavior. The cache tiers are unknown"
+        self.assertEqual(reasons(planned), [unknown, contents])
+        confirmed = dict.fromkeys(planned, {"honua": "render_per_request", "geoserver": "warm_tile_cache"})
+        self.assertEqual(reasons(confirmed), ["cache tier mismatch: warmed tile cache vs render per request"] * 2)
         for tier in ("warm_tile_cache", "render_per_request"):
             matched = {track: dict.fromkeys(report.suite.SERVERS, tier) for track in planned}
             self.assertEqual(reasons(matched), [None, contents])
         # An archive without a declaration never inherits the tiers of today's plan.
-        self.assertEqual(reasons({}), ["WMTS includes each server’s native caching behavior. The cache tiers are unknown",
-                                       contents])
+        self.assertEqual(reasons({}), [unknown, contents])
 
     def test_shared_check_failures_name_the_failed_request(self):
         coverage = {"invalid_feature": [{"job": "feature-gsr-v2", "scenarios": ["empty"],

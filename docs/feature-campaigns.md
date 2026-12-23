@@ -277,6 +277,13 @@ calibration for publication. Compare the same server image/workload under each
 generator budget and retain every repetition. Do not change a running campaign's
 budget or combine rows across generator configurations.
 
+Every profile sets `Database__ReuseTableTotals=false`, so Honua never answers an
+unfiltered exact total from a value remembered on the database session. The
+exceptions are `remembered-totals` and `automatic-bounded-remembered-totals`,
+which set it to `true` and otherwise match `baseline` and `automatic-bounded`.
+Their reports carry `cache_tier: cache_assisted` and a reason on every row. Never
+list those rows as baseline results or wins.
+
 The default `--honua-profile baseline` explicitly disables Honua's serial-read
 and serial-count options. Each explicitly tuned profile disables any serial
 option absent from its name. These settings control the serial options even
@@ -413,12 +420,15 @@ scan, so explain it before you compare latency. Neither is a validity gate.
 Receipts from traces without plans omit both keys.
 
 Newer Honua versions can reuse an unfiltered table total remembered on the database
-session (see the cache tier rules in `METHODOLOGY.md`). The validator accepts only the
-pinned lookup together with its `COUNT(*)` fallback on the same source table.
+session (see the cache tier rules in `METHODOLOGY.md`). Every profile that keeps reuse off
+rejects a statement that can read or store such a total. In the two `remembered-totals`
+profiles, the validator accepts only the pinned lookup together with its `COUNT(*)` fallback on the same source table.
 `count_capable_queries` counts those statements, which may each reuse a remembered total.
 `source_count_queries` excludes them and counts only plain counts. `remembered_total_stores`
-counts the commands that store a total after a scan. When exact counts are required, the
-trace needs at least one plain count or one store command. Any other `current_setting` in a
+counts the commands that store a total after a scan. Each store must follow its own count on the
+same database session. With reuse on, the server sends that count only as the lookup's fallback,
+so the pinned lookup counts here. When exact counts are required, the trace needs at least one
+plain count or one such store. Any other `current_setting` in a
 Honua source read is rejected. The SQL is the same whether the total was remembered or scanned, and preflight
 plans carry no execution counts, so the receipt cannot say how many statements scanned.
 `source_plans` can likewise include a planned count that never ran. Traces without
@@ -436,6 +446,10 @@ are. Before such a scan, Honua asks the planner how it would count the table. `c
 counts those `EXPLAIN` statements and `count_index_lookups` the catalog lookups that name the index
 column. Neither reads features or counts rows. Any other `EXPLAIN` in a Honua trace is rejected.
 Traces without these statements omit the keys.
+
+For every Honua point page that returns a total, the validator pins the complete list of returned
+columns. WMS lookups are the exception: it checks where their total comes from, not each column. No
+Honua statement that reads a source may call a function from a schema other than `pg_catalog`.
 
 The manifest fingerprints both the controller and Docker engine (engine ID,
 kernel, CPU/memory capacity, version and cgroup settings). Engine identity and

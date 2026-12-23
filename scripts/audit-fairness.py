@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from benchmark_config import CACHE_ASSISTED
 from evidence_json import unique_json
 from geoserver_logging import verified_geoserver_logging
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -319,6 +320,11 @@ def audit_metadata(
     if "honua" in servers and honua:
         if honua.get("response_caching_enabled") is True and default_cache_tier == "baseline":
             add(findings, "FAIL", "Honua response caching enabled in a baseline result")
+        if default_cache_tier != CACHE_ASSISTED:
+            if honua.get("reuse_table_totals") is True:
+                add(findings, "FAIL", "Honua remembered table totals enabled in a baseline result")
+            elif honua.get("reuse_table_totals") is not False:
+                add(findings, "WARN", "Honua table total reuse is unrecorded; newer images enable it by default")
         if honua.get("adaptive_admission_enabled") is True and not args.allow_adaptive:
             add(findings, "WARN", "Honua adaptive admission enabled; publish as a named adaptive profile")
         if honua.get("max_concurrent_queries") != honua.get("max_connection_pool_size"):

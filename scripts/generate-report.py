@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from benchmark_config import cache_tier_mismatch, supports_test
+from benchmark_config import NO_HIT_OBSERVED, cache_tier_mismatch, supports_test
 from k6_results import file_failures, rate_value, validation_failures
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
@@ -1479,10 +1479,14 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
+        if entry.get("cache_tier_reason"):
+            notes.append(f"diagnostic only, {entry['cache_tier_reason']}")
         declared = entry.get("server_cache_tiers") or {}
         verified = run_metadata.get("verified_tile_cache_tiers", {}).get(test, {})
         if mismatch := cache_tier_mismatch(verified):
             notes.append(f"diagnostic only, {mismatch}")
+        if unconfirmed := sorted(server for server, tier in verified.items() if tier == NO_HIT_OBSERVED):
+            notes.append(f"no cache hit observed for {', '.join(unconfirmed)}, but no header confirms a render per request")
         if unknown := sorted(declared.keys() - verified.keys()):
             notes.append(f"cache tier unknown for {', '.join(unknown)}, sampled headers do not support the declaration")
         if test == "spatial-bbox" and run_metadata.get("bbox_tolerance_deg") is not None:

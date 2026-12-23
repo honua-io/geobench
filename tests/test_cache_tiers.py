@@ -15,13 +15,15 @@ from benchmark_config import cache_tier_mismatch, tile_cache_tiers
 
 LEDGER = runpy.run_path(str(ROOT / "scripts/generate-loss-ledger.py"))
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
+# A pair that response headers can confirm. The current plan declares no such pair.
+CONFIRMED = {"honua": "render_per_request", "geoserver": "warm_tile_cache"}
 MISMATCH = "cache tier mismatch: warmed tile cache vs render per request"
 
 
 class CacheTierTests(unittest.TestCase):
-    def rows(self, test, tiers=None, declared=None, errors=(0, 0)):
+    def rows(self, test, tiers=None, declared=None, errors=(0, 0), honua=(10, 20)):
         entry = {"server_cache_tiers": declared} if declared else {}
-        report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": 10, "p95": 20, "error_rate_pct": errors[0]}}},
+        report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": honua[0], "p95": honua[1], "error_rate_pct": errors[0]}}},
                                          "geoserver": {test: {"z0": {"rps": 100, "p95": 1, "error_rate_pct": errors[1]}}}},
                   "run_metadata": {"tests": {test: entry}, "verified_tile_cache_tiers": {test: tiers} if tiers else {}},
                   "response_shape_audits": {s: [{"suite": test, "request": "z0", "status": 200}]
@@ -30,14 +32,14 @@ class CacheTierTests(unittest.TestCase):
 
     def test_declared_mismatch_has_no_winner(self):
         for test in ("wmts", "mvt-tiles"):
-            rows = [r for r in self.rows(test, tile_cache_tiers(test)) if r["metric"] != "error_rate_pct"]
+            rows = [r for r in self.rows(test, CONFIRMED) if r["metric"] != "error_rate_pct"]
             self.assertEqual({(r["status"], r["winner"], r["competitor_advantage_pct"], r["notes"]) for r in rows},
                              {("diagnostic", None, None, MISMATCH)})
             self.assertEqual(len(rows), 2)
 
     def test_errors_are_losses_even_when_cache_tiers_differ(self):
         for test in ("wmts", "mvt-tiles"):
-            row, = [r for r in self.rows(test, tile_cache_tiers(test), errors=(40, 0)) if r["metric"] == "error_rate_pct"]
+            row, = [r for r in self.rows(test, CONFIRMED, errors=(40, 0)) if r["metric"] == "error_rate_pct"]
             self.assertEqual((row["status"], row["winner"], row["baseline_value"], row["notes"]),
                              ("loss", "geoserver", 40, None))
 
@@ -45,6 +47,23 @@ class CacheTierTests(unittest.TestCase):
         for declared in (None, tile_cache_tiers("wmts")):
             rows = [r for r in self.rows("wmts", declared=declared) if r["metric"] in ("rps", "p95")]
             self.assertEqual([r["status"] for r in rows], ["loss", "loss"])
+
+    def test_a_server_without_cache_headers_keeps_its_losses(self):
+        for test in ("wmts", "mvt-tiles"):
+            tiers = tile_cache_tiers(test)
+            self.assertEqual("no_hit_observed", tiers["honua"])
+            self.assertIsNone(cache_tier_mismatch(tiers))
+            rows = [r for r in self.rows(test, tiers) if r["metric"] in ("rps", "p95")]
+            self.assertEqual([("loss", "geoserver")] * 2, [(r["status"], r["winner"]) for r in rows])
+            for lead in ((900, 0.1), (100, 1)):
+                self.assertEqual({("diagnostic", None)}, {(r["status"], r["winner"]) for r in self.rows(test, tiers, honua=lead)
+                                                          if r["metric"] != "error_rate_pct"})
+            lines = []
+            REPORT["add_cache_tier_section"](lines, {"tests": {test: {"server_cache_tiers": tiers}},
+                                                     "verified_tile_cache_tiers": {test: tiers}})
+            self.assertIn("no cache hit observed for honua", "\n".join(lines))
+        ledger = (ROOT / "scripts/generate-loss-ledger.py").read_text()
+        self.assertNotIn("confirmed by sampled response headers", ledger)
 
     def test_matching_tiers_and_other_tracks_are_compared(self):
         cached = dict.fromkeys(("honua", "geoserver"), "warm_tile_cache")
@@ -56,7 +75,7 @@ class CacheTierTests(unittest.TestCase):
             cache_tier_mismatch({"honua": "other"})
 
     def test_run_report_explains_the_mismatch(self):
-        tiers = tile_cache_tiers("wmts")
+        tiers = CONFIRMED
         metadata = {"tests": {"wmts": {"server_cache_tiers": tiers}}}
         for verified, expected in (({"wmts": tiers}, f"diagnostic only, {MISMATCH}"),
                                    ({"wmts": {"honua": tiers["honua"]}}, "cache tier unknown for geoserver"),
@@ -86,7 +105,7 @@ class CacheTierTests(unittest.TestCase):
                 log("geoserver", run, gwc="HIT")
             self.assertEqual(verified(), {"wmts": tiers})
             log("geoserver", 2, gwc="MISS")
-            self.assertEqual(verified(), {"wmts": {"honua": "render_per_request"}})
+            self.assertEqual(verified(), {"wmts": {"honua": "no_hit_observed"}})
             log("honua", 1, age="3")
             self.assertEqual(verified(), {})
 

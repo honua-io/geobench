@@ -172,7 +172,8 @@ class MatrixTest(unittest.TestCase):
         for server, field in (("honua", "min_connection_pool_size"), ("geoserver", "min_connections")):
             tuning = {"honua": {"number_matched_policy": "Exact", "max_concurrent_queries": 6,
                                "max_connection_pool_size": 6, "min_connection_pool_size": 3,
-                               "adaptive_admission_enabled": False, "response_caching_enabled": False},
+                               "adaptive_admission_enabled": False, "response_caching_enabled": False,
+                               "reuse_table_totals": False},
                       "geoserver": {"max_connections": 6, "min_connections": 3}}
             tuning[server][field] = 1
             self.save("benchmark-metadata.json", {"runs": 1, "audit_shapes": 1, "servers": suite.SERVERS,

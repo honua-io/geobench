@@ -55,8 +55,8 @@
       "geoservices-pbf": ["geoservices-pbf"]
     },
     "native_tile_delivery": {
-      "wmts": {"honua": "render_per_request", "geoserver": "warm_tile_cache"},
-      "mvt-tiles": {"honua": "render_per_request", "geoserver": "warm_tile_cache"}
+      "wmts": {"honua": "no_hit_observed", "geoserver": "warm_tile_cache"},
+      "mvt-tiles": {"honua": "no_hit_observed", "geoserver": "warm_tile_cache"}
     }
   },
   "feature": {

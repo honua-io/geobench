@@ -3,7 +3,11 @@ import hashlib
 import re
 from collections import Counter
 
-from feature_contract import honua_planner_settings, requires_exact_count
+from feature_contract import (
+    CACHE_ASSISTED_PROFILES,
+    honua_planner_settings,
+    requires_exact_count,
+)
 
 HEADER = re.compile(r'^\d{4}-\d\d-\d\d .*?\[(?P<pid>\d+)\] ')
 EXECUTION = re.compile(r'LOG:\s+.*?(?:execute [^:]+|statement):\s*(.*)$')
@@ -116,6 +120,7 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
     This recognizes the pinned Honua batch shapes, not arbitrary PostgreSQL SQL.
     Backend IDs keep concurrent health checks from breaking batch attribution.
     """
+    name, profile = profile, CACHE_ASSISTED_PROFILES.get(profile, profile)
     # Only points require both automatic scopes. Ordered line and polygon
     # counts and pages can independently request serial planning under load.
     automatic = profile == 'automatic-bounded' and not nonpoint
@@ -237,7 +242,7 @@ def validate_honua_planner_profile(trace, profile, *, wms=False, nonpoint=False,
     # Optional scopes count toward the existing summary, but cannot replace
     # settings required by the selected profile.
     observed.update(ordered)
-    return {'profile': profile, 'scoped_count_queries': observed['count'],
+    return {'profile': name, 'scoped_count_queries': observed['count'],
             'scoped_feature_queries': observed['feature']}
 
 
@@ -367,6 +372,7 @@ EXACT_TOTAL_SEEK_LAYOUT = seek_layout(EXACT_TOTAL_SEEK_PAGE)
 # The v1 first page reads matched IDs and their count in a single statement.
 # Only the pinned derived table can refer to matched. Keep parameters,
 # operators and literals intact when comparing the exact viewport predicates.
+MATCHED_TOTAL = '__honua_matched_total'
 HONUA_TOTAL_TAG = 'SELECT ALL /* honua:first-page-total */'
 ENVELOPE = 'ST_MakeEnvelope($12, $13, $14, $15, 4326)'
 INTERSECTS = f'ST_Intersects("geom"::geometry, {ENVELOPE})'
@@ -514,7 +520,7 @@ def validate_first_page(statement, *, wms=False):
     page = ' '.join((start + rest).split())
     if page not in HONUA_TOTAL_PAGES + GUARDED_TOTAL_PAGES and not (wms and page in WMS_TOTAL_PAGES):
         raise ValueError('Unexpected Honua first-page total source or viewport')
-    validate_total_projection(projection)
+    validate_total_projection(projection, wms=wms)
 
 
 def projects_plain_total(projection):
@@ -532,7 +538,33 @@ def projects_plain_total(projection):
     return False
 
 
-def validate_total_projection(projection):
+# Outer SELECT list of a point page with a total, from captured server logs. As
+# above, SHA-256 covers whitespace-normalized text. Nothing can precede, follow
+# or join these columns except the total and its basis.
+POINT_ATTRIBUTES = {
+    'c5e5ba9e3203740af043a2b379e10d2dfd9437b2c456810a59ae65eeae20d9bd',
+    'ab68cf7727d6a818219796bd3916c30dd73cfb78d49dde4c40fab50547f4d1b4',  # with the per-page row type check
+}
+POINT_NATIVE_COLUMNS = ''.join(
+    f', "{column}" AS __honua_native_attribute_{index}' for index, column in enumerate(
+        ('id', 'feature_name', 'category', 'status', 'priority', 'population', 'country_code', 'description')))
+
+
+def is_pinned_point_projection(projection, total):
+    """Match every outer column of a point page. The total is the raw text after the attributes."""
+    sql = one_line(projection)
+    suffix = f' AS attributes, {total}{POINT_NATIVE_COLUMNS}'
+    head = sql.removeprefix(HONUA_TOTAL_TAG).removeprefix('SELECT').lstrip()
+    geometry, separator, attributes = head.removesuffix(suffix).partition(' AS geometry, ')
+    return (sql.startswith('SELECT ') and head.endswith(suffix) and bool(separator) and
+            hashlib.sha256(geometry.encode()).hexdigest() in
+            ORIGINAL_GEOMETRY | SENTINEL_GEOMETRY | SHARED_BOUNDS_GEOMETRY | OVERFLOW_SAFE_GEOMETRY and
+            hashlib.sha256(attributes.encode()).hexdigest() in POINT_ATTRIBUTES)
+
+
+def validate_total_projection(projection, *, wms=False):
+    if not wms and not is_pinned_point_projection(projection, f'page_source.{MATCHED_TOTAL}'):
+        raise ValueError('Unexpected Honua page total projection')
     tokens = query_tokens(projection)
     if (relations(tokens) or ('punct', ';') in tokens or 'st_asbinary' not in query_functions(tokens) or
             not projects_plain_total(projection)):
@@ -674,7 +706,7 @@ STORE_REMEMBERED_TOTAL = one_line("""
               AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
               AND storage.amname = 'heap'
               AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= 262144)""")
-MATCHED_TOTAL = '__honua_matched_total'
+REUSE_NOT_ALLOWED = 'Remembered table total in a Honua run that must not reuse totals'
 EXACT_TOTAL_START = 'honua_exact_total(total_rows) AS MATERIALIZED ('
 
 
@@ -747,20 +779,15 @@ def fold_unfiltered_page(sql, count, remembered, basis):
     limit = int(page[1])
     if page[2] and int(page[2]) != limit + 1:
         return None
-    column = f') AS {MATCHED_TOTAL}'
-    lead = ', ('
+    lead, column = '(', f') AS {MATCHED_TOTAL}'
     if f', CASE WHEN ROW_NUMBER() OVER () = ${limit - 1} THEN ({remembered})' in projection:
-        lead, column = f', CASE WHEN ROW_NUMBER() OVER () = ${limit - 1} THEN (', f') ELSE 0 END AS {MATCHED_TOTAL}'
+        lead, column = f'CASE WHEN ROW_NUMBER() OVER () = ${limit - 1} THEN (', f') ELSE 0 END AS {MATCHED_TOTAL}'
     elif not page[2]:
         return None
-    outer = replace_once(projection, lead + remembered + column + basis, '')
-    if outer is None:
+    total = lead + remembered + column + basis
+    if not is_pinned_point_projection(projection, total):
         return None
-    tokens = query_tokens(outer)
-    if (relations(tokens) or ('punct', ';') in tokens or 'st_asbinary' not in query_functions(tokens) or
-            tokens.count(('punct', '(')) != tokens.count(('punct', ')'))):
-        return None
-    return replace_once(sql, lead + remembered + column + basis, lead + count + column)
+    return replace_once(sql, total, lead + count + column)
 
 
 # Newer Honua servers can count a whole table with a scan that skips the
@@ -890,6 +917,17 @@ def fold_remembered_total(statement, sources):
     raise ValueError('Unexpected Honua remembered table total')
 
 
+QUALIFIED_CALL = re.compile(r'("(?:[^"]|"")+"|\w+)\s*\.\s*(?:"(?:[^"]|"")+"|\w+)\s*\(')
+
+
+def calls_foreign_function(statement):
+    """Every pinned Honua source read calls only unqualified or pg_catalog functions."""
+    # Tokens omit operators, so `a.b / (c)` would look like a call. Check the text without strings and comments.
+    code = TOKEN.sub(lambda match: match[0] if match.lastgroup in {'quoted', 'word', 'punct'} else
+                     ' ' if match[0].startswith(('--', '/*')) else "''", statement)
+    return any(match[1].strip('"').lower() != 'pg_catalog' for match in QUALIFIED_CALL.finditer(code))
+
+
 def projection_relations(statement, tokens, honua_profile):
     # Relation tokens alone omit comparisons, constants and bind positions.
     if honua_profile is not None:
@@ -900,6 +938,11 @@ def projection_relations(statement, tokens, honua_profile):
                     ' ' + ' '.join((start + rest).split()) not in suffixes):
                 raise ValueError('Unexpected Honua exact-total seek page')
             validate_total_projection(projection)
+            return {('public', 'bench_points')}
+        if any(value == MATCHED_TOTAL for _, value in tokens):
+            count = remembered_total_sql('"public"."bench_points"')[0]
+            if fold_unfiltered_page(one_line(statement), count, count, '') is None:
+                raise ValueError('Unexpected Honua page with a table total')
             return {('public', 'bench_points')}
         for page, suffixes in HONUA_SEEK_LAYOUTS:
             if tokens[-len(page):] == page and ' '.join(statement.split()).endswith(suffixes):
@@ -924,6 +967,11 @@ def source_trace_options(manifest):
 
 def validate_source_trace(trace, honua_profile=None, allowed_tables=None, require_counts=True, *,
                           required_tables=(), wms=False, gsr=False):
+    """Check every executed source read of one server. honua_profile is None for the other server.
+
+    Only the cache-assisted profiles may use a total remembered on the session.
+    """
+    assisted = honua_profile in CACHE_ASSISTED_PROFILES
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
@@ -933,7 +981,8 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
     native_points = False
     observed = set()
     missing = set(required_tables)
-    for statement in executed_statements(trace):
+    counted_backends = set()
+    for backend, statement in executed_records(trace):
         tokens = query_tokens(statement)
         planning = count_planning_kind(statement, tokens, sources, honua_profile) if tokens else None
         if planning:
@@ -942,12 +991,20 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         if not tokens or tokens[0] != ('word', 'select'):
             continue
         if honua_profile is not None and ' '.join(statement.split()) == STORE_REMEMBERED_TOTAL:
-            # A session command over the catalog. It reads no feature storage.
+            # A session command over the catalog. It reads no feature storage. The
+            # server sends it only after a statement on the same session counted.
+            if not assisted:
+                raise ValueError(REUSE_NOT_ALLOWED)
+            if backend not in counted_backends:
+                raise ValueError('Stored table total without an earlier count on its database session')
+            counted_backends.remove(backend)
             remembered_total_stores += 1
             continue
         remembered = mentions_remembered_total(statement, tokens, source_names)
         if remembered and honua_profile is None:
             raise ValueError('Unexpected Honua remembered table total')
+        if remembered and not assisted:
+            raise ValueError(REUSE_NOT_ALLOWED)
         skipping = skips_aggregate(statement, tokens, source_names, honua_profile)
         if skipping:
             if honua_profile is None:
@@ -961,7 +1018,10 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         if (honua_profile is not None and 'current_setting' in query_functions(tokens) and
                 any(value in source_names for _, value in tokens)):
             raise ValueError('Unexpected session setting in a Honua source read')
-        if honua_profile == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
+        if (honua_profile is not None and any(value in source_names for _, value in tokens) and
+                calls_foreign_function(statement)):
+            raise ValueError('Unexpected function in a Honua source read')
+        if CACHE_ASSISTED_PROFILES.get(honua_profile, honua_profile) == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
             validate_first_page(statement, wms=wms)
             tables = {('public', 'bench_points')}
         else:
@@ -984,12 +1044,15 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             # A nested count can mention another layer without projecting its geometry.
             if len(tables) == 1:
                 missing.difference_update(tables)
+        counts_source = 'count' in functions and tables and tables <= sources
+        if counts_source:
+            counted_backends.add(backend)
         if remembered:
             count_capable += 1
             count_capable_skipping += skipping
         elif skipping:
             skipping_counts += 1
-        elif 'count' in functions and tables and tables <= sources:
+        elif counts_source:
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
                 bounded_count_probes += 1

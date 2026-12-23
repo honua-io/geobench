@@ -60,19 +60,28 @@ _SERIAL_DATABASE_DEFAULTS = {
     "Database__PreferSerialBoundedSpatialReads": "false",
     "Database__PreferSerialSourceSpatialCounts": "false",
 }
+# Newer servers can answer an unfiltered exact total from a value remembered on
+# the database session, and do so by default. Baseline rows never use it.
+REUSE_TABLE_TOTALS = "Database__ReuseTableTotals"
 # Keep each explicit policy isolated when a newer server changes its defaults.
-# Automatic planning is deliberately exercised with no environment overrides.
+# Automatic planning is deliberately exercised with no planner overrides.
 HONUA_PROFILES = {
-    **{name: {**_SERIAL_DATABASE_DEFAULTS, **flags}
+    **{name: {**_SERIAL_DATABASE_DEFAULTS, REUSE_TABLE_TOTALS: "false", **flags}
        for name, flags in _EXPLICIT_HONUA_PROFILES.items()},
-    "automatic-bounded": {},
+    "automatic-bounded": {REUSE_TABLE_TOTALS: "false"},
 }
+# These cache-assisted profiles share the planner policy of the profile they name.
+CACHE_ASSISTED_PROFILES = {"remembered-totals": "baseline",
+                           "automatic-bounded-remembered-totals": "automatic-bounded"}
+HONUA_PROFILES.update({name: {**HONUA_PROFILES[base], REUSE_TABLE_TOTALS: "true"}
+                       for name, base in CACHE_ASSISTED_PROFILES.items()})
 
 
 def honua_planner_settings(profile):
     """Expected executed policies for the pinned source-query diagnostic."""
     if profile not in HONUA_PROFILES:
         raise ValueError(f"Unknown Honua planner profile: {profile}")
+    profile = CACHE_ASSISTED_PROFILES.get(profile, profile)
     flags = ({key: "true" for key in _SERIAL_DATABASE_DEFAULTS}
              if profile == "automatic-bounded" else HONUA_PROFILES[profile])
     return {

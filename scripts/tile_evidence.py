@@ -181,23 +181,33 @@ def cache_hit(header):
             or re.search(r"(?<![a-z])hit(?![a-z])", header.get("cache", ""), re.IGNORECASE) is not None)
 
 
+def cache_miss(header):
+    """Recognize an explicit signal that a cache did not supply the response."""
+    return not cache_hit(header) and (
+        header["gwc"].strip().upper() == "MISS"
+        or re.search(r"(?<![a-z])(?:miss|bypass|fwd=[a-z-]+)(?![a-z])", header.get("cache", ""), re.IGNORECASE) is not None)
+
+
 def cache_tier_problem(tier, headers, levels):
     """Explain why sampled headers do not support a declared tier, or return None.
 
-    A server that sends no cache header can satisfy render_per_request. The
-    samples then show only the absence of a hit signal.
+    render_per_request needs an explicit miss on every measured sample. A server
+    that sends no cache header supports only no_hit_observed.
     """
     require(tier in TILE_CACHE_TIERS, f"unknown tile cache tier {tier}")
-    if tier == "render_per_request":
+    if tier != "warm_tile_cache":
         hits = sorted({h["product"] for h in headers if cache_hit(h)})
         if hits:
             return f"declared {tier} but sampled cache hits on {', '.join(hits)}"
     for level in levels:
-        seen = [cache_hit(h) for h in headers if h["scenario"] != "warmup" and h["product"].split("_")[0] == level]
+        measured = [h for h in headers if h["scenario"] != "warmup" and h["product"].split("_")[0] == level]
+        seen = [cache_hit(h) for h in measured]
         if not seen:
             return f"no measured cache sample for {level}"
         if tier == "warm_tile_cache" and sum(seen) < CACHE_HIT_SHARE * len(seen):
             return f"declared {tier} but {sum(seen)} of {len(seen)} measured samples on {level} were cache hits"
+        if tier == "render_per_request" and not all(map(cache_miss, measured)):
+            return f"declared {tier} but samples on {level} carry no explicit cache miss"
     return None
 
 

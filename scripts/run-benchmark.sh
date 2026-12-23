@@ -84,6 +84,14 @@ DIAGNOSTICS="${DIAGNOSTICS:-0}"
 DIAGNOSTICS_INTERVAL_SECONDS="${DIAGNOSTICS_INTERVAL_SECONDS:-2}"
 RESUME_EXISTING="${RESUME_EXISTING:-0}"
 CACHE_TIER_DEFAULT="${CACHE_TIER_DEFAULT:-${CACHE_TIER:-baseline}}"
+# Remembered table totals are off in every baseline run. Export the choice so
+# that a Compose .env file cannot differ from what the metadata records.
+export HONUA_REUSE_TABLE_TOTALS="${HONUA_REUSE_TABLE_TOTALS:-false}"
+case "${HONUA_REUSE_TABLE_TOTALS}" in
+  false) ;;
+  true) CACHE_TIER_DEFAULT="cache_assisted" ;;
+  *) echo "HONUA_REUSE_TABLE_TOTALS must be true or false" >&2; exit 2 ;;
+esac
 WMTS_CACHE_TIER="${WMTS_CACHE_TIER:-native_tile_delivery}"
 WMTS_CACHE_POLICY="${WMTS_CACHE_POLICY:-warm}"
 if [ "${GEOSERVER_GSR_ENABLED:-0}" = "1" ]; then
@@ -678,7 +686,7 @@ write_run_metadata() {
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
   PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
-from benchmark_config import tile_cache_tiers
+from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON, tile_cache_tiers
 from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
 from point_query_evidence import query_env
 import json
@@ -687,6 +695,7 @@ import sys
 
 output_path = sys.argv[1]
 default_cache_tier = os.environ.get("GEOBENCH_CACHE_TIER_DEFAULT", "baseline")
+reuse_table_totals = os.environ["HONUA_REUSE_TABLE_TOTALS"] == "true"
 wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "native_tile_delivery")
 wmts_cache_policy = os.environ.get("GEOBENCH_WMTS_CACHE_POLICY", "warm")
 default_concurrent_workloads = ["bbox", "equality", "range", "like"]
@@ -755,6 +764,8 @@ for test in tests:
         "cache_tier": (wmts_cache_tier if test == "wmts" else
                        "native_tile_delivery" if test == "mvt-tiles" else default_cache_tier),
     }
+    if reuse_table_totals and entry["cache_tier"] == CACHE_ASSISTED:
+        entry["cache_tier_reason"] = REMEMBERED_TOTALS_REASON
     profile = TEST_PROFILES.get(test)
     if profile:
         duration_env, duration_default, warmup_env, warmup_default, vus_env, vus_default, scenarios_env, scenarios_default = profile
@@ -831,6 +842,7 @@ metadata = {
             "adaptive_admission_target_duration_ms": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_TARGET_DURATION_MS", "100")),
             "adaptive_admission_update_interval_ms": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_UPDATE_INTERVAL_MS", "1000")),
             "response_caching_enabled": False,
+            "reuse_table_totals": reuse_table_totals,
             "rate_limiting_enabled": False,
             "number_matched_policy": os.environ.get("HONUA_NUMBER_MATCHED_POLICY", "OmitWhenExpensive"),
         },
@@ -873,6 +885,9 @@ copy_system_cards() {
 
     if [ -n "${card}" ] && [ -f "${card}" ]; then
       cp "${card}" "${cards_dir}/"
+      if [ "${server}" = "honua" ] && [ "${HONUA_REUSE_TABLE_TOTALS}" = "true" ]; then
+        sed -i 's/"tableTotalReuseEnabled": false/"tableTotalReuseEnabled": true/' "${cards_dir}/honua.json"
+      fi
     else
       echo "WARNING: no system card found for ${server}" >&2
     fi

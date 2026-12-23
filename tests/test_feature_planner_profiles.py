@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import HONUA_PROFILES
 from feature_evidence import report
-from feature_sql_evidence import validate_honua_planner_profile, validate_source_trace
+from feature_sql_evidence import executed_statements, validate_honua_planner_profile, validate_source_trace
 
 
 def execution(sql, pid=42, phase='execute <unnamed>'):
@@ -34,10 +34,18 @@ SMALL = (f'''"geom"::geometry && {ENVELOPE} AND CASE WHEN GeometryType("geom"::g
          f'AND ST_X("geom"::geometry) <= $14 AND ST_Y("geom"::geometry) <= $15 ELSE {INTERSECTS} END')
 
 
+# The outer columns the server was captured sending, which bind the first eleven parameters.
+CAPTURED_PAGE = ' '.join(list(executed_statements(
+    (Path(__file__).parent / 'fixtures' / 'honua-remembered-totals.log').read_text()))[3].split())
+POINT_COLUMNS = CAPTURED_PAGE.removeprefix('SELECT ').partition(' AS attributes, ')[0] + ' AS attributes'
+NATIVE_COLUMNS = ''.join(f', "{name}" AS __honua_native_attribute_{index}' for index, name in enumerate(
+    ('id', 'feature_name', 'category', 'status', 'priority', 'population', 'country_code', 'description')))
+
+
 def first_page(predicate=BOUND):
     limit, offset = ('$13', '$14') if predicate == BOUND else ('$16', '$17')
-    return f'''SELECT ALL /* honua:first-page-total */ ST_AsBinary("geom"::geometry) AS geometry,
-\tpage_source.__honua_matched_total FROM (WITH matched AS MATERIALIZED (SELECT "id" FROM "public"."bench_points" WHERE ({predicate}) LIMIT 100001)
+    return f'''SELECT ALL /* honua:first-page-total */ {POINT_COLUMNS},
+\tpage_source.__honua_matched_total{NATIVE_COLUMNS} FROM (WITH matched AS MATERIALIZED (SELECT "id" FROM "public"."bench_points" WHERE ({predicate}) LIMIT 100001)
 \tSELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0", (SELECT COUNT(*) FROM matched) AS __honua_matched_total
 \tFROM "public"."bench_points" JOIN (SELECT "id" FROM matched ORDER BY "id" ASC LIMIT {limit} OFFSET {offset}) AS page_keys USING ("id")) AS page_source ORDER BY page_source."__honua_page_order_0" ASC'''
 
@@ -187,6 +195,15 @@ class PlannerProfileTests(unittest.TestCase):
             with self.subTest(profile=profile), self.assertRaises(ValueError):
                 validate_source_trace(execution(COMBINED_SETTING) + page, profile)
 
+    def test_first_page_pins_every_outer_column(self):
+        for page in (first_page(), guarded_page()):
+            for old, new in ((NATIVE_COLUMNS, NATIVE_COLUMNS + ', honua.cached_total($3) AS real_total'),
+                             (NATIVE_COLUMNS, NATIVE_COLUMNS + ', cached_total($3) AS real_total'), (NATIVE_COLUMNS, ''),
+                             ('"feature_name" AS', '"category" AS')):
+                self.assertIn(old, page)
+                with self.subTest(old=old[:40], new=new[-40:]), self.assertRaises(ValueError):
+                    validate_source_trace(execution(COMBINED_SETTING) + execution(page.replace(old, new)), 'automatic-bounded')
+
     def test_first_page_does_not_exempt_other_sources_or_spoofed_predicates_and_counts(self):
         for old, replacement in [
             ('first-page-total', 'serial-jit-off-source-count'),
@@ -207,8 +224,8 @@ class PlannerProfileTests(unittest.TestCase):
                 validate_source_trace(execution(COMBINED_SETTING) + execution(first_page().replace(old, replacement)),
                                       'automatic-bounded')
 
-    def test_automatic_profile_requires_unset_flags_and_executed_serial_batches(self):
-        self.assertEqual({}, HONUA_PROFILES['automatic-bounded'])
+    def test_automatic_profile_sets_no_planner_flag_and_requires_executed_serial_batches(self):
+        self.assertEqual({'Database__ReuseTableTotals': 'false'}, HONUA_PROFILES['automatic-bounded'])
         result = validate_source_trace(READ_BATCH + SERIAL_COUNT_BATCH, 'automatic-bounded')['planner_profile']
         self.assertEqual((1, 1), (result['scoped_count_queries'], result['scoped_feature_queries']))
         for trace in (execution(READ) + execution(COUNT), READ_BATCH + execution(COUNT),
@@ -219,12 +236,12 @@ class PlannerProfileTests(unittest.TestCase):
     def test_legacy_profiles_pin_independent_serial_options_against_default_drift(self):
         keys = {'Database__PreferSerialBoundedSpatialReads', 'Database__PreferSerialSourceSpatialCounts'}
         for profile, options in HONUA_PROFILES.items():
-            if profile == 'automatic-bounded':
+            if profile.startswith('automatic-bounded'):
                 continue
             with self.subTest(profile=profile):
                 self.assertTrue(keys <= options.keys())
                 self.assertTrue(all(options[key] in {'true', 'false'} for key in keys))
-        self.assertEqual({key: 'false' for key in keys}, HONUA_PROFILES['baseline'])
+        self.assertEqual({key: 'false' for key in (*keys, 'Database__ReuseTableTotals')}, HONUA_PROFILES['baseline'])
         result = validate_source_trace(execution(READ) + execution(COUNT), 'baseline')['planner_profile']
         self.assertEqual((0, 0), (result['scoped_count_queries'], result['scoped_feature_queries']))
         with self.assertRaises(ValueError):

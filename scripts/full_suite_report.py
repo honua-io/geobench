@@ -10,7 +10,13 @@ from pathlib import Path
 from statistics import median
 
 import full_suite as suite
-from benchmark_config import cache_tier_mismatch
+from benchmark_config import (
+    CACHE_ASSISTED,
+    NO_HIT_OBSERVED,
+    REMEMBERED_TOTALS_REASON,
+    cache_tier_mismatch,
+)
+from feature_contract import CACHE_ASSISTED_PROFILES
 
 
 def distribution(values):
@@ -231,6 +237,9 @@ def cache_tier(job):
     # identical caching behavior on those routes.
     if job in ("benchmark-wmts", "benchmark-mvt-tiles"):
         return "native_tile_delivery"
+    # The verifier requires every feature campaign to use the planned profile.
+    if job.startswith("feature-") and suite.PLAN["feature"]["honua_profile"] in CACHE_ASSISTED_PROFILES:
+        return CACHE_ASSISTED
     return "baseline"
 
 
@@ -293,11 +302,13 @@ def flag_endpoint_differences(primary, tile_tiers):
         if row["status"] != "compared":
             continue
         tiers = tile_tiers.get(name.split("/", 1)[0].removeprefix("benchmark-"))
-        if mismatch := cache_tier_mismatch(tiers):
+        if cache_tier(name.split("/", 1)[0]) == CACHE_ASSISTED:
+            row["diagnostic_reason"] = REMEMBERED_TOTALS_REASON
+        elif mismatch := cache_tier_mismatch(tiers):
             row["diagnostic_reason"] = mismatch
         elif name.startswith("benchmark-mvt-tiles/"):
             row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
-        elif name.startswith("benchmark-wmts/") and not tiers:
+        elif name.startswith("benchmark-wmts/") and (not tiers or NO_HIT_OBSERVED in tiers.values()):
             row["diagnostic_reason"] = "WMTS includes each server’s native caching behavior. The cache tiers are unknown"
         elif name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
                             "feature-wms/mixed:")):
@@ -440,7 +451,8 @@ def table_lines(cells, level="##"):
         if previous != family:
             finish_table()
             previous = family
-            tier = {"native_tile_delivery": "Native tile delivery", "baseline": "Baseline with warm service state"}
+            tier = {"native_tile_delivery": "Native tile delivery", "baseline": "Baseline with warm service state",
+                    CACHE_ASSISTED: "Cache-assisted product track"}
             lines.extend(["", f"{level} {TITLES[family]}", "", f"*{tier[row['cache_tier']]}*", ""])
             if "v2_ogc_work_mem_mib" in row:
                 lines.extend([f"Both databases used PostgreSQL `work_mem` of {row['v2_ogc_work_mem_mib']} MiB.", ""])

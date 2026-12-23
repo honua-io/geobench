@@ -29,7 +29,16 @@ def supports_test(server, test, geoserver_gsr=False):
 
 
 # Display order for a mismatch. Each tile track declares one tier per server.
-TILE_CACHE_TIERS = {"warm_tile_cache": "warmed tile cache", "render_per_request": "render per request"}
+# A server that sends no cache header can only be declared no_hit_observed.
+NO_HIT_OBSERVED = "no_hit_observed"
+TILE_CACHE_TIERS = {"warm_tile_cache": "warmed tile cache", "render_per_request": "render per request",
+                    NO_HIT_OBSERVED: "no cache hit observed"}
+
+# Honua can answer an unfiltered exact total from a value kept on the database
+# session. Runs with that setting on are a cache-assisted product track.
+CACHE_ASSISTED = "cache_assisted"
+REMEMBERED_TOTALS_REASON = ("Honua may answer unfiltered exact totals from a value remembered on the database session "
+                            "(Database__ReuseTableTotals=true)")
 
 
 def tile_cache_tiers(test):
@@ -43,9 +52,20 @@ def cache_tier_mismatch(tiers):
     used = set((tiers or {}).values())
     if not used <= TILE_CACHE_TIERS.keys():
         raise ValueError(f"Unknown tile cache tier: {sorted(used - TILE_CACHE_TIERS.keys())}")
-    if len(used) < 2:
+    if len(used) < 2 or NO_HIT_OBSERVED in used:
+        # The absence of a hit signal does not establish a different tier.
         return None
     return "cache tier mismatch: " + " vs ".join(label for tier, label in TILE_CACHE_TIERS.items() if tier in used)
+
+
+def cache_assistance(run_metadata, test):
+    """Return the reason a row is cache assisted, or None. Tile tracks have their own tiers."""
+    entry = (run_metadata.get("tests") or {}).get(test) or {}
+    honua = (run_metadata.get("server_tuning") or {}).get("honua") or {}
+    tier = entry.get("cache_tier")
+    if tier == CACHE_ASSISTED or (tier != "native_tile_delivery" and honua.get("reuse_table_totals") is True):
+        return entry.get("cache_tier_reason") or REMEMBERED_TOTALS_REASON
+    return None
 
 
 def resolve_workflow_image(env):

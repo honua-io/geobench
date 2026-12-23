@@ -14,10 +14,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import gsr_page_gap
+from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
     BUDGET,
+    CACHE_ASSISTED_PROFILES,
     CONCURRENCY,
     DRAIN_SECONDS,
     MODES,
@@ -842,6 +844,10 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
               "server_database_budget": manifest.get("budget", BUDGET),
               "generator_budget": manifest.get("generator_budget", generator_budget()),
               "profile": manifest["profile"], "attempts": attempts, "scenarios": by_scenario, "paired_ratios": pairs}
+    if manifest.get("honua_profile") in CACHE_ASSISTED_PROFILES:
+        # Archived reports must still equal their replay, so only this tier is spelled out.
+        for row in (result, *(server for servers in by_scenario.values() for server in servers.values()), *pairs):
+            row.update(cache_tier=CACHE_ASSISTED, cache_tier_reason=REMEMBERED_TOTALS_REASON)
     if "v2_ogc_work_mem_mib" in manifest:
         result["v2_ogc_work_mem_mib"] = manifest["v2_ogc_work_mem_mib"]
     if recording:
@@ -860,6 +866,9 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
              f"Generator budget (same for both products): {json.dumps(result['generator_budget'], sort_keys=True)}.", ""]
     if "v2_ogc_work_mem_mib" in result:
         lines += [f"OGC v2 specifies PostgreSQL `work_mem` of {result['v2_ogc_work_mem_mib']} MiB on each database.", ""]
+    if "cache_tier" in result:
+        lines += [(f"Cache tier: `{result['cache_tier']}`. {result['cache_tier_reason']}. "
+                  "These rows are diagnostic and never a win over the other server."), ""]
     lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
     lines.extend(f"- unsupported in pair {gap['repetition']}: {gap['reason']} ({', '.join(gap['requests'])})"
                  for gap in unsupported)

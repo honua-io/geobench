@@ -45,6 +45,13 @@ def count_policies(environment):
     return actual
 
 
+def table_total_reuse(environment):
+    """Return the container's reuse setting, or None when it is absent, ambiguous or unreadable."""
+    values = [item.partition("=")[2].lower() for item in environment
+              if item.partition("=")[0].replace(":", "__").lower() == "database__reusetabletotals"]
+    return {"true": True, "false": False}.get(values[0]) if len(values) == 1 else None
+
+
 def verify(tests, honua):
     actual = honua.get("count_policies", {})
     for track, entry in tests.items():

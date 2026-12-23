@@ -632,7 +632,8 @@ Each planned case appears once with its client count and primary status.
 Use `equal_work` to count the timed rows that support a direct comparison.
 Rows with a `diagnostic_reason` include map lookups where the servers can
 select different features, vector tiles, and WMTS tiles where the cache
-tiers differ or are unknown.
+tiers differ or are unknown. Feature rows from a `remembered-totals`
+profile are also marked, because Honua may reuse a stored table total.
 Rows with `cautions` have conflicting evidence from an extra check or
 another test that used the same GeoServer request. These rows remain in
 `counts.timed` for traceability. Omit both groups from speed claims.
