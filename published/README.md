@@ -47,6 +47,13 @@ After an operator actually approves these bytes, edit the plan to record:
   for the excluded raw recordings. Keeping them in local results alone does
   not make them available to other reviewers.
 
+A baseline run that probed Honua's table totals needs either that reference or
+the probe itself in the package: honua-table-total-probe.log,
+honua-table-total-probe.json and honua-runtime.json, and with GeoServer also
+geoserver-table-total-requests.json and geoserver-runtime.json. The command
+refuses a log in which it finds a credential or another host. It cannot
+recognize every secret in a bound value, so read the log before approval.
+
 The operator's reference records the scientific approval. The command validates
 that explicit record and its bound artifact hashes; it does not authenticate
 the reviewer or query the linked service. Changes after review require a fresh

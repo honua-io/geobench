@@ -1295,7 +1295,10 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
     # Kept apart from the declarations in "tests", which must match the run metadata.
     report_metadata["confirmed_tile_cache_tiers"] = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
     if "honua" in aggregated:
-        report_metadata["verified_table_total_reuse"] = table_total_evidence.verify(results_dir, run_metadata)
+        reuse = table_total_evidence.verify(results_dir, run_metadata)
+        report_metadata["verified_table_total_reuse"] = reuse
+        if problem := table_total_evidence.contradiction(reuse, run_metadata):
+            invalid_runs["honua-table-total-reuse"] = [problem]
 
     lines = []
     lines.append("# GeoBench Results")

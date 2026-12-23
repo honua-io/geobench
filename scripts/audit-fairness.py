@@ -13,7 +13,6 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import table_total_evidence
-from benchmark_config import CACHE_ASSISTED, NO_TOTAL_TRACKS, UNVERIFIED
 from evidence_json import unique_json
 from geoserver_logging import verified_geoserver_logging
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -350,11 +349,8 @@ def audit_table_totals(findings: list[tuple[str, str]], results_dir: Path, metad
     if "honua" not in servers:
         return
     found = table_total_evidence.verify(results_dir, {**metadata, "servers": servers})
-    declared = {entry.get("cache_tier") for test, entry in (metadata.get("tests") or {}).items() if test not in NO_TOTAL_TRACKS}
-    if found["tier"] == UNVERIFIED:
-        add(findings, "FAIL", f"Honua table total reuse: {found['reason']}")
-    elif declared and (found["tier"] == CACHE_ASSISTED) != (CACHE_ASSISTED in declared):
-        add(findings, "FAIL", f"Honua table total reuse: the evidence shows {found['tier']} but the rows declare {', '.join(sorted(map(str, declared)))}")
+    if problem := table_total_evidence.contradiction(found, metadata):
+        add(findings, "FAIL", f"Honua table total reuse: {problem}")
 
 
 def audit_system_cards(findings: list[tuple[str, str]], results_dir: Path, servers: list[str]) -> None:

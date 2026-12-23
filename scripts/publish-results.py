@@ -15,6 +15,15 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from table_total_evidence import (
+    GEOSERVER_RECEIPT,
+    GEOSERVER_RUNTIME,
+    PROBE_LOG,
+    PROBE_RECEIPT,
+    RUNTIME,
+    needs_probe,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_BYTES = 16 * 1024 * 1024
@@ -24,6 +33,7 @@ TOP_LEVEL = {
     "attempts.json", "fairness-audit.txt", "fairness-audit.json",
     "loss-ledger.md", "loss-ledger.json", "calibration.json",
     "honua-baseline.json", "honua-cold-start.json",
+    PROBE_LOG, PROBE_RECEIPT, GEOSERVER_RECEIPT,
 }
 RESERVED = {"baselines", "releases", "con", "prn", "aux", "nul"}
 SECRET_KEYS = {
@@ -135,6 +145,8 @@ def read_record(path, boundary=None, limit=MAX_FILE_BYTES):
 
 def check_secrets(data, name):
     text = data.decode("utf-8")
+    if name == PROBE_LOG:
+        check_probe_log(text)
     if re.search(r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
                  r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
                  r"[a-z][a-z0-9+.-]*://[^/\s]+:[^/@\s]+@)", text):
@@ -161,6 +173,18 @@ def check_secrets(data, name):
         walk(parsed)
     elif re.search(r"(?im)^\s*(?:password|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*\S+", text):
         raise ValueError(f"possible credential assignment in {name}")
+
+
+def check_probe_log(text):
+    """Reject a PostgreSQL log that names a credential or another host. A changed log would not match its receipt."""
+    if re.search(r"""(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\w*["']?\s*(?:[:=]\s*)?["'][^"']+["']""", text) or re.search(
+            r"(?i)\b(?:password|passwd|pwd|user id|username)\s*=\s*[^\s$;]+\s*(?:;|$)", text):
+        raise ValueError(f"possible credential in {PROBE_LOG}; cite the raw evidence instead")
+    hosts = re.findall(r"\b[a-z][a-z0-9+.-]*://([^/\s'\":]+)", text, re.IGNORECASE)
+    hosts += re.findall(r"(?i)\b(?:host|hostaddr|server)\s*=\s*'?([\w.-]+)", text)
+    hosts += re.findall(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])", text)
+    if other := sorted(set(hosts) - {"localhost", "127.0.0.1", "0.0.0.0"}):
+        raise ValueError(f"{PROBE_LOG} names another host ({other[0]}); cite the raw evidence instead")
 
 
 def raw_run(root, run_id):
@@ -217,6 +241,7 @@ def validate_evidence(directory, contents):
             card = "qgis-server" if server == "qgis" else server
             if f"system-cards/{card}.json" not in contents:
                 raise ValueError(f"missing selected copied system card for {server}")
+        check_packaged_probe(contents, servers)
         fairness = contents["fairness-audit.txt"].decode("utf-8")
         if re.search(r"(?m)^FAIL:", fairness) or not re.search(r"(?m)^(PASS|WARN):", fairness):
             raise ValueError("saved fairness audit is failing or does not contain audit evidence")
@@ -225,6 +250,30 @@ def validate_evidence(directory, contents):
             raise ValueError("report contains a failed publication gate")
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
+
+
+def check_packaged_probe(contents, servers):
+    """Package the table total probe as a whole, so that a reader can replay it."""
+    if not contents.keys() & {PROBE_LOG, PROBE_RECEIPT, GEOSERVER_RECEIPT}:
+        return
+    required = {PROBE_LOG, PROBE_RECEIPT, RUNTIME}
+    if "geoserver" in servers:
+        required |= {GEOSERVER_RECEIPT, GEOSERVER_RUNTIME}
+    if missing := sorted(required - contents.keys()):
+        raise ValueError(f"the table total probe also needs {', '.join(missing)}")
+    if parse_json(contents[PROBE_RECEIPT]).get("log_sha256") != hashlib.sha256(contents[PROBE_LOG]).hexdigest():
+        raise ValueError(f"{PROBE_LOG} does not match its receipt")
+
+
+def require_replayable_totals(approval, contents):
+    """A baseline run needs its table total probe in the package or a reference to the raw evidence."""
+    if PROBE_LOG in contents or approval.get("raw_evidence_reference") or "benchmark-metadata.json" not in contents:
+        return
+    metadata = parse_json(contents["benchmark-metadata.json"])
+    # Runs from before the probe record no nonce and have nothing to package.
+    if (metadata.get("run_nonce") and "honua" in metadata["servers"] and needs_probe(metadata)
+            and not metadata["server_tuning"]["honua"]["reuse_table_totals"]):
+        raise ValueError(f"package {PROBE_LOG} and its receipts, or give a raw evidence reference")
 
 
 def review_plan(root, run_id, names):
@@ -293,6 +342,7 @@ def promote(root, run_id, approval_path, apply=False, before_commit=None):
     names = [row["path"] for row in approval["artifacts"]]
     records, contents = collect(root, run_id, names)
     require_reviewed_warnings(approval, contents)
+    require_replayable_totals(approval, contents)
     approved_hashes = {row["path"]: row["sha256"] for row in approval["artifacts"]}
     if any(row["sha256"] != approved_hashes[row["path"]] for row in records):
         raise ValueError("run artifacts changed after review; obtain fresh approval")
@@ -400,6 +450,7 @@ def verify_package(directory, run_id):
         raise ValueError("unexpected or missing publication files")
     validate_evidence(directory, contents)
     require_reviewed_warnings(approval, contents)
+    require_replayable_totals(approval, contents)
     return {"mode": "verified", "run_id": run_id, "artifacts": len(contents)}
 
 

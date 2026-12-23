@@ -1,6 +1,8 @@
 """Baseline runs keep Honua's remembered table totals off. Other runs are never a win."""
 
 import copy
+import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +23,7 @@ import table_total_evidence as evidence
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON
 from feature_contract import CACHE_ASSISTED_PROFILES, HONUA_PROFILES, honua_planner_settings
 from feature_sql_evidence import executed_statements
+from point_query_evidence import POLICIES, count_policies
 
 SETTING = "Database__ReuseTableTotals"
 LEDGER = runpy.run_path(str(ROOT / "scripts/generate-loss-ledger.py"))
@@ -86,8 +89,24 @@ BASELINE = {"tier": "baseline", "reason": None}
 ASSISTED = {"tier": CACHE_ASSISTED, "reason": REMEMBERED_TOTALS_REASON}
 CAPTURED = list(executed_statements((ROOT / "tests/fixtures/honua-remembered-totals.log").read_text()))
 COUNT = 'SELECT COUNT(*)::bigint FROM "public"."bench_points"'
-METADATA = {"servers": ["honua", "geoserver"], "tests": {"pagination": {"cache_tier": "baseline", "selected_scenarios": ["shallow", "deep"]}},
-            "server_tuning": {"honua": {"reuse_table_totals": False, "max_connection_pool_size": 2}}}
+NONCE = "0123456789abcdef" * 2
+EXACT = {"OgcFeatures__NumberMatchedPolicy": "Exact", "Wfs20__NumberMatchedPolicy": "Exact"}
+DEFAULTS = {"OgcFeatures__NumberMatchedPolicy": "OmitWhenExpensive", "Wfs20__NumberMatchedPolicy": "UnknownWhenExpensive"}
+METADATA = {"run_nonce": NONCE, "servers": ["honua", "geoserver"],
+            "tests": {"pagination": {"cache_tier": "baseline", "selected_scenarios": ["shallow", "deep"],
+                                     "page_offsets": {"shallow": 100, "deep": 90000}}},
+            "server_tuning": {"honua": {"reuse_table_totals": False, "max_connection_pool_size": 2,
+                                        "number_matched_policy": "Exact", "wfs_number_matched_policy": "Exact"}}}
+
+
+def without_memo(sql):
+    """The captured page as a server that reuses no totals sends it."""
+    sql = re.sub(r", \(SELECT CASE\n    WHEN NOT .*? AS __honua_total_basis", "", sql, flags=re.DOTALL)
+    return re.sub(r"SELECT COALESCE\(\(SELECT CASE.*? AS remembered\), \((SELECT COUNT\(\*\)::bigint FROM [^)]*)\)\)", r"\1", sql, flags=re.DOTALL)
+
+
+COUNTED_PAGE, COUNTED_SEEK = without_memo(CAPTURED[1]), without_memo(CAPTURED[3])
+PLAIN_PAGE = COUNTED_PAGE.replace(f", ({COUNT}) AS __honua_matched_total", "")
 
 
 def line(pid, text):
@@ -98,22 +117,37 @@ def executed(sql, pid=50):
     return line(pid, "duration: 1.0 ms  execute <unnamed>: " + sql.replace("\n", "\n\t"))
 
 
-def probe_log(routes, requests=4, statements=lambda route, number: executed(COUNT)):
-    """Derived from the server source, not captured from a probe of a running server."""
-    return "".join(line(9, f"geobench table total probe {route} request {number}") + statements(route, number)
-                   for route in routes for number in range(1, requests + 1)) + line(9, "geobench table total probe end/end request 0")
+COUNTED = executed(PLAIN_PAGE) + executed(COUNT)
+
+
+def probe_log(routes, requests=4, statements=lambda route, number: COUNTED, run=NONCE):
+    """Derived from a captured page and the server source, not captured from a probe of a running server."""
+    return "".join(line(9, f"geobench table total probe run {run} {route} request {number}") + statements(route, number)
+                   for route in routes for number in range(1, requests + 1)) + line(9, f"geobench table total probe run {run} end/end request 0")
 
 
 class RunEvidence:
     """The receipts that one benchmark run leaves behind."""
 
-    def write(self, *, reuse=False, metadata=METADATA, log=None, **receipt):
+    def write(self, *, reuse=False, metadata=METADATA, log=None, policies=EXACT, geoserver=None, **receipt):
         routes = evidence.required_routes(metadata)
+        log = probe_log(routes) if log is None else log
+        requested = {"HONUA_PORT": "8081", "HONUA_URL": "http://localhost:8081", "GEOSERVER_URL": "http://127.0.0.1:8082"}
+        with patch.dict(os.environ, requested):
+            urls = {server: evidence.request_urls(metadata, server) for server in ("honua", "geoserver")}
+        common = {"routes": routes, "requests_per_route": 4, "run_nonce": NONCE, "geobench_commit": "c" * 40}
         for name, data in (("benchmark-metadata.json", metadata),
-                           (evidence.RUNTIME, {"services": {"honua": {"image_id": "sha256:a", "reuse_table_totals": reuse}}}),
-                           (evidence.PROBE_RECEIPT, {"routes": routes, "requests_per_route": 4, "honua_image_id": "sha256:a", **receipt})):
+                           (evidence.RUNTIME, {"geobench_commit": "c" * 40, "containers": {"honua": "honua-1"}, "services": {"honua": {
+                               "image_id": "sha256:a", "reuse_table_totals": reuse, "count_policies": policies}}}),
+                           (evidence.GEOSERVER_RUNTIME, {"geobench_commit": "c" * 40, "containers": {"geoserver": "geoserver-1"}}),
+                           (evidence.GEOSERVER_RECEIPT, {**common, "container_id": "geoserver-1", "urls": urls["geoserver"], **(geoserver or {})}),
+                           (evidence.PROBE_RECEIPT, {
+                               **common, "container_id": "honua-1", "urls": urls["honua"], "honua_image_id": "sha256:a",
+                               "count_policies": {route: policies[POLICIES["HONUA_WFS_NUMBER_MATCHED_POLICY" if route.startswith("wfs")
+                                                                           else "HONUA_NUMBER_MATCHED_POLICY"]] for route in routes},
+                               "log_sha256": hashlib.sha256(log.encode()).hexdigest(), **receipt})):
             (self.root / name).write_text(json.dumps(data))
-        (self.root / evidence.PROBE_LOG).write_text(probe_log(routes) if log is None else log)
+        (self.root / evidence.PROBE_LOG).write_text(log)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -144,10 +178,54 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
         for changed in ({"routes": ["pagination/shallow"]}, {"requests_per_route": 2}, {"honua_image_id": "sha256:b"}):
             self.write(**changed)
             self.reason()
-        for name in (evidence.RUNTIME, evidence.PROBE_RECEIPT, evidence.PROBE_LOG):
+        for name in (evidence.RUNTIME, evidence.PROBE_RECEIPT, evidence.PROBE_LOG, evidence.GEOSERVER_RECEIPT, evidence.GEOSERVER_RUNTIME):
             self.write()
             (self.root / name).unlink()
             self.assertIn(name, self.reason())
+
+    def test_receipts_belong_to_one_run(self):
+        self.write()
+        urls = json.loads((self.root / evidence.PROBE_RECEIPT).read_text())["urls"]
+        other_page = {**urls, "pagination/deep": urls["pagination/deep"].replace("90000", "90")}
+        other_host = {route: url.replace("localhost", "example.invalid") for route, url in urls.items()}
+        for changed, message in (({"run_nonce": "f" * 32}, "run_nonce"), ({"container_id": "honua-2"}, "container_id"),
+                                 ({"geobench_commit": "d" * 40}, "geobench_commit"), ({"log_sha256": "0" * 64}, "does not match its receipt"),
+                                 ({"urls": other_page}, "other request URLs"), ({"urls": other_host}, "another host"), ({"urls": {}}, "other request URLs")):
+            with self.subTest(changed=changed):
+                self.write(**changed)
+                self.assertIn(message, self.reason())
+                if message != "does not match its receipt":
+                    self.write(geoserver=changed)
+                    self.reason()
+        # A copied log and receipt, even with a corrected receipt, hold the nonce of their own run.
+        self.write(log=probe_log(evidence.required_routes(METADATA), run="f" * 32))
+        self.assertIn("belongs to another run", self.reason())
+        for metadata in ({**METADATA, "run_nonce": None}, {**METADATA, "run_nonce": "f" * 32}):
+            self.write()
+            self.reason(metadata)
+
+    def test_total_must_come_from_a_count_for_the_page(self):
+        routes = evidence.required_routes(METADATA)
+        page_total = f"({COUNT}) AS __honua_matched_total"
+        for name, answer in {
+            "separate count": COUNTED,
+            "count in a page": executed(COUNTED_PAGE),
+            "count in a seek page": executed(COUNTED_SEEK),
+        }.items():
+            with self.subTest(accepted=name):
+                self.write(log=probe_log(routes, statements=lambda route, number, answer=answer: answer))
+                self.assertEqual(BASELINE, evidence.verify(self.root, METADATA))
+        for name, answer in {
+            "unused count CTE beside a constant": executed(COUNTED_SEEK.replace("page_source.__honua_matched_total", "100000 AS __honua_matched_total")),
+            "constant beside a separate count": executed(COUNTED_PAGE.replace(page_total, "100000 AS __honua_matched_total")) + executed(COUNT),
+            "renamed constant": executed(PLAIN_PAGE.replace(' AS attributes', " AS attributes, 100000 AS total")) + executed(COUNT),
+            "count on another session": executed(PLAIN_PAGE) + executed(COUNT, pid=51),
+            "count without a page": executed(COUNT),
+            "other page layout": COUNTED + executed('SELECT ST_AsBinary("geom"), 100000 AS total FROM "public"."bench_points" LIMIT 100'),
+        }.items():
+            with self.subTest(rejected=name):
+                self.write(log=probe_log(routes, statements=lambda route, number, answer=answer: answer))
+                self.assertIn("request 1", self.reason())
 
     def test_probe_fails_an_image_that_ignores_the_setting(self):
         routes = evidence.required_routes(METADATA)
@@ -164,11 +242,11 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
 
     def test_probe_needs_a_source_count_for_every_request_and_a_repeated_session(self):
         routes = evidence.required_routes(METADATA)
-        filtered = executed(COUNT + ' WHERE "category" = $1')
+        filtered = executed(PLAIN_PAGE) + executed(COUNT + ' WHERE "category" = $1')
         for skipped in range(1, 5):
-            self.write(log=probe_log(routes, statements=lambda route, n, skipped=skipped: filtered if n == skipped else executed(COUNT) * 2))
-            self.assertIn(f"request {skipped} returned a total without a source count", self.reason())
-        self.write(log=probe_log(routes, statements=lambda route, n: executed(COUNT, pid=50 + n)))
+            self.write(log=probe_log(routes, statements=lambda route, n, skipped=skipped: filtered if n == skipped else COUNTED))
+            self.assertIn(f"request {skipped}: returned a total without a source count", self.reason())
+        self.write(log=probe_log(routes, statements=lambda route, n: executed(COUNTED_PAGE, pid=50 + n)))
         self.assertIn("No database session answered", self.reason())
         complete = probe_log(routes)
         for log in ("", complete.replace(" request 3\n", " request 2\n"), complete[:complete.rindex("2026")], probe_log(routes[:1])):
@@ -190,20 +268,27 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
         self.assertEqual("unverified", evidence.verify(self.root, {**METADATA, "tests": {"wmts": {}, "wms-getmap": {}}})["tier"])
 
     def test_resume_needs_the_same_setting_and_proven_results(self):
-        self.assertIsNone(evidence.check_resume(self.root, False))
+        self.assertIsNone(evidence.check_resume(self.root, False, {}))
         (self.root / "honua-pagination-run1.json").write_text("{}")
         self.write()
-        self.assertEqual("sha256:a", evidence.check_resume(self.root, False))
+        exact = dict.fromkeys(POLICIES, "Exact")
+        self.assertEqual("sha256:a", evidence.check_resume(self.root, False, exact))
+        for name in POLICIES:
+            with self.assertRaisesRegex(ValueError, "fresh result directory"):
+                evidence.check_resume(self.root, False, {**exact, name: ""})
+        # The matching GeoServer requests may come later in the run.
+        (self.root / evidence.GEOSERVER_RECEIPT).unlink()
+        self.assertEqual("sha256:a", evidence.check_resume(self.root, False, exact))
         with self.assertRaisesRegex(ValueError, "fresh result directory"):
-            evidence.check_resume(self.root, True)
+            evidence.check_resume(self.root, True, exact)
         self.write(reuse=True)
         with self.assertRaisesRegex(ValueError, "cannot be resumed"):
-            evidence.check_resume(self.root, False)
+            evidence.check_resume(self.root, False, exact)
         self.write(log="")
         with self.assertRaisesRegex(ValueError, "cannot be resumed"):
-            evidence.check_resume(self.root, False)
+            evidence.check_resume(self.root, False, exact)
 
-    def probe(self, *, statements=lambda route, number: executed(COUNT), restored="-1", **options):
+    def probe(self, *, statements=lambda route, number: COUNTED, restored="-1", metadata=METADATA, total=100000, **options):
         calls, log = [], []
         state = {"threshold": "-1", "shown": 0}
 
@@ -216,18 +301,88 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
             if args[-1].startswith("SHOW"):
                 state["shown"] += 1
                 return "-1" if state["shown"] == 1 else restored
-            mark = re.search(r"'(geobench table total probe (\S+) request (\d+))'", args[-1])
+            mark = re.search(r"'(geobench table total probe run [0-9a-f]{32} (\S+) request (\d+))'", args[-1])
             if mark:
                 log.append(line(9, mark[1]))
                 state["request"] = mark[2], int(mark[3])
             return ""
 
-        with patch.object(evidence, "run", run), patch.object(evidence, "fetch", lambda url: log.append(statements(*state["request"]))):
+        def urlopen(request, timeout):
+            log.append(statements(*state["request"]))
+            return self.response(total)
+
+        with patch.object(evidence, "run", run), patch.object(evidence.urllib.request, "urlopen", urlopen):
             try:
-                evidence.probe(self.root, METADATA, **options)
+                evidence.probe(self.root, metadata, **options)
             finally:
                 self.calls = calls
         return calls
+
+    @staticmethod
+    def response(total):
+        body = {"type": "FeatureCollection", "features": [{}], **({} if total is None else {"numberMatched": total})}
+        response = io.BytesIO(json.dumps(body).encode())
+        response.status = 200
+        return response
+
+    def test_default_compose_policies_pass_without_a_total(self):
+        compose = (ROOT / "docker-compose.yml").read_text()
+        defaults = count_policies([f"{name}={value}" for name, value in re.findall(r'^      (\w+__NumberMatchedPolicy): "\$\{\w+:-(\w+)\}"$', compose, re.MULTILINE)])
+        self.assertEqual(DEFAULTS, defaults)
+        metadata = copy.deepcopy(METADATA)
+        metadata["server_tuning"]["honua"].update(evidence.requested_policies({}))
+        metadata["tests"]["wfs-getfeature"] = {"cache_tier": "baseline", "selected_scenarios": ["base"]}
+        routes = evidence.required_routes(metadata)
+        page = executed(PLAIN_PAGE)
+        self.write(policies=defaults, metadata=metadata, log=probe_log(routes, statements=lambda route, number: page))
+        for total in (None, "unknown"):
+            with self.subTest(total=total):
+                (self.root / evidence.PROBE_RECEIPT).unlink()
+                self.probe(statements=lambda route, number: page, total=total, metadata=metadata)
+                receipt = json.loads((self.root / evidence.PROBE_RECEIPT).read_text())
+                self.assertEqual({"pagination/shallow": "OmitWhenExpensive", "pagination/deep": "OmitWhenExpensive",
+                                  "wfs-getfeature/base": "UnknownWhenExpensive"}, receipt["count_policies"])
+                self.assertEqual(BASELINE, evidence.verify(self.root, metadata))
+        with self.assertRaisesRegex(ValueError, "A total under the OmitWhenExpensive count policy"):
+            self.probe(statements=lambda route, number: page, total=100000, metadata=metadata)
+        for statements, message in ((lambda route, number: page + executed(CAPTURED[0]), "must not reuse totals"),
+                                    (lambda route, number: executed(COUNTED_PAGE), "count policy leaves out"),
+                                    (lambda route, number: "", "without a source page")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.probe(statements=statements, total=None, metadata=metadata)
+
+    def test_container_policy_must_be_known_and_match_the_request(self):
+        for policies, message in ((DEFAULTS, "requested"), ({**EXACT, "OgcFeatures__NumberMatchedPolicy": "Estimated"}, "Unsupported")):
+            self.write(policies=policies)
+            self.assertIn(message, self.reason())
+        self.write()
+        runtime = json.loads((self.root / evidence.RUNTIME).read_text())
+        runtime["services"]["honua"]["count_policies"] = {}
+        (self.root / evidence.RUNTIME).write_text(json.dumps(runtime))
+        self.assertIn("missing", self.reason())
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.probe()
+        self.write()
+        with self.assertRaisesRegex(ValueError, "No exact total"):
+            self.probe(total=None)
+
+    def test_geoserver_receives_the_same_requests(self):
+        self.write()
+        (self.root / evidence.GEOSERVER_RECEIPT).unlink()
+        self.assertIn(evidence.GEOSERVER_RECEIPT, self.reason())
+        sent = []
+
+        def urlopen(request, timeout):
+            sent.append(request.full_url)
+            return self.response(None)
+
+        with patch.object(evidence.urllib.request, "urlopen", urlopen), patch.object(evidence, "run", side_effect=AssertionError("traced")):
+            evidence.match_requests(self.root, METADATA)
+        self.assertEqual([100] * 4 + [90000] * 4, [int(re.search(r"startIndex=(\d+)", url)[1]) for url in sent])
+        self.assertEqual(BASELINE, evidence.verify(self.root, METADATA))
+        # A run without GeoServer needs no such receipt.
+        (self.root / evidence.GEOSERVER_RECEIPT).unlink()
+        self.assertEqual(BASELINE, evidence.verify(self.root, {**METADATA, "servers": ["honua"]}))
 
     def test_probe_traces_each_request_and_restores_logging(self):
         self.write()
@@ -242,7 +397,7 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
     def test_probe_stops_the_run_on_any_gap(self):
         self.write()
         with self.assertRaisesRegex(ValueError, "without a source count"):
-            self.probe(statements=lambda route, number: "")
+            self.probe(statements=lambda route, number: executed(PLAIN_PAGE))
         self.assertIn("ALTER SYSTEM SET log_min_duration_statement='-1'", [args[-1] for args in self.calls])
         with self.assertRaisesRegex(ValueError, "not restored"):
             self.probe(restored="0")
@@ -255,7 +410,7 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
     def test_runner_checks_before_metadata_and_probes_before_load(self):
         script = (ROOT / "scripts/run-benchmark.sh").read_text()
         order = [script.index(text) for text in ("table_total_evidence.py\" check-resume", "\nwrite_run_metadata\n", "capture-runtime.py\" --server",
-                                                 "table_total_evidence.py\" probe", "[3/4] Running benchmarks")]
+                                                 "table_total_evidence.py\" probe", "table_total_evidence.py\" match-requests", "[3/4] Running benchmarks")]
         self.assertEqual(sorted(order), order)
         database = (ROOT / "docker-compose.yml").read_text().partition("  postgis-honua:")[2].partition("  postgis-geoserver:")[0]
         # A command-line value would override ALTER SYSTEM.
@@ -335,6 +490,26 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
             self.assertEqual(["FAIL"] * expected, [severity for severity, _ in findings], (requested, actual, tier))
         self.assertIn("audit_table_totals(findings, results_dir, metadata, servers)", (ROOT / "scripts/audit-fairness.py").read_text())
 
+    def test_report_is_invalid_without_the_evidence_or_with_another_tier(self):
+        summary = {"metrics": {}}
+        aggregated = {"honua": {"pagination": {"deep": {"rps": 1.0, "p95": 1.0}}}}
+        assisted = copy.deepcopy(METADATA)
+        assisted["tests"]["pagination"]["cache_tier"] = CACHE_ASSISTED
+        for metadata, broken, expected in ((METADATA, False, True), (METADATA, True, False), (assisted, False, False)):
+            with self.subTest(broken=broken, expected=expected):
+                self.write(metadata=metadata)
+                if broken:
+                    (self.root / evidence.PROBE_LOG).unlink()
+                for name in ("honua-pagination-run1.json", "geoserver-pagination-run1.json"):
+                    (self.root / name).write_text(json.dumps(summary))
+                with patch.dict(REPORT["generate_report"].__globals__, {
+                        "collect_results": lambda *_: (aggregated, {}), "file_failures": lambda *_, **__: [],
+                        "verified_tile_cache_tiers": lambda *_: {}}):
+                    REPORT["generate_report"](str(self.root), str(self.root / "report.md"), 1)
+                report = json.loads((self.root / "report.json").read_text())
+                self.assertIs(expected, report["valid"], report["invalid_runs"])
+                self.assertEqual([] if expected else ["honua-table-total-reuse"], list(report["invalid_runs"]))
+
     def test_runner_records_the_setting_and_its_tier(self):
         script = (ROOT / "scripts/run-benchmark.sh").read_text()
         body = script[script.index("write_run_metadata() {"):script.index("# ─── Main loop")]
@@ -358,6 +533,10 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
                 metadata = json.loads((Path(temp) / "benchmark-metadata.json").read_text())
                 reuse = value == "true"
                 self.assertIs(metadata["server_tuning"]["honua"]["reuse_table_totals"], reuse)
+                self.assertRegex(metadata["run_nonce"], r"\A[0-9a-f]{32}\Z")
+                self.assertEqual({"shallow": 100, "medium": 10000, "deep": 90000}, metadata["tests"]["pagination"]["page_offsets"])
+                self.assertEqual(("OmitWhenExpensive", "UnknownWhenExpensive"),
+                                 tuple(metadata["server_tuning"]["honua"][key] for key in ("number_matched_policy", "wfs_number_matched_policy")))
                 self.assertEqual(tier, metadata["tests"]["pagination"]["cache_tier"])
                 self.assertEqual(REMEMBERED_TOTALS_REASON if reuse else None, metadata["tests"]["pagination"].get("cache_tier_reason"))
                 self.assertEqual("native_tile_delivery", metadata["tests"]["wmts"]["cache_tier"])

@@ -565,10 +565,10 @@ POINT_NATIVE_COLUMNS = ''.join(
         ('id', 'feature_name', 'category', 'status', 'priority', 'population', 'country_code', 'description')))
 
 
-def is_pinned_point_projection(projection, total):
-    """Match every outer column of a point page. The total is the raw text after the attributes."""
+def is_pinned_point_projection(projection, total=None):
+    """Match every outer column of a point page. The total is the raw text after the attributes, if there is one."""
     sql = one_line(projection)
-    suffix = f' AS attributes, {total}{POINT_NATIVE_COLUMNS}'
+    suffix = f' AS attributes{f", {total}" if total else ""}{POINT_NATIVE_COLUMNS}'
     head = sql.removeprefix(HONUA_TOTAL_TAG).removeprefix('SELECT').lstrip()
     geometry, separator, attributes = head.removesuffix(suffix).partition(' AS geometry, ')
     return (sql.startswith('SELECT ') and head.endswith(suffix) and bool(separator) and
@@ -945,7 +945,7 @@ def calls_foreign_function(statement):
 
 # The harness writes these lines with RAISE LOG while it traces statements.
 SOURCE_OID = re.compile(r'LOG:\s+geobench source table (?P<table>\w+) has OID (?P<oid>\d+)$', re.MULTILINE)
-PROBE_MARK = re.compile(rf'{HEADER.pattern}LOG:\s+geobench table total probe (?P<route>[\w-]+/[\w-]+) request (?P<number>\d+)$', re.MULTILINE)
+PROBE_MARK = re.compile(rf'{HEADER.pattern}LOG:\s+geobench table total probe run (?P<run>[0-9a-f]{{32}}) (?P<route>[\w-]+/[\w-]+) request (?P<number>\d+)$', re.MULTILINE)
 PROBE_END = 'end/end'
 STORED_TOTAL = re.compile(r"Parameters: \$1 = '(?P<oid>\d+)', \$2 = '(?P<pid>\d+) (?P<snapshot>\d+:\d+:[\d,]*) \d+'", re.IGNORECASE)
 
@@ -1010,23 +1010,90 @@ def reads_unfiltered_page(statement, tokens):
             any(tokens[-len(page):] == page and sql.endswith(suffixes) for page, suffixes in HONUA_SEEK_LAYOUTS))
 
 
-def validate_total_probe(trace, routes, requests):
-    """Require a source count for every identical request, twice or more on one database session."""
+def page_supplies_total(statement, sources):
+    """Whether one unfiltered page counts the table for its own total column. None when the statement is no such page.
+
+    The page must have the pinned source and outer columns. An unused count
+    beside a constant or renamed total is rejected, as in a feature campaign.
+    """
+    tokens = query_tokens(statement)
+    has_total = any(value == MATCHED_TOTAL for _, value in tokens)
+    if not has_total and not reads_unfiltered_page(statement, tokens):
+        if query_functions(tokens) & GEOMETRY_ENCODERS and any(value in {name for _, name in sources} for _, value in tokens):
+            raise ValueError('Unexpected Honua page layout')
+        return None
+    if SKIPPED_ROWS_OFFSET.search(statement):
+        statement = fold_aggregate_skipping_count(statement, sources)
+        tokens = query_tokens(statement)
+    projection_relations(statement, tokens, 'baseline')
+    if not has_total:
+        sql = one_line(statement)
+        ends = [suffix for _, suffixes in HONUA_SEEK_LAYOUTS for suffix in suffixes if sql.endswith(suffix)]
+        page = UNFILTERED_PAGE.search(sql)
+        if page and page.end() == len(sql):
+            ends.append(page[0])
+        if not ends or not is_pinned_point_projection(sql.removesuffix(ends[0])):
+            raise ValueError('Unexpected Honua page projection without a total')
+    return has_total
+
+
+def check_counted_request(records, sources):
+    """Require a page whose total PostgreSQL counted. Return the database sessions that did both.
+
+    Honua reads the page and any separate count of one request on one session.
+    """
+    counts = {backend for backend, statement in records if whole_table_count(statement, sources)}
+    pages = [(backend, page_supplies_total(statement, sources)) for backend, statement in records]
+    pages = [(backend, own_count) for backend, own_count in pages if own_count is not None]
+    if not pages:
+        raise ValueError('ran without a pinned source page')
+    if not all(own_count or backend in counts for backend, own_count in pages):
+        raise ValueError('returned a total without a source count on the session of its page')
+    return {backend for backend, _ in pages}
+
+
+def check_uncounted_request(records, sources):
+    """Require a page read of the source that carries no total. Its columns are not pinned."""
+    names = {name for _, name in sources}
+    pages = 0
+    for _, statement in records:
+        tokens = query_tokens(statement)
+        values = {value for _, value in tokens}
+        if MATCHED_TOTAL in values or 'honua_exact_total' in values:
+            raise ValueError('read a total that the count policy leaves out')
+        pages += tokens[:1] == [('word', 'select')] and ('word', 'limit') in tokens and bool(names & values)
+    if not pages:
+        raise ValueError('ran without a source page')
+
+
+def validate_total_probe(trace, run, routes, requests):
+    """Check every probe request of one run. routes maps each route to whether its responses hold an exact total.
+
+    With a total, each request needs a source count for its own page, and one
+    database session must answer the route at least twice. Without one, each
+    request needs a page that carries no total. Neither may use a kept total.
+    """
     marks = list(PROBE_MARK.finditer(trace))
     expected = [(route, number) for route in routes for number in range(1, requests + 1)]
     if not routes or requests < 2 or [(m['route'], int(m['number'])) for m in marks] != [*expected, (PROBE_END, 0)]:
         raise ValueError('Table total probe log does not hold every planned request')
+    if {mark['run'] for mark in marks} != {run}:
+        raise ValueError('Table total probe log belongs to another run')
     if any(may_use_kept_total(statement) for statement in executed_statements(trace)):
         raise ValueError(REUSE_NOT_ALLOWED)
-    sessions = {route: Counter() for route in routes}
+    sources = {('public', 'bench_points')}
+    sessions = {route: Counter() for route, exact in routes.items() if exact}
     for (route, number), start, end in zip(expected, marks, marks[1:], strict=False):
-        counted = {backend for backend, statement in executed_records(trace[start.end():end.start()])
-                   if whole_table_count(statement, {('public', 'bench_points')})}
-        if not counted:
-            raise ValueError(f'{route} request {number} returned a total without a source count')
-        sessions[route].update(counted)
-    for route, counts in sessions.items():
-        if max(counts.values()) < 2:
+        records = list(executed_records(trace[start.end():end.start()]))
+        try:
+            if routes[route]:
+                sessions[route].update(check_counted_request(records, sources))
+            else:
+                check_uncounted_request(records, sources)
+        except ValueError as exc:
+            raise ValueError(f'{route} request {number}: {exc}') from exc
+    for route, answered in sessions.items():
+        if max(answered.values()) < 2:
             raise ValueError(f'No database session answered {route} twice')
 
 

@@ -689,8 +689,10 @@ write_run_metadata() {
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON, tile_cache_tiers
 from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
 from point_query_evidence import query_env
+from table_total_evidence import page_offsets, requested_policies
 import json
 import os
+import secrets
 import sys
 
 output_path = sys.argv[1]
@@ -775,6 +777,8 @@ for test in tests:
             entry["vus"] = int(os.environ.get(vus_env, vus_default))
         if scenarios_env:
             entry["selected_scenarios"] = csv_values(scenarios_env, scenarios_default)
+    if test == "pagination":
+        entry["page_offsets"] = page_offsets(entry["selected_scenarios"], os.environ)
     if test in ("wcs", "cog-export"):
         entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
         entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
@@ -810,7 +814,14 @@ for test in tests:
         entry["point_query_env"] = {name: os.environ.get(name) for name in controls}
     test_metadata[test] = entry
 
+# A resumed run keeps its nonce, so its receipts stay valid until they are replaced.
+run_nonce = None
+if os.path.exists(output_path):
+    with open(output_path) as f:
+        run_nonce = json.load(f).get("run_nonce")
+
 metadata = {
+    "run_nonce": run_nonce or secrets.token_hex(16),
     "servers": os.environ.get("GEOBENCH_SERVERS", "").split(),
     "runs": int(os.environ.get("GEOBENCH_RUNS", "0")),
     "audit_shapes": int(os.environ.get("GEOBENCH_AUDIT_SHAPES", "0")),
@@ -844,7 +855,7 @@ metadata = {
             "response_caching_enabled": False,
             "reuse_table_totals": reuse_table_totals,
             "rate_limiting_enabled": False,
-            "number_matched_policy": os.environ.get("HONUA_NUMBER_MATCHED_POLICY", "OmitWhenExpensive"),
+            **requested_policies(os.environ),
         },
         "geoserver": {
             "logging_profile": GEOSERVER_LOGGING_PROFILE,
@@ -973,6 +984,9 @@ for server in "${SERVERS[@]}"; do
   if [ "${server}" = honua ]; then
     HONUA_URL="http://localhost:${HONUA_PORT:-8081}" python3 "${SCRIPT_DIR}/table_total_evidence.py" probe \
       --results-dir "${RESULTS_DIR}" --resumed-image "${RESUMED_HONUA_IMAGE}"
+  elif [ "${server}" = geoserver ] && [[ " ${SERVERS[*]} " == *" honua "* ]]; then
+    # The same requests, without tracing, so both servers start the load after equal traffic.
+    python3 "${SCRIPT_DIR}/table_total_evidence.py" match-requests --results-dir "${RESULTS_DIR}"
   fi
   start_diagnostics_monitor "${server}"
 

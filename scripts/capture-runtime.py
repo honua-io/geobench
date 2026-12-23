@@ -76,6 +76,8 @@ def main():
         "load_generator_local": not (os.environ.get("GEOBENCH_GENERATOR_HOST")
                                      or os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST")),
         "services": services,
+        # Kept apart from the services, which must match between runs of one deployment.
+        "containers": containers,
     }
     args.output.write_text(json.dumps(receipt, indent=2) + "\n")
 

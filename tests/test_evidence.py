@@ -44,7 +44,8 @@ class EvidenceTests(unittest.TestCase):
             (directory / "honua-attribute-filter-run1.json").write_text(json.dumps(self.data))
             (directory / "honua-runtime.json").write_text(json.dumps({"services": {}}))
             report.generate_report(temp, str(directory / "report.md"), 1, ["honua"])
-            self.assertNotIn("INVALID / INCOMPLETE", (directory / "report.md").read_text())
+            # The run has no evidence about remembered totals, which is the only reason listed.
+            self.assertEqual(["honua-table-total-reuse"], list(json.loads((directory / "report.json").read_text())["invalid_runs"]))
 
     def test_diagnostic_projection_uses_configured_public_id_field(self):
         audit = runpy.run_path(str(ROOT / "scripts" / "response-shape-audit.py"))
@@ -172,7 +173,8 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(not invalid, bool(scenarios))
                 report.generate_report(temp, str(directory / "report.md"), 1, ["honua"])
                 result = json.loads((directory / "report.json").read_text())
-                self.assertEqual(not invalid, result["valid"])
+                # Included measurements also need evidence about remembered totals, which this run lacks.
+                self.assertEqual({path.name} if invalid else {"honua-table-total-reuse"}, set(result["invalid_runs"]))
 
     def test_malformed_metric_objects_produce_invalid_reports(self):
         report = load_script("generate-report")

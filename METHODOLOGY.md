@@ -170,13 +170,23 @@ roles answer different questions and must be published separately.
   - The feature check also needs one count of the whole table for each request that asks for its total.
   - `run-benchmark.sh` compares the requested setting with the one the container received, then probes
     Honua before the load. The probe turns on statement logging and sends each measured request for a
-    whole-table total more often than Honua has pooled connections, so one session answers at least two.
-    It requires a source count for every request and rejects any use of a remembered total. A failed or
-    incomplete probe stops the run. The log and receipt stay with the results. GeoServer has no such
-    setting and gets no probe, so Honua receives these few extra requests before its warmup.
+    whole-table page more often than Honua has pooled connections. Any use of a remembered total, or a
+    failed or incomplete probe, stops the run.
+  - The count policy that the container received decides what the probe expects, and the receipt records
+    it for each route in `count_policies`. Under `Exact`, each response needs an exact total, and PostgreSQL
+    must count the table for that page: in the page statement or on the same database session. One session
+    must answer each route at least twice. Under `OmitWhenExpensive` (OGC API Features) and
+    `UnknownWhenExpensive` (WFS), which are the `docker-compose.yml` defaults, no response may hold a total
+    and each request needs a page read that carries none. Such rows measure pages without totals.
+  - Each run has a random nonce. The receipt and the log markers hold it, and the receipt also holds the
+    container ID, the harness commit, the request URLs and the SHA-256 of the log. Replay checks all of them.
+  - GeoServer receives the same number of matching requests before its load, without statement logging. Its
+    receipt is `geoserver-table-total-requests.json`. Honua's requests run with statement logging on, which
+    is restored before the load.
   - Reports, the fairness audit and the loss ledger take the tier from those receipts, not from the
     requested setting. Without valid receipts the tier is `unverified`. Honua's losses are then listed
-    and its leads and near-ties are `diagnostic`. This includes archives that predate the probe.
+    and its leads and near-ties are `diagnostic`, and the report is not valid. This includes archives that
+    predate the probe.
     Tile, WCS and COG export tracks request no table total and need no probe.
   - A run cannot resume Honua results that were measured with another setting or image, or without valid
     receipts.
