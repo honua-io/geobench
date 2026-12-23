@@ -647,6 +647,13 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['count_capable_queries']} Honua exact-total statements "
                                    "may reuse a session total, the log does not show which scanned the source "
                                    f"({source_receipt['remembered_total_stores']} totals stored)")
+            if "aggregate_skipping_count_queries" in source_receipt:
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['aggregate_skipping_count_queries']} Honua exact totals scanned every row "
+                                   "but skipped the aggregate for most, "
+                                   f"{source_receipt['count_capable_aggregate_skipping_queries']} more may instead reuse a session total")
+            if "count_plan_probes" in source_receipt:
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['count_plan_probes']} Honua count plan probes and "
+                                   f"{source_receipt['count_index_lookups']} index lookups, which read no features")
         except (OSError, ValueError, KeyError, TypeError):
             failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
         replay_wms = manifest.get("protocol") == "wms" and manifest.get("mode") == "comparison"

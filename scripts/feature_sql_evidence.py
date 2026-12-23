@@ -16,6 +16,10 @@ TOKEN = re.compile(
     r'|(?P<punct>[.(),;])', re.DOTALL)
 
 
+def one_line(sql):
+    return ' '.join(sql.split())
+
+
 def executed_records(trace):
     """Read PostgreSQL duration-log executions, excluding parse/bind/DETAIL messages."""
     current = []
@@ -661,7 +665,7 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
 # These exact fragments are folded back into the plain count they replace, so
 # every page and projection check below still applies to the rest of the SQL.
 REMEMBERED_TOTAL_MARKERS = ('honua.table_total_', '__honua_total_basis')
-STORE_REMEMBERED_TOTAL = ' '.join("""
+STORE_REMEMBERED_TOTAL = one_line("""
     SELECT pg_catalog.set_config(pg_catalog.concat('honua.table_total_', $1::pg_catalog.text), $2, false)
     WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL
       AND EXISTS (
@@ -669,8 +673,9 @@ STORE_REMEMBERED_TOTAL = ' '.join("""
             WHERE r.oid = $1::pg_catalog.oid
               AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
               AND storage.amname = 'heap'
-              AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= 262144)""".split())
+              AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= 262144)""")
 MATCHED_TOTAL = '__honua_matched_total'
+EXACT_TOTAL_START = 'honua_exact_total(total_rows) AS MATERIALIZED ('
 
 
 # The log holds the same SQL whether PostgreSQL ran the fallback count or not,
@@ -751,6 +756,111 @@ def fold_unfiltered_page(sql, count, remembered, basis):
     return replace_once(sql, lead + remembered + column + basis, lead + count + column)
 
 
+# Newer Honua servers can count a whole table with a scan that skips the
+# aggregate for most rows. OFFSET still reads each skipped row in the same
+# statement, and the plain count runs when no row follows them. The bound number
+# only sets how many rows skip. The server picks the column of a single-column
+# btree index, so only the ones the dataset generators create are allowed.
+COUNTING_COLUMNS = {
+    ('public', 'bench_points'): ('id', 'category', 'status', 'temperature', 'feature_name'),
+    ('public', 'bench_parcels'): ('id', 'category', 'country_code', 'feature_name'),
+    ('public', 'bench_roads'): ('id', 'category', 'country_code'),
+    ('public', 'bench_admin_boundaries'): ('id', 'category', 'country_code'),
+}
+SKIPPED_ROWS_OFFSET = re.compile(r'\bOFFSET\s+\$\d+\s*::', re.IGNORECASE)
+BIND = re.compile(rf'{TOKEN.pattern}|\$(?P<bind>\d+)', re.DOTALL)
+
+# The planner check that precedes such a scan reads no table rows.
+COUNT_PLAN_PROBE = 'EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM '
+COUNT_INDEX_LOOKUP = one_line("""
+    SELECT a.attname::pg_catalog.text
+    FROM pg_catalog.pg_index i
+    JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+    JOIN pg_catalog.pg_am m ON m.oid = x.relam
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+    WHERE i.indrelid = pg_catalog.to_regclass($1) AND x.relname = $2 AND m.amname = 'btree' AND i.indnatts = 1""")
+COUNT_INDEX_LOOKUP_START = 'SELECT a.attname::pg_catalog.text FROM pg_catalog.pg_index '
+
+
+def count_planning_kind(statement, tokens, sources, honua_profile):
+    """Classify the pinned planner check. Reject its variants and any use by the other server."""
+    sql = ' '.join(statement.split())
+    if tokens[0] == ('word', 'explain'):
+        if honua_profile is None:
+            if sql.lower().startswith(COUNT_PLAN_PROBE.lower()):
+                raise ValueError('Unexpected Honua count plan probe')
+            return None
+        if sql not in {f'{COUNT_PLAN_PROBE}"{schema}"."{name}"' for schema, name in sources}:
+            raise ValueError('Unexpected EXPLAIN in a Honua trace')
+        return 'plan'
+    if sql.startswith(COUNT_INDEX_LOOKUP_START):
+        if honua_profile is None or sql != COUNT_INDEX_LOOKUP:
+            raise ValueError('Unexpected Honua counting index lookup')
+        return 'index'
+    return None
+
+
+def skips_aggregate(statement, tokens, source_names, honua_profile):
+    functions = query_functions(tokens)
+    if 'count' not in functions:
+        return False
+    if 'num_nonnulls' in functions or SKIPPED_ROWS_OFFSET.search(statement):
+        return True
+    # Every other pinned Honua count is COUNT(*), whose star is not a token.
+    # A renamed aggregate argument must not pass as a plain count.
+    return (honua_profile is not None and any(value in source_names for _, value in tokens) and
+            any(token[1] == 'count' and tokens[index + 1] == ('punct', '(') and tokens[index + 2] != ('punct', ')')
+                for index, token in enumerate(tokens[:-2])))
+
+
+def binds(sql):
+    return [int(match['bind']) for match in BIND.finditer(sql) if match['bind']]
+
+
+def aggregate_skipping_count(table, columns):
+    names = '|'.join(map(re.escape, columns))
+    source = re.escape(table)
+    return re.compile(
+        r'SELECT CASE WHEN tail\.remaining > 0 THEN \$(?P<rows>[1-9]\d*)::pg_catalog\.int8 \+ tail\.remaining '
+        rf'ELSE \(SELECT COUNT\(\*\)::bigint FROM {source}\) END '
+        rf'FROM \(SELECT COUNT\(pg_catalog\.num_nonnulls\(rest\."(?P<column>{names})"\)\) AS remaining '
+        rf'FROM \(SELECT "(?P=column)" FROM {source} OFFSET \$(?P=rows)::pg_catalog\.int8\) AS rest\) AS tail')
+
+
+def fold_aggregate_skipping_count(statement, sources):
+    """Return the same SQL with one pinned aggregate-skipping scan as the plain count it replaces."""
+    sql = ' '.join(statement.split())
+    if lexemes(sql) == lexemes(statement):
+        for source in sorted(sources & COUNTING_COLUMNS.keys()):
+            table = '"{}"."{}"'.format(*source)
+            count = f'SELECT COUNT(*)::bigint FROM {table}'
+            scan = aggregate_skipping_count(table, COUNTING_COLUMNS[source]).search(sql)
+            if not scan:
+                continue
+            rows = int(scan['rows'])
+            before, after = sql[:scan.start()], sql[scan.end():]
+            # The server binds the skipped rows where the scan appears. Take that
+            # position out again so the page checks see their own bind numbers.
+            if max(binds(before), default=0) != rows - 1 or min(binds(after), default=rows + 1) <= rows:
+                break
+            if replace_once(sql, scan[0], count) is None:
+                break
+            after = BIND.sub(lambda match: f"${int(match['bind']) - 1}" if match['bind'] else match[0], after)
+            folded = before + count + after
+            if any(marker in folded for marker in REMEMBERED_TOTAL_MARKERS):
+                return fold_remembered_total(folded, sources)
+            if folded == count:
+                return folded
+            if source == ('public', 'bench_points'):
+                # The exact-total check pins the rest of a seek page and its projection.
+                seek = f'{EXACT_TOTAL_START}{count})'
+                page = replace_once(folded, seek, seek) or fold_unfiltered_page(folded, count, count, '')
+                if page:
+                    return page
+            break
+    raise ValueError('Unexpected Honua aggregate-skipping count')
+
+
 def fold_remembered_total(statement, sources):
     """Return the equivalent plain-count SQL for one pinned remembered-total statement."""
     sql = ' '.join(statement.split())
@@ -761,9 +871,8 @@ def fold_remembered_total(statement, sources):
                 return count
             if (schema, name) != ('public', 'bench_points'):
                 continue
-            seek = 'honua_exact_total(total_rows) AS MATERIALIZED ('
-            if seek in sql:
-                folded = replace_once(sql, seek + remembered + ')', seek + count + ')')
+            if EXACT_TOTAL_START in sql:
+                folded = replace_once(sql, f'{EXACT_TOTAL_START}{remembered})', f'{EXACT_TOTAL_START}{count})')
                 total = f'page_source.{MATCHED_TOTAL}'
                 folded = folded and replace_once(folded, total + basis, total)
             else:
@@ -811,11 +920,17 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
     source_names = {table[-1] for table in sources}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
     count_capable = remembered_total_stores = 0
+    skipping_counts = count_capable_skipping = 0
+    count_planning = Counter()
     native_points = False
     observed = set()
     missing = set(required_tables)
     for statement in executed_statements(trace):
         tokens = query_tokens(statement)
+        planning = count_planning_kind(statement, tokens, sources, honua_profile) if tokens else None
+        if planning:
+            count_planning[planning] += 1
+            continue
         if not tokens or tokens[0] != ('word', 'select'):
             continue
         if honua_profile is not None and ' '.join(statement.split()) == STORE_REMEMBERED_TOTAL:
@@ -823,9 +938,16 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             remembered_total_stores += 1
             continue
         remembered = mentions_remembered_total(statement, tokens, source_names)
-        if remembered:
+        if remembered and honua_profile is None:
+            raise ValueError('Unexpected Honua remembered table total')
+        skipping = skips_aggregate(statement, tokens, source_names, honua_profile)
+        if skipping:
             if honua_profile is None:
-                raise ValueError('Unexpected Honua remembered table total')
+                raise ValueError('Unexpected Honua aggregate-skipping count')
+            # This also folds a remembered total around the scan.
+            statement = fold_aggregate_skipping_count(statement, sources)
+            tokens = query_tokens(statement)
+        elif remembered:
             statement = fold_remembered_total(statement, sources)
             tokens = query_tokens(statement)
         if (honua_profile is not None and 'current_setting' in query_functions(tokens) and
@@ -856,13 +978,16 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
                 missing.difference_update(tables)
         if remembered:
             count_capable += 1
+            count_capable_skipping += skipping
+        elif skipping:
+            skipping_counts += 1
         elif 'count' in functions and tables and tables <= sources:
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
                 bounded_count_probes += 1
     if not require_counts and not feature_queries:
         raise ValueError('SQL trace requires executed source feature projections')
-    counted = source_counts or remembered_total_stores
+    counted = source_counts or skipping_counts or remembered_total_stores
     if not feature_queries or (require_counts and not (counted or count_capable)):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
     if require_counts and not counted:
@@ -881,6 +1006,12 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         result['count_capable_queries'] = count_capable
         result['remembered_total_stores'] = remembered_total_stores
         result['remembered_total_resolution'] = REMEMBERED_TOTAL_RESOLUTION
+    if skipping_counts or count_capable_skipping:
+        result['aggregate_skipping_count_queries'] = skipping_counts
+        result['count_capable_aggregate_skipping_queries'] = count_capable_skipping
+    if count_planning:
+        result['count_plan_probes'] = count_planning['plan']
+        result['count_index_lookups'] = count_planning['index']
     if change_feed_reads:
         result['background_change_feed_reads'] = change_feed_reads
     plans, parallel = source_plan_shapes(trace)

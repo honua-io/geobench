@@ -154,6 +154,10 @@ roles answer different questions and must be published separately.
   memo is a PostgreSQL session setting written by Honua, not an added cache product. These rows are
   currently listed under the `Baseline` tier. Read unfiltered
   total timings as warmed, read-only behavior. Filtered counts do not use it.
+- Newer Honua versions may also compute an exact, unfiltered table total with a scan that skips the
+  aggregate work for most rows. The previous total is only a starting hint for how many rows to skip.
+  The same statement still scans every row, and the total never comes from stored state. This is not
+  a result cache.
 - Cache-assisted spatial/render rows require an explicit run-time override. This prevents a
   high-cardinality spatial response cache from accidentally being published as a baseline result.
 - A local Redis or MinIO sidecar is valid only as a separate `Cache-Assisted Product Track`,

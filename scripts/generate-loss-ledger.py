@@ -633,8 +633,8 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- Positive gap means the competitor is better for that metric.",
         "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
-        "- `diagnostic` rows have different tile cache tiers on the two servers, confirmed by sampled response headers. "
-        "They have no winner or gap. Error rates are always compared.",
+        ("- `diagnostic` rows have different tile cache tiers on the two servers, confirmed by sampled response headers. "
+         "They have no winner or gap. Error rates are always compared."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

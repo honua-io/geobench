@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_evidence import report
 from feature_sql_evidence import (
+    COUNTING_COLUMNS,
     EXACT_TOTAL_SEEK_PAGE,
     GUARDED_SEEK_PAGE,
     HONUA_PAGE_SELECT,
@@ -462,6 +464,186 @@ class RememberedTotalTests(unittest.TestCase):
             result = report(temp, manifest, [attempt])
             self.assertFalse([value for value in result['failures'] if 'source-query' in value])
             self.assertIn('4 Honua exact-total statements may reuse a session total', (Path(temp) / 'report.md').read_text())
+
+
+FIXTURE = (Path(__file__).parent / 'fixtures' / 'honua-aggregate-skipping-counts.log').read_text()
+PROBE, INDEX_LOOKUP, SKIPPING_TOTAL = executed_statements(FIXTURE)
+PLAIN_TOTAL = f'SELECT COUNT(*)::bigint FROM {SOURCE}'
+
+
+def without_memo(sql):
+    """The same statement from a server that does not reuse table totals."""
+    sql = re.sub(r', \(SELECT CASE\n    WHEN NOT .*? AS __honua_total_basis', '', sql, flags=re.DOTALL)
+    return re.sub(r'SELECT COALESCE\(\(SELECT CASE.*? AS remembered\), \((SELECT COUNT\(\*\)::bigint FROM [^)]*)\)\)',
+                  r'\1', sql, flags=re.DOTALL)
+
+
+def skipping(sql, bind):
+    """Bind the skipped rows at the scan, which moves every later bind up by one."""
+    sql = re.sub(r'\$(\d+)', lambda match: f'${int(match[1]) + (int(match[1]) >= bind)}', sql)
+    return sql.replace(PLAIN_TOTAL, SKIPPING_TOTAL.replace('$1:', f'${bind}:'), 1)
+
+
+# Each statement and the bind position at which its count appears.
+SHAPES = {'count': (TOTAL, 1), 'offset': (OFFSET_PAGE, 12), 'first': (first_page(), 13), 'seek': (SEEK_PAGE, 12)}
+
+
+class AggregateSkippingCountTests(unittest.TestCase):
+    def assert_rejected(self, sql, **options):
+        with self.assertRaises(ValueError):
+            validate_source_trace(COUNT + FEATURES + logged(sql), 'baseline', **options)
+
+    def variants(self):
+        for name, (sql, bind) in SHAPES.items():
+            yield f'{name}, memo on', skipping(sql, bind)
+            yield f'{name}, memo off', skipping(without_memo(sql), bind)
+
+    def test_every_shape_is_accepted_in_every_mode(self):
+        for name, (sql, bind) in SHAPES.items():
+            for memo in (True, False):
+                for skip in (True, False):
+                    with self.subTest(shape=name, memo=memo, skip=skip):
+                        statement = sql if memo else without_memo(sql)
+                        self.assertEqual(memo, 'honua.table_total_' in statement)
+                        statement = skipping(statement, bind) if skip else statement
+                        self.assertEqual(skip, 'num_nonnulls' in statement)
+                        result = validate_source_trace(FEATURES + logged(statement), 'baseline', require_counts=not memo)
+                        self.assertEqual(1 if name == 'count' else 2, result['feature_queries'])
+                        self.assertEqual(int(not memo and not skip), result['source_count_queries'])
+                        self.assertEqual(int(memo), result.get('count_capable_queries', 0))
+                        self.assertEqual(int(skip and not memo), result.get('aggregate_skipping_count_queries', 0))
+                        self.assertEqual(int(skip and memo), result.get('count_capable_aggregate_skipping_queries', 0))
+                        self.assertEqual(skip, 'aggregate_skipping_count_queries' in result)
+
+    def test_memo_off_count_is_the_text_the_server_tests_expect(self):
+        self.assertEqual(PLAIN_TOTAL, without_memo(TOTAL))
+        self.assertEqual(SKIPPING_TOTAL, skipping(without_memo(TOTAL), 1))
+
+    def test_scan_behind_a_remembered_total_does_not_prove_a_count(self):
+        with self.assertRaisesRegex(ValueError, 'plain source count or a stored total'):
+            validate_source_trace(FEATURES + logged(skipping(TOTAL, 1)), 'baseline')
+        result = validate_source_trace(FEATURES + logged(skipping(TOTAL, 1)) + logged(STORE), 'baseline')
+        self.assertEqual(1, result['count_capable_aggregate_skipping_queries'])
+
+    def test_columns_are_the_single_column_btree_indexes_of_the_generated_tables(self):
+        root = Path(__file__).resolve().parents[1]
+        text = ''.join((root / 'data' / name / 'generate.py').read_text() for name in ('small', 'complex'))
+        indexes = {(table, 'id') for table in re.findall(r'CREATE TABLE (\w+) \(\s+id\s+SERIAL PRIMARY KEY', text)}
+        indexes |= set(re.findall(r'ON (\w+) USING btree \((\w+)(?: varchar_pattern_ops)?\)', text))
+        self.assertEqual(indexes, {(name, column) for (_, name), columns in COUNTING_COLUMNS.items() for column in columns})
+
+    def test_each_table_accepts_only_its_own_indexed_columns(self):
+        tables = set(COUNTING_COLUMNS)
+        candidates = {column for columns in COUNTING_COLUMNS.values() for column in columns} | {'population', 'geom', 'length_m'}
+        for (schema, name), columns in COUNTING_COLUMNS.items():
+            for column in sorted(candidates):
+                sql = SKIPPING_TOTAL.replace('bench_points', name).replace('"status"', f'"{column}"')
+                with self.subTest(table=name, column=column):
+                    if column in columns:
+                        result = validate_source_trace(FEATURES + logged(sql), 'baseline', allowed_tables=tables)
+                        self.assertEqual(1, result['aggregate_skipping_count_queries'])
+                        if name != 'bench_points':
+                            self.assert_rejected(sql)
+                    else:
+                        self.assert_rejected(sql, allowed_tables=tables)
+
+    def test_tampered_scans_are_rejected_in_every_shape(self):
+        scan = f'FROM (SELECT "status" FROM {SOURCE} OFFSET'
+        fallback = f'ELSE ({PLAIN_TOTAL}) END'
+        for original, replacement in (
+            (scan, 'FROM (SELECT "status" FROM "public"."bench_roads" OFFSET'),
+            (scan, 'FROM (SELECT "status" FROM other.cached_points OFFSET'),
+            (scan, f'FROM (SELECT "status" FROM {SOURCE} WHERE "id" > 5 OFFSET'),
+            (scan, f'FROM (SELECT "status" FROM {SOURCE} LIMIT 5 OFFSET'),
+            (scan, f'FROM (SELECT "status" FROM {SOURCE} JOIN pg_catalog.pg_class ON true OFFSET'),
+            (scan, f'FROM (SELECT "category" FROM {SOURCE} OFFSET'),
+            (fallback, 'ELSE (SELECT COUNT(*)::bigint FROM "public"."bench_roads") END'),
+            (fallback, f'ELSE ({PLAIN_TOTAL} WHERE "id" > 5) END'),
+            (fallback, 'END'),
+            (fallback, 'ELSE 1000000 END'),
+            (fallback, f'ELSE 1000000 /* ({PLAIN_TOTAL}) */ END'),
+            ('rest."status"', 'rest."country_code"'),
+            ('pg_catalog.num_nonnulls(rest."status")', 'rest."status"'),
+            ('pg_catalog.num_nonnulls(', 'pg_catalog.num_nulls('),
+            ('tail.remaining > 0', 'tail.remaining >= 0'),
+            ('::pg_catalog.int8 + tail.remaining', '::pg_catalog.int8 + tail.remaining + 1'),
+            ('SELECT CASE WHEN tail', 'SELECT /* note */ CASE WHEN tail'),
+        ):
+            for name, sql in self.variants():
+                with self.subTest(shape=name, original=original, replacement=replacement):
+                    self.assertIn(original, sql)
+                    self.assert_rejected(sql.replace(original, replacement, 1),
+                                         allowed_tables={('public', 'bench_points'), ('public', 'bench_roads')})
+
+    def test_skipped_rows_have_their_own_bind(self):
+        for name, sql in self.variants():
+            bind = int(re.search(r'THEN \$(\d+)::pg_catalog.int8', sql)[1])
+            for original, changed in ((f'OFFSET ${bind}::', f'OFFSET ${bind + 1}::'), (f'${bind}::pg_catalog.int8', '1000::pg_catalog.int8'),
+                                      (f'${bind}::pg_catalog.int8', f'${bind + 7}::pg_catalog.int8')):
+                with self.subTest(shape=name, changed=changed):
+                    self.assertIn(original, sql)
+                    self.assert_rejected(sql.replace(original, changed))
+        page = skipping(without_memo(OFFSET_PAGE), 12)
+        self.assert_rejected(page.replace('LIMIT $13 OFFSET $14', 'LIMIT $12 OFFSET $13'))
+        self.assert_rejected(page.replace('LIMIT $13 OFFSET $14', 'LIMIT $14 OFFSET $13'))
+
+    def test_page_projection_and_source_stay_pinned_without_the_memo(self):
+        for name in ('offset', 'first', 'seek'):
+            sql, bind = SHAPES[name]
+            sql = skipping(without_memo(sql), bind)
+            page = 'AS __honua_matched_total FROM ' if name == 'seek' else '"__honua_page_order_0" FROM '
+            for original, replacement in (
+                (page + SOURCE, page + 'other.cached_points'),
+                ('AS __honua_matched_total', '+ 1 AS __honua_matched_total'),
+                ('SELECT "id"::bigint', 'SELECT (SELECT oid FROM pg_catalog.pg_class LIMIT 1), "id"::bigint'),
+            ):
+                with self.subTest(shape=name, original=original):
+                    self.assertIn(original, sql)
+                    self.assert_rejected(sql.replace(original, replacement, 1))
+
+    def test_probe_and_index_lookup_are_neither_features_nor_counts(self):
+        planning = logged(PROBE) + logged(INDEX_LOOKUP)
+        result = validate_source_trace(COUNT + FEATURES + planning, 'baseline')
+        self.assertEqual((1, 1, 1, 1), tuple(result[key] for key in (
+            'feature_queries', 'source_count_queries', 'count_plan_probes', 'count_index_lookups')))
+        for evidence in (COUNT, FEATURES):
+            with self.assertRaises(ValueError):
+                validate_source_trace(evidence + planning, 'baseline')
+        self.assertNotIn('count_plan_probes', validate_source_trace(COUNT + FEATURES, 'baseline'))
+
+    def test_other_explains_and_index_lookups_are_rejected(self):
+        roads = PROBE.replace('bench_points', 'bench_roads')
+        self.assert_rejected(roads)
+        validate_source_trace(COUNT + FEATURES + logged(roads), 'baseline',
+                              allowed_tables={('public', 'bench_points'), ('public', 'bench_roads')})
+        for sql in (PROBE.replace('(FORMAT JSON)', '(ANALYZE, FORMAT JSON)'), PROBE + ' WHERE "id" > 5',
+                    PROBE.replace(SOURCE, 'other.cached_points'), f'EXPLAIN SELECT "geom" FROM {SOURCE}',
+                    '/* note */ ' + PROBE,
+                    INDEX_LOOKUP.replace('i.indnatts = 1', 'i.indnatts = 2'),
+                    INDEX_LOOKUP + f' AND EXISTS (SELECT FROM {SOURCE})'):
+            with self.subTest(sql=sql):
+                self.assert_rejected(sql)
+
+    def test_geoserver_trace_rejects_every_new_shape(self):
+        validate_source_trace(COUNT + FEATURES)
+        for sql in (PROBE, INDEX_LOOKUP, *(sql for _, sql in self.variants())):
+            with self.subTest(sql=sql[:80]), self.assertRaisesRegex(ValueError, 'Unexpected Honua'):
+                validate_source_trace(COUNT + FEATURES + logged(sql))
+
+    def test_report_lists_the_scans_and_probes(self):
+        manifest = {'mode': 'diagnostic', 'profile': 'source', 'repetitions': 1,
+                    'servers': ['honua'], 'scenarios': [], 'binding': 'test'}
+        attempt = {'id': 'pair1-honua', 'server': 'honua', 'repetition': 1, 'status': 'passed', 'rows': {}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / attempt['id']
+            path.mkdir()
+            (path / 'source-query.json').write_text(json.dumps(validate_source_trace(FIXTURE + FEATURES, 'baseline')))
+            (path / 'source-query.log').write_text(FIXTURE + FEATURES)
+            result = report(temp, manifest, [attempt])
+            self.assertFalse([value for value in result['failures'] if 'source-query' in value])
+            text = (Path(temp) / 'report.md').read_text()
+            self.assertIn('1 Honua exact totals scanned every row but skipped the aggregate for most', text)
+            self.assertIn('1 Honua count plan probes and 1 index lookups', text)
 
 
 if __name__ == '__main__':

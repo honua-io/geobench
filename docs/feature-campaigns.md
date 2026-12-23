@@ -424,6 +424,19 @@ plans carry no execution counts, so the receipt cannot say how many statements s
 `source_plans` can likewise include a planned count that never ran. Traces without
 these statements omit the keys.
 
+Newer Honua versions may also compute an unfiltered exact total with a scan that skips the
+aggregate work for most rows, using the previous total only as a starting hint for how many. Every
+row is still scanned in the same statement and the total never comes from stored state, so this is
+not a result cache. The validator accepts only the pinned statement, with one table throughout and a
+column that has its own btree index in the generated dataset. `aggregate_skipping_count_queries`
+counts these scans apart from the plain counts in `source_count_queries`, and either satisfies the
+exact-count requirement. A scan that is only the fallback of a remembered total stays in
+`count_capable_queries`, and `count_capable_aggregate_skipping_queries` says how many of those there
+are. Before such a scan, Honua asks the planner how it would count the table. `count_plan_probes`
+counts those `EXPLAIN` statements and `count_index_lookups` the catalog lookups that name the index
+column. Neither reads features or counts rows. Any other `EXPLAIN` in a Honua trace is rejected.
+Traces without these statements omit the keys.
+
 The manifest fingerprints both the controller and Docker engine (engine ID,
 kernel, CPU/memory capacity, version and cgroup settings). Engine identity and
 capacity are checked again before and after traffic. Five-second `host` samples
