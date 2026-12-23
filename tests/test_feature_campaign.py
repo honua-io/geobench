@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,11 +50,17 @@ class ContainerLogTests(unittest.TestCase):
         observer = MagicMock()
         observer.return_value.__enter__.return_value.summary.return_value = summary
 
+        trace_log = []
+
         def command(*args, **kwargs):
-            if args[:2] == ('docker', 'logs') and '--since' not in args:
+            if args[:2] == ('docker', 'logs') and '--since' in args:
+                return ''.join(trace_log)
+            if args[:2] == ('docker', 'logs'):
                 if exit_code:
                     raise subprocess.CalledProcessError(exit_code, args)
                 return 'text'
+            if end := re.search(r"'(geobench trace end \w+)'", args[-1]):
+                trace_log.append(f'LOG:  {end[1]}\n')
             return args[-1]
 
         def popen(args, *, stdout, stderr):

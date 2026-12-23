@@ -178,6 +178,17 @@ def check_receipt(directory, metadata, server, name):
     return receipt
 
 
+def counted_routes(policies, returned_totals):
+    """Map each route to whether its responses held a total, which then needs a source count of its own."""
+    counted = {}
+    for route, policy in policies.items():
+        returned = policy == "Exact" or (returned_totals or {}).get(route)
+        if type(returned) is not bool:
+            raise ValueError(f"The table total probe does not record whether {route} returned a total")
+        counted[route] = returned
+    return counted
+
+
 def check_probe(directory, metadata):
     receipt = check_receipt(directory, metadata, "honua", PROBE_RECEIPT)
     if receipt["honua_image_id"] != load(directory, RUNTIME)["services"]["honua"]["image_id"]:
@@ -189,7 +200,7 @@ def check_probe(directory, metadata):
     if receipt["log_sha256"] != hashlib.sha256(log).hexdigest():
         raise ValueError("The table total probe log does not match its receipt")
     validate_total_probe(log.decode("utf-8"), metadata["run_nonce"],
-                         {route: policy == "Exact" for route, policy in policies.items()}, required_requests(metadata))
+                         counted_routes(policies, receipt.get("returned_totals")), required_requests(metadata))
 
 
 def verify(directory, metadata, *, honua_only=False):
@@ -268,13 +279,17 @@ def fetch(url):
         return body
 
 
-def check_total(body, policy, url):
+def returned_total(body, policy, url):
+    """Whether the response holds an exact total. An omitting policy may still return one."""
     totals = [body.get(name) for name in ("numberMatched", "totalFeatures")]
     if policy == "Exact":
         if type(totals[0]) is not int:
             raise ValueError(f"No exact total in the response from {url}")
-    elif any(total not in (None, "unknown") for total in totals):
-        raise ValueError(f"A total under the {policy} count policy in the response from {url}")
+        return True
+    held = [total for total in totals if total not in (None, "unknown")]
+    if any(type(total) is not int for total in held):
+        raise ValueError(f"No exact total in the response from {url}")
+    return bool(held)
 
 
 def write_receipt(directory, metadata, server, name, urls, **details):
@@ -314,20 +329,26 @@ def probe(directory, metadata, *, resumed_image=None):
     def mark(route, number):
         psql(run, database, raise_log(f"'geobench table total probe run {nonce} {route} request {number}'"))
 
+    returned_totals = {}
     with traced_statements(run, database, directory / PROBE_LOG,
                            {"log_min_duration_statement": 0}, {"log_min_duration_statement": f"'{previous}'"}):
         for route, url in urls.items():
+            found = set()
             for number in range(1, required_requests(metadata) + 1):
                 mark(route, number)
-                check_total(fetch(url), policies[route], url)
+                found.add(returned_total(fetch(url), policies[route], url))
+            if len(found) != 1:
+                raise ValueError(f"Only some responses of {route} held a total")
+            returned_totals[route] = found.pop()
         mark(PROBE_END, 0)
     if run(*show) != previous:
         raise ValueError("Statement logging was not restored after the table total probe")
     raw = (directory / PROBE_LOG).read_text(encoding="utf-8")
     # Replay sees only the redacted log, so check everything PostgreSQL ran first.
-    validate_total_probe(raw, nonce, {route: policy == "Exact" for route, policy in policies.items()}, required_requests(metadata))
+    validate_total_probe(raw, nonce, counted_routes(policies, returned_totals), required_requests(metadata))
     (directory / PROBE_LOG).write_text(redact_probe_log(raw), encoding="utf-8")
     write_receipt(directory, metadata, "honua", PROBE_RECEIPT, urls, honua_image_id=image, count_policies=policies,
+                  returned_totals=returned_totals,
                   log_sha256=hashlib.sha256((directory / PROBE_LOG).read_bytes()).hexdigest())
     found = verify(directory, metadata, honua_only=True)
     if found["tier"] != "baseline":

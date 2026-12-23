@@ -182,8 +182,10 @@ roles answer different questions and must be published separately.
   - The count policy that the container received decides what the probe expects, and the receipt records
     it for each route in `count_policies`. Under `Exact`, each response needs an exact total, and PostgreSQL
     must count the table for that page: in the page statement or on the same database session. One session
-    must answer each route at least twice. Under an omitting policy, no response may hold a
-    total. Under every policy each request needs a page read in one of the pinned statement layouts.
+    must answer each route at least twice. Under an omitting policy a
+    response may still hold a total. The receipt records this for each route in `returned_totals`: a returned
+    total needs its own source count as under `Exact`, and an omitted one needs none. The run stays the
+    diagnostic configuration `omitted_totals` either way. Under every policy each request needs a page read in one of the pinned statement layouts.
   - Each run has a random nonce. The receipt and the log markers hold it, and the receipt also holds the
     container ID, the harness commit, the request URLs and the SHA-256 of the log. Replay checks all of them.
   - The published log keeps only the markers, the pinned statements and their numeric binds. The probe checks

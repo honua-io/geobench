@@ -22,7 +22,7 @@ import full_suite_report
 import table_total_evidence as evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, REMEMBERED_TOTALS_REASON
 from feature_contract import CACHE_ASSISTED_PROFILES, HONUA_PROFILES, honua_planner_settings
-from feature_sql_evidence import SERVED_ROWS, SERVED_WINDOW, binds, executed_statements, redact_probe_log
+from feature_sql_evidence import SERVED_ROWS, SERVED_WINDOW, binds, executed_statements, redact_probe_log, validate_total_probe
 from point_query_evidence import POLICIES, count_policies
 
 SETTING = "Database__ReuseTableTotals"
@@ -156,6 +156,7 @@ class RunEvidence:
                                **common, "container_id": "honua-1", "urls": urls["honua"], "honua_image_id": "sha256:a",
                                "count_policies": {route: policies[POLICIES["HONUA_WFS_NUMBER_MATCHED_POLICY" if route.startswith("wfs")
                                                                            else "HONUA_NUMBER_MATCHED_POLICY"]] for route in routes},
+                               "returned_totals": {route: policies["OgcFeatures__NumberMatchedPolicy"] == "Exact" for route in routes},
                                "log_sha256": hashlib.sha256(log.encode()).hexdigest(), **receipt})):
             (self.root / name).write_text(json.dumps(data))
         (self.root / evidence.PROBE_LOG).write_text(log)
@@ -314,6 +315,8 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
                 state["shown"] += 1
                 return "-1" if state["shown"] == 1 else restored
             mark = re.search(r"'(geobench table total probe run [0-9a-f]{32} (\S+) request (\d+))'", args[-1])
+            if trace_end := re.search(r"'(geobench trace end \w+)'", args[-1]):
+                log.append(line(9, trace_end[1]))
             if mark:
                 log.append(line(9, mark[1]))
                 state["request"] = mark[2], int(mark[3])
@@ -321,7 +324,7 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
 
         def urlopen(request, timeout):
             log.append(statements(*state["request"]))
-            return self.response(total)
+            return self.response(total(*state["request"]) if callable(total) else total)
 
         with patch.object(evidence, "run", run), patch.object(evidence.urllib.request, "urlopen", urlopen):
             try:
@@ -372,8 +375,6 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
                     self.assertEqual({"pagination/shallow": "OmitWhenExpensive", "pagination/deep": "OmitWhenExpensive",
                                       "wfs-getfeature/base": "UnknownWhenExpensive"}, receipt["count_policies"])
                     self.assertEqual({**BASELINE, "count_policies": OMITTED}, evidence.verify(self.root, metadata))
-        with self.assertRaisesRegex(ValueError, "A total under the OmitWhenExpensive count policy"):
-            self.probe(statements=lambda route, number: executed(PLAIN_PAGE), total=100000, metadata=metadata)
         table = '"public"."bench_points"'
         for name, sql in {
             "remembered": PLAIN_PAGE + "; " + CAPTURED[0], "counted page": COUNTED_PAGE, "nothing": None,
@@ -389,6 +390,43 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
             with self.subTest(rejected=name), self.assertRaises(ValueError):
                 self.probe(statements=lambda route, number, sql=sql: executed(sql) if sql else "", total=None, metadata=metadata)
         self.assertEqual(14, max(binds(served(PLAIN_PAGE))))
+
+    def test_a_total_returned_under_an_omitting_policy_needs_its_own_count(self):
+        metadata = self.omitting()
+        found = {**BASELINE, "count_policies": OMITTED}
+        for statements in (COUNTED, executed(COUNTED_PAGE)):
+            self.probe(statements=lambda route, number, sql=statements: sql, metadata=metadata)
+            self.assertEqual(found, evidence.verify(self.root, metadata))
+        # One route returns totals and the others leave them out.
+        self.probe(statements=lambda route, number: COUNTED if route.startswith("wfs") else executed(PLAIN_PAGE),
+                   total=lambda route, number: 100000 if route.startswith("wfs") else None, metadata=metadata)
+        self.assertEqual(found, evidence.verify(self.root, metadata))
+        path = self.root / evidence.PROBE_RECEIPT
+        receipt = json.loads(path.read_text())
+        self.assertEqual({"pagination/shallow": False, "pagination/deep": False, "wfs-getfeature/base": True}, receipt["returned_totals"])
+        for totals in (None, {}, dict.fromkeys(receipt["returned_totals"], True), {**receipt["returned_totals"], "wfs-getfeature/base": "yes"}):
+            path.write_text(json.dumps({**receipt, "returned_totals": totals}))
+            self.assertEqual("unverified", evidence.verify(self.root, metadata)["tier"], totals)
+        with self.assertRaisesRegex(ValueError, "without a source count"):
+            self.probe(statements=lambda route, number: executed(PLAIN_PAGE), metadata=metadata)
+        with self.assertRaisesRegex(ValueError, "read a total"):
+            self.probe(statements=lambda route, number: executed(COUNTED_PAGE), total=None, metadata=metadata)
+        with self.assertRaisesRegex(ValueError, "some responses"):
+            self.probe(total=lambda route, number: 100000 if number == 2 else None, metadata=metadata)
+        with self.assertRaisesRegex(ValueError, "No exact total"):
+            self.probe(total="100000", metadata=metadata)
+
+    def test_captured_probe_log_verifies_once_it_is_complete(self):
+        log = (ROOT / "tests/fixtures/honua-table-total-probe.log").read_text()
+        run, routes = "0123456789abcdef" * 2, ["pagination/shallow", "pagination/deep", "wfs-getfeature/base"]
+        # The capture was read before its last lines arrived.
+        with self.assertRaisesRegex(ValueError, "every planned request"):
+            validate_total_probe(log, run, dict.fromkeys(routes, True), 2)
+        log += line(9, f"geobench table total probe run {run} end/end request 0")
+        validate_total_probe(log, run, dict.fromkeys(routes, True), 2)
+        with self.assertRaisesRegex(ValueError, "read a total"):
+            validate_total_probe(log, run, dict.fromkeys(routes, False), 2)
+        self.assertEqual(log, redact_probe_log(log))
 
     def test_probe_keeps_only_pinned_statements_and_numeric_binds(self):
         self.write()
