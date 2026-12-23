@@ -55,6 +55,11 @@ geoserver-table-total-requests.json and geoserver-runtime.json. The command
 replays the probe from the packaged files. It refuses a log that holds anything
 but the probe's markers, pinned statements and numeric binds.
 
+A run with Honua and any feature track is refused when benchmark-metadata.json
+has no `run_nonce`, or when report.json has no verified tier and count policies.
+Runs from before the probe must be measured again. A raw evidence reference does
+not replace these records.
+
 The operator's reference records the scientific approval. The command validates
 that explicit record and its bound artifact hashes; it does not authenticate
 the reviewer or query the linked service. Changes after review require a fresh

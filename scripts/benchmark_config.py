@@ -45,7 +45,8 @@ REMEMBERED_TOTALS_REASON = ("Honua may answer unfiltered exact totals from a val
                             "(Database__ReuseTableTotals=true)")
 
 # GeoServer counts the matches for every page. A run in which Honua leaves the
-# total out is a diagnostic configuration, whatever else it has in common.
+# total out is a diagnostic configuration, whatever else it has in common. Its two
+# count settings govern the OGC API Features and WFS tracks, not the GeoServices ones.
 OMITTED_TOTALS = "omitted_totals"
 PAGE_TRACKS = {*CORE_TRACKS, "pagination", "wfs-getfeature", "wfs-filtered", *HONUA_ONLY_TRACKS}
 

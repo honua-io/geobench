@@ -16,8 +16,9 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import table_total_evidence
-from benchmark_config import UNVERIFIED
+from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
 from feature_sql_evidence import redact_probe_log
+from point_query_evidence import POLICIES
 from table_total_evidence import (
     PROBE_LOG,
     PROBE_RECEIPT,
@@ -238,22 +239,24 @@ def validate_evidence(directory, contents):
             card = "qgis-server" if server == "qgis" else server
             if f"system-cards/{card}.json" not in contents:
                 raise ValueError(f"missing selected copied system card for {server}")
-        check_packaged_probe(contents, servers)
+        probed = check_packaged_probe(contents, servers)
         fairness = contents["fairness-audit.txt"].decode("utf-8")
         if re.search(r"(?m)^FAIL:", fairness) or not re.search(r"(?m)^(PASS|WARN):", fairness):
             raise ValueError("saved fairness audit is failing or does not contain audit evidence")
         report = parse_json(contents["report.json"])
         if not isinstance(report, dict) or report.get("valid") is False or report.get("publishable") is False:
             raise ValueError("report contains a failed publication gate")
+        if "honua" in servers:
+            check_reported_totals(metadata, report, probed)
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
 
 
 def check_packaged_probe(contents, servers):
-    """Package the table total probe as a whole and replay it from the packaged files alone."""
+    """Package the table total probe as a whole and replay it from the packaged files alone. Return what it shows."""
     others = [server for server in servers if server != "honua"]
     if not contents.keys() & {PROBE_LOG, PROBE_RECEIPT, *map(requests_name, others)}:
-        return
+        return None
     required = {PROBE_LOG, PROBE_RECEIPT, RUNTIME, *map(requests_name, others), *map(runtime_name, others)}
     if missing := sorted(required - contents.keys()):
         raise ValueError(f"the table total probe also needs {', '.join(missing)}")
@@ -263,6 +266,38 @@ def check_packaged_probe(contents, servers):
         found = table_total_evidence.verify(temp, parse_json(contents["benchmark-metadata.json"]))
     if found is None or found["tier"] == UNVERIFIED:
         raise ValueError(f"the packaged table total probe does not verify: {found and found['reason']}")
+    return found
+
+
+def check_reported_totals(metadata, report, probed):
+    """Refuse a Honua run with page tracks unless its report states what the table total probe showed.
+
+    Runs from before the probe cannot show whether Honua counted the pages that
+    the other servers count, so they are not publishable.
+    """
+    recorded = report.get("run_metadata")
+    recorded = recorded if isinstance(recorded, dict) else {}
+    results = report.get("results")
+    measured = results.get("honua") if isinstance(results, dict) else None
+    claims = (metadata.get("tests"), recorded.get("tests"), measured)
+    if not needs_probe({"tests": {name: None for tests in claims if isinstance(tests, dict) for name in tests}}):
+        return
+    refusal = "this run cannot be published. Honua ran a track that needs the table total probe, but"
+    if not metadata.get("run_nonce"):
+        raise ValueError(f"{refusal} benchmark-metadata.json holds no run_nonce, so the run predates the probe. Measure it again")
+    if report.get("valid") is not True:
+        raise ValueError(f"{refusal} report.json does not say that it is valid")
+    found = recorded.get("verified_table_total_reuse")
+    if not isinstance(found, dict) or found.get("tier") not in ("baseline", CACHE_ASSISTED):
+        raise ValueError(f"{refusal} report.json holds no verified tier. Generate the report again beside the probe's receipts")
+    policies = found.get("count_policies")
+    if not isinstance(policies, dict) or any(not isinstance(policies.get(name), str) for name in POLICIES.values()):
+        raise ValueError(f"{refusal} report.json does not record both of Honua's count policies")
+    if probed and probed != found:
+        raise ValueError(f"{refusal} report.json differs from the packaged probe: {found} instead of {probed}")
+    label = recorded.get("diagnostic_configuration")
+    if omitted_totals(found) and (not isinstance(label, dict) or label.get("name") != OMITTED_TOTALS):
+        raise ValueError(f"{refusal} report.json does not label its omitted page totals as the diagnostic configuration {OMITTED_TOTALS}")
 
 
 def require_replayable_totals(approval, contents):
@@ -270,8 +305,7 @@ def require_replayable_totals(approval, contents):
     if PROBE_LOG in contents or approval.get("raw_evidence_reference") or "benchmark-metadata.json" not in contents:
         return
     metadata = parse_json(contents["benchmark-metadata.json"])
-    # Runs from before the probe record no nonce and have nothing to package.
-    if (metadata.get("run_nonce") and "honua" in metadata["servers"] and needs_probe(metadata)
+    if ("honua" in metadata["servers"] and needs_probe(metadata)
             and not metadata["server_tuning"]["honua"]["reuse_table_totals"]):
         raise ValueError(f"package {PROBE_LOG} and its receipts, or give a raw evidence reference")
 

@@ -216,15 +216,16 @@ function fixturePrefixCount(prefix) {
   return count;
 }
 
-function validCounts(payload, exact, expected, offset, limit) {
+// requireTotal demands a numeric total. A total that is present must always agree.
+function validCounts(payload, requireTotal, expected, offset, limit) {
   var returned = payload.features.length;
   var matched = payload.numberMatched;
   var total = payload.totalFeatures;
   if (returned > limit ||
-      ((exact || payload.numberReturned !== undefined) && payload.numberReturned !== returned)) {
+      ((requireTotal || payload.numberReturned !== undefined) && payload.numberReturned !== returned)) {
     return false;
   }
-  if (exact || (matched !== undefined && matched !== "unknown")) {
+  if (requireTotal || (matched !== undefined && matched !== "unknown")) {
     if (!Number.isSafeInteger(matched) || matched < 0) {
       return false;
     }
@@ -233,7 +234,7 @@ function validCounts(payload, exact, expected, offset, limit) {
     }
     expected = matched;
   }
-  if (total !== undefined && (exact || total !== "unknown")) {
+  if (total !== undefined && (requireTotal || total !== "unknown")) {
     if (!Number.isSafeInteger(total) || total < 0 || (expected !== undefined && total !== expected)) {
       return false;
     }
@@ -253,6 +254,8 @@ export function pointCollectionValidator(options) {
   var fixture = options.collection === "bench_points";
   var pinned = fixture && __ENV.GEOBENCH_POINT_FIXTURE_SHA256 === FIXTURE_SHA256;
   var strict = fixture && options.exact;
+  // QGIS filters through WFS 1.1.0, whose responses need not hold a total.
+  var requireTotal = options.exact && __ENV.SERVER !== "qgis";
   var anchors = fixture && bounds && !filter && options.anchors;
   var unfiltered = !bounds && !filter;
   var expected;
@@ -283,7 +286,7 @@ export function pointCollectionValidator(options) {
     }
     if (!payload || payload.type !== "FeatureCollection" || !Array.isArray(payload.features) ||
         payload.error !== undefined || payload.exceptions !== undefined ||
-        !validCounts(payload, options.exact, expected, offset, limit) ||
+        !validCounts(payload, requireTotal, expected, offset, limit) ||
         (pinned && strict && payload.numberMatched > FIXTURE_ROWS)) {
       return false;
     }

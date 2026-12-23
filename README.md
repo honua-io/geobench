@@ -355,14 +355,19 @@ isolated benchmark profile runs with the server's general request limiting off,
 validates every run, and records actual image identities and resource limits.
 See [the refresh investigation](docs/refresh-2026-09-26.md).
 
-The historical multi-protocol snapshot (Honua vs GeoServer, April 28, 2026,
-100K-point dataset, 5-run median, 30s warmup + 30s measured windows, baseline
-cache tier, strict bounded database profile: Honua active-query/pool `6/6/3`,
-GeoServer datastore pool `6/3`, GeoServer running the GSR community extension
-for GeoServices rows) is summarized below. In that snapshot all 204 comparable
-performance cells favored Honua; the six comparable error-rate cells tied at
-`0.0%`. QGIS Server remains runnable in the harness but was not part of this
-two-server profile.
+**Superseded: April 28, 2026 snapshot (Honua vs GeoServer).** Do not cite this
+table as a comparison result. The harness of that time set Honua's
+`OmitWhenExpensive` and `UnknownWhenExpensive` count policies, so Honua left out
+page totals that GeoServer counts for every page. The attribute filter, spatial
+bbox, concurrent, WFS `GetFeature` and WFS filtered rows are therefore
+diagnostic (`omitted_totals`), not wins. The run's own metadata is not in this
+repository, so it cannot show that the other rows are unaffected, and the whole
+table is superseded. A rerun with exact counts is pending.
+
+The run used the 100K-point dataset, a 5-run median, 30s warmup + 30s measured
+windows, a strict bounded database profile (Honua active-query/pool `6/6/3`,
+GeoServer datastore pool `6/3`) and the GSR community extension for the
+GeoServices rows. QGIS Server was not part of it.
 
 | Track | Scenario | Honua | GeoServer |
 |-------|----------|------:|----------:|
@@ -379,10 +384,10 @@ two-server profile.
 | GeoServices `MapServer/identify` | large bbox | 2868.9 req/s, p95 6.3 ms | 6.1 req/s, p95 2833.6 ms |
 | GeoServices `MapServer/export` | large bbox | 152.2 req/s, p95 108.6 ms | Not available |
 
-Read this snapshot with its caveats:
+The snapshot also has these caveats:
 
 - Some feature and native rows show payload metadata or property-key drift in
-  the response-shape audits; public claims should carry those caveats.
+  the response-shape audits.
 - The Honua image used for this exact snapshot
   (`honua-geobench:trunk-b650a321-rendergate2`) was a local benchmark build
   from Honua source around `b650a321` (raster render-gate defaults: 8
@@ -405,7 +410,8 @@ docker.osgeo.org/geoserver@sha256:48fcd9488f35c29ef8b8dd2d0b6ae491d1bef73cea83f0
 The local image was created on April 20, 2026 and was run with
 `GEOSERVER_COMMUNITY_EXTENSIONS=gsr` for the GeoServices rows.
 
-To rerun the same two-server headline profile:
+To run the same two-server profile again. The current harness counts every page
+(`Exact`), so the results are not comparable with the table above:
 
 ```bash
 HONUA_IMAGE=honua-geobench:trunk-b650a321-rendergate2 \

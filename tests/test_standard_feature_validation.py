@@ -70,6 +70,46 @@ for (const status of [200, 200, 503]) {
 assert.deepEqual(warnings, ["First invalid feature response: status=200 vu=33 iteration=128"]);
 """)
 
+    def test_qgis_may_leave_out_totals_and_nothing_else(self):
+        self.run_js(r"""
+env.GEOBENCH_POINT_FIXTURE_SHA256 = fixtureHash;
+const requests = {
+  ogc: () => ogc.buildItemsUrl({offset: 100}),
+  wfs: () => wfs.buildGetFeatureRequest({}),
+};
+for (const [protocol, build] of Object.entries(requests)) {
+  const offset = protocol === "ogc" ? 100 : 0;
+  function verdict(change = () => {}, headers = undefined) {
+    const json = body(rows(offset, 100, protocol), 100000);
+    change(json);
+    return build().validate(response(json, headers));
+  }
+  const omit = json => { delete json.numberMatched; delete json.numberReturned; };
+  for (env.SERVER of ["honua", "geoserver"]) {
+    assert.equal(verdict(), true, protocol + env.SERVER);
+    assert.equal(verdict(omit), false);
+  }
+  env.SERVER = "qgis";
+  assert.equal(verdict(), true);
+  assert.equal(verdict(omit), true);
+  assert.equal(verdict(json => { omit(json); json.numberMatched = "unknown"; }), true);
+  assert.equal(verdict(json => { json.numberMatched = 5; }), false);
+  assert.equal(verdict(json => { json.numberReturned = 5; }), false);
+  assert.equal(verdict(omit, {"Content-Encoding": "gzip"}), false);
+  assert.equal(verdict(json => { omit(json); json.features.pop(); }), false);
+  assert.equal(verdict(json => { omit(json); delete json.features[0].properties.status; }), false);
+  assert.equal(verdict(json => { omit(json); delete json.features[0].id; }), false);
+  assert.equal(verdict(json => { omit(json); json.features[0].properties.id = 100001; }), false);
+}
+const prefix = ogc.buildItemsUrl({filterSpec: {type: "prefix", field: "feature_name", prefix: "feature_9999"}});
+const matches = [9999, ...Array.from({length: 10}, (_, i) => 99990 + i)].map(id => point(id));
+for (const [features, ok] of [[matches, true], [matches.slice(1), false]]) {
+  const json = body(features);
+  delete json.numberMatched;
+  assert.equal(prefix.validate(response(json)), ok);
+}
+""")
+
     def test_both_protocols_require_valid_payload_and_consistent_metadata(self):
         self.run_js(r"""
 for (const server of ["honua", "geoserver"]) {

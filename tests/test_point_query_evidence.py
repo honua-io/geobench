@@ -33,10 +33,10 @@ class PointQueryTests(unittest.TestCase):
                 self.assertEqual(actual[name], value)
             for name in points.POLICIES.keys() - points.query_env(track).keys():
                 self.assertNotIn(name, actual)
-            # QGIS responses need not hold an exact total, so k6 does not require one.
+            # QGIS gets the same settings, so its responses pass the same checks except for the total.
             qgis = subprocess.check_output(["bash", "-c", "server=qgis\n" + function + '\nbuild_k6_env_flags "$1"', "_", track],
                                            env=env, text=True)
-            self.assertFalse([name for name in points.POLICIES if name in qgis])
+            self.assertEqual(args, qgis.splitlines())
 
     def test_runner_defaults_to_exact_counts_and_refuses_unknown_policies(self):
         script = (SCRIPTS / "run-benchmark.sh").read_text()

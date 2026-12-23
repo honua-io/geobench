@@ -1,5 +1,6 @@
 """Baseline runs keep Honua's remembered table totals off. Other runs are never a win."""
 
+import contextlib
 import copy
 import hashlib
 import io
@@ -391,6 +392,33 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
                 self.probe(statements=lambda route, number, sql=sql: executed(sql) if sql else "", total=None, metadata=metadata)
         self.assertEqual(14, max(binds(served(PLAIN_PAGE))))
 
+    def test_no_raw_statement_reaches_the_results_directory(self):
+        """Raw statements may hold credentials, and a failed run's results are uploaded too."""
+        noise = line(51, "duration: 1.0 ms  statement: SELECT 'hunter2'")
+        seen = []
+
+        def total(*_):
+            seen.append([path.name for path in self.root.iterdir() if "hunter2" in path.read_text()])
+            raise ValueError("request failed")
+
+        self.write()
+        for message, options in (
+                ("request failed", {"total": total}),
+                ("without a pinned source page", {"statements": lambda route, number: noise}),
+                ("without a source count", {"statements": lambda route, number: noise + executed(PLAIN_PAGE)}),
+                ("Statement logging", {"statements": lambda route, number: noise + COUNTED, "restored": "0"}),
+                (None, {"statements": lambda route, number: noise + COUNTED})):
+            (self.root / evidence.PROBE_LOG).unlink(missing_ok=True)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message) if message else contextlib.nullcontext():
+                self.probe(**{"statements": lambda route, number: noise + COUNTED, **options})
+            self.assertIn("geobench table total probe run", (self.root / evidence.PROBE_LOG).read_text())
+            self.assertEqual([], [path.name for path in self.root.iterdir() if "hunter2" in path.read_text()])
+        self.assertEqual([[]], seen)
+        with patch.object(evidence, "redact_probe_log", side_effect=RuntimeError("redaction")), self.assertRaises(RuntimeError):
+            (self.root / evidence.PROBE_LOG).unlink()
+            self.probe(statements=lambda route, number: noise + COUNTED)
+        self.assertFalse((self.root / evidence.PROBE_LOG).exists())
+
     def test_a_total_returned_under_an_omitting_policy_needs_its_own_count(self):
         metadata = self.omitting()
         found = {**BASELINE, "count_policies": OMITTED}
@@ -571,6 +599,8 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
                     self.assertEqual({("diagnostic", None, OMITTED_TOTALS)}, {(r["status"], r["winner"], r["cache_tier"]) for r in rows})
                 self.assertEqual({"loss"}, {r["status"] for r in self.rows({"rps": 10, "p95": 20}, found=found, test=test) if r["metric"] in ("rps", "p95")})
             self.assertIn("win", {r["status"] for r in self.rows({"rps": 100, "p95": 1}, found=BASELINE, test=test)})
+        self.assertEqual({"omitted-totals"}, {r["bottleneck_class"] for r in self.rows({"rps": 100, "p95": 1}, found=omitted)})
+        self.assertEqual({"cache-tier"}, {r["bottleneck_class"] for r in self.rows({"rps": 100, "p95": 1}, found={**ASSISTED, "count_policies": OMITTED})})
         self.assertIn("OgcFeatures__NumberMatchedPolicy=OmitWhenExpensive", self.rows({"rps": 100, "p95": 1}, found=omitted)[0]["notes"])
         self.assertIn("win", {r["status"] for r in self.rows({"rps": 100, "p95": 1}, found=omitted, test="wms-getmap")})
         metadata = copy.deepcopy(METADATA)

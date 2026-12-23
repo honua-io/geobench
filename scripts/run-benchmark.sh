@@ -464,13 +464,11 @@ build_k6_env_flags() {
     BBOX_TOLERANCE_DEG
   )
 
-  # Under Exact, k6 fails a response without an exact total. QGIS filters through
-  # WFS 1.1.0, whose responses need not hold one.
+  # Exact turns on k6's strict response checks. They require an exact total from
+  # every server but QGIS (see pointCollectionValidator in src/tests/helpers.js).
   case "${1:-}" in
-    wfs-getfeature|wfs-filtered) names+=(GEOBENCH_POINT_FIXTURE_SHA256)
-      [ "${server:-}" = qgis ] || names+=(HONUA_WFS_NUMBER_MATCHED_POLICY) ;;
-    attribute-filter|spatial-bbox|concurrent|pagination) names+=(GEOBENCH_POINT_FIXTURE_SHA256)
-      [ "${server:-}" = qgis ] || names+=(HONUA_NUMBER_MATCHED_POLICY) ;;
+    wfs-getfeature|wfs-filtered) names+=(HONUA_WFS_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+    attribute-filter|spatial-bbox|concurrent|pagination) names+=(HONUA_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
   esac
   if [[ "${1:-}" == wms-* ]]; then
     names+=(

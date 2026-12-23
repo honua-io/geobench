@@ -16,8 +16,10 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -311,6 +313,18 @@ def match_requests(directory, metadata, server):
     check_receipt(directory, metadata, server, requests_name(server))
 
 
+@contextmanager
+def redacted_trace(output):
+    """Yield a path outside the results for the raw log. Only its redacted form reaches output, even after a failure."""
+    with tempfile.TemporaryDirectory() as temp:
+        raw = Path(temp) / output.name
+        try:
+            yield raw
+        finally:
+            if raw.exists():
+                output.write_text(redact_probe_log(raw.read_text(encoding="utf-8")), encoding="utf-8")
+
+
 def probe(directory, metadata, *, resumed_image=None):
     """Trace identical requests for every measured route. Any gap raises."""
     directory = Path(directory)
@@ -330,23 +344,22 @@ def probe(directory, metadata, *, resumed_image=None):
         psql(run, database, raise_log(f"'geobench table total probe run {nonce} {route} request {number}'"))
 
     returned_totals = {}
-    with traced_statements(run, database, directory / PROBE_LOG,
-                           {"log_min_duration_statement": 0}, {"log_min_duration_statement": f"'{previous}'"}):
-        for route, url in urls.items():
-            found = set()
-            for number in range(1, required_requests(metadata) + 1):
-                mark(route, number)
-                found.add(returned_total(fetch(url), policies[route], url))
-            if len(found) != 1:
-                raise ValueError(f"Only some responses of {route} held a total")
-            returned_totals[route] = found.pop()
-        mark(PROBE_END, 0)
-    if run(*show) != previous:
-        raise ValueError("Statement logging was not restored after the table total probe")
-    raw = (directory / PROBE_LOG).read_text(encoding="utf-8")
-    # Replay sees only the redacted log, so check everything PostgreSQL ran first.
-    validate_total_probe(raw, nonce, counted_routes(policies, returned_totals), required_requests(metadata))
-    (directory / PROBE_LOG).write_text(redact_probe_log(raw), encoding="utf-8")
+    with redacted_trace(directory / PROBE_LOG) as raw_log:
+        with traced_statements(run, database, raw_log,
+                               {"log_min_duration_statement": 0}, {"log_min_duration_statement": f"'{previous}'"}):
+            for route, url in urls.items():
+                found = set()
+                for number in range(1, required_requests(metadata) + 1):
+                    mark(route, number)
+                    found.add(returned_total(fetch(url), policies[route], url))
+                if len(found) != 1:
+                    raise ValueError(f"Only some responses of {route} held a total")
+                returned_totals[route] = found.pop()
+            mark(PROBE_END, 0)
+        if run(*show) != previous:
+            raise ValueError("Statement logging was not restored after the table total probe")
+        # Replay sees only the redacted log, so check everything PostgreSQL ran first.
+        validate_total_probe(raw_log.read_text(encoding="utf-8"), nonce, counted_routes(policies, returned_totals), required_requests(metadata))
     write_receipt(directory, metadata, "honua", PROBE_RECEIPT, urls, honua_image_id=image, count_policies=policies,
                   returned_totals=returned_totals,
                   log_sha256=hashlib.sha256((directory / PROBE_LOG).read_bytes()).hexdigest())

@@ -176,8 +176,8 @@ roles answer different questions and must be published separately.
     (see `docs/evidence/geoserver-source-review-20260928.md`). Equal work therefore requires Honua to count
     as well, so `Exact` is the default for both of Honua's count policies in every comparison path.
   - A run under `OmitWhenExpensive` (OGC API Features) or `UnknownWhenExpensive` (WFS) is the separate
-    diagnostic configuration `omitted_totals`. On every track that returns feature pages, Honua's leads and
-    ties are then `diagnostic` and its losses are still listed. The report, the fairness audit and the loss
+    diagnostic configuration `omitted_totals`. On the OGC API Features and WFS tracks, which these two
+    settings govern, Honua's leads and ties are then `diagnostic` and its losses are still listed. The report, the fairness audit and the loss
     ledger give the reason. A run whose container policy is not recorded is treated the same way.
   - The count policy that the container received decides what the probe expects, and the receipt records
     it for each route in `count_policies`. Under `Exact`, each response needs an exact total, and PostgreSQL
@@ -188,6 +188,9 @@ roles answer different questions and must be published separately.
     diagnostic configuration `omitted_totals` either way. Under every policy each request needs a page read in one of the pinned statement layouts.
   - Each run has a random nonce. The receipt and the log markers hold it, and the receipt also holds the
     container ID, the harness commit, the request URLs and the SHA-256 of the log. Replay checks all of them.
+  - The raw statement log never enters the result directory, not even when the probe fails.
+  - Publishing refuses a run with feature tracks and Honua when the metadata holds no nonce, or when the
+    report holds no verified tier and count policies. Runs from before the probe must be measured again.
   - The published log keeps only the markers, the pinned statements and their numeric binds. The probe checks
     the full log first, then replaces every other entry. Publishing refuses a log that holds anything else
     and replays the packaged probe from the package's own files.
@@ -208,7 +211,11 @@ roles answer different questions and must be published separately.
     - A failed fairness audit stops a run only in strict mode. The report is invalid all the same, and
       publishing refuses an audit with a `FAIL`.
     - No statement log checks GeoServer's counts. They rest on the source review and on k6, which
-      requires an exact total in GeoServer's responses under `Exact`. QGIS responses are not checked for totals.
+      requires an exact total in GeoServer's responses under `Exact`. k6 does not
+      require a total from QGIS, because its filtered requests use WFS 1.1.0. All other strict checks
+      apply to QGIS too, and a total that it does return must be right.
+    - The two count settings do not reach the GeoServices tracks, and nothing here compares how each server
+      counts there.
   - A run cannot resume Honua results that were measured with another setting or image, or without valid
     receipts.
   - Runs with reuse on are a separate `Cache-Assisted Product Track`. Select a feature campaign

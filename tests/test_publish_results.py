@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 from feature_sql_evidence import redact_probe_log
-from test_table_total_reuse import METADATA, RunEvidence, executed, line, probe_log
+from test_table_total_reuse import EXACT, METADATA, RunEvidence, executed, line, probe_log
 
 SPEC = importlib.util.spec_from_file_location("publish_results", ROOT / "scripts/publish-results.py")
 publisher = importlib.util.module_from_spec(SPEC)
@@ -36,7 +36,7 @@ class PublicationTests(unittest.TestCase):
         ]
         self.write("report.md", "Reviewed benchmark report\n")
         self.write("report.json", {"results": {}, "run_metadata": {"runs": 5}})
-        self.write("benchmark-metadata.json", {"servers": ["honua"], "runs": 5})
+        self.write("benchmark-metadata.json", {"servers": ["honua"], "runs": 5, "tests": {"wmts": {}}})
         self.write("fairness-audit.txt", "PASS: no fairness gotchas detected\n")
         self.write("system-cards/honua.json", {"server": "honua", "image": "example:1.0"})
         self.approval = self.root / "review.json"
@@ -76,7 +76,59 @@ class PublicationTests(unittest.TestCase):
         run.root = self.raw
         metadata = {**METADATA, "servers": ["honua"], "runs": 5}
         run.write(metadata=metadata, log=redact_probe_log(probe_log(["pagination/shallow", "pagination/deep"])) if log is None else log, **receipt)
+        self.write("report.json", self.probe_report(metadata))
         return [*self.names, "honua-table-total-probe.log", "honua-table-total-probe.json", "honua-runtime.json"]
+
+    def probe_report(self, metadata, **found):
+        verified = {"tier": "baseline", "reason": None, "count_policies": EXACT, **found}
+        return {"valid": True, "results": {}, "run_metadata": {**metadata, "verified_table_total_reuse": verified}}
+
+    def test_a_run_without_probe_evidence_is_refused(self):
+        """An archive from before the probe: omitted totals, declared as baseline, no nonce and no receipts."""
+        omitted = {"OgcFeatures__NumberMatchedPolicy": "OmitWhenExpensive", "Wfs20__NumberMatchedPolicy": "UnknownWhenExpensive"}
+        tuning = {"honua": {"number_matched_policy": "OmitWhenExpensive", "wfs_number_matched_policy": "UnknownWhenExpensive"}}
+        old = {"servers": ["honua", "geoserver"], "runs": 5, "server_tuning": tuning, "tests": {"attribute-filter": {"cache_tier": "baseline"}}}
+        self.write("system-cards/geoserver.json", {"server": "geoserver", "image": "example:2.0"})
+        names = [*self.names, "system-cards/geoserver.json"]
+        self.write("benchmark-metadata.json", {**old, "tests": {"wmts": {}}})
+        self.approve(names)
+        approval = json.loads(self.approval.read_text())
+        diagnostic = {"diagnostic_configuration": {"name": "omitted_totals"}}
+
+        def attempt(metadata, report):
+            self.write("benchmark-metadata.json", metadata)
+            self.write("report.json", report)
+            for row in approval["artifacts"]:
+                row["sha256"] = hashlib.sha256((self.raw / row["path"]).read_bytes()).hexdigest()
+            self.approval.write_text(json.dumps(approval))
+            return self.promote(apply=True)
+
+        new = {**old, "run_nonce": "0" * 32}
+        plain = {"valid": True, "results": {}, "run_metadata": old}
+        nothing = {"valid": True, "results": {}, "run_metadata": {}}
+        for reason, metadata, report in (
+                ("run_nonce", old, plain), ("run_nonce", {**old, "run_nonce": ""}, plain),
+                ("run_nonce", {**old, "tests": {"wmts": {}}}, plain),
+                ("run_nonce", {**old, "tests": {"wmts": {}}}, {**nothing, "results": {"honua": {"pagination": {}}}}),
+                ("run_nonce", {"servers": ["honua", "geoserver"], "runs": 5}, nothing),
+                ("verified tier", new, {**plain, "run_metadata": new}),
+                ("verified tier", new, self.probe_report(new, tier="unverified")),
+                ("count policies", new, self.probe_report(new, count_policies=None)),
+                ("count policies", new, self.probe_report(new, count_policies={"Wfs20__NumberMatchedPolicy": "Exact"})),
+                ("omitted_totals", new, self.probe_report(new, count_policies=omitted)),
+                ("valid", new, {**self.probe_report(new), "valid": None})):
+            with self.subTest(reason=reason, report=report), self.assertRaisesRegex(ValueError, reason):
+                attempt(metadata, report)
+            self.assertFalse((self.root / "published").exists())
+        # A diagnostic run that says so, with a reference to its raw evidence, is publishable.
+        self.assertEqual("published", attempt(new, self.probe_report({**new, **diagnostic}, count_policies=omitted))["mode"])
+
+    def test_report_must_state_what_the_packaged_probe_shows(self):
+        names = self.add_probe()
+        metadata = json.loads((self.raw / "benchmark-metadata.json").read_text())
+        self.write("report.json", self.probe_report(metadata, tier="cache_assisted"))
+        with self.assertRaisesRegex(ValueError, "differs from the packaged"):
+            publisher.review_plan(self.root, self.run_id, names)
 
     def test_probe_log_is_published_whole_or_the_raw_evidence_is_cited(self):
         names = self.add_probe()

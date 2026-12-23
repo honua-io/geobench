@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from benchmark_config import (
+    OMITTED_TOTALS,
     cache_tier_mismatch,
     honua_lead_limit,
 )
@@ -176,11 +177,11 @@ def better_server(metric: str, baseline_value: float, competitor_value: float) -
     return "baseline" if baseline_value < competitor_value else "competitor"
 
 
-def classify_bottleneck(test: str, scenario: str, metric: str, status: str) -> str:
+def classify_bottleneck(test: str, scenario: str, metric: str, status: str, tier: str | None = None) -> str:
     if status in {"unsupported", "competitor-unsupported"}:
         return "feature-gap"
     if status == "diagnostic":
-        return "cache-tier"
+        return "omitted-totals" if tier == OMITTED_TOTALS else "cache-tier"
     if test == "wms-reprojection":
         return "projection"
     if test in {"wms-getmap", "wms-filtered", "wms-getfeatureinfo", "geoservices-export", "geoservices-identify"}:
@@ -535,7 +536,7 @@ def compare_report(
                         "metric_direction": metric_direction(metric),
                         "competitor_advantage_ratio": round(advantage, 6) if is_number(advantage) else None,
                         "competitor_advantage_pct": round(advantage * 100, 2) if is_number(advantage) else None,
-                        "bottleneck_class": classify_bottleneck(test, scenario, metric, status),
+                        "bottleneck_class": classify_bottleneck(test, scenario, metric, status, assisted[0] if assisted else None),
                         "confidence": confidence,
                         "runs": runs,
                         "report": str(report_path),
