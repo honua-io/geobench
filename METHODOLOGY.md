@@ -138,6 +138,12 @@ roles answer different questions and must be published separately.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
   `Baseline` / `Warm Service State` interpretation unless a dedicated cache layer is explicitly
   added and disclosed.
+- Newer Honua versions may answer an exact, unfiltered table total from a memo kept on each database
+  session. The memo is reused only while the backend and the database snapshot are unchanged, so any
+  completed write transaction on the database instance invalidates it. On a dataset with no writes,
+  and with nothing else writing to that instance, it always hits once a session has stored it. This
+  is an in-process cache under the `Baseline` tier, not an added cache product. Read unfiltered
+  total timings as warmed, read-only behavior. Filtered counts do not use it.
 - Cache-assisted spatial/render rows require an explicit run-time override. This prevents a
   high-cardinality spatial response cache from accidentally being published as a baseline result.
 - A local Redis or MinIO sidecar is valid only as a separate `Cache-Assisted Product Track`,

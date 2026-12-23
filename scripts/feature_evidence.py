@@ -643,6 +643,10 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                                    f"{source_receipt['parallel_source_plans']} with parallel workers")
             if source_receipt.get("bounded_count_probes"):
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
+            if source_receipt.get("remembered_total_queries"):
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['remembered_total_queries']} Honua exact-total statements "
+                                   "may reuse a session total, the log does not show which scanned the source "
+                                   f"({source_receipt['remembered_total_stores']} totals stored)")
         except (OSError, ValueError, KeyError, TypeError):
             failures.append(f"attempt {attempt['id']}: missing or invalid executed source-query evidence")
         replay_wms = manifest.get("protocol") == "wms" and manifest.get("mode") == "comparison"

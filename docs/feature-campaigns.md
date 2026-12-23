@@ -411,6 +411,16 @@ count planned with parallel workers can spend more on worker startup than on the
 scan, so explain it before you compare latency. Neither is a validity gate.
 Receipts from traces without plans omit both keys.
 
+Newer Honua versions can reuse an unfiltered table total remembered on the database
+session (see the cache tier rules in `METHODOLOGY.md`). The validator accepts only the
+pinned lookup together with its `COUNT(*)` fallback on the same source table.
+`remembered_total_queries` counts those statements, which `source_count_queries` also
+includes, and `remembered_total_stores` counts the commands that store a total after a
+scan. The SQL is the same whether the total was remembered or scanned, and preflight
+plans carry no execution counts, so the receipt cannot say how many statements scanned.
+`source_plans` can likewise include a planned count that never ran. Traces without
+these statements omit the keys.
+
 The manifest fingerprints both the controller and Docker engine (engine ID,
 kernel, CPU/memory capacity, version and cgroup settings). Engine identity and
 capacity are checked again before and after traffic. Five-second `host` samples

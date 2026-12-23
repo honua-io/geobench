@@ -1,0 +1,182 @@
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 6.990 ms  execute _auto3: SELECT COALESCE((SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered), (SELECT COUNT(*)::bigint FROM "public"."bench_points")), (SELECT CASE
+	    WHEN NOT pg_catalog.pg_is_in_recovery()
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	     AND (SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered) IS NULL
+	    THEN pg_catalog.concat('"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 6.919 ms  execute <unnamed>: SELECT "id"::bigint AS objectid,
+	       COALESCE(ST_AsBinary(CASE WHEN CASE ST_GeometryType("geom"::geometry) WHEN 'ST_Point' THEN COALESCE(ST_X("geom"::geometry) * 0 + ST_Y("geom"::geometry) * 0 + COALESCE(ST_Z("geom"::geometry), 0) * 0 + COALESCE(ST_M("geom"::geometry), 0) * 0, 0) = 0 ELSE COALESCE(ST_3DPerimeter("geom"::geometry) * 0 + ST_3DLength("geom"::geometry) * 0 + ST_XMin("geom"::geometry) * 0 + ST_XMax("geom"::geometry) * 0 + ST_YMin("geom"::geometry) * 0 + ST_YMax("geom"::geometry) * 0 + ST_ZMin("geom"::geometry) * 0 + ST_ZMax("geom"::geometry) * 0 + CASE ST_GeometryType("geom"::geometry) WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid("geom"::geometry)) * 0 + ST_Y(ST_Centroid("geom"::geometry)) * 0 ELSE 0 END, 0) = 0 END THEN "geom"::geometry END), CASE WHEN "geom" IS NOT NULL THEN ''::bytea END) AS geometry,
+	       CASE WHEN (SELECT ARRAY[pg_catalog.pg_typeof((NULL::"public"."bench_points")."id"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."feature_name"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."category"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."status"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."priority"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."population"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."country_code"), pg_catalog.pg_typeof((NULL::"public"."bench_points")."description")] OPERATOR(pg_catalog.<@) ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype]) THEN (jsonb_build_object($1::text, "temperature", $2::text, "created_at", $3::text, "updated_at")) ELSE ((jsonb_build_object($1::text, "temperature", $2::text, "created_at", $3::text, "updated_at")) || CASE WHEN pg_catalog.pg_typeof("id") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($4::text, "id") END || CASE WHEN pg_catalog.pg_typeof("feature_name") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($5::text, "feature_name") END || CASE WHEN pg_catalog.pg_typeof("category") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($6::text, "category") END || CASE WHEN pg_catalog.pg_typeof("status") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($7::text, "status") END || CASE WHEN pg_catalog.pg_typeof("priority") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($8::text, "priority") END || CASE WHEN pg_catalog.pg_typeof("population") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($9::text, "population") END || CASE WHEN pg_catalog.pg_typeof("country_code") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($10::text, "country_code") END || CASE WHEN pg_catalog.pg_typeof("description") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($11::text, "description") END) END AS attributes, (SELECT COALESCE((SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered), (SELECT COUNT(*)::bigint FROM "public"."bench_points"))) AS __honua_matched_total, (SELECT CASE
+	    WHEN NOT pg_catalog.pg_is_in_recovery()
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	     AND (SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered) IS NULL
+	    THEN pg_catalog.concat('"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis, "id" AS __honua_native_attribute_0, "feature_name" AS __honua_native_attribute_1, "category" AS __honua_native_attribute_2, "status" AS __honua_native_attribute_3, "priority" AS __honua_native_attribute_4, "population" AS __honua_native_attribute_5, "country_code" AS __honua_native_attribute_6, "description" AS __honua_native_attribute_7 FROM (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0" FROM "public"."bench_points" ORDER BY "__honua_page_order_0" ASC LIMIT $12 OFFSET $13) AS page_source ORDER BY page_source."__honua_page_order_0" ASC
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 0.030 ms  execute <unnamed>: SELECT pg_catalog.set_config(pg_catalog.concat('honua.table_total_', $1::pg_catalog.text), $2, false)
+	WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL
+	  AND EXISTS (
+	        SELECT FROM pg_catalog.pg_class r JOIN pg_catalog.pg_am storage ON storage.oid = r.relam
+	        WHERE r.oid = $1::pg_catalog.oid
+	          AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+	          AND storage.amname = 'heap'
+	          AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= 262144)
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 7.364 ms  execute <unnamed>: SELECT "id"::bigint AS objectid,
+	       COALESCE(ST_AsBinary(CASE WHEN CASE ST_GeometryType("geom"::geometry) WHEN 'ST_Point' THEN COALESCE(ST_X("geom"::geometry) * 0 + ST_Y("geom"::geometry) * 0 + COALESCE(ST_Z("geom"::geometry), 0) * 0 + COALESCE(ST_M("geom"::geometry), 0) * 0, 0) = 0 ELSE COALESCE(ST_3DPerimeter("geom"::geometry) * 0 + ST_3DLength("geom"::geometry) * 0 + ST_XMin("geom"::geometry) * 0 + ST_XMax("geom"::geometry) * 0 + ST_YMin("geom"::geometry) * 0 + ST_YMax("geom"::geometry) * 0 + ST_ZMin("geom"::geometry) * 0 + ST_ZMax("geom"::geometry) * 0 + CASE ST_GeometryType("geom"::geometry) WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid("geom"::geometry)) * 0 + ST_Y(ST_Centroid("geom"::geometry)) * 0 ELSE 0 END, 0) = 0 END THEN "geom"::geometry END), CASE WHEN "geom" IS NOT NULL THEN ''::bytea END) AS geometry,
+	       ((jsonb_build_object($1::text, "temperature", $2::text, "created_at", $3::text, "updated_at")) || CASE WHEN pg_catalog.pg_typeof("id") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($4::text, "id") END || CASE WHEN pg_catalog.pg_typeof("feature_name") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($5::text, "feature_name") END || CASE WHEN pg_catalog.pg_typeof("category") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($6::text, "category") END || CASE WHEN pg_catalog.pg_typeof("status") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($7::text, "status") END || CASE WHEN pg_catalog.pg_typeof("priority") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($8::text, "priority") END || CASE WHEN pg_catalog.pg_typeof("population") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($9::text, "population") END || CASE WHEN pg_catalog.pg_typeof("country_code") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($10::text, "country_code") END || CASE WHEN pg_catalog.pg_typeof("description") OPERATOR(pg_catalog.=) ANY (ARRAY[
+	    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+	    'pg_catalog.bpchar'::pg_catalog.regtype,
+	    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+	    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+	THEN '{}'::jsonb ELSE jsonb_build_object($11::text, "description") END) AS attributes, page_source.__honua_matched_total, (SELECT CASE
+	    WHEN NOT pg_catalog.pg_is_in_recovery()
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	     AND (SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered) IS NULL
+	    THEN pg_catalog.concat('"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis, "id" AS __honua_native_attribute_0, "feature_name" AS __honua_native_attribute_1, "category" AS __honua_native_attribute_2, "status" AS __honua_native_attribute_3, "priority" AS __honua_native_attribute_4, "population" AS __honua_native_attribute_5, "country_code" AS __honua_native_attribute_6, "description" AS __honua_native_attribute_7 FROM (WITH honua_exact_total(total_rows) AS MATERIALIZED (SELECT COALESCE((SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered), (SELECT COUNT(*)::bigint FROM "public"."bench_points")))     , key_seek AS MATERIALIZED (
+	    SELECT CASE
+	        WHEN total_rows <= $12 THEN NULL
+	        WHEN total_rows - 1 - $12 < $12 THEN
+	            (SELECT "id" FROM "public"."bench_points" ORDER BY "id" DESC LIMIT 1
+	             OFFSET (SELECT total_rows - 1 - $12 FROM honua_exact_total))
+	        ELSE (SELECT "id" FROM "public"."bench_points" ORDER BY "id" LIMIT 1 OFFSET $12)
+	    END AS start_key FROM honua_exact_total
+	        WHERE EXISTS (
+	    SELECT FROM pg_catalog.pg_index i
+	    JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+	    JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+	    WHERE i.indrelid = pg_catalog.to_regclass($14)
+	      AND i.indisprimary AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+	      AND i.indpred IS NULL AND i.indexprs IS NULL
+	      AND i.indnkeyatts = 1 AND a.attname = $15 AND a.attnotnull
+	      AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
+	      AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+	)
+	    )
+	    (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0", (SELECT total_rows FROM honua_exact_total) AS __honua_matched_total FROM "public"."bench_points"
+	     WHERE EXISTS (SELECT FROM key_seek) AND "id" OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)
+	     ORDER BY "id" LIMIT $13)
+	    UNION ALL
+	    (SELECT "id", "geom", "feature_name", "category", "status", "priority", "temperature", "population", "created_at", "updated_at", "country_code", "description", "id" AS "__honua_page_order_0", (SELECT total_rows FROM honua_exact_total) AS __honua_matched_total FROM "public"."bench_points"
+	     WHERE NOT EXISTS (SELECT FROM key_seek)
+	     ORDER BY "id" LIMIT $13 OFFSET $12)) AS page_source ORDER BY page_source."__honua_page_order_0" ASC
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 0.022 ms  execute _auto3: SELECT COALESCE((SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered), (SELECT COUNT(*)::bigint FROM "public"."bench_points")), (SELECT CASE
+	    WHEN NOT pg_catalog.pg_is_in_recovery()
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	     AND (SELECT CASE
+	    WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+	     AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+	     AND pg_catalog.to_regclass('"public"."bench_points"')::pg_catalog.oid = '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid
+	    THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+	 FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', '"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid), true) AS total) AS remembered) IS NULL
+	    THEN pg_catalog.concat('"public"."bench_points"'::pg_catalog.regclass::pg_catalog.oid, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis

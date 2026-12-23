@@ -9,7 +9,9 @@ from feature_evidence import report
 from feature_sql_evidence import (
     EXACT_TOTAL_SEEK_PAGE,
     GUARDED_SEEK_PAGE,
+    HONUA_PAGE_SELECT,
     HONUA_SEEK_PAGE,
+    executed_statements,
     source_trace_options,
     validate_source_trace,
 )
@@ -310,6 +312,136 @@ class SourcePlanShapeTests(unittest.TestCase):
 
     def test_trace_without_plans_keeps_its_receipt(self):
         self.assertNotIn('source_plans', validate_source_trace(COUNT + FEATURES))
+
+
+CAPTURED = (Path(__file__).parent / 'fixtures' / 'honua-remembered-totals.log').read_text()
+# Captured from one server: count, page at a small offset, store, deep seek page, repeated count.
+TOTAL, OFFSET_PAGE, STORE, SEEK_PAGE, _ = executed_statements(CAPTURED)
+SOURCE = '"public"."bench_points"'
+
+
+def logged(sql):
+    return execution(sql.replace('\n', '\n\t'))
+
+
+def first_page():
+    """The first-page variant from the server source. The capture has no saturated first page."""
+    page = OFFSET_PAGE.replace(', (SELECT COALESCE(', ', CASE WHEN ROW_NUMBER() OVER () = $12 THEN (SELECT COALESCE(')
+    page = page.replace(') AS __honua_matched_total', ') ELSE 0 END AS __honua_matched_total')
+    return page.replace('LIMIT $12 OFFSET $13', 'LIMIT $13 OFFSET $14')
+
+
+class RememberedTotalTests(unittest.TestCase):
+    def assert_rejected(self, sql, **options):
+        with self.assertRaises(ValueError):
+            validate_source_trace(COUNT + FEATURES + logged(sql), 'baseline', **options)
+
+    def test_captured_trace_is_accepted_and_disclosed(self):
+        result = validate_source_trace(CAPTURED, 'baseline')
+        self.assertEqual(2, result['feature_queries'])
+        self.assertEqual(4, result['source_count_queries'])
+        self.assertEqual(4, result['remembered_total_queries'])
+        self.assertEqual(1, result['remembered_total_stores'])
+        self.assertIn('does not show', result['remembered_total_resolution'])
+        self.assertEqual(['public.bench_points'], result['feature_relations'])
+        with self.assertRaisesRegex(ValueError, 'remembered table total'):
+            validate_source_trace(CAPTURED)  # GeoServer
+
+    def test_each_page_alone_proves_its_projection_and_count(self):
+        for page in (OFFSET_PAGE, first_page(), first_page().replace(' OFFSET $14', ''), SEEK_PAGE):
+            with self.subTest(page=page[-120:]):
+                result = validate_source_trace(logged(page), 'baseline')
+                self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
+
+    def test_plain_totals_from_older_servers_keep_their_receipt(self):
+        plain = f'SELECT ST_AsBinary(geom), (SELECT COUNT(*)::bigint FROM {SOURCE}) AS __honua_matched_total '
+        plain += f'FROM ({HONUA_PAGE_SELECT} ORDER BY "id" LIMIT $1 OFFSET $2) AS page_source'
+        for trace in (COUNT + FEATURES, execution(EXACT_SEEK), logged(plain)):
+            result = validate_source_trace(trace, 'baseline')
+            self.assertEqual(1, result['source_count_queries'])
+            self.assertFalse([key for key in result if key.startswith('remembered')])
+
+    def test_count_of_another_corpus_table_pins_that_table_throughout(self):
+        tables = {('public', 'bench_points'), ('public', 'bench_roads')}
+        roads = TOTAL.replace('bench_points', 'bench_roads')
+        result = validate_source_trace(FEATURES + logged(roads), 'baseline', allowed_tables=tables)
+        self.assertEqual(1, result['remembered_total_queries'])
+        self.assert_rejected(roads)
+        parts = TOTAL.split('bench_points')
+        for index in range(1, len(parts)):
+            changed = 'bench_points'.join(parts[:index]) + 'bench_roads' + 'bench_points'.join(parts[index:])
+            with self.subTest(index=index):
+                self.assert_rejected(changed, allowed_tables=tables)
+
+    def test_tampered_totals_are_rejected_in_every_shape(self):
+        shapes = {'count': TOTAL, 'offset': OFFSET_PAGE, 'first': first_page(), 'seek': SEEK_PAGE}
+        snapshot = ("     AND pg_catalog.split_part(remembered.total, ' ', 2) = "
+                    "pg_catalog.pg_current_snapshot()::pg_catalog.text\n")
+        for original, replacement in (
+            (snapshot, ''),
+            ('pg_catalog.pg_backend_pid()::pg_catalog.text', "'1'"),
+            (f'SELECT COUNT(*)::bigint FROM {SOURCE}', 'SELECT COUNT(*)::bigint FROM other.cached_points'),
+            (f'SELECT COUNT(*)::bigint FROM {SOURCE}', f'SELECT COUNT(*)::bigint FROM {SOURCE} JOIN pg_catalog.pg_class ON true'),
+            (f'(SELECT COUNT(*)::bigint FROM {SOURCE})', '1000000'),
+            (f'(SELECT COUNT(*)::bigint FROM {SOURCE})', f'1000000 /* (SELECT COUNT(*)::bigint FROM {SOURCE}) */'),
+            ('AS total) AS remembered', 'AS total FROM pg_catalog.pg_class) AS remembered'),
+            ("'honua.table_total_'", "'honua.other_total_'"),
+            ('SELECT COUNT(*)::bigint', 'SELECT COUNT(*)::bigint + 1'),
+            ('NOT pg_catalog.pg_is_in_recovery()', 'pg_catalog.pg_is_in_recovery()'),
+            ('AS __honua_total_basis', 'AS __honua_total_basis, (SELECT relname FROM pg_catalog.pg_class LIMIT 1)'),
+            ('(SELECT CASE\n    WHEN NOT', '-- note\n(SELECT CASE\n    WHEN NOT'),
+        ):
+            for name, sql in shapes.items():
+                with self.subTest(shape=name, original=original, replacement=replacement):
+                    self.assertIn(original, sql)
+                    self.assert_rejected(sql.replace(original, replacement, 1))
+
+    def test_renaming_every_marker_does_not_turn_a_lookup_into_count_evidence(self):
+        self.assert_rejected(TOTAL.replace('honua.table_total_', 'x').replace('__honua_total_basis', 'x'))
+
+    def test_page_source_and_binds_stay_pinned(self):
+        for sql, original, replacement in (
+            (OFFSET_PAGE, f'"__honua_page_order_0" FROM {SOURCE}', '"__honua_page_order_0" FROM other.cached_points'),
+            (OFFSET_PAGE, f'"__honua_page_order_0" FROM {SOURCE}', f'"__honua_page_order_0" FROM {SOURCE} JOIN pg_catalog.pg_class ON true'),
+            (OFFSET_PAGE, 'LIMIT $12 OFFSET $13', 'LIMIT $13 OFFSET $12'),
+            (OFFSET_PAGE, 'LIMIT $12 OFFSET $13', 'LIMIT $12'),
+            (first_page(), 'OVER () = $12', 'OVER () = $13'),
+            (first_page(), 'ELSE 0 END AS __honua_matched_total', 'ELSE 1 END AS __honua_matched_total'),
+            (SEEK_PAGE, 'total_rows <= $12', 'total_rows < $12'),
+            (SEEK_PAGE, 'AND i.indisunique', ''),
+            (SEEK_PAGE, 'page_source.__honua_matched_total', '-page_source.__honua_matched_total'),
+        ):
+            with self.subTest(original=original, replacement=replacement):
+                self.assertIn(original, sql)
+                self.assert_rejected(sql.replace(original, replacement, 1))
+
+    def test_store_command_is_not_feature_or_count_evidence(self):
+        result = validate_source_trace(COUNT + FEATURES + logged(STORE), 'baseline')
+        self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
+        self.assertEqual((0, 1), (result['remembered_total_queries'], result['remembered_total_stores']))
+        with self.assertRaises(ValueError):
+            validate_source_trace(logged(STORE), 'baseline')
+        for original, replacement in (
+            ('pg_catalog.pg_am storage', 'honua.features storage'),
+            ("storage.amname = 'heap'", 'true'),
+            ('$2, false)', '$2, false), (SELECT count(*) FROM public.bench_points)'),
+        ):
+            with self.subTest(original=original):
+                self.assertIn(original, STORE)
+                self.assert_rejected(STORE.replace(original, replacement, 1))
+
+    def test_report_discloses_that_totals_may_be_remembered(self):
+        manifest = {'mode': 'diagnostic', 'profile': 'source', 'repetitions': 1,
+                    'servers': ['honua'], 'scenarios': [], 'binding': 'test'}
+        attempt = {'id': 'pair1-honua', 'server': 'honua', 'repetition': 1, 'status': 'passed', 'rows': {}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / attempt['id']
+            path.mkdir()
+            (path / 'source-query.json').write_text(json.dumps(validate_source_trace(CAPTURED, 'baseline')))
+            (path / 'source-query.log').write_text(CAPTURED)
+            result = report(temp, manifest, [attempt])
+            self.assertFalse([value for value in result['failures'] if 'source-query' in value])
+            self.assertIn('4 Honua exact-total statements may reuse a session total', (Path(temp) / 'report.md').read_text())
 
 
 if __name__ == '__main__':

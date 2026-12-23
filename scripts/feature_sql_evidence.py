@@ -655,6 +655,124 @@ def ordered_viewport_kind(statement, tag, *, gsr=False):
     raise ValueError('Unexpected Honua ordered viewport projection, predicate or page')
 
 
+# Newer Honua servers can keep the exact total of a whole table on the database
+# session that counted it. The statement returns that total only for the same
+# backend and snapshot, and otherwise falls back to the count of the source.
+# These exact fragments are folded back into the plain count they replace, so
+# every page and projection check below still applies to the rest of the SQL.
+REMEMBERED_TOTAL_MARKERS = ('honua.table_total_', '__honua_total_basis')
+STORE_REMEMBERED_TOTAL = ' '.join("""
+    SELECT pg_catalog.set_config(pg_catalog.concat('honua.table_total_', $1::pg_catalog.text), $2, false)
+    WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL
+      AND EXISTS (
+            SELECT FROM pg_catalog.pg_class r JOIN pg_catalog.pg_am storage ON storage.oid = r.relam
+            WHERE r.oid = $1::pg_catalog.oid
+              AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+              AND storage.amname = 'heap'
+              AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= 262144)""".split())
+MATCHED_TOTAL = '__honua_matched_total'
+
+
+# The log holds the same SQL whether PostgreSQL ran the fallback count or not,
+# and the preflight plans carry no execution counts.
+REMEMBERED_TOTAL_RESOLUTION = (
+    'source_count_queries includes these statements. Each permits a total remembered on the session '
+    'and the log does not show which ones scanned the source')
+
+
+def remembered_total_sql(table):
+    """The plain count, its remembered form and the basis column for one quoted table."""
+    oid = f"'{table}'::pg_catalog.regclass::pg_catalog.oid"
+    same_name = f"pg_catalog.to_regclass('{table}')::pg_catalog.oid = {oid}"
+    remembered = f"""(SELECT CASE
+        WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
+         AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+         AND {same_name}
+        THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
+        FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', {oid}), true) AS total) AS remembered)"""
+    count = f'SELECT COUNT(*)::bigint FROM {table}'
+    basis = f""", (SELECT CASE
+        WHEN NOT pg_catalog.pg_is_in_recovery()
+         AND {same_name}
+         AND {remembered} IS NULL
+        THEN pg_catalog.concat({oid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis"""
+    return count, f'SELECT COALESCE({" ".join(remembered.split())}, ({count}))', ' '.join(basis.split())
+
+
+def lexemes(sql):
+    return [match[0] for match in TOKEN.finditer(sql)]
+
+
+def replace_once(sql, fragment, replacement):
+    """Replace one executed fragment. Text in a string or comment does not qualify."""
+    before, found, after = sql.partition(fragment)
+    if (not found or fragment in after or
+            lexemes(before) + lexemes(fragment) + lexemes(after) != lexemes(sql)):
+        return None
+    return before + replacement + after
+
+
+def mentions_remembered_total(statement, tokens, source_names):
+    # A renamed setting must not turn an unpinned lookup into count evidence.
+    return (any(marker in statement for marker in REMEMBERED_TOTAL_MARKERS) or
+            ({'current_setting', 'count'} <= query_functions(tokens) and
+             any(value in source_names for _, value in tokens)))
+
+
+# Unfiltered point pages below the seek offset. A first page counts only when
+# its last requested row exists, and binds that row number before the limit.
+UNFILTERED_PAGE = re.compile(re.escape(' '.join(f"""
+    FROM ({HONUA_PAGE_SELECT} ORDER BY "__honua_page_order_0" ASC""".split())) +
+    r' LIMIT \$(\d+)(?: OFFSET \$(\d+))?' + re.escape(
+        ') AS page_source ORDER BY page_source."__honua_page_order_0" ASC'))
+
+
+def fold_unfiltered_page(sql, count, remembered, basis):
+    projection, start, rest = sql.rpartition(' FROM (SELECT "id", ')
+    page = UNFILTERED_PAGE.fullmatch((start + rest).strip())
+    if not page:
+        return None
+    limit = int(page[1])
+    if page[2] and int(page[2]) != limit + 1:
+        return None
+    column = f') AS {MATCHED_TOTAL}'
+    lead = ', ('
+    if f', CASE WHEN ROW_NUMBER() OVER () = ${limit - 1} THEN ({remembered})' in projection:
+        lead, column = f', CASE WHEN ROW_NUMBER() OVER () = ${limit - 1} THEN (', f') ELSE 0 END AS {MATCHED_TOTAL}'
+    elif not page[2]:
+        return None
+    outer = replace_once(projection, lead + remembered + column + basis, '')
+    if outer is None:
+        return None
+    tokens = query_tokens(outer)
+    if (relations(tokens) or ('punct', ';') in tokens or 'st_asbinary' not in query_functions(tokens) or
+            tokens.count(('punct', '(')) != tokens.count(('punct', ')'))):
+        return None
+    return replace_once(sql, lead + remembered + column + basis, lead + count + column)
+
+
+def fold_remembered_total(statement, sources):
+    """Return the equivalent plain-count SQL for one pinned remembered-total statement."""
+    sql = ' '.join(statement.split())
+    if lexemes(sql) == lexemes(statement):
+        for schema, name in sorted(sources):
+            count, remembered, basis = remembered_total_sql(f'"{schema}"."{name}"')
+            if sql == remembered + basis:
+                return count
+            if (schema, name) != ('public', 'bench_points'):
+                continue
+            seek = 'honua_exact_total(total_rows) AS MATERIALIZED ('
+            if seek in sql:
+                folded = replace_once(sql, seek + remembered + ')', seek + count + ')')
+                total = f'page_source.{MATCHED_TOTAL}'
+                folded = folded and replace_once(folded, total + basis, total)
+            else:
+                folded = fold_unfiltered_page(sql, count, remembered, basis)
+            if folded and not any(marker in folded for marker in REMEMBERED_TOTAL_MARKERS):
+                return folded
+    raise ValueError('Unexpected Honua remembered table total')
+
+
 def projection_relations(statement, tokens, honua_profile):
     # Relation tokens alone omit comparisons, constants and bind positions.
     if honua_profile is not None:
@@ -692,6 +810,7 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
+    remembered_totals = remembered_total_stores = 0
     native_points = False
     observed = set()
     missing = set(required_tables)
@@ -699,6 +818,16 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         tokens = query_tokens(statement)
         if not tokens or tokens[0] != ('word', 'select'):
             continue
+        if honua_profile is not None and ' '.join(statement.split()) == STORE_REMEMBERED_TOTAL:
+            # A session command over the catalog. It reads no feature storage.
+            remembered_total_stores += 1
+            continue
+        if mentions_remembered_total(statement, tokens, source_names):
+            if honua_profile is None:
+                raise ValueError('Unexpected Honua remembered table total')
+            statement = fold_remembered_total(statement, sources)
+            tokens = query_tokens(statement)
+            remembered_totals += 1
         if honua_profile == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
             validate_first_page(statement, wms=wms)
             tables = {('public', 'bench_points')}
@@ -739,6 +868,10 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         result['scope'] = 'Executed source feature SELECT statements including native PostgreSQL point projections'
     if bounded_count_probes:
         result['bounded_count_probes'] = bounded_count_probes
+    if remembered_totals or remembered_total_stores:
+        result['remembered_total_queries'] = remembered_totals
+        result['remembered_total_stores'] = remembered_total_stores
+        result['remembered_total_resolution'] = REMEMBERED_TOTAL_RESOLUTION
     if change_feed_reads:
         result['background_change_feed_reads'] = change_feed_reads
     plans, parallel = source_plan_shapes(trace)
