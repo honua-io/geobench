@@ -488,6 +488,50 @@ def skipping(sql, bind):
 SHAPES = {'count': (TOTAL, 1), 'offset': (OFFSET_PAGE, 12), 'first': (first_page(), 13), 'seek': (SEEK_PAGE, 12)}
 
 
+def with_empty_basis(sql):
+    """The basis column of newer servers, from the server source: empty when the total was remembered."""
+    old = re.compile(r"""WHEN NOT pg_catalog\.pg_is_in_recovery\(\)
+     AND (?P<name>[^\n]*)
+     AND (?P<remembered>\(SELECT CASE.*? AS remembered\)) IS NULL
+""", re.DOTALL)
+    changed, count = old.subn(lambda match: f"""WHEN {match['remembered']} IS NOT NULL THEN ''
+    WHEN NOT pg_catalog.pg_is_in_recovery() AND {match['name']}
+""", sql)
+    assert count == 1
+    return changed
+
+
+class EmptyBasisTests(unittest.TestCase):
+    def variants(self):
+        for name, (sql, bind) in SHAPES.items():
+            yield name, with_empty_basis(sql), 0
+            yield f'{name}, skipped rows', with_empty_basis(skipping(sql, bind)), 1
+
+    def test_new_basis_is_accepted_in_every_shape(self):
+        for name, sql, skipped in self.variants():
+            with self.subTest(shape=name):
+                result = validate_source_trace(COUNT + FEATURES + logged(sql), 'baseline')
+                self.assertEqual((1, 1, skipped), (result['source_count_queries'], result['count_capable_queries'],
+                                                   result.get('count_capable_aggregate_skipping_queries', 0)))
+                with self.assertRaisesRegex(ValueError, 'Unexpected Honua'):
+                    validate_source_trace(COUNT + FEATURES + logged(sql))  # GeoServer
+
+    def test_tampered_new_basis_is_rejected_in_every_shape(self):
+        for original, replacement in (
+            ("AS remembered) IS NOT NULL THEN ''", "AS remembered) IS NULL THEN ''"),
+            ("AS remembered) IS NOT NULL THEN ''", "AS remembered) IS NOT NULL THEN 'x'"),
+            ("AS remembered) IS NOT NULL THEN ''", 'AS remembered) IS NOT NULL THEN NULL'),
+            ('WHEN NOT pg_catalog.pg_is_in_recovery() AND ', 'WHEN '),
+            ('WHEN NOT pg_catalog.pg_is_in_recovery() AND ', 'WHEN NOT pg_catalog.pg_is_in_recovery() OR '),
+            ("""AS remembered) IS NOT NULL THEN ''\n    WHEN NOT""", 'AS remembered) IS NULL AND NOT'),
+        ):
+            for name, sql, _ in self.variants():
+                with self.subTest(shape=name, original=original, replacement=replacement):
+                    self.assertEqual(1, sql.count(original))
+                    with self.assertRaises(ValueError):
+                        validate_source_trace(COUNT + FEATURES + logged(sql.replace(original, replacement)), 'baseline')
+
+
 class AggregateSkippingCountTests(unittest.TestCase):
     def assert_rejected(self, sql, **options):
         with self.assertRaises(ValueError):

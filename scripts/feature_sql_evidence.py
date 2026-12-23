@@ -686,7 +686,7 @@ REMEMBERED_TOTAL_RESOLUTION = (
 
 
 def remembered_total_sql(table):
-    """The plain count, its remembered form and the basis column for one quoted table."""
+    """The plain count, its remembered form and both basis columns for one quoted table."""
     oid = f"'{table}'::pg_catalog.regclass::pg_catalog.oid"
     same_name = f"pg_catalog.to_regclass('{table}')::pg_catalog.oid = {oid}"
     remembered = f"""(SELECT CASE
@@ -696,12 +696,19 @@ def remembered_total_sql(table):
         THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
         FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', {oid}), true) AS total) AS remembered)"""
     count = f'SELECT COUNT(*)::bigint FROM {table}'
-    basis = f""", (SELECT CASE
+    store = (f"THEN pg_catalog.concat({oid}, ' ', pg_catalog.pg_backend_pid(), ' ', "
+             'pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis')
+    # Earlier servers return NULL both for a remembered total and for one that
+    # cannot be stored. Newer ones return an empty string for a remembered total.
+    bases = (f""", (SELECT CASE
         WHEN NOT pg_catalog.pg_is_in_recovery()
          AND {same_name}
          AND {remembered} IS NULL
-        THEN pg_catalog.concat({oid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS __honua_total_basis"""
-    return count, f'SELECT COALESCE({" ".join(remembered.split())}, ({count}))', ' '.join(basis.split())
+        {store}""", f""", (SELECT CASE
+        WHEN {remembered} IS NOT NULL THEN ''
+        WHEN NOT pg_catalog.pg_is_in_recovery() AND {same_name}
+        {store}""")
+    return count, f'SELECT COALESCE({" ".join(remembered.split())}, ({count}))', tuple(map(one_line, bases))
 
 
 def lexemes(sql):
@@ -866,19 +873,20 @@ def fold_remembered_total(statement, sources):
     sql = ' '.join(statement.split())
     if lexemes(sql) == lexemes(statement):
         for schema, name in sorted(sources):
-            count, remembered, basis = remembered_total_sql(f'"{schema}"."{name}"')
-            if sql == remembered + basis:
-                return count
-            if (schema, name) != ('public', 'bench_points'):
-                continue
-            if EXACT_TOTAL_START in sql:
-                folded = replace_once(sql, f'{EXACT_TOTAL_START}{remembered})', f'{EXACT_TOTAL_START}{count})')
-                total = f'page_source.{MATCHED_TOTAL}'
-                folded = folded and replace_once(folded, total + basis, total)
-            else:
-                folded = fold_unfiltered_page(sql, count, remembered, basis)
-            if folded and not any(marker in folded for marker in REMEMBERED_TOTAL_MARKERS):
-                return folded
+            count, remembered, bases = remembered_total_sql(f'"{schema}"."{name}"')
+            for basis in bases:
+                if sql == remembered + basis:
+                    return count
+                if (schema, name) != ('public', 'bench_points'):
+                    continue
+                if EXACT_TOTAL_START in sql:
+                    folded = replace_once(sql, f'{EXACT_TOTAL_START}{remembered})', f'{EXACT_TOTAL_START}{count})')
+                    total = f'page_source.{MATCHED_TOTAL}'
+                    folded = folded and replace_once(folded, total + basis, total)
+                else:
+                    folded = fold_unfiltered_page(sql, count, remembered, basis)
+                if folded and not any(marker in folded for marker in REMEMBERED_TOTAL_MARKERS):
+                    return folded
     raise ValueError('Unexpected Honua remembered table total')
 
 
