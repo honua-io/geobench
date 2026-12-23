@@ -35,8 +35,9 @@ class PublicationTests(unittest.TestCase):
             "fairness-audit.txt", "system-cards/honua.json",
         ]
         self.write("report.md", "Reviewed benchmark report\n")
-        self.write("report.json", {"results": {}, "run_metadata": {"runs": 5}})
-        self.write("benchmark-metadata.json", {"servers": ["honua"], "runs": 5, "tests": {"wmts": {}}})
+        metadata = {"servers": ["honua"], "runs": 5, "tests": {"wmts": {}}}
+        self.write("report.json", {"results": {"honua": {}}, "run_metadata": metadata})
+        self.write("benchmark-metadata.json", metadata)
         self.write("fairness-audit.txt", "PASS: no fairness gotchas detected\n")
         self.write("system-cards/honua.json", {"server": "honua", "image": "example:1.0"})
         self.approval = self.root / "review.json"
@@ -81,7 +82,7 @@ class PublicationTests(unittest.TestCase):
 
     def probe_report(self, metadata, **found):
         verified = {"tier": "baseline", "reason": None, "count_policies": EXACT, **found}
-        return {"valid": True, "results": {}, "run_metadata": {**metadata, "verified_table_total_reuse": verified}}
+        return {"valid": True, "results": {name: {} for name in metadata["servers"]}, "run_metadata": {**metadata, "verified_table_total_reuse": verified}}
 
     def test_a_run_without_probe_evidence_is_refused(self):
         """An archive from before the probe: omitted totals, declared as baseline, no nonce and no receipts."""
@@ -90,7 +91,9 @@ class PublicationTests(unittest.TestCase):
         old = {"servers": ["honua", "geoserver"], "runs": 5, "server_tuning": tuning, "tests": {"attribute-filter": {"cache_tier": "baseline"}}}
         self.write("system-cards/geoserver.json", {"server": "geoserver", "image": "example:2.0"})
         names = [*self.names, "system-cards/geoserver.json"]
-        self.write("benchmark-metadata.json", {**old, "tests": {"wmts": {}}})
+        tiles = {**old, "tests": {"wmts": {}}}
+        self.write("benchmark-metadata.json", tiles)
+        self.write("report.json", {"results": {"honua": {}, "geoserver": {}}, "run_metadata": tiles})
         self.approve(names)
         approval = json.loads(self.approval.read_text())
         diagnostic = {"diagnostic_configuration": {"name": "omitted_totals"}}
@@ -120,8 +123,25 @@ class PublicationTests(unittest.TestCase):
             with self.subTest(reason=reason, report=report), self.assertRaisesRegex(ValueError, reason):
                 attempt(metadata, report)
             self.assertFalse((self.root / "published").exists())
+        labelled = self.probe_report({**new, **diagnostic}, count_policies=omitted)
+        recorded = labelled["run_metadata"]
+        exact = {"honua": {"number_matched_policy": "Exact", "wfs_number_matched_policy": "Exact"}}
+        for reason, metadata, report in (
+                ("count policies", new, self.probe_report(new)),
+                ("count policies", {**new, "server_tuning": exact}, labelled),
+                ("server_tuning", new, self.probe_report({**new, "server_tuning": exact, **diagnostic}, count_policies=omitted)),
+                ("run_nonce", new, {**labelled, "run_metadata": {**recorded, "run_nonce": "1" * 32}}),
+                ("run_nonce", new, {**labelled, "run_metadata": {k: v for k, v in recorded.items() if k != "run_nonce"}}),
+                ("servers", {**new, "servers": ["geoserver"]}, labelled),
+                ("servers", new, {**labelled, "run_metadata": {**recorded, "servers": ["geoserver"]}}),
+                ("servers", new, {**labelled, "results": {"geoserver": {}}}),
+                ("servers", {**tiles, "servers": ["geoserver"]}, {"results": {"geoserver": {}, "honua": {}}, "run_metadata": tiles})):
+            with self.subTest(mismatch=reason, metadata=metadata, report=report), self.assertRaisesRegex(ValueError, reason):
+                attempt(metadata, report)
+            self.assertFalse((self.root / "published").exists())
+        # The report lists the servers in its own order.
         # A diagnostic run that says so, with a reference to its raw evidence, is publishable.
-        self.assertEqual("published", attempt(new, self.probe_report({**new, **diagnostic}, count_policies=omitted))["mode"])
+        self.assertEqual("published", attempt({**new, "servers": ["geoserver", "honua"]}, labelled)["mode"])
 
     def test_report_must_state_what_the_packaged_probe_shows(self):
         names = self.add_probe()
@@ -357,7 +377,8 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(publisher.verify_package(package, self.run_id)["artifacts"], 3)
 
     def test_standalone_publication_cannot_promote_tuned_ogc(self):
-        self.write("report.json", {"v2_ogc_work_mem_mib": 16})
+        report = json.loads((self.raw / "report.json").read_text())
+        self.write("report.json", {**report, "v2_ogc_work_mem_mib": 16})
         with self.assertRaisesRegex(ValueError, "full-suite"):
             publisher.collect(self.root, self.run_id, self.names)
         names = ["report.md", "report.json", "campaign.json"]

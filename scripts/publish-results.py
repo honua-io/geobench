@@ -20,9 +20,11 @@ from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted
 from feature_sql_evidence import redact_probe_log
 from point_query_evidence import POLICIES
 from table_total_evidence import (
+    OGC_POLICY,
     PROBE_LOG,
     PROBE_RECEIPT,
     RUNTIME,
+    WFS_POLICY,
     needs_probe,
     requests_name,
     runtime_name,
@@ -246,8 +248,8 @@ def validate_evidence(directory, contents):
         report = parse_json(contents["report.json"])
         if not isinstance(report, dict) or report.get("valid") is False or report.get("publishable") is False:
             raise ValueError("report contains a failed publication gate")
-        if "honua" in servers:
-            check_reported_totals(metadata, report, probed)
+        check_reported_totals(metadata, report, probed)
+        check_same_run(metadata, report)
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
 
@@ -269,17 +271,32 @@ def check_packaged_probe(contents, servers):
     return found
 
 
+def run_record(report):
+    """Return the run metadata and the per-server results that a report holds."""
+    return tuple(value if isinstance(value, dict) else {} for value in (report.get("run_metadata"), report.get("results")))
+
+
+def check_same_run(metadata, report):
+    """Refuse a report that differs from the metadata it was generated from. A report lists the servers in its own order."""
+    recorded, results = run_record(report)
+    lists = {"benchmark-metadata.json": metadata["servers"], "report.json": recorded.get("servers"), "its results": results}
+    if len({tuple(sorted(map(str, names or ()))) for names in lists.values()}) != 1:
+        raise ValueError("report.json is not from this run: servers differ, "
+                         + ", ".join(f"{place} has {sorted(map(str, names or ()))}" for place, names in lists.items()))
+    if changed := sorted(key for key in (metadata.keys() | {"run_nonce"}) - {"servers"} if metadata.get(key) != recorded.get(key)):
+        raise ValueError(f"report.json is not from this run: it differs from benchmark-metadata.json in {', '.join(changed)}")
+
+
 def check_reported_totals(metadata, report, probed):
     """Refuse a Honua run with page tracks unless its report states what the table total probe showed.
 
     Runs from before the probe cannot show whether Honua counted the pages that
     the other servers count, so they are not publishable.
     """
-    recorded = report.get("run_metadata")
-    recorded = recorded if isinstance(recorded, dict) else {}
-    results = report.get("results")
-    measured = results.get("honua") if isinstance(results, dict) else None
-    claims = (metadata.get("tests"), recorded.get("tests"), measured)
+    recorded, results = run_record(report)
+    if not any("honua" in (names or ()) for names in (metadata["servers"], recorded.get("servers"), results)):
+        return
+    claims = (metadata.get("tests"), recorded.get("tests"), results.get("honua"))
     if not needs_probe({"tests": {name: None for tests in claims if isinstance(tests, dict) for name in tests}}):
         return
     refusal = "this run cannot be published. Honua ran a track that needs the table total probe, but"
@@ -293,6 +310,11 @@ def check_reported_totals(metadata, report, probed):
     policies = found.get("count_policies")
     if not isinstance(policies, dict) or any(not isinstance(policies.get(name), str) for name in POLICIES.values()):
         raise ValueError(f"{refusal} report.json does not record both of Honua's count policies")
+    tuning = metadata.get("server_tuning")
+    tuning = tuning.get("honua") if isinstance(tuning, dict) else None
+    requested = {policy.setting: (tuning or {}).get(policy.metadata_key) for policy in (OGC_POLICY, WFS_POLICY)}
+    if policies != requested:
+        raise ValueError(f"{refusal} the count policies in report.json {policies} differ from benchmark-metadata.json {requested}")
     if probed and probed != found:
         raise ValueError(f"{refusal} report.json differs from the packaged probe: {found} instead of {probed}")
     label = recorded.get("diagnostic_configuration")

@@ -23,9 +23,13 @@ The March comparison used local run `20260325-131101`. Its raw report is
 outside this repository. GeoServer and GeoTools source paths below are
 relative to their respective checkouts.
 
+Superseded: this repository does not record whether Honua counted the matches for
+every page in this run, as GeoServer does. Honua's leads below are therefore
+diagnostic, not wins, and must not be cited. A rerun with exact counts is pending.
+
 Key shape from that run:
-- Honua wins `equality`, `like`, `large bbox`, and mixed load at `10` and `100` VUs
-- GeoServer wins `range` throughput, `small bbox`, `medium bbox`, and mixed load at `50` VUs
+- Honua led on `equality`, `like`, `large bbox`, and mixed load at `10` and `100` VUs
+- GeoServer led on `range` throughput, `small bbox`, `medium bbox`, and mixed load at `50` VUs
 - Honua payload bloat is mostly fixed in current OGC output
 
 Important constraint:

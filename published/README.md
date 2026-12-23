@@ -55,10 +55,13 @@ geoserver-table-total-requests.json and geoserver-runtime.json. The command
 replays the probe from the packaged files. It refuses a log that holds anything
 but the probe's markers, pinned statements and numeric binds.
 
-A run with Honua and any feature track is refused when benchmark-metadata.json
+A run-benchmark.sh run that includes Honua is refused when benchmark-metadata.json
 has no `run_nonce`, or when report.json has no verified tier and count policies.
-Runs from before the probe must be measured again. A raw evidence reference does
-not replace these records.
+Only runs limited to `wmts`, `mvt-tiles`, `wcs` and `cog-export` are exempt, so
+WMS-only runs from before the probe are refused too, and so are runs that record
+no tracks. They must be measured again. A raw evidence reference does not replace
+these records. Any run is refused when the servers, results, nonce, count policies
+or other run metadata in report.json differ from benchmark-metadata.json.
 
 The operator's reference records the scientific approval. The command validates
 that explicit record and its bound artifact hashes; it does not authenticate

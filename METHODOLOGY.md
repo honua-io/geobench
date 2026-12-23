@@ -188,9 +188,14 @@ roles answer different questions and must be published separately.
     diagnostic configuration `omitted_totals` either way. Under every policy each request needs a page read in one of the pinned statement layouts.
   - Each run has a random nonce. The receipt and the log markers hold it, and the receipt also holds the
     container ID, the harness commit, the request URLs and the SHA-256 of the log. Replay checks all of them.
-  - The raw statement log never enters the result directory, not even when the probe fails.
-  - Publishing refuses a run with feature tracks and Honua when the metadata holds no nonce, or when the
-    report holds no verified tier and count policies. Runs from before the probe must be measured again.
+  - The probe never writes its raw statement log to the result directory, not even when it fails. Feature
+    campaigns still write a raw `source-query.log` to theirs. The release workflow runs no feature campaign,
+    and publishing refuses that file.
+  - Publishing a `run-benchmark.sh` run that includes Honua needs a nonce in the metadata, and a verified
+    tier and both count policies in the report. This holds for every track except `wmts`, `mvt-tiles`, `wcs`
+    and `cog-export`, so WMS-only runs from before the probe are refused as well, and so is a run that
+    records no tracks. Such runs must be measured again. Publishing also refuses a report whose servers,
+    results, nonce, count policies or other run metadata differ from `benchmark-metadata.json`.
   - The published log keeps only the markers, the pinned statements and their numeric binds. The probe checks
     the full log first, then replaces every other entry. Publishing refuses a log that holds anything else
     and replays the packaged probe from the package's own files.
@@ -212,8 +217,11 @@ roles answer different questions and must be published separately.
       publishing refuses an audit with a `FAIL`.
     - No statement log checks GeoServer's counts. They rest on the source review and on k6, which
       requires an exact total in GeoServer's responses under `Exact`. k6 does not
-      require a total from QGIS, because its filtered requests use WFS 1.1.0. All other strict checks
-      apply to QGIS too, and a total that it does return must be right.
+      require a total from QGIS, because its filtered requests use WFS 1.1.0. k6 also does
+      not compare the number of matches for QGIS's bbox, equality and range requests with the fixture.
+      There it checks only that each returned feature matches the request, that no feature repeats, and that
+      a total, if present, fits the page size. A QGIS page with too few matches could pass. The other
+      strict checks apply to QGIS too, including the row count of unfiltered pages and prefix searches.
     - The two count settings do not reach the GeoServices tracks, and nothing here compares how each server
       counts there.
   - A run cannot resume Honua results that were measured with another setting or image, or without valid
