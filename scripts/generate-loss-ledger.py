@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from benchmark_config import cache_tier_mismatch, tile_cache_tiers
+
 BASELINE_SERVER = "honua"
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
 LATENCY_METRICS = {"p50", "p95", "p99"}
@@ -172,6 +174,8 @@ def better_server(metric: str, baseline_value: float, competitor_value: float) -
 def classify_bottleneck(test: str, scenario: str, metric: str, status: str) -> str:
     if status in {"unsupported", "competitor-unsupported"}:
         return "feature-gap"
+    if status == "diagnostic":
+        return "cache-tier"
     if test == "wms-reprojection":
         return "projection"
     if test in {"wms-getmap", "wms-filtered", "wms-getfeatureinfo", "geoservices-export", "geoservices-identify"}:
@@ -356,6 +360,10 @@ def compare_report(
         for test in tests:
             baseline_test = baseline_results.get(test, {})
             competitor_test = competitor_results.get(test, {})
+            entry = report.get("run_metadata", {}).get("tests", {}).get(test, {})
+            # Reports from before this declaration used the same planned tiers.
+            tiers = entry.get("server_cache_tiers") or tile_cache_tiers(test) or {}
+            mismatch = cache_tier_mismatch({s: tiers[s] for s in (baseline, competitor) if s in tiers})
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
                 baseline_status = audit_status(audit_index, baseline, test, scenario)
@@ -408,6 +416,7 @@ def compare_report(
                         competitor_status is not None
                         and 200 <= baseline_status < 300
                         and 200 <= competitor_status < 300
+                        and not mismatch
                     ):
                         rows.append(
                             support_status_row(
@@ -477,7 +486,10 @@ def compare_report(
                     advantage = competitor_advantage(metric, baseline_float, competitor_float)
                     abs_advantage = abs(advantage) if is_number(advantage) else math.inf
 
-                    if abs_advantage <= near_tie_threshold:
+                    if mismatch:
+                        status = "diagnostic"
+                        winner = advantage = None
+                    elif abs_advantage <= near_tie_threshold:
                         status = "near-tie"
                         winner = "tie"
                     elif winner_kind == "competitor":
@@ -511,7 +523,7 @@ def compare_report(
                         "report_id": report_path.parent.name,
                         "timestamp": report.get("timestamp"),
                         "dataset": report.get("dataset"),
-                        "notes": None,
+                        "notes": mismatch,
                     }
                     row["priority_score"] = priority_score(row)
                     rows.append(row)
@@ -569,7 +581,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
     counts = Counter(row["status"] for row in rows)
     lines.extend(["", "## Summary", ""])
     summary_rows = [["Status", "Count"]]
-    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win"):
+    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "diagnostic"):
         if counts.get(status):
             summary_rows.append([status, str(counts[status])])
     lines.extend(markdown_table(summary_rows))
@@ -619,6 +631,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- Positive gap means the competitor is better for that metric.",
         "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
+        "- `diagnostic` rows have different tile cache tiers on the two servers. They have no winner or gap.",
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

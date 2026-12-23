@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 
 import full_suite as suite
+from benchmark_config import cache_tier_mismatch
 
 
 def distribution(values):
@@ -124,7 +125,7 @@ TITLES = {
 }
 
 NOTES = {
-    "benchmark-wmts": ("Delivery diagnostic only. This includes each server’s native tile caching "
+    "benchmark-wmts": ("This measures tile delivery. It includes each server’s native tile caching "
                        "behavior and cannot isolate rendering speed."),
     "benchmark-mvt-tiles": ("This measures delivery through VectorTileServer and GeoWebCache TMS. "
                             "The encoders can include different features beyond the tile edge. "
@@ -154,6 +155,12 @@ def feature_reason(server, scenario, failures, passed):
     return f"{label} failed the shared feature checks ({details})"
 
 
+def additional_reasons(entry):
+    names = {"honua": "Honua", "geoserver": "GeoServer"}
+    return [f"{names[failure['server']]} passed the response checks. {failure['detail']}"
+            for failure in entry.get("additional_failures", [])]
+
+
 def reason(cell, coverage, *, supplemental=False):
     family, scenario = cell.split("/", 1)
     reasons = []
@@ -161,6 +168,11 @@ def reason(cell, coverage, *, supplemental=False):
     if family == "feature-ogc-v2" and controls and not controls["repeat"]["passed"]:
         reasons.append(f"Calibration failed on the original run ({controls['original']['step']}) "
                        f"and the repeat ({controls['repeat']['step']}). Timing did not start")
+    if cell in coverage.get("untimed", {}):
+        reasons.append(coverage["untimed"][cell])
+        for entry in coverage.get("invalid_feature", []) + coverage.get("fatal_feature", []):
+            if entry["job"] == family:
+                reasons.extend(additional_reasons(entry))
     for entry in coverage.get("unsupported", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             reasons.append(entry["reason"])
@@ -188,9 +200,7 @@ def reason(cell, coverage, *, supplemental=False):
                                f"and returned {page['returned']:,}" + (" in both preflights" if repeated else ""))
     for entry in coverage.get("invalid_feature", []) + coverage.get("fatal_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
-            for failure in entry.get("additional_failures", []):
-                server = {"honua": "Honua", "geoserver": "GeoServer"}[failure["server"]]
-                reasons.append(f"{server} passed the response checks. {failure['detail']}")
+            reasons.extend(additional_reasons(entry))
     for entry in coverage.get("invalid_raster", []):
         servers = entry["failed"].get(scenario.rsplit("/", 1)[0]) if family == "raster" else None
         if servers:
@@ -233,7 +243,8 @@ def review(path, *, replay_workers=1):
              for scenario, clients in job["scenarios"].items()}
     unavailable = set(coverage["unsupported_cells"])
     invalid = set(coverage["invalid_cells"])
-    eligible = cells.keys() - unavailable - invalid
+    untimed = set(coverage.get("untimed", {}))
+    eligible = cells.keys() - unavailable - invalid - untimed
     suite.require(len(eligible) == coverage["covered"] and len(cells) == coverage["planned"],
                   "inconsistent coverage totals")
     qualified = set(coverage.get("supplemental_qualified_cells", []))
@@ -242,7 +253,7 @@ def review(path, *, replay_workers=1):
                   "inconsistent supplemental coverage")
     rows = measurements(suite.load(path), path.parent, eligible | qualified)
 
-    def table(passed, rejected, unsupported, *, supplemental=False):
+    def table(passed, excluded, *, supplemental=False):
         results = {}
         for name, clients in cells.items():
             context = {"clients": clients, "cache_tier": cache_tier(name.split("/", 1)[0])}
@@ -250,20 +261,20 @@ def review(path, *, replay_workers=1):
                 context["v2_ogc_work_mem_mib"] = coverage["v2_ogc_work_mem_mib"]
             if name in passed:
                 results[name] = {**context, "status": "compared", **rows[name]}
-            elif name in rejected or name in unsupported:
+            elif status := next((status for status, names in excluded.items() if name in names), None):
                 explanation = reason(name, coverage, supplemental=supplemental)
                 suite.require(explanation, f"missing exclusion reason for {name}")
-                results[name] = {**context, "status": "unsupported" if name in unsupported else "withheld",
-                                 "reason": explanation}
+                results[name] = {**context, "status": status, "reason": explanation}
         return results
 
-    primary = table(eligible, invalid, unavailable)
-    additional = table(qualified, withheld, set(), supplemental=True)
+    primary = table(eligible, {"withheld": invalid, "unsupported": unavailable, "untimed": untimed})
+    additional = table(qualified, {"withheld": withheld}, supplemental=True)
     shared = coverage.get("shared_raster_requests", [])
     flag_conflicts(primary, additional, shared)
     flag_endpoint_differences(primary)
     report = {"accounted": coverage["accounted"], "complete": coverage["complete"],
-              "planned": len(cells), "compared": len(eligible), "cells": primary,
+              "planned": len(cells), "compared": len(eligible),
+              "diagnostic": sum("diagnostic_reason" in row for row in primary.values()), "cells": primary,
               "supplemental": additional, "shared_raster_requests": shared,
               "feature_control": coverage.get("feature_control")}
     if "v2_ogc_work_mem_mib" in coverage:
@@ -277,18 +288,17 @@ def build(path):
 
 def flag_endpoint_differences(primary):
     """Retain native behavior timings but keep them out of equal-work claims."""
+    tile_tiers = suite.PLAN["benchmark"]["native_tile_delivery"]
     for name, row in primary.items():
         if row["status"] != "compared":
             continue
-        if name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
+        if mismatch := cache_tier_mismatch(tile_tiers.get(name.split("/", 1)[0].removeprefix("benchmark-"))):
+            row["diagnostic_reason"] = mismatch
+        elif name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
                             "feature-wms/mixed:")):
             row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
         elif name.startswith("benchmark-geoservices-identify/"):
             row["diagnostic_reason"] = "Identify checks the response format without comparing selected features"
-        elif name.startswith("benchmark-wmts/"):
-            row["diagnostic_reason"] = "WMTS includes each server’s native caching behavior"
-        elif name.startswith("benchmark-mvt-tiles/"):
-            row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
 
 
 def flag_conflicts(primary, additional, shared):
@@ -349,11 +359,12 @@ def control_lines(controls):
 
 def markdown(report):
     counts = {status: sum(cell["status"] == status for cell in report["cells"].values())
-              for status in ("unsupported", "withheld")}
+              for status in ("unsupported", "withheld", "untimed")}
     lines = ["# AWS comparison for review", "",
              (f"Of {report['planned']} planned workload and client combinations, "
              f"{report['compared']} passed the primary checks. "
-             f"{counts['withheld']} were withheld and {counts['unsupported']} were unsupported."), "",
+             f"{counts['withheld']} were withheld and {counts['unsupported']} were unsupported."
+             + (f" {counts['untimed']} had no timing because their campaign stopped first." if counts["untimed"] else "")), "",
              ("The bounded baseline uses three to six connections per database pool. "
               "Honua allows six concurrent queries. GeoServer allows six connections to the data store. "
               "Tile delivery uses each product’s own caching behavior and is reported separately."), "",
@@ -378,8 +389,8 @@ def markdown(report):
     native = sum(bool(row.get("diagnostic_reason")) for row in report["cells"].values())
     if native:
         lines.extend([(f"**{native} rows measure different server behavior.** Map lookups can return "
-                       "different features, including in mixed WMS requests. WMTS uses different cache "
-                       "policies. Vector tiles can differ in edge features and compression. Keep these "
+                       "different features, including in mixed WMS requests. Tile rows with different cache "
+                       "tiers compare a warmed tile cache with rendering on every request. Keep these "
                        "timings separate from comparisons of equivalent work."), ""])
     if controls := report.get("feature_control"):
         lines.extend(control_lines(controls))

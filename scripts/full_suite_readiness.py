@@ -34,7 +34,7 @@ def build(path, *, replay_workers=1):
     issues = []
 
     def result():
-        counts = dict.fromkeys(("timed", "unsupported", "invalid", "missing"), 0)
+        counts = dict.fromkeys(("timed", "unsupported", "invalid", "untimed", "missing"), 0)
         for row in cells.values():
             counts[row["status"]] += 1
         equal_work = sum(row["status"] == "timed" and not row.get("diagnostic_reason") and not row.get("cautions")
@@ -51,10 +51,11 @@ def build(path, *, replay_workers=1):
     unsupported = set(coverage["unsupported_cells"])
     invalid = set(coverage["invalid_cells"])
     missing = set(coverage["unaccounted"])
-    excluded = unsupported | invalid | missing
+    untimed = set(coverage.get("untimed", {}))
+    excluded = unsupported | invalid | missing | untimed
     candidates = cells.keys() - excluded
     suite.require(len(cells) == coverage["planned"] and excluded <= cells.keys()
-                  and len(excluded) == len(unsupported) + len(invalid) + len(missing)
+                  and len(excluded) == len(unsupported) + len(invalid) + len(missing) + len(untimed)
                   and excluded == set(coverage["missing"]) and len(candidates) == coverage["covered"],
                   "inconsistent verifier coverage")
     suite.require(coverage["complete"] == (not excluded and not issues)
@@ -70,10 +71,11 @@ def build(path, *, replay_workers=1):
             cells[name].update(status="unsupported", server=gap["server"], receipt=gap["receipt"])
     suite.require(not unsupported, "missing verified support receipt")
 
-    for name in invalid:
-        explanation = report.reason(name, coverage)
-        suite.require(explanation, f"missing exclusion reason for {name}")
-        cells[name].update(status="invalid", reason=explanation)
+    for status, names in (("invalid", invalid), ("untimed", untimed)):
+        for name in names:
+            explanation = report.reason(name, coverage)
+            suite.require(explanation, f"missing exclusion reason for {name}")
+            cells[name].update(status=status, reason=explanation)
 
     # A verifier issue (e.g. absent calibration) can leave 'covered' positive.
     # Require all pairs again via the review reader before marking any row timed.

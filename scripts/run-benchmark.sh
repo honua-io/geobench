@@ -678,6 +678,7 @@ write_run_metadata() {
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
   PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
+from benchmark_config import tile_cache_tiers
 from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
 from point_query_evidence import query_env
 import json
@@ -776,6 +777,8 @@ for test in tests:
             server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")
             for server in os.environ.get("GEOBENCH_SERVERS", "").split()
         }
+    if test in ("wmts", "mvt-tiles"):
+        entry["server_cache_tiers"] = tile_cache_tiers(test)
     if test == "wmts":
         entry["wmts_cache_policy"] = wmts_cache_policy
     if test == "concurrent":

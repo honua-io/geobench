@@ -256,6 +256,19 @@ primes the same request paths on each server. Each server can apply its
 own caching and encoding rules, so these timings cannot isolate rendering
 speed. Keep them separate from the ranked comparisons.
 
+`native_tile_delivery` in [the plan](../config/full-suite.json) declares a
+cache tier for each server on the `wmts` and `mvt-tiles` tracks. GeoServer
+answers from its warmed GeoWebCache layer (`warm_tile_cache`), which
+`adapters/geoserver/setup.sh` enables for these two tracks. Honua renders
+each request in this configuration (`render_per_request`). The runner copies
+the declaration into `benchmark-metadata.json` as `server_cache_tiers`.
+While the tiers differ, reports keep the timings but label every row
+diagnostic with the reason `cache tier mismatch: warmed tile cache vs render
+per request`. The loss ledger gives it no winner. If a future configuration
+caches tiles on both servers, declare `warm_tile_cache` for both and the rows
+become comparisons. Vector tiles can still differ in edge features and
+compression, as noted above their table.
+
 #### Evidence for a new full-suite run
 
 Use `scripts/run-benchmark.sh` with the generated plan. The runner adds

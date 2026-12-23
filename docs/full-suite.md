@@ -487,6 +487,34 @@ order. A separate complex request returned 60,335 features for a limit of
 100. Keep these rows excluded until both implementations return the
 requested page in the prescribed order.
 
+The verifier records such a request as `unsupported`, separate from
+`invalid`, with the reason `GeoServer 3.0.3 gsr ignores
+resultRecordCount/resultOffset/orderByFields` (using the installed module's
+version). The evidence covers the same request on both servers:
+
+- Honua passed the full check of the expected ordered page.
+- GeoServer returned HTTP 200 with more features than the requested limit,
+  and no more than the database matched. For a result within the limit,
+  it returned exactly the expected features and values in a different order.
+
+A mixed workload is unsupported if it includes such a request. Any other
+failure in the mix makes it `invalid`. An error, a response from one server
+alone, a wrong set of IDs or a wrong value stays `invalid`. Receipts
+collected before the preflight recorded returned IDs cannot establish an
+ignored order.
+
+For v2, both independent captures must show an oversized page. They cover
+the captured request and the mixes that contain it. If both captures
+returned every match, they also cover the other requests that Honua passed
+and that match more rows than their limit.
+
+An unsupported `ordering-desc` probe no longer excludes the whole campaign.
+If the probe fails for any other reason, every scenario is still invalid.
+A request that both servers passed, or that GeoServer never received after
+a capture, is `untimed`. It needs its own measurements before any comparison.
+The paired runner still stops before timing when either server fails the
+preflight, so it cannot yet measure those requests separately.
+
 For a standalone v2 GeoServices REST diagnostic smoke, add `--capture-gsr-page` to
 `run-feature-campaign.py` with identity compression and the original corpus.
 The runner saves the first requested page to disk before k6 parses it.
@@ -508,8 +536,8 @@ Check both implementations against the same loaded data and ordered
 answers. For complex features the two independent attempts must also
 agree on the reference answers. Check that both image IDs match the
 images used for the standard GeoServices query. A failed ordering check
-excludes the associated campaign, even if a subset of filters returned
-the requested page. Report the failed requests separately from the cases
+without that paired evidence excludes the associated campaign, even if a
+subset of filters returned the requested page. Report the failed requests separately from the cases
 that never ran.
 
 ## Reviewing the evidence
@@ -536,7 +564,7 @@ excluded results. Older indexes without pins can still be reviewed but
 cannot qualify as a verified release. Check `release_verified` in
 `review.json` and compare the pins against the independently retained
 deployment records. A true value means the deployment checks passed and
-all planned cases are accounted for. Some may be invalid or unsupported.
+all planned cases are accounted for. Some may be invalid, unsupported or untimed.
 The command exits with a nonzero status unless every case has valid
 measurements.
 
@@ -583,16 +611,19 @@ Each planned case appears once with its client count and primary status.
   requested format. The other server must return a decodable point page
   with unique IDs. Both images must match the standard GeoServices query.
   A JSON feature page, an unrelated error, or a rejection specific to one
-  geometry leaves format support unresolved.
+  geometry leaves format support unresolved. For GeoServices REST pages,
+  see the [paired evidence for ignored parameters](#checking-a-server-that-ignores-page-limits).
 - `invalid` gives a reason for a rejected measurement, preflight or calibration.
   An unresolved archive issue also withholds all candidate timings because
   it can affect several cases. Check `issues` before attributing a failure
   to a server.
+- `untimed` means the preflight found no fault with the request, but the
+  campaign stopped before measuring it.
 - `missing` means no verified evidence accounts for the case.
 
 Use `equal_work` to count the timed rows that support a direct comparison.
 Rows with a `diagnostic_reason` include map lookups where the servers can
-select different features and tiles where the cache policies differ.
+select different features and tiles where the declared cache tiers differ.
 Rows with `cautions` have conflicting evidence from an extra check or
 another test that used the same GeoServer request. These rows remain in
 `counts.timed` for traceability. Omit both groups from speed claims.

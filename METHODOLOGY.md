@@ -131,6 +131,10 @@ roles answer different questions and must be published separately.
 - Cache tiers must not be mixed within the same comparison table.
 - Use `Warm Tile Cache` for WMTS only when both servers actually serve cached tiles.
   Repeated requests with different native cache behavior belong in a separate diagnostic row.
+- Each tile track declares one cache tier per server in `config/full-suite.json`
+  (`native_tile_delivery`). While the tiers differ, reports mark the row as diagnostic with the
+  reason `cache tier mismatch: warmed tile cache vs render per request`. It is never a win or a loss.
+  When both servers declare the same tier the row is a comparison again.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
   `Baseline` / `Warm Service State` interpretation unless a dedicated cache layer is explicitly
   added and disclosed.
@@ -299,7 +303,9 @@ to belong in GeoBench's cross-server matrix.
   **GSR community extension** and a matching GeoServer nightly build, so it should be treated
   as a separate packaging tier.
 - **GeoServer GSR support is partial**:
-  - `FeatureServer/query` is suitable for supplemental native benchmarking, but without non-geospatial filters or record-count pagination
+  - `FeatureServer/query` is suitable for supplemental native benchmarking. It applies `where` filters and envelope
+    windows, but GeoServer 3.0.3 ignores `resultRecordCount`, `resultOffset`, `orderByFields`,
+    `distance` and `units`, and returns every matching row with HTTP 200
   - `MapServer/export` returned PNGs on the tested 3.0.3-SNAPSHOT GSR build. Verify it on each build.
 - **WMTS and tile-based benchmarks** require an explicit cache policy. Cache-on and cache-off
   results answer different questions and should not be conflated.

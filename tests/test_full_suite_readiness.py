@@ -53,7 +53,7 @@ class ReadinessTest(unittest.TestCase):
         name = "feature-ogc-v2/mixed:vus:100"
         result = self.check_archive(failed={name: ["one failed request"]})
         self.assertEqual(result["issues"], [])
-        self.assertEqual(result["counts"], {"timed": 14, "invalid": 1, "unsupported": 0, "missing": 173})
+        self.assertEqual(result["counts"], {"timed": 14, "invalid": 1, "unsupported": 0, "untimed": 0, "missing": 173})
         self.assertEqual(result["cells"][name], {"clients": 100, "status": "invalid", "reason": "one failed request"})
         self.assertEqual(result["cells"]["feature-ogc-v2/mixed:vus:50"], {"clients": 50, "status": "timed"})
         self.assertEqual(result["cells"]["raster/wcs/small/vu4"], {"clients": 4, "status": "missing"})
@@ -101,7 +101,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(len(result["issues"]), 1)
         self.assertTrue(result["issues"][0].startswith("wms_replay .: "))
         self.assertEqual(len(result["cells"]), 188)
-        self.assertEqual(result["counts"], {"timed": 0, "invalid": 15, "unsupported": 0, "missing": 173})
+        self.assertEqual(result["counts"], {"timed": 0, "invalid": 15, "unsupported": 0, "untimed": 0, "missing": 173})
 
     def test_only_a_complete_primary_matrix_can_return_success(self):
         rows = {f"{job['id']}/{scenario}": {"pairs": job.get("repetitions", suite.REPETITIONS)}

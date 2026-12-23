@@ -54,6 +54,7 @@ from urllib.parse import parse_qs, urlparse
 
 import benchmark_config
 import feature_evidence
+import gsr_page_gap
 import k6_results
 import paired_features
 import point_map_evidence
@@ -388,6 +389,8 @@ def check_scenarios(track, entry, rows, scenarios):
         "cache_tier": "native_tile_delivery" if track in spec["native_tile_delivery"] else "baseline",
         "scenario_duration_seconds": float(spec["measurement"]), "warmup_duration_seconds": float(spec["warmup"]),
     })
+    if "server_cache_tiers" in entry:
+        check_fields(entry, {"server_cache_tiers": spec["native_tile_delivery"].get(track)})
     if track == "wmts":
         check_fields(entry, {"wmts_cache_policy": "warm"})
     keys = set(scenarios)
@@ -1102,7 +1105,13 @@ def semantic_receipt(directory, attempt, corpus, protocol):
                 f"missing {server} expectation for {row['id']}")
         if row["failure"]:
             require(isinstance(row["failure"], str), "missing failure reason")
-            failed.append({k: row.get(k) for k in ("id", "failure", "expected", "returned")})
+            failure = {k: row.get(k) for k in ("id", "failure", "expected", "returned")}
+            if protocol == "gsr" and server == "geoserver":
+                answer = oracle[i] if oracle is not None else request["expected"]
+                ignored = gsr_page_gap.ignored_parameter(request, row, answer, corpus["limit"])
+                if ignored:
+                    failure["ignored_parameter"] = ignored
+            failed.append(failure)
         else:
             require(row["failure"] is None and type(row["returned"]) is int and row["returned"] == expected,
                     f"invalid {server} preflight success")
@@ -1381,7 +1390,7 @@ def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
 
 
 def invalid_feature(directory, jobs, *, benchmarks=None):
-    """Replay both semantic preflight receipts. Report mismatches without inferring unsupported APIs."""
+    """Replay both semantic preflight receipts and separate paired page gaps from other mismatches."""
     manifest = load(directory / "campaign.json")
     require("v2_ogc_work_mem_mib" not in manifest, "tuned OGC requires a measured feature campaign")
     protocol = manifest["protocol"]
@@ -1410,12 +1419,26 @@ def invalid_feature(directory, jobs, *, benchmarks=None):
         result["passed_requests"][server] = passed
         result["additional_failures"].extend(additional_failure(attempt, failed))
     require(result["failures"], "no failed feature preflight")
-    ids = {row["id"] for rows in result["failures"].values() for row in rows}
-    mandatory = "ordering-desc" in ids
-    failed_mix = ids.intersection(corpus["mixed"])
-    result["mandatory_ordering_failure"] = mandatory
-    result["scenarios"] = [s for s in job["scenarios"]
-                           if mandatory or s in ids or (failed_mix and s.startswith("mixed:vus:"))]
+    # Neither an error nor one server's response can establish a gap on its own.
+    gap = {row["id"] for row in result["failures"].get("geoserver", [])
+           if "ignored_parameter" in row and row["id"] in result["passed_requests"]["honua"]}
+    ids = {row["id"] for rows in result["failures"].values() for row in rows} - gap
+    result["mandatory_ordering_failure"] = gsr_page_gap.ORDER_PROBE in ids
+    explanation = "Both servers passed this request. The campaign stopped before timing"
+    result.update(gsr_exclusions(directory, attempts, job, corpus, gap, ids, explanation))
+    return result
+
+
+def gsr_exclusions(directory, attempts, job, corpus, gap, invalid, explanation):
+    """Scope each verdict to its own requests. Without a gap, unaffected rows stay unaccounted for."""
+    groups = gsr_page_gap.split_scenarios(job["scenarios"], corpus["mixed"], gap, invalid)
+    result = {"scenarios": groups["invalid"]}
+    if gap:
+        geoserver = next(a for a in attempts if a["server"] == "geoserver")
+        version = paired_features.plugin_identity(directory, geoserver, "gsr")[0]["gs-gsr"]
+        result["unsupported"] = {"scenarios": groups["unsupported"], "server": "geoserver",
+                                 "reason": gsr_page_gap.reason(version)}
+        result["untimed"] = {"scenarios": groups["unaffected"], "reason": explanation}
     return result
 
 
@@ -1523,8 +1546,29 @@ def fatal_feature(directories, jobs, *, benchmarks=None):
             require(first_checks == (failed, passed), "inconsistent Honua preflight checks")
     require(len(owners) == 2 and len({r["container"] for r in runs}) == 2 and len({r["time"] for r in runs}) == 2
             and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
-    return {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
-            "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
+    result = {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
+              "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
+    gap = gsr_captured_gap(directory, corpus, geoserver, runs, passed)
+    if gap:
+        explanation = f"The GeoServer preflight stopped at {runs[0]['request']}. This request was not attempted"
+        result.update(gsr_exclusions(directory, attempts, job, corpus, gap, {r["id"] for r in failed}, explanation))
+    return result
+
+
+def gsr_captured_gap(directory, corpus, attempt, runs, passed):
+    """Pair two captured pages with the other server's passing check of the same request."""
+    probe = runs[0]["request"]
+    if not all("returned" in run and run["request"] == probe for run in runs) or probe not in passed:
+        return set()
+    if any(run["returned"] != run["matched"] for run in runs):
+        return {probe}
+    # Returning every match shows the endpoint applied no page limit at all.
+    # This covers the other requests with more matches than their page allows.
+    path = directory / attempt["id"]
+    config = load(path / "preflight-input.json")
+    requests = config["requests"] + config["preflight_requests"]
+    return {probe} | {request["id"] for request, answer in zip(requests, load(path / "oracle-values.json"), strict=True)
+                      if request["id"] in passed and answer.get("matched", 0) > request.get("limit", corpus["limit"])}
 
 
 def rejects_pbf_format(data):
@@ -1852,6 +1896,7 @@ def verify(index_path, *, replay_workers=1, require_release=False):
     gaps = []
     invalid = {"invalid_feature": [], "invalid_raster": []}
     unsupported_cells = set()
+    untimed = {}
     invalid_cells = set()
     failed_measurements = {}
     failed_calibrations = []
@@ -1886,18 +1931,39 @@ def verify(index_path, *, replay_workers=1, require_release=False):
         failed_measurements.update(withheld)
 
     def claim(cells, target):
-        require(cells and cells <= planned and (covered | invalid_cells | unsupported_cells).isdisjoint(cells),
+        require(cells and cells <= planned
+                and (covered | invalid_cells | unsupported_cells | untimed.keys()).isdisjoint(cells),
                 "invalid or overlapping diagnostic evidence")
         target.update(cells)
 
+    def claim_feature(receipt, source, field):
+        """Account for each scenario of a failed preflight under its own verdict."""
+        def named(scenarios):
+            return {f"{receipt['job']}/{s}" for s in scenarios}
+
+        gap = receipt.get("unsupported")
+        if receipt["scenarios"] or not gap:
+            claim(named(receipt["scenarios"]), invalid_cells)
+        if gap:
+            if gap["scenarios"]:
+                claim(named(gap["scenarios"]), unsupported_cells)
+                gaps.append({"job": receipt["job"], **gap, "receipt": source})
+            rest = receipt["untimed"]
+            if rest["scenarios"]:
+                claim(named(rest["scenarios"]), set())
+                untimed.update(dict.fromkeys(named(rest["scenarios"]), rest["reason"]))
+        invalid[field].append(receipt)
+
     def diagnostic(source, field):
         path = root / source
+        if field == "invalid_feature":
+            claim_feature(invalid_feature(path, jobs, benchmarks=benchmark_dirs), source, field)
+            return
         if field == "invalid_raster":
             receipt = invalid_raster(path)
             scenarios = [f"{name}/vu{v}" for name in receipt["failed"] for v in PLAN["raster"]["vus"]]
         else:
-            read_receipt = invalid_feature if field == "invalid_feature" else support_gap
-            receipt = read_receipt(path, jobs, benchmarks=benchmark_dirs)
+            receipt = support_gap(path, jobs, benchmarks=benchmark_dirs)
             scenarios = receipt["scenarios"]
         cells = {f"{receipt['job']}/{s}" for s in scenarios}
         if field == "unsupported":
@@ -1961,8 +2027,7 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             check(f"{name} {path}", lambda path=path, runner=runner: raster_results(root / path, runner))
     def fatal_diagnostics():
         receipt = fatal_feature([root / path for path in index["fatal_feature"]], jobs, benchmarks=benchmark_dirs)
-        claim({f"{receipt['job']}/{s}" for s in receipt["scenarios"]}, invalid_cells)
-        invalid["fatal_feature"].append(receipt)
+        claim_feature(receipt, index["fatal_feature"], "fatal_feature")
 
     invalid["fatal_feature"] = []
     if "fatal_feature" in index:
@@ -2008,11 +2073,12 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             prefixes = (f"{row['job']}/{row['scenario']}/",)
         invalid_cells.update(s for s in covered if s.startswith(prefixes))
     covered.difference_update(invalid_cells)
-    unaccounted = planned - covered - unsupported_cells - invalid_cells
+    unaccounted = planned - covered - unsupported_cells - invalid_cells - untimed.keys()
     return {"complete": covered == planned and not issues, "accounted": not unaccounted and not issues,
             "release": checked_release or None, "release_verified": bool(checked_release) and not unaccounted and not issues,
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
+            "untimed": dict(sorted(untimed.items())),
             **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
             "shared_raster_requests": shared_raster_requests(measured_requests),
             "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}

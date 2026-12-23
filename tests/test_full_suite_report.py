@@ -78,6 +78,19 @@ class ReviewTables(unittest.TestCase):
         self.assertNotIn("feature-wms/wms-reprojection-small", marked)
         self.assertNotIn("feature-ogc/mixed:vus:1", marked)
 
+    def test_tile_rows_are_diagnostic_only_while_cache_tiers_differ(self):
+        cells = {name: {"status": "compared"} for name in ("benchmark-wmts/z0", "benchmark-mvt-tiles/z4")}
+        report.flag_endpoint_differences(cells)
+        for row in cells.values():
+            self.assertEqual(row, {"status": "compared", "diagnostic_reason":
+                                   "cache tier mismatch: warmed tile cache vs render per request"})
+        for tier in ("warm_tile_cache", "render_per_request"):
+            matched = {track: dict.fromkeys(report.suite.SERVERS, tier) for track in ("wmts", "mvt-tiles")}
+            cells = {name: {"status": "compared"} for name in cells}
+            with patch.dict(report.suite.PLAN["benchmark"], native_tile_delivery=matched):
+                report.flag_endpoint_differences(cells)
+            self.assertEqual(list(cells.values()), [{"status": "compared"}] * 2)
+
     def test_long_exclusions_are_listed_once_below_each_table(self):
         note = "Response check failed. " * 9
         row = {"status": "withheld", "clients": 10, "reason": note, "cache_tier": "baseline"}
@@ -288,7 +301,7 @@ class ReviewTables(unittest.TestCase):
             self.assertEqual(rows["benchmark-concurrent/1"]["cache_tier"], "baseline")
             self.assertEqual(text.count("*Native tile delivery*"), 2)
             self.assertIn("*Baseline with warm service state*", text)
-            self.assertIn("Delivery diagnostic only", text)
+            self.assertIn("This measures tile delivery", text)
             self.assertEqual(output["compared"], 4)
 
             # The same timings can pass different controls at different loads.

@@ -13,6 +13,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import gsr_page_gap
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -679,6 +680,37 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
     return failures, plan_shapes, dict(invalid_scenarios)
 
 
+def unsupported_requests(directory, manifest, attempts):
+    """List requests with paired evidence of ignored page parameters. The campaign stays failed."""
+    if manifest.get("protocol") != "gsr":
+        return []
+    limit = manifest["corpus"]["limit"]
+    result = []
+    for geoserver in (a for a in attempts if a["server"] == "geoserver"):
+        honua = next((a for a in attempts if a["server"] == "honua" and a["repetition"] == geoserver["repetition"]), None)
+        path = Path(directory) / geoserver["id"]
+        try:
+            passed = {row["id"] for row in _load_json(Path(directory) / honua["id"] / "preflight-preflight.json")
+                      if row["failure"] is None}
+            config = _load_json(path / "preflight-input.json")
+            requests = {r["id"]: r for r in config["requests"] + config["preflight_requests"]}
+            values = _load_json(path / config["expected_file"]) if "expected_file" in config else None
+            found = []
+            for row in _load_json(path / "preflight-preflight.json"):
+                request = requests[row["id"]]
+                answer = request["expected"] if values is None else values[request["expected_index"]]
+                if (row["failure"] and row["id"] in passed
+                        and gsr_page_gap.ignored_parameter(request, row, answer, limit)):
+                    found.append(row["id"])
+            if found:
+                version = _load_json(path / "plugins.json")["versions"]["gs-gsr"]
+                result.append({"repetition": geoserver["repetition"], "server": "geoserver",
+                               "reason": gsr_page_gap.reason(version), "requests": found})
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue  # Incomplete evidence stays in the ordinary failures.
+    return result
+
+
 def report(directory, manifest, attempts, *, write=True, replay_workers=1, verify_v1_ogc=False):
     if not 1 <= replay_workers <= 10:
         raise ValueError("replay_workers must be between 1 and 10")
@@ -797,6 +829,9 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
         result["v2_ogc_work_mem_mib"] = manifest["v2_ogc_work_mem_mib"]
     if recording:
         result.update(accounted=accounted, invalid_scenarios=dict(invalid_scenarios))
+    unsupported = unsupported_requests(directory, manifest, attempts)
+    if unsupported:
+        result["unsupported_requests"] = unsupported
     if not write:
         return result
     directory = Path(directory)
@@ -809,6 +844,8 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
     if "v2_ogc_work_mem_mib" in result:
         lines += [f"OGC v2 specifies PostgreSQL `work_mem` of {result['v2_ogc_work_mem_mib']} MiB on each database.", ""]
     lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
+    lines.extend(f"- unsupported in pair {gap['repetition']}: {gap['reason']} ({', '.join(gap['requests'])})"
+                 for gap in unsupported)
     if plan_shapes:
         lines += ["", "Preflight query plans (auto_explain, diagnostic):"] + [f"- {shape}" for shape in plan_shapes]
     lines += ["", "| Scenario | Server | Repetition | Offered req/s | Valid req/s | p50 ms | p95 ms | p99 ms | HTTP p50 ms | HTTP p95 ms | HTTP p99 ms | Late | Dropped |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]

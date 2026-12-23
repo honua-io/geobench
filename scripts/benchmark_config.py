@@ -1,5 +1,6 @@
 """Shared track support and release-workflow input validation."""
 
+import json
 import os
 import re
 import sys
@@ -25,6 +26,26 @@ def supports_test(server, test, geoserver_gsr=False):
     if test in GSR_TRACKS:
         return server == "honua" or (server == "geoserver" and geoserver_gsr)
     return server == "honua"  # HONUA_ONLY_TRACKS
+
+
+# Display order for a mismatch. Each tile track declares one tier per server.
+TILE_CACHE_TIERS = {"warm_tile_cache": "warmed tile cache", "render_per_request": "render per request"}
+
+
+def tile_cache_tiers(test):
+    """Return the declared cache tier of each server, or None outside the tile tracks."""
+    path = Path(__file__).resolve().parents[1] / "config/full-suite.json"
+    return json.loads(path.read_text(encoding="utf-8"))["benchmark"]["native_tile_delivery"].get(test)
+
+
+def cache_tier_mismatch(tiers):
+    """Explain why declared tiers cannot be compared, or return None when they match."""
+    used = set((tiers or {}).values())
+    if not used <= TILE_CACHE_TIERS.keys():
+        raise ValueError(f"Unknown tile cache tier: {sorted(used - TILE_CACHE_TIERS.keys())}")
+    if len(used) < 2:
+        return None
+    return "cache tier mismatch: " + " vs ".join(label for tier, label in TILE_CACHE_TIERS.items() if tier in used)
 
 
 def resolve_workflow_image(env):

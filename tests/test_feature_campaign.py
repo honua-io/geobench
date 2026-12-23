@@ -402,6 +402,73 @@ for (const extra of [{numberReturned:1250}, {exceptions:[{text:'failed'}]}, {err
 }
 '''], cwd=ROOT, check=True)
 
+    def test_gsr_preflight_separates_an_ignored_order_from_other_mismatches(self):
+        subprocess.run(['node', '--input-type=module', '-e', r'''
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const validator = fs.readFileSync('src/tests/feature-validation.js');
+const validation = await import('data:text/javascript;base64,' + validator.toString('base64'));
+const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
+ .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+const rows = [1,2,3].map(id=>({id,status:'s'+id,geometry:{type:'Point',coordinates:[id,id]}}));
+const request = {id:'bbox-small', url:'http://test', expected:{features:rows,matched:3}};
+const config = {scenario:request.id, requests:[request], fields:['status'], protocol:'gsr', duration:1,
+ phase:'warmup', vus:1, require_exact_count:false};
+let features, status = 200, preflight;
+class Metric {add() {}}
+const context = {...validation,exec:{},__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),
+ Counter:Metric,Trend:Metric,console:{log(line){preflight=JSON.parse(line.slice('PREFLIGHT '.length))[0];},error(){}},
+ http:{get:()=>({status,headers:{'Content-Type':'application/json'},body:'{}',json:()=>({features})})}};
+vm.runInNewContext(source, context);
+const page = (...ids) => ids.map(id=>({attributes:{id,status:'s'+id},geometry:{x:id,y:id}}));
+features = page(1,2,3); context.setup();
+assert.equal('returnedIds' in preflight, false);
+const fails = () => assert.throws(()=>context.setup(), /Corpus validation failed/);
+features = page(3,1,2); fails();
+assert.deepEqual([preflight.failure,preflight.returnedIds,preflight.failureIgnoringOrder],
+ ['wrong ID sequence',[3,1,2],null]);
+features[0].attributes.status = 'other'; fails();
+assert.equal(preflight.failureIgnoringOrder, 'wrong attribute: status');
+features = page(4,1,2); fails();
+assert.equal(preflight.failureIgnoringOrder, 'wrong ID sequence');
+for (features of [page(2,2,3), [...page(2,1),{}], [...page(2,1),null]]) { fails(); assert.ok(preflight.failureIgnoringOrder); }
+features = page(1,2,3,4); fails();
+assert.deepEqual([preflight.failure,preflight.returned,'returnedIds' in preflight], ['wrong feature count',4,false]);
+status = 500; fails(); assert.equal(preflight.failure, 'HTTP 500');
+'''], cwd=ROOT, check=True)
+
+    def test_gsr_report_lists_paired_page_gaps_without_accepting_the_campaign(self):
+        manifest = {'protocol':'gsr','mode':'diagnostic','profile':'test','repetitions':1,'binding':'b',
+                    'servers':['honua','geoserver'],'scenarios':['equality'],'corpus':{'limit':100,'dataset':'points'}}
+        attempts = [{'id':'pair1-'+s,'server':s,'repetition':1,'status':'failed','rows':{},'error':'preflight'}
+                    for s in manifest['servers']]
+        requests = [{'id':i,'expected':{'features':[],'matched':500}} for i in ('equality','range')]
+
+        def build(honua_failure):
+            for attempt in attempts:
+                directory = Path(tmp) / attempt['id']
+                directory.mkdir(exist_ok=True)
+                other = attempt['server'] == 'honua'
+                rows = [{'id':'equality','returned':100 if other else 500,'failure':None if other else 'wrong feature count'},
+                        {'id':'range','returned':500,'failure':honua_failure if other else 'wrong feature count'}]
+                for name, data in (('preflight-preflight.json',rows), ('plugins.json',{'versions':{'gs-gsr':'3.0.3'}}),
+                                   ('preflight-input.json',{'requests':requests,'preflight_requests':[]})):
+                    (directory / name).write_text(json.dumps(data))
+            return report(tmp, manifest, attempts)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build('wrong feature count')
+            self.assertEqual(result['unsupported_requests'][0]['requests'], ['equality'])
+            self.assertFalse(result['valid'])
+            text = (Path(tmp) / 'report.md').read_text()
+            self.assertIn('unsupported in pair 1: GeoServer 3.0.3 gsr ignores '
+                          'resultRecordCount/resultOffset/orderByFields (equality)', text)
+            self.assertEqual(build(None)['unsupported_requests'][0]['requests'], ['equality','range'])
+            (Path(tmp) / 'pair1-honua/preflight-preflight.json').unlink()
+            self.assertNotIn('unsupported_requests', report(tmp, manifest, attempts))
+
     def test_ogc_headers_checked_on_preflight_sampled_and_binary_responses(self):
         subprocess.run(['node', '--input-type=module', '-e', r'''
 import fs from 'node:fs';

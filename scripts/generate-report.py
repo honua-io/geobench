@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from benchmark_config import supports_test
+from benchmark_config import cache_tier_mismatch, supports_test
 from k6_results import file_failures, rate_value, validation_failures
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
@@ -1464,6 +1464,8 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
+        if mismatch := cache_tier_mismatch(entry.get("server_cache_tiers")):
+            notes.append(f"diagnostic only, {mismatch}")
         if test == "spatial-bbox" and run_metadata.get("bbox_tolerance_deg") is not None:
             notes.append(f"bbox_tolerance_deg={run_metadata['bbox_tolerance_deg']}")
         lines.append(

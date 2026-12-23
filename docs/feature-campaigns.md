@@ -98,7 +98,7 @@ the temporary environment file.
 For **separate community GSR evidence**, build with a compatible community
 GeoServer base digest and `--build-arg COMMUNITY=gsr`, then run with
 `--protocol gsr`. Both extension versions must match the core and pass the
-independent full-corpus preflight. An unsupported GSR request leaves a coverage
+independent full-corpus preflight. An [unsupported GSR request](full-suite.md#checking-a-server-that-ignores-page-limits) leaves a coverage
 gap. Exclude the row from performance ratios and keep each protocol separate.
 Community modules are [distributed separately from official releases](https://docs.geoserver.org/main/en/user/community/).
 
@@ -115,6 +115,14 @@ In the retained diagnostics the GeoServer `3.0.3-SNAPSHOT` community extension
 returned 100,000 records for each of the three 100-record point pages and
 the descending probe. Recheck a compatible build with `orderByFields`,
 `resultRecordCount` and `resultOffset` before attempting a timed comparison.
+
+GeoServer 3.0.3 ignores those three parameters on layer queries and returns
+every matching row with HTTP 200. `report.json` lists each affected request
+in `unsupported_requests` when Honua passed the same request in the same
+pair. The campaign itself stays failed and no timing starts. For a different
+order within one page, the preflight records the returned IDs and repeats
+the attribute and geometry checks with the order removed. A captured v2 page
+is classified later by the full-suite verifier.
 
 ## Run
 

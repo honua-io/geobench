@@ -105,6 +105,15 @@ function query(request, fullValidate, expectedBytes) {
   return {response, failure, payload, bytes};
 }
 
+function orderEvidence(request, payload) {
+  const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
+  const returnedIds = payload.features.map(f => f && f.attributes ? f.attributes.id : null);
+  const position = new Map(returnedIds.map((id, index) => [id, index]));
+  const features = [...expected.features].sort((a, b) => position.get(a.id) - position.get(b.id));
+  return {returnedIds, failureIgnoringOrder: validateFeatureResponse(payload, {...expected, features},
+    config.protocol, request.fields || config.fields, {outputCrs: request.output_crs, requireExactCount})};
+}
+
 export function setup() {
   const bytes = {};
   const results = [...config.requests, ...(config.preflight_requests || [])].map(request => {
@@ -113,6 +122,8 @@ export function setup() {
     return {id: request.id, failure: result.failure,
       returned: result.payload && Array.isArray(result.payload.features) ? result.payload.features.length : undefined,
       expected: sharedExpected ? request.expected_count : request.expected && request.expected.features.length,
+      // Distinguish an ignored sort from a different set of features. The check still fails.
+      ...(config.protocol === 'gsr' && result.failure === 'wrong ID sequence' ? orderEvidence(request, result.payload) : {}),
       failureBody: result.failure ? String(result.response.body).slice(0, 500) : undefined,
       failureHeaders: result.failure ? {
         contentType: headerValue(result.response.headers, 'Content-Type').slice(0, 160),
