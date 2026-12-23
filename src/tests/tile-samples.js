@@ -18,6 +18,9 @@ export function sampleTile(server, track, product, request, response, cycle) {
     content_type: headers["Content-Type"] || headers["content-type"] || "",
     content_encoding: headers["Content-Encoding"] || headers["content-encoding"] || "",
     gwc: headers["Geowebcache-Cache-Result"] || headers["geowebcache-cache-result"] || "",
+    // Either server or a proxy can disclose a cached response in these.
+    cache: [headers["Cache-Status"], headers["X-Cache"]].filter(Boolean).join(", "),
+    age: headers["Age"] || "",
   });
   const body = exec.scenario.name === "warmup" ? " " + encoding.b64encode(response.body) : "";
   console.log("TILE_SAMPLE " + encoding.b64encode(header) + " " + crypto.sha256(response.body, "hex") + body);

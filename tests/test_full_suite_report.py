@@ -62,7 +62,7 @@ class ReviewTables(unittest.TestCase):
         cells = {f"{job['id']}/{scenario}": {"status": "compared"} for job in report.suite.inventory()["jobs"]
                  for scenario in job["scenarios"]}
         cells["feature-wms/mixed:vus:50"] = {"status": "withheld"}
-        report.flag_endpoint_differences(cells)
+        report.flag_endpoint_differences(cells, {})
         marked = {name for name, row in cells.items() if "diagnostic_reason" in row}
         self.assertEqual(len(marked), 19)
         for size in ("small", "medium", "large"):
@@ -78,18 +78,28 @@ class ReviewTables(unittest.TestCase):
         self.assertNotIn("feature-wms/wms-reprojection-small", marked)
         self.assertNotIn("feature-ogc/mixed:vus:1", marked)
 
-    def test_tile_rows_are_diagnostic_only_while_cache_tiers_differ(self):
-        cells = {name: {"status": "compared"} for name in ("benchmark-wmts/z0", "benchmark-mvt-tiles/z4")}
-        report.flag_endpoint_differences(cells)
-        for row in cells.values():
-            self.assertEqual(row, {"status": "compared", "diagnostic_reason":
-                                   "cache tier mismatch: warmed tile cache vs render per request"})
+    def test_tile_rows_use_recorded_tiers_and_keep_other_differences(self):
+        def reasons(tiers):
+            cells = {name: {"status": "compared"} for name in ("benchmark-wmts/z0", "benchmark-mvt-tiles/z4")}
+            report.flag_endpoint_differences(cells, tiers)
+            return [row.get("diagnostic_reason") for row in cells.values()]
+
+        planned = report.suite.PLAN["benchmark"]["native_tile_delivery"]
+        self.assertEqual(reasons(planned), ["cache tier mismatch: warmed tile cache vs render per request"] * 2)
+        contents = "Vector tiles can differ in edge features and compression"
         for tier in ("warm_tile_cache", "render_per_request"):
-            matched = {track: dict.fromkeys(report.suite.SERVERS, tier) for track in ("wmts", "mvt-tiles")}
-            cells = {name: {"status": "compared"} for name in cells}
-            with patch.dict(report.suite.PLAN["benchmark"], native_tile_delivery=matched):
-                report.flag_endpoint_differences(cells)
-            self.assertEqual(list(cells.values()), [{"status": "compared"}] * 2)
+            matched = {track: dict.fromkeys(report.suite.SERVERS, tier) for track in planned}
+            self.assertEqual(reasons(matched), [None, contents])
+        # An archive without a declaration never inherits the tiers of today's plan.
+        self.assertEqual(reasons({}), ["WMTS includes each server’s native caching behavior. The cache tiers are unknown",
+                                       contents])
+
+    def test_shared_check_failures_name_the_failed_request(self):
+        coverage = {"invalid_feature": [{"job": "feature-gsr-v2", "scenarios": ["empty"],
+                                         "failures": {"honua": [{"id": "parcel-equality", "failure": "HTTP 500"}]},
+                                         "passed_requests": {"honua": ["empty"]}}]}
+        self.assertEqual(report.reason("feature-gsr-v2/empty", coverage),
+                         "Honua passed this request but failed the shared feature checks (parcel-equality: HTTP 500)")
 
     def test_long_exclusions_are_listed_once_below_each_table(self):
         note = "Response check failed. " * 9

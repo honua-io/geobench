@@ -18,7 +18,7 @@ def flag_comparability(cells, coverage):
                for name, row in cells.items()}
     additional = {name: {"status": "withheld"} for name in coverage.get("supplemental_withheld_cells", [])}
     report.flag_conflicts(primary, additional, coverage.get("shared_raster_requests", []))
-    report.flag_endpoint_differences(primary)
+    report.flag_endpoint_differences(primary, coverage.get("tile_cache_tiers", {}))
     for name, row in primary.items():
         for field in ("diagnostic_reason", "cautions"):
             if field in row:

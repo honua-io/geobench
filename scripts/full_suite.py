@@ -526,6 +526,19 @@ def check_benchmark_log(directory, server, track, name, receipt):
             and receipt["log_sha256"] == sha256(path), f"missing or changed k6 log for {name}")
 
 
+def recorded_tile_tiers(directories):
+    """Return the tiers that every run of a tile track recorded. Any other tier is unknown.
+
+    benchmark() checks each declaration against the sampled headers of its run.
+    """
+    recorded = {}
+    for directory in directories:
+        for track, entry in load(directory / "benchmark-metadata.json")["tests"].items():
+            if track in tile_evidence.TRACKS:
+                recorded.setdefault(track, []).append(entry.get("server_cache_tiers"))
+    return {track: tiers[0] for track, tiers in recorded.items() if tiers[0] and all(t == tiers[0] for t in tiers)}
+
+
 def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
@@ -584,7 +597,8 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
             point_query_evidence.verify_generator(track, receipt)
             check_benchmark_log(directory, server, track, name, receipt)
             if track in tile_evidence.TRACKS:
-                tile_evidence.verify((directory / name).with_suffix(".log"), server, track, job, receipt, summary)
+                tile_evidence.verify((directory / name).with_suffix(".log"), server, track, job, receipt, summary,
+                                     tier=entry.get("server_cache_tiers", {}).get(server))
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),
@@ -1108,9 +1122,9 @@ def semantic_receipt(directory, attempt, corpus, protocol):
             failure = {k: row.get(k) for k in ("id", "failure", "expected", "returned")}
             if protocol == "gsr" and server == "geoserver":
                 answer = oracle[i] if oracle is not None else request["expected"]
-                ignored = gsr_page_gap.ignored_parameter(request, row, answer, corpus["limit"])
+                ignored = gsr_page_gap.ignored_parameters(request, row, answer, corpus["limit"])
                 if ignored:
-                    failure["ignored_parameter"] = ignored
+                    failure["ignored_parameters"] = list(ignored)
             failed.append(failure)
         else:
             require(row["failure"] is None and type(row["returned"]) is int and row["returned"] == expected,
@@ -1253,6 +1267,8 @@ def additional_failure(attempt, failed):
             "The SQL trace did not verify both feature projections and source counts",
         "Missing executed Honua planner-profile evidence":
             "The SQL trace did not verify the planner profile",
+        "SQL trace requires a plain source count or a stored total":
+            "The SQL trace did not show any source count",
     }
     detail = messages.get(attempt.get("error"), "A subsequent campaign check failed")
     return [{"server": attempt["server"], "detail": detail}]
@@ -1420,24 +1436,39 @@ def invalid_feature(directory, jobs, *, benchmarks=None):
         result["additional_failures"].extend(additional_failure(attempt, failed))
     require(result["failures"], "no failed feature preflight")
     # Neither an error nor one server's response can establish a gap on its own.
-    gap = {row["id"] for row in result["failures"].get("geoserver", [])
-           if "ignored_parameter" in row and row["id"] in result["passed_requests"]["honua"]}
-    ids = {row["id"] for rows in result["failures"].values() for row in rows} - gap
+    gap = {row["id"]: row["ignored_parameters"] for row in result["failures"].get("geoserver", [])
+           if "ignored_parameters" in row and row["id"] in result["passed_requests"]["honua"]}
+    unverified = any(row["server"] == "honua" for row in result["additional_failures"])
+    withheld = unverified or (gap and "honua" in result["failures"])
+    if withheld:
+        gap = {}  # A server that failed its own checks cannot establish a gap in the other.
+    ids = {row["id"] for rows in result["failures"].values() for row in rows} - gap.keys()
     result["mandatory_ordering_failure"] = gsr_page_gap.ORDER_PROBE in ids
+    if withheld:
+        result["scenarios"] = list(job["scenarios"])
+        return result
     explanation = "Both servers passed this request. The campaign stopped before timing"
     result.update(gsr_exclusions(directory, attempts, job, corpus, gap, ids, explanation))
     return result
 
 
 def gsr_exclusions(directory, attempts, job, corpus, gap, invalid, explanation):
-    """Scope each verdict to its own requests. Without a gap, unaffected rows stay unaccounted for."""
-    groups = gsr_page_gap.split_scenarios(job["scenarios"], corpus["mixed"], gap, invalid)
+    """Scope each verdict to its own requests. Without a gap, unaffected rows stay unaccounted for.
+
+    The gap maps each request with paired evidence to the parameters it showed were ignored.
+    """
+    def ignored(scenario):
+        requests = corpus["mixed"] if scenario.startswith("mixed:") else [scenario]
+        return {name for request in requests for name in gap.get(request, ())}
+
+    groups = gsr_page_gap.split_scenarios(job["scenarios"], corpus["mixed"], gap.keys(), invalid)
     result = {"scenarios": groups["invalid"]}
     if gap:
         geoserver = next(a for a in attempts if a["server"] == "geoserver")
         version = paired_features.plugin_identity(directory, geoserver, "gsr")[0]["gs-gsr"]
-        result["unsupported"] = {"scenarios": groups["unsupported"], "server": "geoserver",
-                                 "reason": gsr_page_gap.reason(version)}
+        result["unsupported"] = [
+            {"scenarios": scenarios, "server": "geoserver", "reason": gsr_page_gap.reason(version, names)}
+            for names, scenarios in gsr_page_gap.by_parameters(groups["unsupported"], ignored).items()]
         result["untimed"] = {"scenarios": groups["unaffected"], "reason": explanation}
     return result
 
@@ -1548,27 +1579,23 @@ def fatal_feature(directories, jobs, *, benchmarks=None):
             and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
     result = {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
               "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
-    gap = gsr_captured_gap(directory, corpus, geoserver, runs, passed)
+    gap = {} if failed or additional else gsr_captured_gap(runs, passed)
     if gap:
-        explanation = f"The GeoServer preflight stopped at {runs[0]['request']}. This request was not attempted"
-        result.update(gsr_exclusions(directory, attempts, job, corpus, gap, {r["id"] for r in failed}, explanation))
+        explanation = (f"GeoServer never received this request. Its preflight stopped at {runs[0]['request']}, "
+                       "so a gap here would only be inferred from that request")
+        result.update(gsr_exclusions(directory, attempts, job, corpus, gap, set(), explanation))
     return result
 
 
-def gsr_captured_gap(directory, corpus, attempt, runs, passed):
-    """Pair two captured pages with the other server's passing check of the same request."""
+def gsr_captured_gap(runs, passed):
+    """Pair two captured pages with the other server's passing check of the same request.
+
+    The captures say nothing about requests that GeoServer never received.
+    """
     probe = runs[0]["request"]
-    if not all("returned" in run and run["request"] == probe for run in runs) or probe not in passed:
-        return set()
-    if any(run["returned"] != run["matched"] for run in runs):
-        return {probe}
-    # Returning every match shows the endpoint applied no page limit at all.
-    # This covers the other requests with more matches than their page allows.
-    path = directory / attempt["id"]
-    config = load(path / "preflight-input.json")
-    requests = config["requests"] + config["preflight_requests"]
-    return {probe} | {request["id"] for request, answer in zip(requests, load(path / "oracle-values.json"), strict=True)
-                      if request["id"] in passed and answer.get("matched", 0) > request.get("limit", corpus["limit"])}
+    if probe in passed and all(run["request"] == probe and run.get("returned") == run["matched"] for run in runs):
+        return {probe: ("resultRecordCount",)}
+    return {}
 
 
 def rejects_pbf_format(data):
@@ -1918,7 +1945,9 @@ def verify(index_path, *, replay_workers=1, require_release=False):
         for job_id in measured:
             add(job_id)
         failed_measurements.update(withheld)
+        tile_tiers.update(recorded_tile_tiers(benchmark_dirs))
 
+    tile_tiers = {}
     measured_requests = {}
     raster_measurements = raster_identity.Measurements()
 
@@ -1941,17 +1970,15 @@ def verify(index_path, *, replay_workers=1, require_release=False):
         def named(scenarios):
             return {f"{receipt['job']}/{s}" for s in scenarios}
 
-        gap = receipt.get("unsupported")
-        if receipt["scenarios"] or not gap:
+        rest = receipt.get("untimed")
+        if receipt["scenarios"] or not rest:
             claim(named(receipt["scenarios"]), invalid_cells)
-        if gap:
-            if gap["scenarios"]:
-                claim(named(gap["scenarios"]), unsupported_cells)
-                gaps.append({"job": receipt["job"], **gap, "receipt": source})
-            rest = receipt["untimed"]
-            if rest["scenarios"]:
-                claim(named(rest["scenarios"]), set())
-                untimed.update(dict.fromkeys(named(rest["scenarios"]), rest["reason"]))
+        for gap in receipt.get("unsupported", []):
+            claim(named(gap["scenarios"]), unsupported_cells)
+            gaps.append({"job": receipt["job"], **gap, "receipt": source})
+        if rest and rest["scenarios"]:
+            claim(named(rest["scenarios"]), set())
+            untimed.update(dict.fromkeys(named(rest["scenarios"]), rest["reason"]))
         invalid[field].append(receipt)
 
     def diagnostic(source, field):
@@ -2078,7 +2105,7 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             "release": checked_release or None, "release_verified": bool(checked_release) and not unaccounted and not issues,
             "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
-            "untimed": dict(sorted(untimed.items())),
+            "untimed": dict(sorted(untimed.items())), "tile_cache_tiers": tile_tiers,
             **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
             "shared_raster_requests": shared_raster_requests(measured_requests),
             "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}

@@ -143,7 +143,8 @@ def feature_reason(server, scenario, failures, passed):
     """Separate observations on a request from a failure of its shared preflight."""
     label = {"honua": "Honua", "geoserver": "GeoServer"}[server]
     if scenario in passed:
-        return f"{label} passed this request but failed the shared feature checks"
+        details = ", ".join(f"{r['id']}: {r['failure']}" for r in failures if "id" in r)
+        return f"{label} passed this request but failed the shared feature checks" + (f" ({details})" if details else "")
     for failure in failures:
         if failure.get("id") != scenario:
             continue
@@ -170,9 +171,6 @@ def reason(cell, coverage, *, supplemental=False):
                        f"and the repeat ({controls['repeat']['step']}). Timing did not start")
     if cell in coverage.get("untimed", {}):
         reasons.append(coverage["untimed"][cell])
-        for entry in coverage.get("invalid_feature", []) + coverage.get("fatal_feature", []):
-            if entry["job"] == family:
-                reasons.extend(additional_reasons(entry))
     for entry in coverage.get("unsupported", []):
         if entry["job"] == family and scenario in entry["scenarios"]:
             reasons.append(entry["reason"])
@@ -271,7 +269,7 @@ def review(path, *, replay_workers=1):
     additional = table(qualified, {"withheld": withheld}, supplemental=True)
     shared = coverage.get("shared_raster_requests", [])
     flag_conflicts(primary, additional, shared)
-    flag_endpoint_differences(primary)
+    flag_endpoint_differences(primary, coverage.get("tile_cache_tiers", {}))
     report = {"accounted": coverage["accounted"], "complete": coverage["complete"],
               "planned": len(cells), "compared": len(eligible),
               "diagnostic": sum("diagnostic_reason" in row for row in primary.values()), "cells": primary,
@@ -286,14 +284,21 @@ def build(path):
     return review(path)[1]
 
 
-def flag_endpoint_differences(primary):
-    """Retain native behavior timings but keep them out of equal-work claims."""
-    tile_tiers = suite.PLAN["benchmark"]["native_tile_delivery"]
+def flag_endpoint_differences(primary, tile_tiers):
+    """Retain native behavior timings but keep them out of equal-work claims.
+
+    A track without recorded and verified tiers has an unknown tier.
+    """
     for name, row in primary.items():
         if row["status"] != "compared":
             continue
-        if mismatch := cache_tier_mismatch(tile_tiers.get(name.split("/", 1)[0].removeprefix("benchmark-"))):
+        tiers = tile_tiers.get(name.split("/", 1)[0].removeprefix("benchmark-"))
+        if mismatch := cache_tier_mismatch(tiers):
             row["diagnostic_reason"] = mismatch
+        elif name.startswith("benchmark-mvt-tiles/"):
+            row["diagnostic_reason"] = "Vector tiles can differ in edge features and compression"
+        elif name.startswith("benchmark-wmts/") and not tiers:
+            row["diagnostic_reason"] = "WMTS includes each server’s native caching behavior. The cache tiers are unknown"
         elif name.startswith(("benchmark-wms-getfeatureinfo/", "feature-wms/wms-getfeatureinfo-",
                             "feature-wms/mixed:")):
             row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
@@ -389,8 +394,8 @@ def markdown(report):
     native = sum(bool(row.get("diagnostic_reason")) for row in report["cells"].values())
     if native:
         lines.extend([(f"**{native} rows measure different server behavior.** Map lookups can return "
-                       "different features, including in mixed WMS requests. Tile rows with different cache "
-                       "tiers compare a warmed tile cache with rendering on every request. Keep these "
+                       "different features, including in mixed WMS requests. Tile rows can compare "
+                       "different cache tiers or tile contents. Keep these "
                        "timings separate from comparisons of equivalent work."), ""])
     if controls := report.get("feature_control"):
         lines.extend(control_lines(controls))

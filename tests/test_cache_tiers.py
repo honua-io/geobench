@@ -1,8 +1,11 @@
 """Tile rows need matching cache tiers before a report names a winner."""
 
+import base64
+import json
 import re
 import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,35 +19,76 @@ MISMATCH = "cache tier mismatch: warmed tile cache vs render per request"
 
 
 class CacheTierTests(unittest.TestCase):
-    def rows(self, test, tiers=None):
-        entry = {"server_cache_tiers": tiers} if tiers else {}
-        report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": 10, "p95": 20}}},
-                                         "geoserver": {test: {"z0": {"rps": 100, "p95": 1}}}},
-                  "run_metadata": {"tests": {test: entry}},
+    def rows(self, test, tiers=None, declared=None, errors=(0, 0)):
+        entry = {"server_cache_tiers": declared} if declared else {}
+        report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": 10, "p95": 20, "error_rate_pct": errors[0]}}},
+                                         "geoserver": {test: {"z0": {"rps": 100, "p95": 1, "error_rate_pct": errors[1]}}}},
+                  "run_metadata": {"tests": {test: entry}, "verified_tile_cache_tiers": {test: tiers} if tiers else {}},
                   "response_shape_audits": {s: [{"suite": test, "request": "z0", "status": 200}]
                                             for s in ("honua", "geoserver")}}
         return LEDGER["compare_report"](Path("run/report.json"), report, "honua", None, 0.02, True)
 
     def test_declared_mismatch_has_no_winner(self):
         for test in ("wmts", "mvt-tiles"):
-            for tiers in (tile_cache_tiers(test), None):
-                rows = self.rows(test, tiers)
-                self.assertEqual({(r["status"], r["winner"], r["competitor_advantage_pct"], r["notes"]) for r in rows},
-                                 {("diagnostic", None, None, MISMATCH)})
-                self.assertEqual(len(rows), 2)
+            rows = [r for r in self.rows(test, tile_cache_tiers(test)) if r["metric"] != "error_rate_pct"]
+            self.assertEqual({(r["status"], r["winner"], r["competitor_advantage_pct"], r["notes"]) for r in rows},
+                             {("diagnostic", None, None, MISMATCH)})
+            self.assertEqual(len(rows), 2)
+
+    def test_errors_are_losses_even_when_cache_tiers_differ(self):
+        for test in ("wmts", "mvt-tiles"):
+            row, = [r for r in self.rows(test, tile_cache_tiers(test), errors=(40, 0)) if r["metric"] == "error_rate_pct"]
+            self.assertEqual((row["status"], row["winner"], row["baseline_value"], row["notes"]),
+                             ("loss", "geoserver", 40, None))
+
+    def test_unverified_tiers_never_exclude_a_loss(self):
+        for declared in (None, tile_cache_tiers("wmts")):
+            rows = [r for r in self.rows("wmts", declared=declared) if r["metric"] in ("rps", "p95")]
+            self.assertEqual([r["status"] for r in rows], ["loss", "loss"])
 
     def test_matching_tiers_and_other_tracks_are_compared(self):
         cached = dict.fromkeys(("honua", "geoserver"), "warm_tile_cache")
         for test, tiers in (("wmts", cached), ("mvt-tiles", cached), ("wms-getmap", None)):
-            self.assertEqual([r["status"] for r in self.rows(test, tiers) if r["metric"] != "support"], ["loss", "loss"])
+            self.assertEqual([r["status"] for r in self.rows(test, tiers) if r["metric"] in ("rps", "p95")],
+                             ["loss", "loss"])
         self.assertIsNone(cache_tier_mismatch(None))
         with self.assertRaisesRegex(ValueError, "Unknown tile cache tier"):
             cache_tier_mismatch({"honua": "other"})
 
     def test_run_report_explains_the_mismatch(self):
-        lines = []
-        REPORT["add_cache_tier_section"](lines, {"tests": {"wmts": {"server_cache_tiers": tile_cache_tiers("wmts")}}})
-        self.assertIn(f"diagnostic only, {MISMATCH}", "\n".join(lines))
+        tiers = tile_cache_tiers("wmts")
+        metadata = {"tests": {"wmts": {"server_cache_tiers": tiers}}}
+        for verified, expected in (({"wmts": tiers}, f"diagnostic only, {MISMATCH}"),
+                                   ({"wmts": {"honua": tiers["honua"]}}, "cache tier unknown for geoserver"),
+                                   ({}, "cache tier unknown for geoserver, honua")):
+            lines = []
+            REPORT["add_cache_tier_section"](lines, {**metadata, "verified_tile_cache_tiers": verified})
+            self.assertIn(expected, "\n".join(lines))
+            self.assertEqual(MISMATCH in "\n".join(lines), verified == {"wmts": tiers})
+
+    def test_run_report_verifies_declared_tiers_against_every_log(self):
+        tiers = tile_cache_tiers("wmts")
+        metadata = {"tests": {"wmts": {"server_cache_tiers": tiers}, "wms-getmap": {}}}
+        results = {s: {"wmts": {"z0": {}}} for s in tiers}
+
+        def log(server, run, **headers):
+            header = {"server": server, "track": "wmts", "product": "z0", "scenario": "z0_tile", "gwc": "", **headers}
+            info = base64.b64encode(json.dumps(header).encode()).decode()
+            (Path(tmp) / f"{server}-wmts-run{run}.log").write_text(f"TILE_SAMPLE {info} {'0' * 64}\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def verified():
+                return REPORT["verified_tile_cache_tiers"](tmp, metadata, results, 2)
+
+            self.assertEqual(verified(), {})
+            for run in (1, 2):
+                log("honua", run)
+                log("geoserver", run, gwc="HIT")
+            self.assertEqual(verified(), {"wmts": tiers})
+            log("geoserver", 2, gwc="MISS")
+            self.assertEqual(verified(), {"wmts": {"honua": "render_per_request"}})
+            log("honua", 1, age="3")
+            self.assertEqual(verified(), {})
 
     def test_adapter_enables_geowebcache_only_for_tracks_declared_warm(self):
         setup = (ROOT / "adapters/geoserver/setup.sh").read_text()

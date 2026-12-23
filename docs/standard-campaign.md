@@ -262,12 +262,20 @@ answers from its warmed GeoWebCache layer (`warm_tile_cache`), which
 `adapters/geoserver/setup.sh` enables for these two tracks. Honua renders
 each request in this configuration (`render_per_request`). The runner copies
 the declaration into `benchmark-metadata.json` as `server_cache_tiers`.
+Replay checks it against the cache headers in the `TILE_SAMPLE` log records
+and rejects a contradicted run. See the [cache tier rules](../METHODOLOGY.md#cache-tier-rules)
+for the 90% hit threshold. `generate-report.py` applies the same check and
+writes the confirmed tiers to `verified_tile_cache_tiers`. Only those can make
+a loss ledger row diagnostic.
+
 While the tiers differ, reports keep the timings but label every row
 diagnostic with the reason `cache tier mismatch: warmed tile cache vs render
-per request`. The loss ledger gives it no winner. If a future configuration
-caches tiles on both servers, declare `warm_tile_cache` for both and the rows
-become comparisons. Vector tiles can still differ in edge features and
-compression, as noted above their table.
+per request`. The loss ledger gives throughput and latency no winner but still
+records error rates. Archives without a declaration have an unknown tier and
+never inherit the current plan. If a future configuration caches tiles on both
+servers, declare `warm_tile_cache` for both and the WMTS rows become
+comparisons. Vector tiles stay diagnostic because they can still differ in
+edge features and compression.
 
 #### Evidence for a new full-suite run
 

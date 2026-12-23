@@ -643,8 +643,8 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                                    f"{source_receipt['parallel_source_plans']} with parallel workers")
             if source_receipt.get("bounded_count_probes"):
                 plan_shapes.append(f"{attempt['id']}: {source_receipt['bounded_count_probes']} GeoServer bounded gt_limited_ count probes")
-            if source_receipt.get("remembered_total_queries"):
-                plan_shapes.append(f"{attempt['id']}: {source_receipt['remembered_total_queries']} Honua exact-total statements "
+            if source_receipt.get("count_capable_queries"):
+                plan_shapes.append(f"{attempt['id']}: {source_receipt['count_capable_queries']} Honua exact-total statements "
                                    "may reuse a session total, the log does not show which scanned the source "
                                    f"({source_receipt['remembered_total_stores']} totals stored)")
         except (OSError, ValueError, KeyError, TypeError):
@@ -685,7 +685,10 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
 
 
 def unsupported_requests(directory, manifest, attempts):
-    """List requests with paired evidence of ignored page parameters. The campaign stays failed."""
+    """List requests with paired evidence of ignored page parameters. The campaign stays failed.
+
+    An attempt with any failure of its own cannot establish a gap in the other server.
+    """
     if manifest.get("protocol") != "gsr":
         return []
     limit = manifest["corpus"]["limit"]
@@ -693,23 +696,26 @@ def unsupported_requests(directory, manifest, attempts):
     for geoserver in (a for a in attempts if a["server"] == "geoserver"):
         honua = next((a for a in attempts if a["server"] == "honua" and a["repetition"] == geoserver["repetition"]), None)
         path = Path(directory) / geoserver["id"]
+        if honua is None or honua["status"] != "passed":
+            continue
         try:
             passed = {row["id"] for row in _load_json(Path(directory) / honua["id"] / "preflight-preflight.json")
                       if row["failure"] is None}
             config = _load_json(path / "preflight-input.json")
             requests = {r["id"]: r for r in config["requests"] + config["preflight_requests"]}
             values = _load_json(path / config["expected_file"]) if "expected_file" in config else None
-            found = []
+            found = {}
             for row in _load_json(path / "preflight-preflight.json"):
                 request = requests[row["id"]]
                 answer = request["expected"] if values is None else values[request["expected_index"]]
-                if (row["failure"] and row["id"] in passed
-                        and gsr_page_gap.ignored_parameter(request, row, answer, limit)):
-                    found.append(row["id"])
+                ignored = gsr_page_gap.ignored_parameters(request, row, answer, limit)
+                if row["failure"] and row["id"] in passed and ignored:
+                    found[row["id"]] = ignored
             if found:
                 version = _load_json(path / "plugins.json")["versions"]["gs-gsr"]
-                result.append({"repetition": geoserver["repetition"], "server": "geoserver",
-                               "reason": gsr_page_gap.reason(version), "requests": found})
+                result.extend({"repetition": geoserver["repetition"], "server": "geoserver",
+                               "reason": gsr_page_gap.reason(version, names), "requests": requests}
+                              for names, requests in gsr_page_gap.by_parameters(found, found.get).items())
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             continue  # Incomplete evidence stays in the ordinary failures.
     return result

@@ -198,6 +198,19 @@ class TileReplayTests(unittest.TestCase):
         self.assertTrue(tiles.route("honua", "mvt-tiles", (4, 2, 9)).endswith("/tile/4/9/2.pbf"))
         self.assertIn("TILEMATRIX=EPSG%3A900913%3A2", tiles.route("geoserver", "wmts", (2, 0, 1)))
 
+    def test_miss_heavy_levels_are_not_a_warm_tier(self):
+        def headers(hits, total=10, level="z4"):
+            return [{"product": f"{level}_{i}", "scenario": level + "_mvt", "gwc": "HIT" if i < hits else "MISS"}
+                    for i in range(total)]
+
+        self.assertIsNone(tiles.cache_tier_problem("warm_tile_cache", headers(9), ["z4"]))
+        self.assertIn("8 of 10", tiles.cache_tier_problem("warm_tile_cache", headers(8), ["z4"]))
+        # Hits on one level cannot stand in for another.
+        self.assertIn("z8", tiles.cache_tier_problem("warm_tile_cache", headers(10) + headers(0, level="z8"), ["z4", "z8"]))
+        self.assertIn("no measured", tiles.cache_tier_problem("render_per_request", headers(0), ["z4", "z8"]))
+        for cache, expected in (("edge; fwd=miss", False), ("TCP_HIT", True), ("no-hits", False), ("", False)):
+            self.assertEqual(tiles.cache_hit({"gwc": "MISS", "cache": cache}), expected)
+
     def test_only_exact_recorded_tile_requests_qualify(self):
         endpoint = "http://sut:8081"
         job = {"scenarios": {"z2": 10}, "env": {**tiles.REQUEST_ENV["wmts"], "WMTS_SCENARIOS": "z2"}}
@@ -220,14 +233,25 @@ class TileReplayTests(unittest.TestCase):
                 patch.object(tiles, "verify_wmts") as verify:
             log = Path(tmp) / "raw.log"
 
-            def replay(lines, **change):
+            def replay(lines, tier=None, **change):
                 log.write_text(lines)
-                tiles.verify(log, "honua", "wmts", job, {**receipt, **change}, {"metrics": metrics("z2", 17)})
+                tiles.verify(log, "honua", "wmts", job, {**receipt, **change}, {"metrics": metrics("z2", 17)}, tier=tier)
 
             replay(sample(True) + sample())
             verify.assert_called_once_with(body, (2, 0, 1))
             with self.assertRaisesRegex(ValueError, "missing"):
                 replay(sample())
+            hit = {"gwc": "HIT"}
+            replay(sample(True, gwc="MISS") + sample(**hit), "warm_tile_cache")
+            replay(sample(True) + sample(), "render_per_request")
+            replay(sample(True, gwc="MISS") + sample(gwc="MISS"))
+            for tier, lines in (("warm_tile_cache", sample(True, **hit) + sample(gwc="MISS")),
+                                ("warm_tile_cache", sample(True) + sample()),
+                                ("render_per_request", sample(True) + sample(**hit)),
+                                ("render_per_request", sample(True) + sample(cache="edge; hit")),
+                                ("render_per_request", sample(True) + sample(age="0"))):
+                with self.subTest(tier=tier), self.assertRaisesRegex(ValueError, f"declared {tier}"):
+                    replay(lines, tier)
             for bad in ("", sample() * 2, sample(product="z1"), sample(request_sha256="0" * 64),
                         sample(iteration=False), sample(content_type="text/plain"),
                         sample().replace(hashlib.sha256(body).hexdigest(), "0" * 64)):

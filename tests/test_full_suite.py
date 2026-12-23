@@ -1078,7 +1078,9 @@ class MatrixTest(unittest.TestCase):
                                              ({p.name for p in dirs}, map_failures)))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
+            stack.enter_context(patch.object(suite, "recorded_tile_tiers", return_value={"wmts": {"honua": "x"}}))
             self.assertTrue(verify()["complete"])
+            self.assertEqual(verify()["tile_cache_tiers"], {"wmts": {"honua": "x"}})
 
             map_failures["benchmark-geoservices-export/small"] = ["pair 2: point map sample 1 differs"]
             clipped = verify()
@@ -1532,35 +1534,60 @@ class MatrixTest(unittest.TestCase):
         return corpus, attempts
 
     REORDERED = {"failure": "wrong ID sequence", "returnedIds": [3, 1, 2], "failureIgnoringOrder": None}
-    GSR_GAP = "GeoServer 3.0.3-SNAPSHOT gsr ignores resultRecordCount/resultOffset/orderByFields"
+    GSR_GAP = "GeoServer 3.0.3-SNAPSHOT gsr ignores resultRecordCount"
 
     def test_paired_ignored_pages_are_unsupported_without_affecting_other_requests(self):
         self.gsr_pages()
         result = suite.invalid_feature(self.root, self.jobs)
         self.assertEqual(result["scenarios"], [])
         self.assertFalse(result["mandatory_ordering_failure"])
-        self.assertEqual(result["unsupported"]["reason"], self.GSR_GAP)
+        gap, = result["unsupported"]
+        self.assertEqual(gap["reason"], self.GSR_GAP)
         self.assertCountEqual(result["untimed"]["scenarios"], ["empty", "road-bbox-medium"])
-        self.assertIn("mixed:vus:10", result["unsupported"]["scenarios"])
-        self.assertEqual(len(result["unsupported"]["scenarios"]), 13)
+        self.assertIn("mixed:vus:10", gap["scenarios"])
+        self.assertEqual(len(gap["scenarios"]), 13)
 
         self.gsr_pages(geoserver={"road-bbox-medium": self.REORDERED})
         result = suite.invalid_feature(self.root, self.jobs)
-        self.assertIn("road-bbox-medium", result["unsupported"]["scenarios"])
+        reasons = {s: gap["reason"] for gap in result["unsupported"] for s in gap["scenarios"]}
+        self.assertEqual(reasons["parcel-equality"], self.GSR_GAP)
+        self.assertEqual(reasons["road-bbox-medium"], "GeoServer 3.0.3-SNAPSHOT gsr ignores orderByFields")
+        self.assertEqual(reasons["mixed:vus:10"], self.GSR_GAP + "/orderByFields")
         self.assertEqual(result["untimed"]["scenarios"], ["empty"])
 
-    def test_page_gap_requires_the_other_server_to_pass_the_same_request(self):
+    def test_only_parameters_observed_to_be_ignored_are_named(self):
+        def ignored(returned, matched=500, **request):
+            row = {"failure": "wrong feature count", "returned": returned}
+            return suite.gsr_page_gap.ignored_parameters(request, row, {"matched": matched}, 100)
+
+        self.assertEqual(ignored(500), ("resultRecordCount",))
+        self.assertEqual(ignored(500, offset=1000), ("resultRecordCount", "resultOffset"))
+        self.assertEqual(ignored(60, matched=60, offset=10), ("resultOffset",))
+        for returned in (99, 101, 499, 501):
+            self.assertEqual(ignored(returned), ())
+
+    def test_any_failure_of_the_other_server_withholds_the_gap_claim(self):
         failure = {"failure": "HTTP 500", "returned": None}
-        self.gsr_pages(honua={"parcel-page-1000": failure, "road-page-1000": failure})
+        for request in ("parcel-page-1000", "empty", "ordering-desc"):
+            with self.subTest(request=request):
+                self.gsr_pages(honua={request: failure})
+                result = suite.invalid_feature(self.root, self.jobs)
+                self.assertCountEqual(result["scenarios"], self.jobs["feature-gsr-v2"]["scenarios"])
+                self.assertFalse({"unsupported", "untimed"} & result.keys())
+                for scenario in result["scenarios"]:
+                    self.assertRegex(readiness.report.reason(f"feature-gsr-v2/{scenario}", {"invalid_feature": [result]}),
+                                     "Honua .*HTTP 500")
+
+    def test_failed_sql_trace_withholds_the_gap_claim_and_is_reported(self):
+        _, attempts = self.gsr_pages()
+        attempts[0].update(status="failed", error="SQL trace requires executed source feature projections")
+        self.save("attempts.json", attempts)
         result = suite.invalid_feature(self.root, self.jobs)
-        # The first page also belongs to the mix. Its failure takes precedence there.
-        self.assertCountEqual(result["scenarios"], ["parcel-page-1000", "road-page-1000",
-                                                    *(f"mixed:vus:{v}" for v in suite.CONCURRENCY)])
-        self.assertNotIn("road-page-1000", result["unsupported"]["scenarios"])
-        self.gsr_pages(honua={"ordering-desc": failure})
-        result = suite.invalid_feature(self.root, self.jobs)
-        self.assertTrue(result["mandatory_ordering_failure"])
         self.assertCountEqual(result["scenarios"], self.jobs["feature-gsr-v2"]["scenarios"])
+        self.assertFalse({"unsupported", "untimed"} & result.keys())
+        for scenario in ("parcel-equality", "empty", "mixed:vus:10"):
+            self.assertIn("Honua passed the response checks. The SQL trace did not verify feature projections",
+                          readiness.report.reason(f"feature-gsr-v2/{scenario}", {"invalid_feature": [result]}))
 
     def test_only_evidence_of_ignored_parameters_is_a_page_gap(self):
         reordered = self.REORDERED
@@ -1572,6 +1599,7 @@ class MatrixTest(unittest.TestCase):
             ("road-bbox-medium", {**reordered, "returnedIds": [1, 2, 3]}),
             ("road-bbox-medium", {**reordered, "failureIgnoringOrder": "wrong geometry"}),
             ("reproject-3857", {"returned": 60336}),
+            ("reproject-3857", {"returned": 101}),
             ("reproject-3857", {"returned": 99}),
             ("reproject-3857", {"returned": None, "failure": "HTTP 500"}),
             ("reproject-3857", {"returned": None, "failure": "malformed JSON"}),
@@ -1579,9 +1607,10 @@ class MatrixTest(unittest.TestCase):
             with self.subTest(request=request, row=row):
                 self.gsr_pages(geoserver={request: row})
                 result = suite.invalid_feature(self.root, self.jobs)
+                unsupported = [s for gap in result["unsupported"] for s in gap["scenarios"]]
                 self.assertIn(request, result["scenarios"])
-                self.assertNotIn(request, result["unsupported"]["scenarios"] + result["untimed"]["scenarios"])
-                self.assertIn("parcel-equality", result["unsupported"]["scenarios"])
+                self.assertNotIn(request, unsupported + result["untimed"]["scenarios"])
+                self.assertIn("parcel-equality", unsupported)
 
     def test_page_gap_is_counted_apart_from_invalid_and_untimed_rows(self):
         self.gsr_pages(geoserver={"road-bbox-medium": {"failure": "wrong geometry"}})
@@ -1603,20 +1632,26 @@ class MatrixTest(unittest.TestCase):
                          ("untimed", "Both servers passed this request. The campaign stopped before timing"))
         self.assertEqual(readiness.report.reason("feature-gsr-v2/parcel-equality", coverage), self.GSR_GAP)
 
-    def test_captured_pages_cover_only_requests_beyond_the_page_limit(self):
-        corpus, attempts = self.gsr_pages()
-        passed = [r["id"] for r in corpus["requests"]] + ["ordering-desc"]
+    def test_captured_pages_cover_only_the_captured_request(self):
         page = {"request": "parcel-equality", "expected": 100, "returned": 60335, "matched": 60335}
+        passed = ["parcel-equality", "parcel-page-1000", "ordering-desc"]
+        self.assertEqual(suite.gsr_captured_gap([page, page], passed), {"parcel-equality": ("resultRecordCount",)})
+        self.assertEqual(suite.gsr_captured_gap([page, {**page, "returned": 101}], passed), {})
+        self.assertEqual(suite.gsr_captured_gap([page, page], ["empty"]), {})
+        heap = {"request": "parcel-equality", "matched": 60335, "failure": "java.lang.OutOfMemoryError: Java heap space"}
+        self.assertEqual(suite.gsr_captured_gap([page, heap], passed), {})
 
-        def gap(runs, names=passed):
-            return suite.gsr_captured_gap(self.root, corpus, attempts[1], runs, names)
-
-        self.assertEqual(gap([page, page]), set(passed) - {"empty", "road-bbox-medium"})
-        self.assertEqual(gap([page, {**page, "returned": 101}]), {"parcel-equality"})
-        self.assertEqual(gap([page, page], ["empty"]), set())
-        heap = {"request": "parcel-equality", "failure": "java.lang.OutOfMemoryError: Java heap space"}
-        self.assertEqual(gap([page, heap]), set())
-        self.assertNotIn("parcel-page-1000", gap([page, page], [p for p in passed if p != "parcel-page-1000"]))
+    def test_tile_tiers_are_unknown_unless_every_run_recorded_them(self):
+        planned = suite.PLAN["benchmark"]["native_tile_delivery"]["wmts"]
+        for i, entries in enumerate(([planned, planned], [planned, None], [None, None])):
+            directories = []
+            for j, tiers in enumerate(entries):
+                directory = self.root / f"tiles-{i}-{j}"
+                directory.mkdir()
+                self.save(f"{directory.name}/benchmark-metadata.json",
+                          {"tests": {"wmts": {"server_cache_tiers": tiers} if tiers else {}, "concurrent": {}}})
+                directories.append(directory)
+            self.assertEqual(suite.recorded_tile_tiers(directories), {"wmts": planned} if i == 0 else {})
 
     def test_gsr_heap_error_requires_attributed_container_trace_and_timeout(self):
         corpus, attempts, _ = self.gsr_diagnostics()
@@ -1738,19 +1773,23 @@ class MatrixTest(unittest.TestCase):
         self.assertEqual(len(receipt["honua_passed_requests"]), 12)
         self.save("campaign.json", {**manifest, "owner": "2", "capture_gsr_page": True})
         geoserver["error"] = "GSR page retained for offline validation before k6"
-        for count in (100, 101):
+        body = self.root / geoserver["id"] / "gsr-page.body"
+
+        def capture(count, minute):
             put(geoserver, "gsr-page.body", {"features": [{"attributes": {"id": j}, "geometry": {}}
                                                           for j in range(count)]})
-            body = self.root / geoserver["id"] / "gsr-page.body"
             put(geoserver, "gsr-page.json", {"url": config["requests"][0]["url"], "bytes": body.stat().st_size,
-                                              "time": "2026-12-15T11:45:00Z", "status": 200, "encoding": "identity"})
+                                              "time": f"2026-12-15T11:{minute}:00Z", "status": 200, "encoding": "identity"})
             self.save("attempts.json", attempts)
-            if count == 100:
-                with self.assertRaisesRegex(ValueError, "oversized"):
-                    suite.fatal_feature([first, self.root], self.jobs)
+
+        capture(100, 45)
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            suite.fatal_feature([first, self.root], self.jobs)
+        capture(101, 45)
         result = suite.fatal_feature([first, self.root], self.jobs)
         self.assertEqual(result["failures"][1]["returned"], 101)
         self.assertNotIn("unsupported", result)
+        capture(110, 45)
         captured = self.root / "captured"
         captured.mkdir()
         for path in ("campaign.json", "attempts.json"):
@@ -1759,15 +1798,24 @@ class MatrixTest(unittest.TestCase):
             shutil.copytree(self.root / attempt["id"], captured / attempt["id"])
         run(3)
         self.save("campaign.json", {**manifest, "owner": "3", "capture_gsr_page": True})
-        receipt = suite.load(self.root / geoserver["id"] / "gsr-page.json")
-        put(geoserver, "gsr-page.json", {**receipt, "time": "2026-12-15T11:50:00Z"})
-        self.save("attempts.json", attempts)
+        capture(110, 50)
         result = suite.fatal_feature([captured, self.root], self.jobs)
         self.assertEqual(result["scenarios"], [])
-        self.assertCountEqual(result["unsupported"]["scenarios"],
-                              ["parcel-equality", *(f"mixed:vus:{v}" for v in suite.CONCURRENCY)])
-        self.assertIn("not attempted", result["untimed"]["reason"])
-        self.assertIn("empty", result["untimed"]["scenarios"])
+        gap, = result["unsupported"]
+        self.assertCountEqual(gap["scenarios"], ["parcel-equality", *(f"mixed:vus:{v}" for v in suite.CONCURRENCY)])
+        self.assertEqual(gap["reason"], self.GSR_GAP)
+        self.assertIn("inferred from that request", result["untimed"]["reason"])
+        self.assertEqual(len(result["untimed"]["scenarios"]), 15 - len(gap["scenarios"]))
+        self.assertIn("parcel-page-1000", result["untimed"]["scenarios"])
+        honua.update(status="failed", error="Missing executed Honua planner-profile evidence")
+        self.save("attempts.json", attempts)
+        result = suite.fatal_feature([captured, self.root], self.jobs)
+        self.assertEqual(len(result["scenarios"]), 15)
+        self.assertFalse({"unsupported", "untimed"} & result.keys())
+        self.assertIn("planner profile", readiness.report.reason("feature-gsr-v2/empty", {"fatal_feature": [result]}))
+        honua["status"] = "passed"
+        del honua["error"]
+        capture(101, 50)
         put(geoserver, "geoserver-logging-before.json", dict(geoserver_logging.expected_logging(), stdOutLogging=False))
         self.save("attempts.json", attempts)
         with self.assertRaisesRegex(ValueError, "GeoServer logging"):

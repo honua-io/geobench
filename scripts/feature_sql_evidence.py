@@ -676,8 +676,8 @@ MATCHED_TOTAL = '__honua_matched_total'
 # The log holds the same SQL whether PostgreSQL ran the fallback count or not,
 # and the preflight plans carry no execution counts.
 REMEMBERED_TOTAL_RESOLUTION = (
-    'source_count_queries includes these statements. Each permits a total remembered on the session '
-    'and the log does not show which ones scanned the source')
+    'count_capable_queries may each reuse a total remembered on the session. The log does not show '
+    'which ones scanned the source, so source_count_queries excludes them')
 
 
 def remembered_total_sql(table):
@@ -810,7 +810,7 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
     sources = set(allowed_tables) if allowed_tables else {('public', 'bench_points')}
     source_names = {table[-1] for table in sources}
     feature_queries = source_counts = bounded_count_probes = change_feed_reads = 0
-    remembered_totals = remembered_total_stores = 0
+    count_capable = remembered_total_stores = 0
     native_points = False
     observed = set()
     missing = set(required_tables)
@@ -822,12 +822,15 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             # A session command over the catalog. It reads no feature storage.
             remembered_total_stores += 1
             continue
-        if mentions_remembered_total(statement, tokens, source_names):
+        remembered = mentions_remembered_total(statement, tokens, source_names)
+        if remembered:
             if honua_profile is None:
                 raise ValueError('Unexpected Honua remembered table total')
             statement = fold_remembered_total(statement, sources)
             tokens = query_tokens(statement)
-            remembered_totals += 1
+        if (honua_profile is not None and 'current_setting' in query_functions(tokens) and
+                any(value in source_names for _, value in tokens)):
+            raise ValueError('Unexpected session setting in a Honua source read')
         if honua_profile == 'automatic-bounded' and statement.startswith(HONUA_TOTAL_TAG):
             validate_first_page(statement, wms=wms)
             tables = {('public', 'bench_points')}
@@ -851,14 +854,20 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
             # A nested count can mention another layer without projecting its geometry.
             if len(tables) == 1:
                 missing.difference_update(tables)
-        if 'count' in functions and tables and tables <= sources:
+        if remembered:
+            count_capable += 1
+        elif 'count' in functions and tables and tables <= sources:
             source_counts += 1
             if any(value == 'gt_limited_' for _, value in tokens):
                 bounded_count_probes += 1
     if not require_counts and not feature_queries:
         raise ValueError('SQL trace requires executed source feature projections')
-    if not feature_queries or (require_counts and not source_counts):
+    counted = source_counts or remembered_total_stores
+    if not feature_queries or (require_counts and not (counted or count_capable)):
         raise ValueError('SQL trace requires executed source feature projections and source counts')
+    if require_counts and not counted:
+        # Every total could have come from the session. Nothing shows a scan.
+        raise ValueError('SQL trace requires a plain source count or a stored total')
     if missing:
         raise ValueError(f'Missing executed feature projections for requested sources: {sorted(missing)}')
     result = {'feature_queries': feature_queries, 'source_count_queries': source_counts,
@@ -868,8 +877,8 @@ def validate_source_trace(trace, honua_profile=None, allowed_tables=None, requir
         result['scope'] = 'Executed source feature SELECT statements including native PostgreSQL point projections'
     if bounded_count_probes:
         result['bounded_count_probes'] = bounded_count_probes
-    if remembered_totals or remembered_total_stores:
-        result['remembered_total_queries'] = remembered_totals
+    if count_capable or remembered_total_stores:
+        result['count_capable_queries'] = count_capable
         result['remembered_total_stores'] = remembered_total_stores
         result['remembered_total_resolution'] = REMEMBERED_TOTAL_RESOLUTION
     if change_feed_reads:

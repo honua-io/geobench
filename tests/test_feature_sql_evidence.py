@@ -339,19 +339,39 @@ class RememberedTotalTests(unittest.TestCase):
     def test_captured_trace_is_accepted_and_disclosed(self):
         result = validate_source_trace(CAPTURED, 'baseline')
         self.assertEqual(2, result['feature_queries'])
-        self.assertEqual(4, result['source_count_queries'])
-        self.assertEqual(4, result['remembered_total_queries'])
+        self.assertEqual(0, result['source_count_queries'])
+        self.assertEqual(4, result['count_capable_queries'])
         self.assertEqual(1, result['remembered_total_stores'])
         self.assertIn('does not show', result['remembered_total_resolution'])
         self.assertEqual(['public.bench_points'], result['feature_relations'])
         with self.assertRaisesRegex(ValueError, 'remembered table total'):
             validate_source_trace(CAPTURED)  # GeoServer
 
-    def test_each_page_alone_proves_its_projection_and_count(self):
+    def test_totals_that_may_all_be_remembered_do_not_prove_a_count(self):
+        remembered = logged(TOTAL) + logged(OFFSET_PAGE) + logged(SEEK_PAGE)
+        with self.assertRaisesRegex(ValueError, 'plain source count or a stored total'):
+            validate_source_trace(remembered, 'baseline')
+        for evidence, plain, stores in ((COUNT, 1, 0), (logged(STORE), 0, 1)):
+            result = validate_source_trace(remembered + evidence, 'baseline')
+            self.assertEqual((plain, 3, stores), (result['source_count_queries'], result['count_capable_queries'],
+                                                  result['remembered_total_stores']))
+
+    def test_session_settings_are_rejected_outside_the_pinned_totals(self):
+        setting = "pg_catalog.current_setting('honua.anything')"
+        for sql in (f'SELECT ST_AsBinary(geom), {setting} FROM {SOURCE}',
+                    f'SELECT id FROM {SOURCE} WHERE id = {setting}::int',
+                    OFFSET_PAGE.replace('SELECT ', f'SELECT {setting}, ', 1)):
+            with self.subTest(sql=sql[:80]):
+                self.assert_rejected(sql)
+        # GeoServer and settings read without a source are unaffected.
+        validate_source_trace(COUNT + FEATURES + logged(f'SELECT {setting}'), 'baseline')
+
+    def test_each_page_alone_proves_its_projection_but_not_a_count(self):
         for page in (OFFSET_PAGE, first_page(), first_page().replace(' OFFSET $14', ''), SEEK_PAGE):
             with self.subTest(page=page[-120:]):
-                result = validate_source_trace(logged(page), 'baseline')
-                self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
+                result = validate_source_trace(logged(page), 'baseline', require_counts=False)
+                self.assertEqual((1, 0, 1), (result['feature_queries'], result['source_count_queries'],
+                                             result['count_capable_queries']))
 
     def test_plain_totals_from_older_servers_keep_their_receipt(self):
         plain = f'SELECT ST_AsBinary(geom), (SELECT COUNT(*)::bigint FROM {SOURCE}) AS __honua_matched_total '
@@ -359,13 +379,13 @@ class RememberedTotalTests(unittest.TestCase):
         for trace in (COUNT + FEATURES, execution(EXACT_SEEK), logged(plain)):
             result = validate_source_trace(trace, 'baseline')
             self.assertEqual(1, result['source_count_queries'])
-            self.assertFalse([key for key in result if key.startswith('remembered')])
+            self.assertFalse([key for key in result if key.startswith(('remembered', 'count_capable'))])
 
     def test_count_of_another_corpus_table_pins_that_table_throughout(self):
         tables = {('public', 'bench_points'), ('public', 'bench_roads')}
         roads = TOTAL.replace('bench_points', 'bench_roads')
-        result = validate_source_trace(FEATURES + logged(roads), 'baseline', allowed_tables=tables)
-        self.assertEqual(1, result['remembered_total_queries'])
+        result = validate_source_trace(FEATURES + COUNT + logged(roads), 'baseline', allowed_tables=tables)
+        self.assertEqual(1, result['count_capable_queries'])
         self.assert_rejected(roads)
         parts = TOTAL.split('bench_points')
         for index in range(1, len(parts)):
@@ -418,7 +438,7 @@ class RememberedTotalTests(unittest.TestCase):
     def test_store_command_is_not_feature_or_count_evidence(self):
         result = validate_source_trace(COUNT + FEATURES + logged(STORE), 'baseline')
         self.assertEqual((1, 1), (result['feature_queries'], result['source_count_queries']))
-        self.assertEqual((0, 1), (result['remembered_total_queries'], result['remembered_total_stores']))
+        self.assertEqual((0, 1), (result['count_capable_queries'], result['remembered_total_stores']))
         with self.assertRaises(ValueError):
             validate_source_trace(logged(STORE), 'baseline')
         for original, replacement in (

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from benchmark_config import cache_tier_mismatch, tile_cache_tiers
+from benchmark_config import cache_tier_mismatch
 
 BASELINE_SERVER = "honua"
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
@@ -360,9 +360,9 @@ def compare_report(
         for test in tests:
             baseline_test = baseline_results.get(test, {})
             competitor_test = competitor_results.get(test, {})
-            entry = report.get("run_metadata", {}).get("tests", {}).get(test, {})
-            # Reports from before this declaration used the same planned tiers.
-            tiers = entry.get("server_cache_tiers") or tile_cache_tiers(test) or {}
+            # Only tiers confirmed by sampled headers can exclude a row. Otherwise the
+            # tier is unknown and every loss stands, whatever the plan declares.
+            tiers = report.get("run_metadata", {}).get("verified_tile_cache_tiers", {}).get(test, {})
             mismatch = cache_tier_mismatch({s: tiers[s] for s in (baseline, competitor) if s in tiers})
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
@@ -486,7 +486,9 @@ def compare_report(
                     advantage = competitor_advantage(metric, baseline_float, competitor_float)
                     abs_advantage = abs(advantage) if is_number(advantage) else math.inf
 
-                    if mismatch:
+                    # A cache explains speed, never a failed request.
+                    diagnostic = mismatch if metric != "error_rate_pct" else None
+                    if diagnostic:
                         status = "diagnostic"
                         winner = advantage = None
                     elif abs_advantage <= near_tie_threshold:
@@ -523,7 +525,7 @@ def compare_report(
                         "report_id": report_path.parent.name,
                         "timestamp": report.get("timestamp"),
                         "dataset": report.get("dataset"),
-                        "notes": mismatch,
+                        "notes": diagnostic,
                     }
                     row["priority_score"] = priority_score(row)
                     rows.append(row)
@@ -631,7 +633,8 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- Positive gap means the competitor is better for that metric.",
         "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
-        "- `diagnostic` rows have different tile cache tiers on the two servers. They have no winner or gap.",
+        "- `diagnostic` rows have different tile cache tiers on the two servers, confirmed by sampled response headers. "
+        "They have no winner or gap. Error rates are always compared.",
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

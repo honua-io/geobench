@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlencode
 
 import point_map_evidence as points
+from benchmark_config import TILE_CACHE_TIERS
 from evidence_json import unique_json
 from point_map_evidence import require
 
@@ -32,6 +33,9 @@ MVT_TYPES = {"application/vnd.mapbox-vector-tile", "application/x-protobuf",
 SAMPLE = re.compile(r"TILE_SAMPLE ([A-Za-z0-9+/=]+) ([a-f0-9]{64})(?: ([A-Za-z0-9+/=]+))?")
 MAX_BODY = 8 * 1024**2
 TILE_SETTINGS = {"Limits__Tiles__MaxTileSize": "8388608", "TileOptions__TileBuffer": "108"}
+# Sampled measured requests on each tile level that must be cache hits before a
+# warm tier is accepted. Warmup misses fill the cache and do not count.
+CACHE_HIT_SHARE = 0.9
 _verified = set()
 
 
@@ -171,7 +175,43 @@ def samples(log):
             yield header, body, match[2]
 
 
-def verify(log, server, track, job, receipt, summary):
+def cache_hit(header):
+    """Recognize a cached response from GeoWebCache, Cache-Status, X-Cache or Age."""
+    return (header["gwc"].strip().upper() == "HIT" or bool(header.get("age"))
+            or re.search(r"(?<![a-z])hit(?![a-z])", header.get("cache", ""), re.IGNORECASE) is not None)
+
+
+def cache_tier_problem(tier, headers, levels):
+    """Explain why sampled headers do not support a declared tier, or return None.
+
+    A server that sends no cache header can satisfy render_per_request. The
+    samples then show only the absence of a hit signal.
+    """
+    require(tier in TILE_CACHE_TIERS, f"unknown tile cache tier {tier}")
+    if tier == "render_per_request":
+        hits = sorted({h["product"] for h in headers if cache_hit(h)})
+        if hits:
+            return f"declared {tier} but sampled cache hits on {', '.join(hits)}"
+    for level in levels:
+        seen = [cache_hit(h) for h in headers if h["scenario"] != "warmup" and h["product"].split("_")[0] == level]
+        if not seen:
+            return f"no measured cache sample for {level}"
+        if tier == "warm_tile_cache" and sum(seen) < CACHE_HIT_SHARE * len(seen):
+            return f"declared {tier} but {sum(seen)} of {len(seen)} measured samples on {level} were cache hits"
+    return None
+
+
+def log_supports_tier(log, server, track, tier, levels):
+    """Check a declared tier against one k6 log. Missing or malformed evidence does not support it."""
+    try:
+        headers = [header for header, _, _ in samples(log)]
+        return (all(h["server"] == server and h["track"] == track for h in headers)
+                and cache_tier_problem(tier, headers, levels) is None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def verify(log, server, track, job, receipt, summary, *, tier=None):
     port = {"honua": 8081, "geoserver": 8082}[server]
     endpoint = f"http://{receipt['sut_host']}:{port}"
     require(receipt["endpoint"] == endpoint and receipt.get("tile_env") == tile_env(track, job["env"]),
@@ -179,7 +219,9 @@ def verify(log, server, track, job, receipt, summary):
     expected = expected_samples(track, job["scenarios"], summary["metrics"])
     mvt = track == "mvt-tiles"
     observed = {}
+    headers = []
     for header, body, digest in samples(log):
+        headers.append(header)
         product = header["product"]
         warmup = header["scenario"] == "warmup"
         require(product in expected and (product, warmup) not in observed,
@@ -198,7 +240,8 @@ def verify(log, server, track, job, receipt, summary):
         mime = header["content_type"].split(";", 1)[0].strip().lower()
         require(mime in (MVT_TYPES if mvt else {"image/png"})
                 and header["content_encoding"].lower() in ("", "identity", "br", "gzip")
-                and isinstance(header["gwc"], str), f"{log}: invalid tile response headers")
+                and all(isinstance(value, str) for value in (header["gwc"], header.get("cache", ""), header.get("age", ""))),
+                f"{log}: invalid tile response headers")
         observed[product, warmup] = digest
         if not warmup:
             continue
@@ -222,3 +265,6 @@ def verify(log, server, track, job, receipt, summary):
     for product in expected:
         require((product, True) in observed and observed[product, True] == observed.get((product, False)),
                 f"{log}: missing or changed measured tile sample {product}")
+    if tier is not None:
+        problem = cache_tier_problem(tier, headers, job["scenarios"])
+        require(problem is None, f"{log}: {problem}")

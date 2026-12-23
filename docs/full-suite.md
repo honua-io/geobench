@@ -488,14 +488,22 @@ order. A separate complex request returned 60,335 features for a limit of
 requested page in the prescribed order.
 
 The verifier records such a request as `unsupported`, separate from
-`invalid`, with the reason `GeoServer 3.0.3 gsr ignores
-resultRecordCount/resultOffset/orderByFields` (using the installed module's
-version). The evidence covers the same request on both servers:
+`invalid`, with a reason such as `GeoServer 3.0.3 gsr ignores
+resultRecordCount` (using the installed module's version). The reason names
+only the parameters that request showed were ignored. The evidence covers
+the same request on both servers:
 
-- Honua passed the full check of the expected ordered page.
-- GeoServer returned HTTP 200 with more features than the requested limit,
-  and no more than the database matched. For a result within the limit,
-  it returned exactly the expected features and values in a different order.
+- Honua passed the full check of the expected ordered page, and its attempt
+  has no failure of any kind, including the SQL trace checks.
+- GeoServer returned HTTP 200 with every row the database matched, despite
+  a smaller `resultRecordCount` or a nonzero `resultOffset`. For a result
+  within the limit, `orderByFields` was ignored if it returned exactly the
+  expected features and values in a different order.
+
+Any other wrong page is an ordinary correctness failure and stays `invalid`.
+For example, 101 rows for a limit of 100 do not show that paging was ignored.
+If Honua has any failure in the attempt, the campaign makes no gap claim.
+Every scenario is `invalid` and its reason includes the Honua failure.
 
 A mixed workload is unsupported if it includes such a request. Any other
 failure in the mix makes it `invalid`. An error, a response from one server
@@ -503,10 +511,10 @@ alone, a wrong set of IDs or a wrong value stays `invalid`. Receipts
 collected before the preflight recorded returned IDs cannot establish an
 ignored order.
 
-For v2, both independent captures must show an oversized page. They cover
-the captured request and the mixes that contain it. If both captures
-returned every match, they also cover the other requests that Honua passed
-and that match more rows than their limit.
+For v2, both independent captures must return every match. They cover only
+the captured request and the mixes that contain it. GeoServer never received
+the other requests, so those are `untimed`. The reason says that a gap there
+would only be inferred from the captured request.
 
 An unsupported `ordering-desc` probe no longer excludes the whole campaign.
 If the probe fails for any other reason, every scenario is still invalid.
@@ -617,13 +625,14 @@ Each planned case appears once with its client count and primary status.
   An unresolved archive issue also withholds all candidate timings because
   it can affect several cases. Check `issues` before attributing a failure
   to a server.
-- `untimed` means the preflight found no fault with the request, but the
-  campaign stopped before measuring it.
+- `untimed` means that both servers passed the request, or that GeoServer
+  never received it, before the campaign stopped. The reason says which.
 - `missing` means no verified evidence accounts for the case.
 
 Use `equal_work` to count the timed rows that support a direct comparison.
 Rows with a `diagnostic_reason` include map lookups where the servers can
-select different features and tiles where the declared cache tiers differ.
+select different features, vector tiles, and WMTS tiles where the cache
+tiers differ or are unknown.
 Rows with `cautions` have conflicting evidence from an extra check or
 another test that used the same GeoServer request. These rows remain in
 `counts.timed` for traceability. Omit both groups from speed claims.

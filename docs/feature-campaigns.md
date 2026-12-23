@@ -118,8 +118,9 @@ the descending probe. Recheck a compatible build with `orderByFields`,
 
 GeoServer 3.0.3 ignores those three parameters on layer queries and returns
 every matching row with HTTP 200. `report.json` lists each affected request
-in `unsupported_requests` when Honua passed the same request in the same
-pair. The campaign itself stays failed and no timing starts. For a different
+in `unsupported_requests`, with the parameters it showed were ignored, when
+Honua passed the same request and its attempt in that pair has no failure.
+The campaign itself stays failed and no timing starts. For a different
 order within one page, the preflight records the returned IDs and repeats
 the attribute and geometry checks with the order removed. A captured v2 page
 is classified later by the full-suite verifier.
@@ -414,9 +415,11 @@ Receipts from traces without plans omit both keys.
 Newer Honua versions can reuse an unfiltered table total remembered on the database
 session (see the cache tier rules in `METHODOLOGY.md`). The validator accepts only the
 pinned lookup together with its `COUNT(*)` fallback on the same source table.
-`remembered_total_queries` counts those statements, which `source_count_queries` also
-includes, and `remembered_total_stores` counts the commands that store a total after a
-scan. The SQL is the same whether the total was remembered or scanned, and preflight
+`count_capable_queries` counts those statements, which may each reuse a remembered total.
+`source_count_queries` excludes them and counts only plain counts. `remembered_total_stores`
+counts the commands that store a total after a scan. When exact counts are required, the
+trace needs at least one plain count or one store command. Any other `current_setting` in a
+Honua source read is rejected. The SQL is the same whether the total was remembered or scanned, and preflight
 plans carry no execution counts, so the receipt cannot say how many statements scanned.
 `source_plans` can likewise include a planned count that never ran. Traces without
 these statements omit the keys.

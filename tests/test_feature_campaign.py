@@ -442,8 +442,8 @@ status = 500; fails(); assert.equal(preflight.failure, 'HTTP 500');
     def test_gsr_report_lists_paired_page_gaps_without_accepting_the_campaign(self):
         manifest = {'protocol':'gsr','mode':'diagnostic','profile':'test','repetitions':1,'binding':'b',
                     'servers':['honua','geoserver'],'scenarios':['equality'],'corpus':{'limit':100,'dataset':'points'}}
-        attempts = [{'id':'pair1-'+s,'server':s,'repetition':1,'status':'failed','rows':{},'error':'preflight'}
-                    for s in manifest['servers']]
+        attempts = [{'id':'pair1-'+s,'server':s,'repetition':1,'status':'failed' if s == 'geoserver' else 'passed',
+                     'rows':{},'error':'preflight'} for s in manifest['servers']]
         requests = [{'id':i,'expected':{'features':[],'matched':500}} for i in ('equality','range')]
 
         def build(honua_failure):
@@ -464,8 +464,11 @@ status = 500; fails(); assert.equal(preflight.failure, 'HTTP 500');
             self.assertFalse(result['valid'])
             text = (Path(tmp) / 'report.md').read_text()
             self.assertIn('unsupported in pair 1: GeoServer 3.0.3 gsr ignores '
-                          'resultRecordCount/resultOffset/orderByFields (equality)', text)
+                          'resultRecordCount (equality)', text)
             self.assertEqual(build(None)['unsupported_requests'][0]['requests'], ['equality','range'])
+            attempts[0]['status'] = 'failed'
+            self.assertNotIn('unsupported_requests', build(None))
+            attempts[0]['status'] = 'passed'
             (Path(tmp) / 'pair1-honua/preflight-preflight.json').unlink()
             self.assertNotIn('unsupported_requests', report(tmp, manifest, attempts))
 

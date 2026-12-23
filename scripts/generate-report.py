@@ -19,6 +19,7 @@ from benchmark_config import cache_tier_mismatch, supports_test
 from k6_results import file_failures, rate_value, validation_failures
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
+from tile_evidence import log_supports_tier
 
 SERVERS = ("honua", "geoserver", "qgis")
 CONCURRENT_LEVELS = ("1", "10", "50", "100")
@@ -1285,6 +1286,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
 
     report_metadata = dict(run_metadata)
     report_metadata["servers"] = servers
+    # Kept apart from the declarations in "tests", which must match the run metadata.
+    report_metadata["verified_tile_cache_tiers"] = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
 
     lines = []
     lines.append("# GeoBench Results")
@@ -1448,6 +1451,18 @@ def load_run_metadata(results_dir):
     return metadata
 
 
+def verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs):
+    """Keep a declared tile tier only if the sampled headers of every run support it."""
+    verified = {}
+    for test, entry in run_metadata.get("tests", {}).items():
+        for server, tier in (entry.get("server_cache_tiers") or {}).items():
+            levels = aggregated.get(server, {}).get(test)
+            logs = [Path(results_dir) / f"{server}-{test}-run{run}.log" for run in range(1, runs + 1)]
+            if levels and all(log_supports_tier(log, server, test, tier, levels) for log in logs):
+                verified.setdefault(test, {})[server] = tier
+    return verified
+
+
 def add_cache_tier_section(lines, run_metadata):
     tests = run_metadata.get("tests", {}) if isinstance(run_metadata, dict) else {}
     if not tests:
@@ -1464,8 +1479,12 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
-        if mismatch := cache_tier_mismatch(entry.get("server_cache_tiers")):
+        declared = entry.get("server_cache_tiers") or {}
+        verified = run_metadata.get("verified_tile_cache_tiers", {}).get(test, {})
+        if mismatch := cache_tier_mismatch(verified):
             notes.append(f"diagnostic only, {mismatch}")
+        if unknown := sorted(declared.keys() - verified.keys()):
+            notes.append(f"cache tier unknown for {', '.join(unknown)}, sampled headers do not support the declaration")
         if test == "spatial-bbox" and run_metadata.get("bbox_tolerance_deg") is not None:
             notes.append(f"bbox_tolerance_deg={run_metadata['bbox_tolerance_deg']}")
         lines.append(

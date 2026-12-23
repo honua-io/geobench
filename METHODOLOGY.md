@@ -132,17 +132,27 @@ roles answer different questions and must be published separately.
 - Use `Warm Tile Cache` for WMTS only when both servers actually serve cached tiles.
   Repeated requests with different native cache behavior belong in a separate diagnostic row.
 - Each tile track declares one cache tier per server in `config/full-suite.json`
-  (`native_tile_delivery`). While the tiers differ, reports mark the row as diagnostic with the
-  reason `cache tier mismatch: warmed tile cache vs render per request`. It is never a win or a loss.
-  When both servers declare the same tier the row is a comparison again.
+  (`native_tile_delivery`). The declaration must agree with the sampled response headers. On every
+  tile level, at least 90% of the sampled measured requests must be cache hits for `warm_tile_cache`.
+  Warmup misses fill the cache and do not count. A run with more misses is not a cache tier. A server
+  declared `render_per_request` must show no hit in any sample (`Geowebcache-Cache-Result`,
+  `Cache-Status`, `X-Cache` or `Age`). If it sends none of these headers, the samples show only that
+  no hit was observed.
+- While verified tiers differ, throughput and latency are diagnostic with the reason `cache tier
+  mismatch: warmed tile cache vs render per request`, never a win or a loss. Error rates are still
+  compared, and a higher rate is a loss. A run that declared no tier, or whose headers do not support
+  its declaration, has an unknown tier. The loss ledger then keeps every loss.
+- When both servers have the same verified tier, WMTS rows are comparisons again. Vector tile rows
+  stay diagnostic at any tier because edge features and compression can differ.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
   `Baseline` / `Warm Service State` interpretation unless a dedicated cache layer is explicitly
   added and disclosed.
 - Newer Honua versions may answer an exact, unfiltered table total from a memo kept on each database
   session. The memo is reused only while the backend and the database snapshot are unchanged, so any
   completed write transaction on the database instance invalidates it. On a dataset with no writes,
-  and with nothing else writing to that instance, it always hits once a session has stored it. This
-  is an in-process cache under the `Baseline` tier, not an added cache product. Read unfiltered
+  and with nothing else writing to that instance, it always hits once a session has stored it. The
+  memo is a PostgreSQL session setting written by Honua, not an added cache product. These rows are
+  currently listed under the `Baseline` tier. Read unfiltered
   total timings as warmed, read-only behavior. Filtered counts do not use it.
 - Cache-assisted spatial/render rows require an explicit run-time override. This prevents a
   high-cardinality spatial response cache from accidentally being published as a baseline result.
@@ -308,6 +318,11 @@ to belong in GeoBench's cross-server matrix.
 - **GeoServices REST on GeoServer** is not part of the stock image. It requires the
   **GSR community extension** and a matching GeoServer nightly build, so it should be treated
   as a separate packaging tier.
+- **`unsupported` has the same meaning for either server**: it demonstrably does not honor a
+  parameter that the other server demonstrably honors on the same request. The harness author also
+  builds Honua, so the verifier applies a stricter rule to Honua. It records ignored page and order
+  parameters only for GeoServer. The same behavior from Honua is `invalid`, and any Honua failure in
+  the attempt withholds every GeoServer gap claim from that campaign.
 - **GeoServer GSR support is partial**:
   - `FeatureServer/query` is suitable for supplemental native benchmarking. It applies `where` filters and envelope
     windows, but GeoServer 3.0.3 ignores `resultRecordCount`, `resultOffset`, `orderByFields`,
