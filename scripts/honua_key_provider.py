@@ -20,15 +20,14 @@ def compose_config(*arguments):
     return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
+def compose_environment():
+    """Compose also reads .env. An exported COMPOSE_FILE replaces the one there."""
+    return dict(line.partition("=")[::2] for line in compose_config("--environment").splitlines())
+
+
 def default_compose_files(separator):
-    override = "docker-compose.override.yml"
-    return separator.join(["docker-compose.yml", *([override] if (ROOT / override).exists() else [])])
-
-
-def selected_compose_files(environment, separator):
-    """Compose also reads COMPOSE_FILE from .env, which an exported value would replace."""
-    selected = dict(line.partition("=")[::2] for line in environment.splitlines()).get("COMPOSE_FILE")
-    return selected or default_compose_files(separator)
+    overrides = [name for name in ("docker-compose.override.yml", "docker-compose.override.yaml") if (ROOT / name).exists()]
+    return separator.join(["docker-compose.yml", *overrides[:1]])
 
 
 def uses_test_kms(compose_files):
@@ -36,8 +35,9 @@ def uses_test_kms(compose_files):
 
 
 def main():
-    separator = os.environ.get("COMPOSE_PATH_SEPARATOR") or ":"
-    files = selected_compose_files(compose_config("--environment"), separator)
+    environment = compose_environment()
+    separator = environment.get("COMPOSE_PATH_SEPARATOR") or os.pathsep
+    files = environment.get("COMPOSE_FILE") or default_compose_files(separator)
     honua = json.loads(compose_config("--format", "json"))["services"]["honua"]
     if not honua["environment"].get(PROVIDER_SETTING):
         files = separator.join([files, TEST_KMS_OVERLAY])

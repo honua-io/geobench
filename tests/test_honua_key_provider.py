@@ -3,7 +3,6 @@
 import contextlib
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -17,14 +16,14 @@ import honua_key_provider as key_provider
 
 
 class KeyProviderTests(unittest.TestCase):
-    def selected(self, provider="", environment="", exported=None):
+    def selected(self, provider="", environment=""):
         config = json.dumps({"services": {"honua": {"environment": {key_provider.PROVIDER_SETTING: provider}}}})
 
         def compose(*arguments):
             return environment if arguments == ("--environment",) else config
 
         output = io.StringIO()
-        with (patch.dict(os.environ, exported or {}, clear=True), contextlib.redirect_stdout(output),
+        with (contextlib.redirect_stdout(output),
               patch.object(key_provider, "compose_config", side_effect=compose),
               patch.object(key_provider, "default_compose_files", return_value="docker-compose.yml")):
             key_provider.main()
@@ -41,8 +40,7 @@ class KeyProviderTests(unittest.TestCase):
 
     def test_existing_compose_files_and_their_separator_are_kept(self):
         self.assertEqual(f"a.yml;b.yml;{key_provider.TEST_KMS_OVERLAY}",
-                         self.selected(environment="HOME=/x\nCOMPOSE_FILE=a.yml;b.yml",
-                                       exported={"COMPOSE_PATH_SEPARATOR": ";"}))
+                         self.selected(environment="COMPOSE_PATH_SEPARATOR=;\nCOMPOSE_FILE=a.yml;b.yml"))
 
     def test_the_server_uses_the_two_keys_that_the_emulator_creates(self):
         overlay = (ROOT / key_provider.TEST_KMS_OVERLAY).read_text()
@@ -60,7 +58,8 @@ class ServerReadinessTests(unittest.TestCase):
         functions = "".join(script[script.index(f"\n{name}() {{"):].partition("\n}\n")[0] + "\n}\n" for name in (
             "get_server_service", "server_has_exited", "print_server_failure", "wait_for_server"))
         program = f"""{functions}
-server_is_ready() {{ return 1; }}
+get_server_probe_url() {{ echo http://honua.invalid/ready; }}
+curl() {{ return 22; }}
 sleep() {{ echo waited; }}
 docker() {{
   case "$*" in

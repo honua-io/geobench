@@ -14,8 +14,8 @@ services:
     volumes:
       - ./adapters/honua/create-test-kms-keys.sh:/etc/localstack/init/ready.d/create-keys.sh:ro
     healthcheck:
-      # The script creates this key last.
-      test: ["CMD-SHELL", "awslocal kms describe-key --key-id $$CONNECTION_KEY_ID"]
+      # Repeats during the measurement, so it must not start the AWS CLI.
+      test: ["CMD", "test", "-f", "/tmp/test-kms-keys-created"]
       interval: 5s
       timeout: 10s
       retries: 30

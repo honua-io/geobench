@@ -169,9 +169,12 @@ def honua_tuning():
         "response_caching_enabled": False,
         "reuse_table_totals": reuses_table_totals(),
         "rate_limiting_enabled": False,
-        "key_provider": "test-kms" if uses_test_kms(os.environ.get("COMPOSE_FILE", "")) else "configured",
         **requested_policies(os.environ),
     }
+
+
+def honua_key_provider():
+    return {"key_provider": "test-kms" if uses_test_kms(os.environ.get("COMPOSE_FILE", "")) else "configured"}
 
 
 def geoserver_tuning():
@@ -213,7 +216,8 @@ def run_metadata(nonce):
         },
         "server_images": {name: os.environ[f"GEOBENCH_{name.upper()}_IMAGE"]
                           for name in ("honua", "geoserver", "qgis", "postgis", "k6")},
-        "server_tuning": {"honua": honua_tuning(), "geoserver": geoserver_tuning()},
+        "server_tuning": {"honua": {**honua_tuning(), **(honua_key_provider() if "honua" in servers else {})},
+                          "geoserver": geoserver_tuning()},
         "tests": {test: test_metadata(test, servers) for test in os.environ.get("GEOBENCH_TESTS", "").split()},
         **load_generator(),
     }

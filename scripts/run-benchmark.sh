@@ -669,7 +669,7 @@ run_adapter() {
   # Adapters run on the host, through the published ports.
   case "${server}" in
     honua)
-      # Honua needs psql for feature import — run from host with mapped port
+      # The adapter reads PostGIS with psql — run from host with mapped port
       local pg_host_port
       pg_host_port=$(docker compose --profile honua port postgis-honua 5432 2>/dev/null)
       pg_host_port="${pg_host_port%%$'\n'*}"

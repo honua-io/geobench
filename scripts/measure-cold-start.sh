@@ -117,7 +117,7 @@ if [ "${elapsed}" -ge 120 ]; then
 fi
 echo "  PostGIS ready (${elapsed}s)"
 
-# Start the Honua server once to run the adapter (seed data into feature store).
+# Start the Honua server once to run the adapter (publish the benchmark tables).
 echo "  Starting Honua to run adapter (data seeding)..."
 # All cold starts in this invocation use the same seeded PostGIS database.
 audit_key=$(head -c 32 /dev/urandom | base64)

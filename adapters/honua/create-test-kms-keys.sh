@@ -6,3 +6,4 @@ set -euo pipefail
 for key_id in "$KEYRING_KEY_ID" "$CONNECTION_KEY_ID"; do
   awslocal kms create-key --tags "TagKey=_custom_id_,TagValue=${key_id}" --output text --query KeyMetadata.Arn
 done
+touch /tmp/test-kms-keys-created
