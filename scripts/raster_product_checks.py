@@ -181,13 +181,16 @@ def audit_file(file, server, track, settings, shapes):
                 f"k6 elapsed {elapsed:.2f}s inconsistent with isolated raster schedule")
     failed = raster_delivery(raw, rows, selected, dimensions, digest_checked=checked, isolated=isolated)
     audit_drain(raw["metrics"], rows, settings)
+    # Only a wrong answer stops a classified run. Here every failure still removes its product for both servers.
+    fatal = raw["metrics"]["wrong_answers"]["passes"] if k6_results.classifies_errors(raw["metrics"]) else failed
     if isolated is not None:
-        # A failed zero-error threshold produces k6 status 99. Other
-        # non-zero exits can indicate an interrupted generator process.
-        require(receipt["k6_status"] == (99 if failed else 0), "unexpected raster k6 exit status")
-    messages = k6_results.file_failures(file)
-    require(bool(messages) == bool(failed) and all(m == "missing or failed response checks"
-            or m.startswith(("errors=", "http_req_failed=")) for m in messages),
+        # A failed threshold produces k6 status 99. Other non-zero
+        # exits can indicate an interrupted generator process.
+        require(receipt["k6_status"] == (99 if fatal else 0), "unexpected raster k6 exit status")
+    messages = k6_results.integrity_failures(file)
+    require(bool(messages) == bool(fatal) and all(m == "missing or failed response checks"
+            or m.startswith(("errors=", "http_req_failed=", "wrong answers:", "incomplete outcome counts:"))
+            for m in messages),
             f"unexplained raster failure in {file}: {messages}")
     return rows, checked, failed, messages, isolated, raw
 
@@ -206,7 +209,7 @@ def isolate(directory, tests, report, shapes):
             rows, _, reasons, messages, isolated, raw = audit_file(file, server, track, settings, entries)
             deliveries.extend(rows)
             require(isolated is not None, "all raster tracks must use the same warmup mode")
-            if reasons:
+            if messages:
                 failures[file.name] = messages
             metrics = raw["metrics"]
             if raw["root_group"]["checks"][HTTP_COMPLETE_CHECK]["fails"]:
@@ -226,7 +229,7 @@ def isolate(directory, tests, report, shapes):
                 result.update(REPORT["raster_summary_metrics"](metrics, {"bbox_size": name}, counter["count"], seconds))
                 parsed[name] = result
     require(report["invalid_runs"] == failures and report["valid"] is (not failures)
-            and bool(failures) == bool(products), "inconsistent raster failure evidence")
+            and (products or not failures), "inconsistent raster failure evidence")
     require(sorted(deliveries, key=lambda row: row["run"]) == report["raster_delivery"],
             "reported raster delivery differs from k6 counters")
     return view, products, transport

@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
 from feature_contract import (
     ARRIVAL_RATES,
     BUDGET,
@@ -47,6 +48,7 @@ from feature_contract import (
     validate_plugin_jars,
     validation_sample_rate,
 )
+from feature_error_budget import over_budget
 from feature_evidence import (
     BALANCED_DESIGN,
     HOST_MEASUREMENT_LOCK,
@@ -416,8 +418,8 @@ def preflight_results(log):
 
 def k6_script_files(protocol):
     if protocol == "wms":
-        return ["raster-campaign.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
-    return ["feature-campaign.js", "feature-validation.js"]
+        return ["raster-campaign.js", "explicit-errors.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
+    return ["feature-campaign.js", "feature-validation.js", "explicit-errors.js"]
 
 
 def share_expected_values(directory, config):
@@ -692,7 +694,10 @@ def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed
                if recording else summarize_phase(measured_path, manifest, scenario, "measurement"))
         row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
         required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
-        if not recording and not required <= set(row["requests"]):
+        voided = over_budget(row)
+        if voided:
+            print(f"{attempt['id']} {scenario}: void for both servers, {voided}", flush=True)
+        if not recording and not voided and not required <= set(row["requests"]):
             row["failures"].append("missing measured corpus requests")
         attempt["rows"][scenario] = row
         save()
@@ -1112,6 +1117,7 @@ def main():
                 "profile": profile_prefix + "-source-bounded",
                 **MODES[args.mode], "scenarios": scenarios, "servers": args.servers,
                 "budget": BUDGET, "generator_budget": load_budget,
+                BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
                 "seed": args.seed, "images": images, "corpus": corpus,
                 "host_identity": host_identity(),
                 "harness": {"commit": command("git", "rev-parse", "HEAD"), "content": source_fingerprint(),

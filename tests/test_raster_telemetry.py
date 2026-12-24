@@ -111,6 +111,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
       buildWcsGetCoverageRequest: (_server, params) => { requested = params; return {url: "wcs", name: "wcs"}; },
     });
     load("duration-helpers", ctx); load("raster-schedule", ctx);
+    load("explicit-errors", ctx); load("response-outcome", ctx);
     load("raster-helpers", ctx); load("raster-telemetry", ctx); load(track, ctx);
     const [measuredName, measured] = Object.entries(ctx.options.scenarios).find(([, s]) => s.tags.bbox_size === "small");
     execution.scenario.name = measuredName;

@@ -5,6 +5,8 @@ import json
 import math
 from pathlib import Path
 
+from error_budget import budget_failure, error_counts, is_count
+
 MEASURED_TAGS = {"query_type", "bbox_size", "concurrency", "tile_level", "page_depth", "variant"}
 
 
@@ -41,11 +43,109 @@ def rate_value(metric):
     return None
 
 
-def validation_failures(data, expected_scenarios=()):
-    """Require traffic, passing checks, and zero errors, including warmup.
+def split_metric(name):
+    """Return a metric's base name and its tags."""
+    if "{" not in name or not name.endswith("}"):
+        return name, {}
+    base, suffix = name.split("{", 1)
+    return base, dict(part.split(":", 1) for part in suffix[:-1].split(",") if ":" in part)
 
-    This deliberately matches the suite's strict zero-error thresholds. Historical
-    files without per-scenario errors cannot prove that failures were warmup-only.
+
+def classifies_errors(metrics):
+    return "explicit_errors" in metrics
+
+
+def _samples(metric):
+    """Return a k6 rate's true samples and all samples."""
+    values = [metric.get(field) if isinstance(metric, dict) else None for field in ("passes", "fails")]
+    if not all(map(is_count, values)):
+        raise ValueError("invalid rate samples")
+    return values[0], sum(values)
+
+
+def _zero_error_failures(metrics):
+    """Without classified errors, any failure can be a wrong answer."""
+    failures = []
+    checks = metrics.get("checks", {})
+    if rate_value(checks) != 1 or checks.get("fails", 0) != 0:
+        failures.append("missing or failed response checks")
+    for name in ("errors", "http_req_failed"):
+        value = rate_value(metrics.get(name))
+        if value is None:
+            failures.append(f"missing or invalid {name} rate")
+        elif value > 0:
+            failures.append(f"{name}={value:.3%}")
+    return failures
+
+
+def _classified_error_failures(metrics):
+    """Require zero wrong answers in every phase and one class for every error."""
+    try:
+        failed, outcomes = _samples(metrics.get("errors"))
+        explicit = _samples(metrics.get("explicit_errors"))
+        wrong = _samples(metrics.get("wrong_answers"))
+        http_failed, _ = _samples(metrics.get("http_req_failed"))
+        checks_failed = _samples(metrics.get("checks"))
+    except (TypeError, ValueError):
+        return ["missing or invalid outcome counts"]
+    failures = []
+    if wrong[0]:
+        failures.append(f"wrong answers: {wrong[0]} of {wrong[1]}")
+    if (not outcomes or explicit[1] != outcomes or wrong[1] != outcomes or failed != explicit[0] + wrong[0]
+            or http_failed > failed):
+        failures.append("unclassified errors")
+    if not checks_failed[1] or (checks_failed[0] != checks_failed[1]) != bool(failed):
+        failures.append("missing or failed response checks")
+    for name in metrics:
+        base, tags = split_metric(name)
+        if base == "http_reqs" and measured_tags(tags):
+            failures.extend(_row_outcome_failures(metrics, name.removeprefix("http_reqs"), tags))
+    return failures
+
+
+def _row_outcome_failures(metrics, suffix, tags):
+    label = dict(sorted(tags.items()))
+    try:
+        failed, outcomes = _samples(metrics.get("errors" + suffix))
+        explicit = _samples(metrics.get("explicit_errors" + suffix))
+        wrong = _samples(metrics.get("wrong_answers" + suffix))
+    except (TypeError, ValueError):
+        return [f"missing outcome counts: {label}"]
+    if outcomes != metrics["http_reqs" + suffix].get("count") or {explicit[1], wrong[1]} != {outcomes} or failed != explicit[0] + wrong[0]:
+        return [f"incomplete outcome counts: {label}"]
+    latency = metrics.get("successful_duration" + suffix, {})
+    if failed < outcomes and not all(isinstance(latency.get(field), (int, float)) and math.isfinite(latency[field])
+                                     and latency[field] >= 0 for field in ("med", "p(95)", "p(99)")):
+        return [f"missing successful latency: {label}"]
+    return []
+
+
+def measured_error_counts(metrics, suffix):
+    """Count the measurement window. Raster requests that finish in the drain are outside it."""
+    errors, requests = _samples(metrics.get("explicit_errors" + suffix))
+    if "raster_drain" + suffix in metrics:
+        drained, _ = _samples(metrics["raster_drain" + suffix])
+        return error_counts(errors - metrics["raster_drain_errors" + suffix]["count"], requests - drained)
+    return error_counts(errors, requests)
+
+
+def budget_failures(data):
+    """Return the measured rows of a valid summary that exceed the explicit-error budget."""
+    metrics = data["metrics"]
+    failures = []
+    for name in metrics if classifies_errors(metrics) else ():
+        base, tags = split_metric(name)
+        if base == "explicit_errors" and measured_tags(tags):
+            reason = budget_failure(measured_error_counts(metrics, name.removeprefix(base)))
+            if reason:
+                failures.append(f"{reason}: {dict(sorted(tags.items()))}")
+    return failures
+
+
+def validation_failures(data, expected_scenarios=()):
+    """Require traffic and complete rows, and no wrong answer in any phase, including warmup.
+
+    A file that does not classify its errors must have none.
     """
     metrics = data.get("metrics", {}) if isinstance(data, dict) else {}
     if not isinstance(metrics, dict):
@@ -58,15 +158,8 @@ def validation_failures(data, expected_scenarios=()):
     count = metrics.get("http_reqs", {}).get("count", 0)
     if not isinstance(count, (int, float)) or not math.isfinite(count) or count <= 0:
         failures.append("no completed requests")
-    checks = metrics.get("checks", {})
-    if rate_value(checks) != 1 or checks.get("fails", 0) != 0:
-        failures.append("missing or failed response checks")
-    for name in ("errors", "http_req_failed"):
-        value = rate_value(metrics.get(name))
-        if value is None:
-            failures.append(f"missing or invalid {name} rate")
-        elif value > 0:
-            failures.append(f"{name}={value:.3%}")
+    classified = classifies_errors(metrics)
+    failures.extend(_classified_error_failures(metrics) if classified else _zero_error_failures(metrics))
     for name, metric in metrics.items():
         if name == "http_req_duration" or name.startswith("http_req_duration{"):
             for field in ("min", "med", "p(95)", "p(99)", "max"):
@@ -77,10 +170,7 @@ def validation_failures(data, expected_scenarios=()):
                     failures.append(f"invalid timing {name}.{field}={value}")
     measured = {}
     for name, metric in metrics.items():
-        if "{" not in name or not name.endswith("}"):
-            continue
-        base, suffix = name.split("{", 1)
-        tags = dict(part.split(":", 1) for part in suffix[:-1].split(",") if ":" in part)
+        base, tags = split_metric(name)
         if base not in {"http_reqs", "http_req_duration", "errors"} or not measured_tags(tags):
             continue
         measured.setdefault(frozenset(tags.items()), {})[base] = metric
@@ -100,7 +190,7 @@ def validation_failures(data, expected_scenarios=()):
                         and value >= 0 for value in observations)
                     and sum(observations) == count and count > 0):
                 failures.append(f"missing or incomplete workload error samples: {dict(sorted(tags))}")
-            elif rate_value(errors) != 0 or errors["passes"] != 0:
+            elif not classified and (rate_value(errors) != 0 or errors["passes"] != 0):
                 # k6 Rate passes count true samples: here true means a failed request.
                 failures.append(f"failed workload response checks: {dict(sorted(tags))}")
     if not measured:
@@ -182,6 +272,19 @@ def point_stream_failures(contents, expected_scenarios=()):
 
 
 def file_failures(path, allow_point_stream=False):
+    """Return every reason to reject a file as a whole, including rows over the error budget."""
+    failures = integrity_failures(path, allow_point_stream)
+    if failures:
+        return failures
+    try:
+        data = json.loads(Path(path).read_text())
+    except json.JSONDecodeError:
+        return []
+    return budget_failures(data)
+
+
+def integrity_failures(path, allow_point_stream=False):
+    """Return why a file is not a complete measurement without wrong answers."""
     try:
         contents = Path(path).read_text()
         expected = configured_scenarios(path)
@@ -202,7 +305,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     failed = False
     for path in args.paths:
-        reasons = file_failures(path)
+        reasons = integrity_failures(path)
         if reasons:
             failed = True
             print(f"INVALID {Path(path).name}: {'; '.join(reasons)}")

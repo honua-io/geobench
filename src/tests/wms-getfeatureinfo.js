@@ -8,11 +8,11 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildBbox, buildGetFeatureInfoRequest, RASTER_SIZES } from "./raster-helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("wms_getfeatureinfo_response_time", true);
 var scenarioDuration = __ENV.WMS_GETFEATUREINFO_DURATION || "120s";
 var warmupDuration = __ENV.WMS_GETFEATUREINFO_WARMUP || "60s";
@@ -25,7 +25,6 @@ var selectedBboxSizes = (__ENV.WMS_GETFEATUREINFO_SCENARIOS || "small,medium,lar
   .filter(function (value) {
     return value.length > 0;
   });
-var scenarioThresholds = {};
 
 function supportedServerName() {
   var name = (__ENV.SERVER || "geoserver").toLowerCase();
@@ -50,12 +49,9 @@ if (BBOX_VARIANTS.length === 0) {
   throw new Error("No WMS GetFeatureInfo scenarios selected");
 }
 
-BBOX_VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{bbox_size:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(BBOX_VARIANTS.map(function (variant) {
+  return "bbox_size:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -83,9 +79,7 @@ function buildScenarios() {
 
 export var options = {
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
@@ -122,7 +116,7 @@ function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
     },
   });
 
-  errorRate.add(!ok, { bbox_size: bboxSize });
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration, { bbox_size: bboxSize });
 }
 

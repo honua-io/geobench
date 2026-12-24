@@ -25,7 +25,15 @@ from benchmark_config import (
     omitted_totals,
     supports_test,
 )
-from k6_results import file_failures, rate_value, validation_failures
+from error_budget import combine_counts
+from error_disclosure import disclosure_lines, void_over_budget_rows
+from k6_results import (
+    classifies_errors,
+    integrity_failures,
+    measured_error_counts,
+    rate_value,
+    validation_failures,
+)
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
 from tile_evidence import log_supports_tier
@@ -409,6 +417,21 @@ def metrics_from_summary(duration_metric, request_metric, scenario_duration_seco
     return parsed
 
 
+def successful_metrics(metrics, tags, seconds):
+    """Score one classified row on its successful requests. Return None if the row is absent."""
+    suffix = next((name.removeprefix("explicit_errors") for name in metrics
+                   if parse_metric_name(name) == ("explicit_errors", tags)), None)
+    requests = metric_for_tags(metrics, "http_reqs", tags)
+    if suffix is None or not requests or not requests.get("count"):
+        return None
+    counts = measured_error_counts(metrics, suffix)
+    succeeded = counts["requests"] - counts["errors"]
+    rate = requests["rate"] * succeeded / requests["count"] if requests.get("rate") is not None else None
+    parsed = metrics_from_summary(metric_for_tags(metrics, "successful_duration", tags),
+                                  {"count": succeeded, "rate": rate}, seconds) or {}
+    return {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
+
+
 def parse_metric_name(metric_name):
     if "{" not in metric_name or not metric_name.endswith("}"):
         return metric_name, {}
@@ -467,10 +490,11 @@ def raster_window_metrics(counts, seconds, waiting, receiving, separate_drain):
     if separate_drain is None:
         separate_drain = "drained_requests" in counts
     window = window_counts(counts, separate_drain=separate_drain)
-    metrics = raster_metrics(window["requests"], seconds, waiting, receiving,
+    delivered = window["requests"] - (window.get("errors") or 0)
+    metrics = raster_metrics(delivered, seconds, waiting, receiving,
                              window["delivered_body_bytes"], window["delivered_pixels"])
     if separate_drain:
-        metrics["rps"] = round_metric(window["requests"] / seconds) if seconds else None
+        metrics["rps"] = round_metric(delivered / seconds) if seconds else None
     return metrics
 
 
@@ -664,7 +688,8 @@ def parse_k6_summary(data, test, run_metadata=None):
             or metric_for_tags(metrics, "http_req_failed", {tag_key: tag_value})
             or metrics.get("errors")  # Validated zero globally, therefore zero per scenario.
         )
-        parsed = metrics_from_summary(
+        parsed = successful_metrics(metrics, {tag_key: str(tag_value)}, scenario_duration_seconds) if (
+            classifies_errors(metrics)) else metrics_from_summary(
             duration_metric,
             request_metric,
             scenario_duration_seconds,
@@ -689,7 +714,8 @@ def parse_k6_summary(data, test, run_metadata=None):
                     or metric_for_tags(metrics, "http_req_failed", tags)
                     or metrics.get("errors")
                 )
-                parsed = metrics_from_summary(
+                parsed = successful_metrics(metrics, tags, scenario_duration_seconds) if (
+                    classifies_errors(metrics)) else metrics_from_summary(
                     duration_metric,
                     request_metric,
                     scenario_duration_seconds,
@@ -711,7 +737,7 @@ def parse_k6_summary(data, test, run_metadata=None):
 
 def parse_result_file(filepath, test, run_metadata=None):
     """Parse either summary JSON or point-stream JSON results."""
-    if file_failures(filepath, allow_point_stream=True):
+    if integrity_failures(filepath, allow_point_stream=True):
         return {}, None
     try:
         with open(filepath) as f:
@@ -740,6 +766,10 @@ def aggregate_runs(raw):
                     values = [m[key] for m in run_metrics if m.get(key) is not None]
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
+                counts = [m["explicit_errors"] for m in run_metrics if "explicit_errors" in m]
+                if counts:
+                    scenario_metrics["explicit_errors"] = combine_counts(counts)
+                    scenario_metrics["error_rate_pct"] = round(100 * scenario_metrics["explicit_errors"]["rate"], 4)
 
                 if test in RASTER_TRACKS:
                     for key in RASTER_METRICS:
@@ -754,7 +784,7 @@ def aggregate_runs(raw):
 
 
 def collect_results(results_dir, run_metadata=None):
-    """Collect and aggregate results across all runs."""
+    """Return the results across all runs, the overall results and the rows over the error budget."""
     scenario_runs = defaultdict(
         lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
     )
@@ -777,7 +807,8 @@ def collect_results(results_dir, run_metadata=None):
         if overall_metrics:
             overall_runs[server][test]["overall"][run_id] = overall_metrics
 
-    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs)
+    voided = void_over_budget_rows(scenario_runs)
+    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs), voided
 
 
 def collect_shape_audits(results_dir):
@@ -1246,7 +1277,7 @@ def add_benchmark_semantics_section(lines, run_metadata):
 
 def generate_report(results_dir, output_path, runs, selected_servers=None):
     run_metadata = load_run_metadata(results_dir)
-    aggregated, aggregated_overall = collect_results(results_dir, run_metadata)
+    aggregated, aggregated_overall, invalid_rows = collect_results(results_dir, run_metadata)
     shape_audits = collect_shape_audits(results_dir)
     discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
     invalid_runs = {}
@@ -1259,7 +1290,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             continue
         if parsed_name[1] in RASTER_TRACKS:
             raster_delivery.extend(raster_delivery_rows(path, parsed_name[1]))
-        reasons = file_failures(path, allow_point_stream=True)
+        reasons = integrity_failures(path, allow_point_stream=True)
         if reasons:
             invalid_runs[path.name] = reasons
         discovered_servers.add(path.name.split("-", 1)[0])
@@ -1281,7 +1312,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 name = f"{server}-{test}-run{run}.json"
                 if not (Path(results_dir) / name).exists():
                     invalid_runs[name] = ["missing expected run"]
-    if not invalid_runs and not aggregated and not aggregated_overall:
+    scored = any(scenarios for tests in aggregated.values() for scenarios in tests.values())
+    if not invalid_runs and not scored and not aggregated_overall:
         invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
     if selected_servers:
         servers = [server for server in selected_servers if server in discovered_servers]
@@ -1323,6 +1355,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         report_metadata["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
         lines.append(f"**DIAGNOSTIC CONFIGURATION `{OMITTED_TOTALS}`** — {gap}. Honua leads and ties on page tracks are not wins.")
         lines.append("")
+    lines.extend(disclosure_lines(aggregated, invalid_rows))
     add_benchmark_semantics_section(lines, report_metadata)
 
     for group_name, tests in REPORT_GROUPS:
@@ -1399,6 +1432,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "runs": runs,
                 "valid": not invalid_runs,
                 "invalid_runs": invalid_runs,
+                "invalid_rows": invalid_rows,
                 "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {

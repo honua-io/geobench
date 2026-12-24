@@ -4,6 +4,7 @@ import { Counter, Rate } from "k6/metrics";
 import crypto from "k6/crypto";
 import execution from "k6/execution";
 import { parsePngDimensions, parseTiffDimensions } from "./raster-helpers.js";
+import { outcomeThresholds } from "./response-outcome.js";
 
 var responseBytes = new Counter("raster_response_body_bytes");
 var outputPixels = new Counter("raster_output_pixels");
@@ -106,23 +107,24 @@ export function rasterThresholds(scenarios) {
       http_req_failed: ["rate==0"], raster_output_pixels: ["count>0"],
     };
   }
-  var thresholds = { errors: ["rate<=0"] };
+  var thresholds = outcomeThresholds(scenarios.map(function (scenario) {
+    return "bbox_size:" + scenario.id;
+  }));
   scenarios.forEach(function (scenario) {
     var warmup = "{warmup_product:" + scenario.id + "}";
     thresholds["http_reqs" + warmup] = ["count>0"];
-    thresholds["errors" + warmup] = ["rate<=0"];
-    thresholds["http_req_failed" + warmup] = ["rate<=0"];
+    thresholds["errors" + warmup] = ["rate>=0"];
+    thresholds["http_req_failed" + warmup] = ["rate>=0"];
+    thresholds["wrong_answers" + warmup] = ["rate<=0"];
     var tag = "{bbox_size:" + scenario.id + "}";
-    ["http_req_duration", "http_req_waiting", "http_req_receiving"].forEach(function (metric) {
+    ["http_req_waiting", "http_req_receiving"].forEach(function (metric) {
       thresholds[metric + tag] = ["max>=0"];
     });
-    ["http_reqs", "raster_response_body_bytes", "raster_output_pixels",
+    ["raster_response_body_bytes", "raster_output_pixels",
       "raster_drain_errors", "raster_drain_body_bytes", "raster_drain_pixels"].forEach(function (metric) {
       thresholds[metric + tag] = ["count>=0"];
     });
     thresholds["raster_drain" + tag] = ["rate>=0"];
-    thresholds["errors" + tag] = ["rate<=0"];
-    thresholds["http_req_failed" + tag] = ["rate<=0"];
   });
   return thresholds;
 }

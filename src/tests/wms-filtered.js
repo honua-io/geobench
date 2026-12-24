@@ -10,12 +10,12 @@
 import { pointMapBbox, pointMapFilter, samplePointMap } from "./map-samples.js";
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmsFilteredMapRequest } from "./wms-helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("wms_filtered_response_time", true);
 var scenarioDuration = __ENV.WMS_FILTERED_DURATION || "120s";
 var warmupDuration = __ENV.WMS_FILTERED_WARMUP || "60s";
@@ -77,13 +77,9 @@ if (VARIANTS.length === 0) {
   throw new Error("No WMS filtered scenarios selected");
 }
 
-var scenarioThresholds = {};
-VARIANTS.forEach(function (variant) {
-  scenarioThresholds["errors{query_type:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_duration{query_type:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{query_type:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["http_req_failed{query_type:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(VARIANTS.map(function (variant) {
+  return "query_type:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -112,9 +108,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function getVariant(id) {
@@ -170,7 +164,7 @@ function runFilter(variant) {
     }));
   }
 
-  errorRate.add(!ok, { query_type: variant.id });
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration, { query_type: variant.id });
 }
 

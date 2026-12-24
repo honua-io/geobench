@@ -14,12 +14,30 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, error_counts
 from feature_sql_evidence import redact_probe_log
 from test_table_total_reuse import EXACT, METADATA, RunEvidence, executed, line, probe_log
 
 SPEC = importlib.util.spec_from_file_location("publish_results", ROOT / "scripts/publish-results.py")
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
+
+
+EVIDENCE = {"benchmark-metadata.json", "report.json", "campaign.json"}
+
+
+def scored_under_budget(name, value):
+    """State the current error budget, so that each test reaches the check it names."""
+    value = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value}
+    if name == "campaign.json":
+        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], **value}
+    if name == "report.json" and "run_metadata" in value:
+        value["run_metadata"] = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value["run_metadata"]}
+        return {"invalid_rows": [], **value}
+    if name == "report.json":
+        counts = {"explicit_errors": error_counts(6, 180_564)}
+        return {"scenarios": {"equality": {"honua": counts, "geoserver": counts}}, "voided_scenarios": {}, **value}
+    return value
 
 
 class PublicationTests(unittest.TestCase):
@@ -44,6 +62,8 @@ class PublicationTests(unittest.TestCase):
         self.approve()
 
     def write(self, name, value):
+        if name in EVIDENCE and isinstance(value, dict):
+            value = scored_under_budget(name, value)
         path = self.raw / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value) if isinstance(value, (dict, list)) else value)
@@ -75,7 +95,7 @@ class PublicationTests(unittest.TestCase):
     def add_probe(self, log=None, **receipt):
         run = RunEvidence()
         run.root = self.raw
-        metadata = {**METADATA, "servers": ["honua"], "runs": 5}
+        metadata = {**METADATA, "servers": ["honua"], "runs": 5, BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE}
         run.write(metadata=metadata, log=redact_probe_log(probe_log(["pagination/shallow", "pagination/deep"])) if log is None else log, **receipt)
         self.write("report.json", self.probe_report(metadata))
         return [*self.names, "honua-table-total-probe.log", "honua-table-total-probe.json", "honua-runtime.json"]

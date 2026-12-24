@@ -149,8 +149,8 @@ roles answer different questions and must be published separately.
   only GeoServer's tier is unconfirmed, because its cache may not have been warm. The suite review keeps
   unconfirmed WMTS rows out of `equal_work`.
 - While tiers confirmed by headers differ, throughput and latency are diagnostic with the reason `cache tier
-  mismatch: warmed tile cache vs render per request`, never a win or a loss. Error rates are still
-  compared, and a higher rate is a loss.
+  mismatch: warmed tile cache vs render per request`, never a win or a loss. Explicit errors
+  are still disclosed, and a rate over the [error budget](#error-threshold) voids the row for both servers.
 - When both servers have the same verified tier, WMTS rows are comparisons again. Vector tile rows
   stay diagnostic at any tier because edge features and compression can differ.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
@@ -259,11 +259,11 @@ selected servers and recorded in `benchmark-metadata.json`.
 
 | Metric | Definition |
 |--------|-----------|
-| req/s | Completed HTTP 200 responses per second |
-| p50 | 50th percentile of `http_req_duration` (ms) |
-| p95 | 95th percentile of `http_req_duration` (ms) |
-| p99 | 99th percentile of `http_req_duration` (ms) |
-| error rate | Percentage of non-200 responses |
+| req/s | Successful responses per second. Explicit errors and wrong answers are excluded |
+| p50 | 50th percentile of `http_req_duration` over successful responses (ms) |
+| p95 | 95th percentile of `http_req_duration` over successful responses (ms) |
+| p99 | 99th percentile of `http_req_duration` over successful responses (ms) |
+| explicit error rate | Percentage of measured requests that failed openly. See [Error Threshold](#error-threshold) |
 
 All latency measurements are client-side (k6), including Docker bridge network time (sub-millisecond, identical for all servers).
 
@@ -291,17 +291,39 @@ predicate semantics and should not use the viewport bbox fast path.
 
 ### Error Threshold
 
-The current automated evidence gate is stricter than the discard limits below:
-every run must have completed traffic, passing response checks, and zero HTTP
-or semantic errors, including warmup. Invalid or missing error metrics fail
-closed. Failed runs remain available for diagnosis but are excluded from
-performance tables and cannot become a release baseline. This avoids reporting
-fast HTTP 429 responses as feature throughput. Honua application rate limiting
-is explicitly disabled in the isolated capacity benchmark, disclosed separately
-from database admission (which remains bounded).
+Every request has one of three outcomes:
 
-- Standard tests: Results discarded if error rate > 1%
-- High-concurrency tests (50+ VUs): Results discarded if error rate > 5%
+| Outcome | Meaning | Tolerance |
+|---------|---------|-----------|
+| Success | The response passed every check | |
+| Explicit error | The server or connection failed openly: a status outside 2xx, a timeout or failed transfer, or a protocol exception report in place of the requested format | At most 0.1% of the requests in a measurement |
+| Wrong answer | The response claims success but fails a check: wrong count, IDs, order, totals, image or dimensions, or an empty, malformed or unexpected body | None, in any phase |
+
+Protocol exception reports are an OGC `ServiceException` or `ExceptionReport`, a GeoServices
+`{"error": ...}` body, an OGC API exception and an HTTP problem document. A body that also carries
+features or results claims success, so it is a wrong answer. When the class is unclear, the response
+is a wrong answer.
+
+The budget is `MAX_EXPLICIT_ERROR_RATE` in `scripts/error_budget.py`. It is the same number for every
+server, track and client count, with no override.
+
+- A rate of exactly 0.1% is within the budget. The rate covers each run, each server and each row on its own.
+- Throughput and latency count successful responses only, so a fast refusal never improves a result.
+- A row within the budget is scored as usual. Reports, the loss ledger and publications show the
+  count, the requests and the rate for each server when any server had an explicit error.
+- If either server exceeds the budget, the row is void for both servers. The report names the server
+  and its rate, and no server gets a lead. Other rows stand.
+- Only the measurement window counts. Explicit errors during warmup or drain do not void a row.
+- The semantic checks before the load tolerate no failure of any kind.
+
+A wrong answer still invalidates the whole run or campaign attempt. Missing or inconsistent error
+counts do the same. Paired GeoTIFF campaigns and the full-suite tile replay are stricter: any failed
+request withholds the product or rejects the evidence, for both servers. Evidence from before this
+rule has no error classes and keeps its zero tolerance on replay. It cannot be published, and neither
+can evidence that was scored under another budget.
+
+Honua application rate limiting is disabled in the isolated capacity benchmark. It is disclosed
+separately from database admission, which remains bounded.
 
 ### Response Shape Audit
 

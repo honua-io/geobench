@@ -109,7 +109,8 @@ let source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
   .replace(/^import .*;$/gm, '')
   .replace('export default function ()', 'function iterate()')
   .replaceAll('export function ', 'function ')
-  .replaceAll('export const ', 'const ');
+  .replaceAll('export const ', 'const ')
+  + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 
 const records = [];
 const requests = [

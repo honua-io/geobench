@@ -372,7 +372,10 @@ the deadline, so late requests contribute counts, never truncated latencies.
 uses monotonic elapsed time. Negative wall-clock timings in k6's auxiliary HTTP metrics are disclosed as clock
 anomalies and block publication. Warmup,
 late completions, invalid responses, cancellations and dropped iterations are
-retained separately. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
+retained separately. Explicit errors such as an HTTP 503, a timeout or an exception report may reach 0.1% of the
+measured requests of each server in each repetition. Above that, the scenario is void for both servers and listed
+under `voided_scenarios`. The attempt continues with its other scenarios. A wrong answer in any phase still stops the
+attempt. See [Error Threshold](../METHODOLOGY.md#error-threshold) for the rule. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
 
 
 ## Evidence and resumption

@@ -4,11 +4,11 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildItemsUrl, ogcChecks, randomPointBbox } from "./helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.SPATIAL_BBOX_DURATION || "120s";
 var warmupDuration = __ENV.SPATIAL_BBOX_WARMUP || "60s";
@@ -34,13 +34,9 @@ if (BBOX_VARIANTS.length === 0) {
   throw new Error("No spatial-bbox scenarios selected");
 }
 
-var scenarioThresholds = {};
-BBOX_VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{bbox_size:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(BBOX_VARIANTS.map(function (variant) {
+  return "bbox_size:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -69,9 +65,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 // Small: ~0.1 degree (city-scale)
@@ -79,7 +73,7 @@ export function smallBbox() {
   var req = buildItemsUrl({ bbox: randomPointBbox(0.1, 0x401) });
   var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 
@@ -88,7 +82,7 @@ export function mediumBbox() {
   var req = buildItemsUrl({ bbox: randomPointBbox(5.0, 0x402) });
   var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 
@@ -97,7 +91,7 @@ export function largeBbox() {
   var req = buildItemsUrl({ bbox: randomPointBbox(30.0, 0x403) });
   var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 

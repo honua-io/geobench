@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import table_total_evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
+from error_budget import is_error_counts, require_current_budget
+from error_disclosure import rows_without_counts
 from feature_sql_evidence import redact_probe_log
 from point_query_evidence import POLICIES
 from table_total_evidence import (
@@ -210,6 +212,7 @@ def collect(root, run_id, names):
     if sum(r["bytes"] for r in records) > MAX_PACKAGE_BYTES:
         raise ValueError("curated package exceeds 16 MiB; raw recordings belong outside Git")
     validate_evidence(directory, contents)
+    check_packaged_ledger(contents)
     return records, contents
 
 
@@ -226,6 +229,7 @@ def validate_evidence(directory, contents):
                 or report.get("failures") or report.get("publication_failures")
                 or campaign.get("mode") != "comparison"):
             raise ValueError("feature campaign publication gates have not passed")
+        check_feature_errors(campaign, report)
         if "v2_ogc_work_mem_mib" in campaign:
             raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
     else:
@@ -248,10 +252,42 @@ def validate_evidence(directory, contents):
         report = parse_json(contents["report.json"])
         if not isinstance(report, dict) or report.get("valid") is False or report.get("publishable") is False:
             raise ValueError("report contains a failed publication gate")
+        check_reported_errors(metadata, report)
         check_reported_totals(metadata, report, probed)
         check_same_run(metadata, report)
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
+
+
+def check_reported_errors(metadata, report):
+    """Refuse rows scored under another error budget or without their explicit error counts."""
+    recorded, results = run_record(report)
+    require_current_budget(metadata, "benchmark-metadata.json")
+    require_current_budget(recorded, "report.json")
+    if "invalid_rows" not in report:
+        raise ValueError("report.json does not list the rows voided by the explicit error budget")
+    if missing := rows_without_counts(results):
+        raise ValueError(f"report.json has no explicit error counts for {', '.join(missing)}")
+
+
+def check_feature_errors(campaign, report):
+    """Require every scheduled scenario to be scored with error counts or listed as void."""
+    require_current_budget(campaign, "campaign.json")
+    require_current_budget(report, "report.json")
+    scenarios, voided = report.get("scenarios"), report.get("voided_scenarios")
+    if (not isinstance(scenarios, dict) or not isinstance(voided, dict) or not scenarios
+            or scenarios.keys() & voided.keys() or scenarios.keys() | voided.keys() != set(campaign.get("scenarios", []))):
+        raise ValueError("report.json does not account for every scenario under the explicit error budget")
+    missing = [f"{server}/{name}" for name, servers in scenarios.items() for server in campaign.get("servers", [])
+               if not is_error_counts(servers.get(server, {}).get("explicit_errors"))]
+    if missing:
+        raise ValueError(f"report.json has no explicit error counts for {', '.join(missing)}")
+
+
+def check_packaged_ledger(contents):
+    if "loss-ledger.json" in contents:
+        ledger = parse_json(contents["loss-ledger.json"])
+        require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
 
 
 def check_packaged_probe(contents, servers):

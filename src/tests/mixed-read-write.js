@@ -15,10 +15,10 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { buildItemsUrl, CATEGORIES, ogcChecks, randomBbox } from "./helpers.js";
 import { durationToSeconds } from "./duration-helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
 var readErrorRate = new Rate("read_errors");
 var writeErrorRate = new Rate("write_errors");
-var overallErrorRate = new Rate("errors");
 var readLatency = new Trend("mixed_read_latency", true);
 var writeLatency = new Trend("mixed_write_latency", true);
 
@@ -116,19 +116,7 @@ export var options = {
       startTime: String(warmupSeconds) + "s",
     },
   },
-  thresholds: {
-    errors: ["rate<=0"],
-    read_errors: ["rate<=0"],
-    write_errors: ["rate<=0"],
-    "http_req_duration{query_type:read}": ["max>=0"],
-    "http_reqs{query_type:read}": ["count>=0"],
-    "errors{query_type:read}": ["rate<=0"],
-    "http_req_failed{query_type:read}": ["rate<=0"],
-    "http_req_duration{query_type:write}": ["max>=0"],
-    "http_reqs{query_type:write}": ["count>=0"],
-    "errors{query_type:write}": ["rate<=0"],
-    "http_req_failed{query_type:write}": ["rate<=0"],
-  },
+  thresholds: outcomeThresholds(["query_type:read", "query_type:write"]),
 };
 
 export function runReader() {
@@ -139,8 +127,17 @@ export function runReader() {
   var res = http.get(req.url, { headers: authHeaders(), tags: { name: req.name, workload: "read" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   readErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
+  recordOutcome(res, ok);
   readLatency.add(res.timings.duration);
+}
+
+// Each request of a write cycle has its own outcome.
+function recordWrite(response, name, ok) {
+  var checks = {};
+  checks[name] = function () { return ok; };
+  check(response, checks);
+  recordOutcome(response, ok);
+  return ok;
 }
 
 function runOgcPart4Cycle(seq) {
@@ -162,9 +159,7 @@ function runOgcPart4Cycle(seq) {
       } catch (_) {}
     }
   }
-  var ok = check(createRes, {
-    "ogc create succeeded": function () { return (createRes.status === 201 || createRes.status === 200) && createdId !== null; },
-  });
+  var ok = recordWrite(createRes, "ogc create succeeded", createdId !== null);
   var totalMs = createRes.timings.duration;
   if (createdId !== null) {
     feature.properties.priority = ((seq + 1) % 5) + 1;
@@ -179,14 +174,11 @@ function runOgcPart4Cycle(seq) {
       tags: { name: "ogc-part4:delete", workload: "write" },
     });
     totalMs += delRes.timings.duration;
-    ok = ok && check(updateRes, {
-      "ogc update succeeded": function () { return updateRes.status === 200 || updateRes.status === 204; },
-    }) && check(delRes, {
-      "ogc delete succeeded": function () { return delRes.status === 200 || delRes.status === 204; },
-    });
+    var updated = recordWrite(updateRes, "ogc update succeeded", updateRes.status === 200 || updateRes.status === 204);
+    var deleted = recordWrite(delRes, "ogc delete succeeded", delRes.status === 200 || delRes.status === 204);
+    ok = updated && deleted;
   }
   writeErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
   writeLatency.add(totalMs);
 }
 
@@ -227,9 +219,7 @@ function runApplyEditsCycle(seq) {
       oid = addBody.addResults[0].objectId;
     } catch (_) {}
   }
-  var ok = check(addRes, {
-    "applyEdits add succeeded": function () { return addOk && oid !== null && oid !== undefined; },
-  });
+  var ok = recordWrite(addRes, "applyEdits add succeeded", addOk && oid !== null && oid !== undefined);
   var totalMs = addRes.timings.duration;
   if (oid !== null && oid !== undefined) {
     var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), {
@@ -242,14 +232,11 @@ function runApplyEditsCycle(seq) {
       tags: { name: "applyEdits:delete", workload: "write" },
     });
     totalMs += delRes.timings.duration;
-    ok = ok && check(updRes, {
-      "applyEdits update succeeded": function () { return applyEditsSucceeded(updRes, "updateResults"); },
-    }) && check(delRes, {
-      "applyEdits delete succeeded": function () { return applyEditsSucceeded(delRes, "deleteResults"); },
-    });
+    var updated = recordWrite(updRes, "applyEdits update succeeded", applyEditsSucceeded(updRes, "updateResults"));
+    var deleted = recordWrite(delRes, "applyEdits delete succeeded", applyEditsSucceeded(delRes, "deleteResults"));
+    ok = updated && deleted;
   }
   writeErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
   writeLatency.add(totalMs);
 }
 

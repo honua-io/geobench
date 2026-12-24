@@ -9,12 +9,12 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import exec from "k6/execution";
 import { sampleTile } from "./tile-samples.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("mvt_response_time", true);
 var responseBytes = new Trend("mvt_response_bytes");
 var scenarioDuration = __ENV.MVT_DURATION || "120s";
@@ -125,12 +125,10 @@ if (SCENARIOS.length === 0) {
   throw new Error("No MVT scenarios selected");
 }
 
-var scenarioThresholds = {};
+var scenarioThresholds = outcomeThresholds(SCENARIOS.map(function (scenario) {
+  return "tile_level:" + scenario.id;
+}));
 SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{tile_level:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{tile_level:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{tile_level:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{tile_level:" + scenario.id + "}"] = ["rate<=0"];
   HOTSPOTS.forEach(function (spot) {
     scenarioThresholds["http_reqs{tile_case:" + scenario.id + "_" + spot.name + "}"] = ["count>0"];
   });
@@ -161,7 +159,6 @@ function buildScenarios() {
 export var options = {
   scenarios: buildScenarios(),
   thresholds: Object.assign({
-    errors: ["rate<=0"],
     "http_reqs{phase:warmup}": ["count>0"],
   }, scenarioThresholds),
 };
@@ -231,7 +228,7 @@ function runMvt(scenario) {
     },
   });
 
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
   responseBytes.add(bodyBytes);
   if (ok) sampleTile(SERVER_NAME, "mvt-tiles", product, req, res, spots.length);

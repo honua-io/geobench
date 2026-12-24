@@ -699,6 +699,7 @@ write_run_metadata() {
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
   PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON, tile_cache_tiers
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
 from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
 from point_query_evidence import query_env
 from table_total_evidence import page_offsets, requested_policies
@@ -835,6 +836,7 @@ if os.path.exists(output_path):
 metadata = {
     "run_nonce": run_nonce or secrets.token_hex(16),
     "servers": os.environ.get("GEOBENCH_SERVERS", "").split(),
+    BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
     "runs": int(os.environ.get("GEOBENCH_RUNS", "0")),
     "audit_shapes": int(os.environ.get("GEOBENCH_AUDIT_SHAPES", "0")),
     "default_cache_tier": default_cache_tier,

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import gsr_page_gap
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON
+from error_budget import BUDGET_KEY
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -27,6 +28,18 @@ from feature_contract import (
     generator_budget,
     request_url,
     validation_sample_rate,
+)
+from feature_error_budget import (
+    INVALID_RESPONSES,
+    LATENCY_MISMATCH,
+    NO_VALID_COMPLETIONS,
+    ErrorClasses,
+    budgeted,
+    over_budget,
+    report_lines,
+    server_errors,
+    tolerate_explicit_errors,
+    voided_scenarios,
 )
 from feature_managed_kms import require_managed_source
 from feature_runtime import validate_ogc_work_mem
@@ -83,6 +96,7 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     http_samples = Counter()
     http_requests = Counter()
     http_tags_ok = True
+    error_classes = ErrorClasses()
     for entry in point_records(path):
         if entry.get("type") != "Point":
             continue
@@ -119,6 +133,7 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
                 outcomes[(request, when, valid)] += 1
             else:
                 samples[(request, when, valid)] += 1
+        error_classes.add(metric, value, tags)
         if metric == "dropped_iterations":
             counts["dropped"] += value
         if metric == "feature_started":
@@ -193,13 +208,14 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     if counts["unknown"]:
         failures.append("unclassified completions")
     if not latencies:
-        failures.append("no valid completions within the measurement window")
+        failures.append(NO_VALID_COMPLETIONS)
     if counts["invalid"] or counts["cancelled"] or counts["cancelled"] < 0:
-        failures.append("invalid responses or cancelled requests")
+        failures.append(INVALID_RESPONSES)
     if counts[phase] != len(latencies):
-        failures.append("completion/latency evidence mismatch")
+        failures.append(LATENCY_MISMATCH)
     summary = {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
-               "latency_ms": distribution(latencies), "failures": failures}
+               "latency_ms": distribution(latencies), "failures": failures,
+               **error_classes.summary(counts, phase)}
     if validation_offset is not None:
         summary["full_validation_counts"] = {
             request: count for (request, when, valid), count in validations.items()
@@ -214,7 +230,7 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
 def summarize_phase(path, manifest, scenario, phase):
     """Use the same evidence checks at collection and replay, including for legacy runs."""
     if "diagnostic_mixed_evidence" not in manifest or not scenario.startswith("mixed:vus:"):
-        return summarize(path, manifest[phase], phase)
+        return tolerate_explicit_errors(summarize(path, manifest[phase], phase), manifest, phase)
     slots = manifest["corpus"]["mixed"]
     if (manifest["diagnostic_mixed_evidence"] is not True or manifest.get("smoke") is not True
             or manifest["mode"] != "diagnostic" or manifest["protocol"] != "ogc"
@@ -224,6 +240,7 @@ def summarize_phase(path, manifest, scenario, phase):
     # finish before every distinct request receives a full check within the phase.
     row = summarize(path, manifest[phase], phase, window_requests=set(slots), validation_slots=slots,
                     validation_offset=0, optional_feature_http=True)
+    row = tolerate_explicit_errors(row, manifest, phase)
     row["missing_full_validation"] = sorted(set(slots) - row["full_validation_counts"].keys())
     return row
 
@@ -338,8 +355,9 @@ def summarize_window(path, manifest, contract, scenario, phase, *, repetition=No
     row = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=selected, verify_feature_http=gsr,
                     optional_feature_http=recording, validation_offset=offset,
                     validation_slots=slots if not recording or balanced_calibration(manifest) else None)
+    row = tolerate_explicit_errors(row, manifest, phase)
     counts = row["counts"]
-    if phase == "measurement" and not selected <= set(row["requests"]):
+    if phase == "measurement" and not over_budget(row) and not selected <= set(row["requests"]):
         row["failures"].append("missing measured corpus requests")
     if (not counts.get("started") or counts["cancelled"] or counts.get("dropped")
             or counts.get("unknown") or counts.get("clock_anomalies")):
@@ -350,10 +368,10 @@ def summarize_window(path, manifest, contract, scenario, phase, *, repetition=No
         # The archived v1 OGC campaign predates transfer and exit receipts.
         return row
     status = _load_json(path / f"{name}-status.json")
-    # k6 exit 99 is the feature_invalid count threshold, never a setup or process failure.
-    expected_status = 99 if counts.get("invalid") else 0
-    allowed = {"no valid completions within the measurement window", "invalid responses or cancelled requests",
-               "completion/latency evidence mismatch", "missing measured corpus requests"}
+    # k6 exit 99 is the threshold on wrong answers, never a setup or process failure.
+    # Campaigns from before the budget set it on every invalid response.
+    expected_status = 99 if (row["wrong_answers"] if budgeted(manifest) else counts.get("invalid")) else 0
+    allowed = {NO_VALID_COMPLETIONS, INVALID_RESPONSES, LATENCY_MISMATCH, "missing measured corpus requests"}
     if (type(status.get("k6_status")) is not int or status["k6_status"] != expected_status
             or set(row["failures"]) - allowed
             or not artifact_matches(path / f"{name}.jsonl", status.get("points_sha256"))
@@ -434,9 +452,11 @@ def replay_wms_attempt(directory, manifest, attempt):
                                  duration=manifest[phase], vus=vus, rate=offered))
             raw = summarize(path / f"{name}.jsonl", manifest[phase], phase, window_requests=set(slots),
                             validation_slots=slots, wms_sample_rate=rate)
+            raw = tolerate_explicit_errors(raw, manifest, phase)
             counts = raw["counts"]
             if (raw["failures"] or not counts.get("started") or counts.get("dropped")
-                    or counts.get("clock_anomalies") or not set(slots) <= set(raw["requests"])):
+                    or counts.get("clock_anomalies")
+                    or (not over_budget(raw) and not set(slots) <= set(raw["requests"]))):
                 raise ValueError(f"{name}: incomplete or invalid WMS window")
             if phase == "warmup":
                 row["warmup"] = raw
@@ -676,12 +696,13 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                 try:
                     path = Path(directory) / attempt["id"]
                     raw = summarize_phase(path / f"{scenario}-measurement.jsonl", manifest, scenario, "measurement")
-                    keys = ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms")
+                    keys = ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms",
+                            "explicit_errors", "wrong_answers")
                     if "full_validation_counts" in raw:
                         warm = summarize_phase(path / f"{scenario}-warmup.jsonl", manifest, scenario, "warmup")
                         if warm["failures"] or warm != row.get("warmup"):
                             failures.append(f"attempt {attempt['id']}: invalid or mismatched warmup {scenario}")
-                        if not set(manifest["corpus"]["mixed"]) <= set(raw["requests"]):
+                        if not over_budget(raw) and not set(manifest["corpus"]["mixed"]) <= set(raw["requests"]):
                             raw["failures"].append("missing measured corpus requests")
                         keys += ("full_validation_counts", "missing_full_validation", "failures")
                     if raw["failures"] or any(raw.get(key) != row.get(key) for key in keys):
@@ -770,9 +791,14 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
         plan_shapes.extend(shapes)
         for scenario, reasons in invalid.items():
             invalid_scenarios[scenario].extend(reasons)
+    voided = voided_scenarios(manifest, attempts)
+    if set(voided) == set(manifest["scenarios"]):
+        failures.append("every scenario exceeds the explicit error budget")
     by_scenario = defaultdict(dict)
     pairs = []
     for scenario in manifest["scenarios"]:
+        if scenario in voided:
+            continue
         if rotating and not failures and scenario.startswith("mixed:"):
             # Count only successful responses completed inside the measured windows.
             # Warmup, drain and the other server cannot fill a coverage gap.
@@ -801,6 +827,9 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
                             "median": statistics.median(values), "min": min(values), "max": max(values)
                         }
             by_scenario[scenario][server] = {"repetitions": rows, "summary_of_repetitions": summary}
+            if budgeted(manifest):
+                by_scenario[scenario][server]["explicit_errors"] = server_errors(
+                    ({"server": server}, row) for row in rows).get(server)
         for rep in range(1, manifest["repetitions"] + 1):
             rows = {a["server"]: a["rows"][scenario] for a in attempts if completed_attempt(a, manifest)
                     and a["repetition"] == rep and scenario in a.get("rows", {})}
@@ -853,6 +882,8 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
             row.update(cache_tier=CACHE_ASSISTED, cache_tier_reason=REMEMBERED_TOTALS_REASON)
     if "v2_ogc_work_mem_mib" in manifest:
         result["v2_ogc_work_mem_mib"] = manifest["v2_ogc_work_mem_mib"]
+    if budgeted(manifest):
+        result.update({BUDGET_KEY: manifest[BUDGET_KEY], "voided_scenarios": voided})
     if recording:
         result.update(accounted=accounted, invalid_scenarios=dict(invalid_scenarios))
     unsupported = unsupported_requests(directory, manifest, attempts)
@@ -875,6 +906,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
     lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
     lines.extend(f"- unsupported in pair {gap['repetition']}: {gap['reason']} ({', '.join(gap['requests'])})"
                  for gap in unsupported)
+    lines += report_lines(by_scenario, voided)
     if plan_shapes:
         lines += ["", "Preflight query plans (auto_explain, diagnostic):"] + [f"- {shape}" for shape in plan_shapes]
     lines += ["", "| Scenario | Server | Repetition | Offered req/s | Valid req/s | p50 ms | p95 ms | p99 ms | HTTP p50 ms | HTTP p95 ms | HTTP p99 ms | Late | Dropped |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]

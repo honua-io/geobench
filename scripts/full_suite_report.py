@@ -16,6 +16,8 @@ from benchmark_config import (
     REMEMBERED_TOTALS_REASON,
     cache_tier_mismatch,
 )
+from error_budget import combine_counts
+from error_disclosure import describe_servers
 from feature_contract import CACHE_ASSISTED_PROFILES
 
 
@@ -38,11 +40,19 @@ def summarize(pairs, repetitions):
     return result
 
 
+def error_disclosure(runs):
+    counts = {server: combine_counts(values) for server, values in runs.items()}
+    if not any(value["errors"] for value in counts.values()):
+        return {}
+    return {"explicit_errors": counts}
+
+
 def measurements(index, root, eligible):
     """Keep each repetition paired, even when deployments are interleaved."""
     pairs = defaultdict(lambda: defaultdict(dict))
     rows = {}
     repetitions = defaultdict(int)
+    errors = defaultdict(lambda: defaultdict(list))
 
     def record(cell, rep, server, rps, p95):
         if cell in eligible:
@@ -62,6 +72,8 @@ def measurements(index, root, eligible):
                     metrics = suite.benchmark_metrics(root / directory, track, scenario, server)
                     record(cell, repetitions[track], server,
                            metrics["rps"], metrics["p95"])
+                    if "explicit_errors" in metrics:
+                        errors[cell][server].append(metrics["explicit_errors"])
     for directory in index["feature"]:
         manifest = suite.load(root / directory / "campaign.json")
         job = suite.feature_id(manifest["protocol"], manifest["corpus_key"])
@@ -74,6 +86,8 @@ def measurements(index, root, eligible):
                     continue
                 record(cell, attempt["repetition"], attempt["server"],
                        row["throughput"], row["latency_ms"]["p95"])
+                if "explicit_errors" in row:
+                    errors[cell][attempt["server"]].append(row["explicit_errors"])
     for directory in index["wms_replay"]:
         mode = "moving" if suite.load(root / directory / "summary.json")["moving"] else "fixed"
         for block in suite.load(root / directory / "blocks.json"):
@@ -81,7 +95,7 @@ def measurements(index, root, eligible):
             record(cell, block["repeat"], block["arm"], block["passed_s"], block["p95_ms"])
     for cell, series in pairs.items():
         count = suite.PLAN["wms_replay"]["repetitions"] if cell.startswith("wms-") else suite.REPETITIONS
-        rows[cell] = {"pairs": count, **summarize(series, count)}
+        rows[cell] = {"pairs": count, **summarize(series, count), **error_disclosure(errors[cell])}
 
     # Preserve the raster verifier's own per-pair treatment of product equivalence.
     for manifest in index["raster"]:
@@ -475,6 +489,8 @@ def table_lines(cells, level="##"):
         metrics = " | ".join(f"{v:,.2f}" for v in values)
         warning = ""
         reasons = list(row.get("cautions", []))
+        if "explicit_errors" in row:
+            reasons.append(f"Explicit errors: {describe_servers(row['explicit_errors'])}")
         if row.get("diagnostic_reason"):
             reasons.append(row["diagnostic_reason"])
         if reasons:

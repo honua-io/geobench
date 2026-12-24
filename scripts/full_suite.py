@@ -63,6 +63,7 @@ import raster_identity
 import release_evidence
 import table_total_evidence
 import tile_evidence
+from error_budget import MAX_EXPLICIT_ERROR_RATE
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -374,6 +375,9 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
     require(report["publishable"] is True or (recording and invalid_measurements is not None and report["invalid_scenarios"]),
             f"feature evidence failed: {report['publication_failures']}")
     paired_features.verify_attempts(directory, report, manifest["order"], manifest["protocol"], allow_accounted=recording)
+    if voided := report.get("voided_scenarios"):
+        require(invalid_measurements is not None, f"scenarios over the explicit error budget: {sorted(voided)}")
+        invalid_measurements.update({f"{job['id']}/{scenario}": row["reasons"] for scenario, row in voided.items()})
     if map_failures:
         require(invalid_measurements is not None, f"point map coverage mismatch: {map_failures}")
         invalid_measurements.update({f"{job['id']}/{scenario}": reasons
@@ -403,8 +407,9 @@ def check_scenarios(track, entry, rows, scenarios):
         check_fields(entry, {"vus": spec["vus"], "selected_scenarios": list(scenarios)})
     require(rows.keys() == keys, f"{track} scenario set mismatch")
     for key, metrics in rows.items():
+        limit = 100 * MAX_EXPLICIT_ERROR_RATE if "explicit_errors" in metrics else 0
         require(all(math.isfinite(metrics[m]) and metrics[m] > 0 for m in ("rps", "p95"))
-                and metrics.get("error_rate_pct", 0) == 0, f"invalid metrics for {track}/{key}")
+                and metrics.get("error_rate_pct", 0) <= limit, f"invalid metrics for {track}/{key}")
 
 
 def check_schedule(summary, scenarios, spec=None):
@@ -444,7 +449,8 @@ def check_raw(directory, metadata, *, raster_failures=None):
     report = load(directory / "report.json")
     check_fields(report, {"runs": 1, "valid": not raster_failures, "invalid_runs": raster_failures or {}})
     require(report["run_metadata"]["tests"] == metadata["tests"], "metadata differs from report")
-    results, overall = REPORT["collect_results"](directory, metadata)
+    results, overall, voided = REPORT["collect_results"](directory, metadata)
+    require(voided == report.get("invalid_rows", []), "voided rows differ from raw k6 evidence")
     require(results.keys() <= set(SERVERS) and {s: results.get(s, {}) for s in SERVERS} == report["results"],
             "results differ from raw k6 evidence")
     require({s: overall.get(s, {}) for s in SERVERS} == report["overall_results"], "overall results differ")
@@ -495,6 +501,11 @@ def benchmark_metrics(directory, track, scenario, server):
     requests = REPORT["metric_for_tags"](raw, "http_reqs", tags)
     require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
     family = "raster" if track in PLAN["raster"]["tracks"] else "benchmark"
+    if k6_results.classifies_errors(raw):
+        counts = k6_results.measured_error_counts(raw, f"{{{definition['tag_key']}:{definition['tag_value']}}}")
+        latency = REPORT["metric_for_tags"](raw, "successful_duration", tags)
+        return {"rps": (counts["requests"] - counts["errors"]) / PLAN[family]["measurement"],
+                "p95": latency["p(95)"], "explicit_errors": counts}
     completed = requests["count"]
     if family == "raster" and "raster_drain" in raw:
         completed -= REPORT["raster_true_count"](raw, tags, "raster_drain", completed)
@@ -709,8 +720,9 @@ def raster_pair(directory, pair, hashes, *, counts=None):
             elif counts is not None:
                 count_tiff_failures(counts, raw, server, track, isolated)
             modes.add((checked, isolated is not None))
-            if failed:
+            if messages:
                 failures[file.name] = messages
+            if failed:
                 reasons.extend(f"pair {pair['pair']} {server} {track}/{message}" for message in failed)
             deliveries.extend(rows)
     check_raw(directory, metadata, raster_failures=failures)

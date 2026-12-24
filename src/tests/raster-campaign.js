@@ -8,11 +8,14 @@ import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { parsePngDimensions, toBytes } from './raster-helpers.js';
+import { isExplicitError } from './explicit-errors.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
 const started = new Counter('feature_started');
 const completed = new Counter('feature_completed');
 const invalid = new Counter('feature_invalid');
+const explicitErrors = new Counter('feature_explicit_error');
+const wrongAnswers = new Counter('feature_wrong_answer');
 const validatedFull = new Counter('feature_validated_full');
 const latency = new Trend('feature_latency', true);
 const httpDuration = new Trend('feature_http_req_duration', true);
@@ -35,7 +38,7 @@ export const options = {
   setupTimeout: '135s',
   scenarios: {feature: {...scenario, duration: config.duration + 's', gracefulStop: config.drain + 's'}},
   summaryTrendStats: ['min', 'med', 'p(95)', 'p(99)', 'max'],
-  thresholds: {feature_invalid: ['count==0']},
+  thresholds: {feature_wrong_answer: ['count==0']},
   systemTags: ['scenario', 'status'],
 };
 
@@ -177,6 +180,9 @@ export default function (digests) {
   const tags = {phase, request: request.id, valid: String(!result.failure)};
   completed.add(1, tags);
   invalid.add(result.failure ? 1 : 0, tags);
+  const explicit = Boolean(result.failure) && isExplicitError(result.response);
+  explicitErrors.add(explicit ? 1 : 0, tags);
+  if (result.failure && !explicit) wrongAnswers.add(1, tags);
   if (fullValidate) validatedFull.add(1, tags);
   if (phase !== 'drain') {
     latency.add((finish - begin) * config.duration * 1000, tags);

@@ -197,7 +197,8 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const source = fs.readFileSync('src/tests/raster-campaign.js', 'utf8')
  .replace(/^import .*;$/gm, '').replace('export default function (digests)', 'function iterate(digests)')
- .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
+ + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const request = {id:'wms-getfeatureinfo-small', operation:'GetFeatureInfo', url:'http://test'};
 const config = {scenario:request.id, requests:[request], duration:1, phase:'measurement', vus:1, validation_sample_rate:100};
 const exec = {scenario:{progress:0.5,iterationInTest:0}};
@@ -242,6 +243,7 @@ for (const [valid,contentType,payload] of [
   context.iterate(digests);
   assert.equal(metrics.get('feature_invalid').value, valid ? 0 : 1, body);
   assert.equal(metrics.get('feature_completed').tags.valid,String(valid),body);
+  assert.equal(metrics.has('feature_wrong_answer'),!valid&&!metrics.get('feature_explicit_error').value,body);
   assert.equal(metrics.has('feature_validated_full'),iteration===0);
  }
 }
@@ -488,7 +490,8 @@ const validator = fs.readFileSync('src/tests/feature-validation.js');
 const validation = await import('data:text/javascript;base64,' + validator.toString('base64'));
 const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
  .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
- .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
+ + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const request = {id:'reproject-3857', url:'http://test', output_crs:'EPSG:3857', expected:{features:[],matched:0}};
 const config = {scenario:request.id, requests:[request], fields:[], protocol:'ogc', duration:1, phase:'measurement', vus:1};
 const payload = {type:'FeatureCollection',features:[],numberMatched:0};

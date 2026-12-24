@@ -621,6 +621,19 @@ class MatrixTest(unittest.TestCase):
         self.assertEqual(transport, [])
         self.assertEqual(set(withheld), {"wcs/small"})
         self.assertIn("1 HTTP 500 XML", withheld["wcs/small"][0])
+        # A classified explicit error does not stop k6, but this product stays withheld for both servers.
+        original = dict(raw["metrics"])
+        for metric in [name for name in original if name.startswith("errors")]:
+            tag, total = metric.removeprefix("errors"), sum(original[metric][k] for k in ("passes", "fails"))
+            raw["metrics"].update({"explicit_errors" + tag: original[metric], "wrong_answers" + tag: rate(0, total),
+                                   "successful_duration" + tag: {"med": 2, "p(95)": 3, "p(99)": 4}})
+        replace_summary()
+        receipt = suite.load(self.root / "generators" / filename)
+        self.save("generators/" + filename, dict(receipt, k6_status=0))
+        with patch.dict(report, {"valid": True, "invalid_runs": {}}):
+            self.assertEqual(set(isolate()[1]), {"wcs/small"})
+        self.save("generators/" + filename, receipt)
+        raw["metrics"] = original
         checks[raster.HTTP_COMPLETE_CHECK] = rate(7, 8)
         raw["metrics"]["checks"] = rate(35, 40)
         replace_summary()

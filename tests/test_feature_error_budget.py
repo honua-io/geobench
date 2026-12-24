@@ -1,0 +1,197 @@
+"""The explicit-error budget in feature campaign windows, attempts, reports and publication."""
+
+import contextlib
+import copy
+import io
+import json
+import runpy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
+import feature_evidence as evidence
+import test_feature_windows as windows
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
+from feature_contract import MODES
+from feature_error_budget import over_budget
+
+RUNNER = runpy.run_path(str(ROOT / "scripts/run-feature-campaign.py"))
+PUBLISHER = runpy.run_path(str(ROOT / "scripts/publish-results.py"))
+VALID, EXPLICIT, WRONG = "valid", "explicit", "wrong"
+
+
+def request(outcome, phase, request_id="equality"):
+    tags = {"request": request_id, "phase": phase, "scenario": "feature"}
+    done = {**tags, "valid": str(outcome == VALID).lower()}
+    points = [("feature_started", 1, tags), ("feature_completed", 1, done), ("feature_invalid", int(outcome != VALID), done),
+              ("feature_explicit_error", int(outcome == EXPLICIT), done)]
+    if outcome == WRONG:
+        points.append(("feature_wrong_answer", 1, done))
+    if phase != "drain":
+        points.append(("feature_latency", 5 if outcome == VALID else 30_000, done))
+    return "".join(json.dumps({"type": "Point", "metric": name, "data": {"value": value, "tags": tag}}) + "\n"
+                   for name, value, tag in points)
+
+
+def stream(phase, *, valid=0, explicit=0, wrong=0):
+    return request(VALID, phase) * valid + request(EXPLICIT, phase) * explicit + request(WRONG, phase) * wrong
+
+
+class FeatureErrorBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.plan = {"mode": "diagnostic", "protocol": "ogc", "corpus_key": "v1", "profile": "test", "binding": "b",
+                     "repetitions": 1, "warmup": 10, "measurement": 10, "servers": ["honua", "geoserver"],
+                     "scenarios": ["equality", "mixed:vus:100"], BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
+                     "corpus": {"requests": [{"id": "equality"}], "mixed": ["equality"]}}
+
+    def window(self, body, phase="measurement", plan=None):
+        path = self.folder / "points.jsonl"
+        path.write_text(body)
+        return evidence.summarize_phase(path, plan or self.plan, "equality", phase)
+
+    def test_explicit_errors_leave_throughput_and_latency_to_successes(self):
+        row = self.window(stream("measurement", valid=1999, explicit=1))
+        self.assertEqual([], row["failures"])
+        self.assertEqual((199.9, 5), (row["throughput"], row["latency_ms"]["p99"]))
+        self.assertEqual({"errors": 1, "requests": 2000, "rate": 0.0005}, row["explicit_errors"])
+        self.assertIsNone(over_budget(row))
+
+    def test_boundary(self):
+        for valid, expected in ((1000, None), (999, None), (998, "explicit error rate 0.1001% exceeds 0.1%")):
+            self.assertEqual(expected, over_budget(self.window(stream("measurement", valid=valid, explicit=1))))
+
+    def test_only_the_measurement_counts_and_a_wrong_answer_is_always_fatal(self):
+        warm = self.window(stream("warmup", explicit=5), "warmup")
+        self.assertEqual([], warm["failures"])
+        drained = self.window(stream("measurement", valid=10) + stream("drain", explicit=3))
+        self.assertEqual(([], 0), (drained["failures"], drained["explicit_errors"]["errors"]))
+        for phase, body in (("warmup", stream("warmup", valid=5000, wrong=1)),
+                            ("measurement", stream("measurement", valid=5000, wrong=1)),
+                            ("measurement", stream("measurement", valid=5000, explicit=1) + stream("drain", wrong=1))):
+            self.assertIn("invalid responses or cancelled requests", self.window(body, phase)["failures"])
+
+    def test_a_campaign_or_stream_without_the_budget_keeps_zero_tolerance(self):
+        plan = {key: value for key, value in self.plan.items() if key != BUDGET_KEY}
+        self.assertTrue(self.window(stream("measurement", valid=5000, explicit=1), plan=plan)["failures"])
+        body = "".join(line + "\n" for line in stream("measurement", valid=5).splitlines() if "explicit" not in line)
+        self.assertEqual([], self.window(body, plan=plan)["failures"])
+        self.assertEqual(["missing explicit error classification"], self.window(body)["failures"])
+        with self.assertRaisesRegex(ValueError, "explicit error budget is 0.01"):
+            self.window(body, plan={**plan, BUDGET_KEY: 0.01})
+
+    def test_inconsistent_classes_are_refused(self):
+        body = stream("measurement", valid=5, wrong=1)
+        for changed in (body.replace('"feature_wrong_answer"', '"feature_other"'),
+                        body + stream("measurement", explicit=1).splitlines()[3] + "\n"):
+            with self.assertRaisesRegex(ValueError, "Inconsistent error classes"):
+                self.window(changed)
+
+    def execute(self, server, bodies):
+        attempt = {"id": f"pair1-{server}", "server": server, "repetition": 1, "status": "passed", "rows": {},
+                   "database_fingerprint": "f", "response_contract": ["c"]}
+
+        def k6(_config, label):
+            path = self.folder / f"{label}.jsonl"
+            path.write_text(bodies.get(label, stream(label.rsplit("-", 1)[1], valid=100)))
+            return path, []
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            RUNNER["execute_windows"](self.folder, self.plan, attempt, {}, k6, SimpleNamespace(), 100, lambda: None)
+        return attempt
+
+    def campaign(self, **bodies):
+        attempts = [self.execute(server, bodies.get(server, {})) for server in self.plan["servers"]]
+        with patch.object(evidence, "_check_attempt", return_value=([], [], {})):
+            result = evidence.report(self.folder, self.plan, attempts)
+        return result, (self.folder / "report.md").read_text()
+
+    def test_an_over_budget_scenario_is_void_for_both_and_the_others_stand(self):
+        self.plan["scenarios"].reverse()
+        self.plan["corpus"]["mixed"] = ["equality"]
+        overload = {"mixed:vus:100-warmup": stream("warmup", explicit=50),
+                    "mixed:vus:100-measurement": stream("measurement", valid=727, explicit=273)}
+        for server in self.plan["servers"]:
+            with self.subTest(server=server):
+                result, markdown = self.campaign(**{server: overload})
+                self.assertTrue(result["valid"])
+                self.assertEqual({"equality"}, set(result["scenarios"]))
+                self.assertEqual({"equality"}, {pair["scenario"] for pair in result["paired_ratios"]})
+                reason = f"{server} repetition 1: explicit error rate 27.3% exceeds 0.1%"
+                self.assertEqual([reason], result["voided_scenarios"]["mixed:vus:100"]["reasons"])
+                self.assertIn(reason, markdown)
+
+    def test_a_server_without_any_success_voids_only_that_scenario(self):
+        result, _ = self.campaign(geoserver={"mixed:vus:100-measurement": stream("measurement", explicit=50)})
+        self.assertEqual(({"equality"}, True), (set(result["scenarios"]), result["valid"]))
+
+    def test_a_wrong_answer_still_stops_the_attempt(self):
+        for phase in ("warmup", "measurement"):
+            with self.assertRaisesRegex(ValueError, "failed: .*invalid responses"):
+                self.execute("honua", {f"equality-{phase}": stream(phase, valid=5000, wrong=1)})
+
+    def test_disclosure_and_publication(self):
+        result, markdown = self.campaign(geoserver={"equality-measurement": stream("measurement", valid=1999, explicit=1)})
+        self.assertIn("geoserver 1 of 2,000 (0.05%)", markdown)
+        servers = result["scenarios"]["equality"]
+        self.assertEqual([0, 1], [servers[name]["explicit_errors"]["errors"] for name in ("honua", "geoserver")])
+        check = PUBLISHER["check_feature_errors"]
+        check(self.plan, result)
+        for budget in (None, 0.01):
+            with self.assertRaisesRegex(ValueError, "explicit error budget"):
+                check({**self.plan, BUDGET_KEY: budget}, result)
+            with self.assertRaisesRegex(ValueError, "explicit error budget"):
+                check(self.plan, {**result, BUDGET_KEY: budget})
+        missing = copy.deepcopy(result)
+        del missing["scenarios"]["equality"]["honua"]["explicit_errors"]
+        with self.assertRaisesRegex(ValueError, "no explicit error counts for honua/equality"):
+            check(self.plan, missing)
+        del missing["scenarios"]["equality"]
+        with self.assertRaisesRegex(ValueError, "account for every scenario"):
+            check(self.plan, missing)
+
+    def test_nothing_is_valid_when_every_scenario_is_void(self):
+        overload = {f"{name}-measurement": stream("measurement", explicit=9) for name in self.plan["scenarios"]}
+        self.assertFalse(self.campaign(honua=overload)[0]["valid"])
+
+
+class WindowReplayTests(windows.FeatureReplayFixture, unittest.TestCase):
+    def replay(self, protocol, outcome):
+        plain, seen = windows.sample, []
+
+        def classified(request_id, phase, **options):
+            seen.append(request_id)
+            failed = len(seen) % 102 == 50
+            body = plain(request_id, phase, invalid=failed, **options)
+            tags = {"request": request_id, "phase": "drain" if options.get("drain") else phase, "scenario": "feature",
+                    "valid": str(not failed).lower()}
+            for metric, value in (("feature_explicit_error", int(failed and outcome == EXPLICIT)),
+                                  ("feature_wrong_answer", int(failed and outcome == WRONG))):
+                body += json.dumps({"type": "Point", "metric": metric, "data": {"value": value, "tags": tags}}) + "\n"
+            return body
+
+        with (patch.object(windows, "sample", classified),
+              patch.dict(MODES["comparison"], {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE})):
+            self.setup_workload(protocol, "v1")
+            self.rehash()
+            return evidence.replay_recorded_attempt(self.directory, self.plan, self.attempt)
+
+    def test_replay_accepts_explicit_errors_and_leaves_the_budget_to_the_report(self):
+        for protocol in ("ogc", "gsr"):
+            with self.subTest(protocol=protocol):
+                self.assertEqual({}, self.replay(protocol, EXPLICIT))
+                self.assertEqual(set(self.plan["scenarios"]),
+                                 set(evidence.voided_scenarios(self.plan, [self.attempt])))
+
+    def test_replay_refuses_a_wrong_answer(self):
+        with self.assertRaisesRegex(ValueError, "Warmup failed"):
+            self.replay("ogc", WRONG)
+
+
+if __name__ == "__main__":
+    unittest.main()

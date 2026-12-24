@@ -155,8 +155,8 @@ checks. Shared failures such as a failed preflight, pressure probe,
 calibration, generator identity check or source trace invalidate the run.
 
 The runner may continue after a fully drained k6 window whose only error
-was an invalid response, including an HTTP timeout. It checks the k6 exit
-code (99 for a failed response threshold, 0 for a clean window), requires
+was a wrong answer. It checks the k6 exit code (99 if a response was a
+wrong answer, 0 otherwise), requires
 successful file transfer and checks each point stream against the
 generator's SHA-256. The verifier replays warmups and measurements for
 all ten server attempts. Missing or stale artifacts, dropped or cancelled
@@ -165,8 +165,10 @@ For new OGC v2 runs, each server must also pass a full validation of each
 distinct mixed request during measurement at each client level across the
 five pairs. A missing check excludes that mixed client level for both servers.
 Warmup and drain responses cannot fill the gap.
-Any invalid response excludes the entire scenario across both servers
-and all repetitions. Its reasons remain in `invalid_scenarios` and the
+Any wrong answer excludes the entire scenario across both servers and all
+repetitions. A rate of explicit errors above the
+[error budget](../METHODOLOGY.md#error-threshold) voids the scenario in the
+same way and is listed in `voided_scenarios`. For a wrong answer, the reasons remain in `invalid_scenarios` and the
 coverage index. The campaign can be accounted for with failed scenarios,
 but is still invalid and ineligible for publication.
 

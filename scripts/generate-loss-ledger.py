@@ -8,7 +8,9 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,8 @@ from benchmark_config import (
     cache_tier_mismatch,
     honua_lead_limit,
 )
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, require_current_budget
+from error_disclosure import describe_servers, rows_without_counts
 
 BASELINE_SERVER = "honua"
 TILE_TRACKS = {"wmts", "mvt-tiles"}
@@ -130,6 +134,9 @@ def load_report(path: Path) -> dict[str, Any]:
         data = json.load(handle)
     if "results" not in data or not isinstance(data["results"], dict):
         raise ValueError(f"{path} is not a GeoBench report.json with a results object")
+    require_current_budget(data.get("run_metadata"), path)
+    if missing := rows_without_counts(data["results"]):
+        raise ValueError(f"{path}: no explicit error counts for {', '.join(missing)}")
     return data
 
 
@@ -337,6 +344,22 @@ def dedupe_latest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(latest.values())
 
 
+def voided_row(status_row: Callable[..., dict[str, Any]], voided: dict[str, Any]) -> dict[str, Any]:
+    """Report a row over the error budget. It has no winner, whichever server exceeded the budget."""
+    row = status_row(voided["test"], voided["scenario"], None, None, "invalid")
+    counts = {server: voided["explicit_errors"][server] for server in (row["baseline_server"], row["competitor_server"])
+              if server in voided["explicit_errors"]}
+    row.update(metric="all", winner=None, metric_direction=None, explicit_errors=counts,
+               notes="; ".join(voided["reasons"]))
+    return row
+
+
+def error_disclosure(scenarios: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Return the explicit errors of both servers if either had any."""
+    counts = {server: row["explicit_errors"] for server, row in scenarios.items() if "explicit_errors" in row}
+    return counts if any(value["errors"] for value in counts.values()) else {}
+
+
 def compare_report(
     report_path: Path,
     report: dict[str, Any],
@@ -356,12 +379,16 @@ def compare_report(
     competitor_ids = competitors or [server for server in sorted(results) if server != baseline]
     rows: list[dict[str, Any]] = []
     support_gaps_seen: set[tuple[str, str, str]] = set()
+    invalid_rows = report.get("invalid_rows", [])
+    voided_scenarios = {(row["test"], row["scenario"]) for row in invalid_rows}
 
     for competitor in competitor_ids:
         competitor_results = results.get(competitor)
         if not competitor_results:
             continue
 
+        status_row = partial(support_status_row, report_path, report, baseline, competitor)
+        rows.extend(voided_row(status_row, row) for row in invalid_rows)
         tests = sorted(set(baseline_results) | set(competitor_results))
         for test in tests:
             baseline_test = baseline_results.get(test, {})
@@ -378,6 +405,8 @@ def compare_report(
             assisted = honua_lead_limit(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
+                if (test, scenario) in voided_scenarios:
+                    continue
                 baseline_status = audit_status(audit_index, baseline, test, scenario)
                 competitor_status = audit_status(audit_index, competitor, test, scenario)
                 support_gap_key = (competitor, test, scenario)
@@ -486,7 +515,11 @@ def compare_report(
                 if not isinstance(baseline_scenario, dict) or not isinstance(competitor_scenario, dict):
                     continue
 
+                errors = error_disclosure({baseline: baseline_scenario, competitor: competitor_scenario})
                 for metric in METRICS:
+                    # Errors within the budget are disclosed, not scored.
+                    if metric == "error_rate_pct" and "explicit_errors" in baseline_scenario:
+                        continue
                     baseline_value = baseline_scenario.get(metric)
                     competitor_value = competitor_scenario.get(metric)
                     if not is_number(baseline_value) or not is_number(competitor_value):
@@ -544,6 +577,7 @@ def compare_report(
                         "timestamp": report.get("timestamp"),
                         "dataset": report.get("dataset"),
                         "cache_tier": assisted[0] if assisted else None,
+                        "explicit_errors": errors,
                         "notes": diagnostic or (assisted[1] if assisted else None),
                     }
                     row["priority_score"] = priority_score(row)
@@ -602,7 +636,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
     counts = Counter(row["status"] for row in rows)
     lines.extend(["", "## Summary", ""])
     summary_rows = [["Status", "Count"]]
-    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "diagnostic"):
+    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "diagnostic", "invalid"):
         if counts.get(status):
             summary_rows.append([status, str(counts[status])])
     lines.extend(markdown_table(summary_rows))
@@ -625,6 +659,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
             "Competitor",
             "Gap",
             "Class",
+            "Explicit errors",
         ]]
         for index, row in enumerate(top_rows, start=1):
             gap = row.get("competitor_advantage_pct")
@@ -642,8 +677,13 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
                 f"{row['competitor_label']} {format_value(row['competitor_value'])}",
                 gap_text,
                 row["bottleneck_class"],
+                describe_servers(row.get("explicit_errors") or {}) or "-",
             ])
         lines.extend(markdown_table(table))
+    voided = [row for row in rows if row["status"] == "invalid"]
+    if voided:
+        lines.extend(["", "## Invalid Rows", ""])
+        lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in voided)
 
     lines.extend([
         "",
@@ -653,7 +693,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
         "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
         ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
-         "one and an explicit cache miss for every sample on the other. They have no winner or gap. Error rates are always compared. "
+         "one and an explicit cache miss for every sample on the other. They have no winner or gap. Explicit errors are always listed. "
          "If headers confirm no tier for either server, contradict its declaration or are missing, Honua's losses are listed and its "
          "leads and near-ties are `diagnostic`."),
         ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
@@ -661,6 +701,8 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
          "table total probe is missing or failed."),
         ("- `omitted_totals` rows come from a diagnostic configuration in which Honua left out page totals that GeoServer counts "
          "for every page. They follow the same rule."),
+        ("- `invalid` rows had a server over the explicit error budget. They are void for both servers and have no winner. "
+         "Errors within the budget are listed for each server and are not scored."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])
@@ -715,6 +757,7 @@ def main() -> int:
         "generated_at": generated_at,
         "baseline": args.baseline,
         "competitors": args.competitors,
+        BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
         "near_tie_threshold": args.near_tie_threshold,
         "include_wins": args.include_wins,
         "dedupe": args.dedupe,

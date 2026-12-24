@@ -6,7 +6,7 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import {
   buildGeoservicesIdentifyRequest,
@@ -14,8 +14,8 @@ import {
   geoservicesIdentifyChecks,
   randomGeoservicesBbox,
 } from "./geoservices-helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("geoservices_identify_response_time", true);
 var scenarioDuration = __ENV.GEOSERVICES_IDENTIFY_DURATION || "120s";
 var warmupDuration = __ENV.GEOSERVICES_IDENTIFY_WARMUP || "60s";
@@ -64,13 +64,9 @@ if (SCENARIOS.length === 0) {
   throw new Error("No identify scenarios selected");
 }
 
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{bbox_size:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(SCENARIOS.map(function (scenario) {
+  return "bbox_size:" + scenario.id;
+}));
 
 function parseBboxCenter(bbox) {
   var parts = String(bbox).split(",").map(function (value) {
@@ -116,9 +112,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function runIdentify(sizeKey, scenario) {
@@ -138,7 +132,7 @@ function runIdentify(sizeKey, scenario) {
   });
 
   var ok = check(res, geoservicesIdentifyChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 

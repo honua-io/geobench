@@ -5,7 +5,7 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import {
   deterministicChoice,
@@ -19,8 +19,8 @@ import {
   randomPointBbox,
   CATEGORIES,
 } from "./helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("ogc_response_time", true);
 var workloadNames = ["bbox", "equality", "range", "like"];
 var scenarioDuration = __ENV.CONCURRENT_DURATION || "120s";
@@ -50,35 +50,22 @@ if (selectedWorkloadNames.length === 0) {
   throw new Error("No concurrent workloads selected");
 }
 
-function buildScenarioThresholds() {
-  var thresholds = {};
-
-  for (var i = 0; i < concurrencyLevels.length; i++) {
-    var concurrency = concurrencyLevels[i];
-    thresholds["http_req_duration{concurrency:" + concurrency + "}"] = ["max>=0"];
-    thresholds["http_reqs{concurrency:" + concurrency + "}"] = ["count>=0"];
-    thresholds["errors{concurrency:" + concurrency + "}"] = ["rate<=0"];
-    thresholds["http_req_failed{concurrency:" + concurrency + "}"] = ["rate<=0"];
-
-    for (var j = 0; j < selectedWorkloadNames.length; j++) {
-      var workload = selectedWorkloadNames[j];
-      thresholds["http_req_duration{concurrency:" + concurrency + ",workload:" + workload + "}"] = ["max>=0"];
-      thresholds["http_reqs{concurrency:" + concurrency + ",workload:" + workload + "}"] = ["count>=0"];
-      thresholds["errors{concurrency:" + concurrency + ",workload:" + workload + "}"] = ["rate<=0"];
-      thresholds["http_req_failed{concurrency:" + concurrency + ",workload:" + workload + "}"] = ["rate<=0"];
-    }
-  }
-
-  return thresholds;
+function measuredSelectors() {
+  var selectors = [];
+  concurrencyLevels.forEach(function (level) {
+    selectors.push("concurrency:" + level);
+    selectedWorkloadNames.forEach(function (workload) {
+      selectors.push("concurrency:" + level + ",workload:" + workload);
+    });
+  });
+  return selectors;
 }
-var scenarioThresholds = buildScenarioThresholds();
+var scenarioThresholds = outcomeThresholds(measuredSelectors());
 
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function buildScenarios() {
@@ -160,7 +147,7 @@ export function mixedWorkload() {
   var res = http.get(req.url, { tags: { name: req.name, workload: workload }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
   var ok = check(res, ogcChecks(req));
   var metricTags = { workload: workload };
-  errorRate.add(!ok, metricTags);
+  recordOutcome(res, ok, metricTags);
   responseTime.add(res.timings.duration, metricTags);
 }
 

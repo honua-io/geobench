@@ -652,7 +652,7 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
         for name in ("honua-pagination-run1.json", "geoserver-pagination-run1.json"):
             (self.root / name).write_text("{}")
         with patch.dict(REPORT["generate_report"].__globals__, {
-                "collect_results": lambda *_: (aggregated, {}), "file_failures": lambda *_, **__: [],
+                "collect_results": lambda *_: (aggregated, {}, []), "integrity_failures": lambda *_, **__: [],
                 "verified_tile_cache_tiers": lambda *_: {}}):
             REPORT["generate_report"](str(self.root), str(self.root / "report.md"), 1)
         return json.loads((self.root / "report.json").read_text())

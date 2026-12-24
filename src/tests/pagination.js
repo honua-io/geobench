@@ -10,11 +10,11 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildItemsUrl, ogcChecks, RESULT_LIMIT } from "./helpers.js";
+import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.PAGINATION_DURATION || "120s";
 var warmupDuration = __ENV.PAGINATION_WARMUP || "60s";
@@ -55,13 +55,9 @@ if (PAGE_VARIANTS.length === 0) {
   throw new Error("No pagination scenarios selected");
 }
 
-var scenarioThresholds = {};
-PAGE_VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{page_depth:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{page_depth:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{page_depth:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{page_depth:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(PAGE_VARIANTS.map(function (variant) {
+  return "page_depth:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -90,9 +86,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function pageRequest(offset) {
@@ -104,7 +98,7 @@ function pageRequest(offset) {
     responseType: "text",
   });
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 
