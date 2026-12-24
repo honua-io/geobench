@@ -14,7 +14,7 @@ import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmsFilteredMapRequest } from "./wms-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wms_filtered_response_time", true);
 var scenarioDuration = __ENV.WMS_FILTERED_DURATION || "120s";
@@ -126,11 +126,11 @@ function runFilter(variant) {
     filterType: variant.filterType,
   });
 
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
 
   var validation = validateImageResponse(res, req.expectedSize);
   if (validation.ok) samplePointMap("wms-filtered", req, res);

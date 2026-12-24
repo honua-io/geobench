@@ -20,7 +20,7 @@ import {
   wfsChecks,
   wfsFilteredQueriesSupported,
 } from "./wfs-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wfs_filtered_response_time", true);
 var scenarioDuration = __ENV.WFS_FILTERED_DURATION || "120s";
@@ -90,7 +90,7 @@ export var options = {
 
 function runFilteredQuery(filterSpec) {
   var req = buildFilteredGetFeatureRequest({ filterSpec: filterSpec });
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, wfsChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

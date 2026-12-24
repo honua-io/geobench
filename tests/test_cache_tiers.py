@@ -23,7 +23,7 @@ MISMATCH = "cache tier mismatch: warmed tile cache vs render per request"
 class CacheTierTests(unittest.TestCase):
     def rows(self, test, tiers=None, declared=None, errors=(0, 0), honua=(10, 20)):
         entry = {"server_cache_tiers": declared} if declared else {}
-        report = {"runs": 5, "results": {"honua": {test: {"z0": {"rps": honua[0], "p95": honua[1], "error_rate_pct": errors[0]}}},
+        report = {"runs": 5, "invalid_rows": [], "results": {"honua": {test: {"z0": {"rps": honua[0], "p95": honua[1], "error_rate_pct": errors[0]}}},
                                          "geoserver": {test: {"z0": {"rps": 100, "p95": 1, "error_rate_pct": errors[1]}}}},
                   "run_metadata": {"tests": {test: entry}, "confirmed_tile_cache_tiers": {test: tiers} if tiers else {}},
                   "response_shape_audits": {s: [{"suite": test, "request": "z0", "status": 200}]

@@ -694,10 +694,10 @@ def execute_windows(path, manifest, attempt, config, execute_k6, observer, timed
                if recording else summarize_phase(measured_path, manifest, scenario, "measurement"))
         row.update({"warmup": warm, "offered_rate": config["rate"], "offered_iterations": config["rate"] * manifest["measurement"] if config["rate"] else None, "vus": config["vus"]})
         required = set(manifest["corpus"]["mixed"]) if parts[0] == "mixed" else {parts[0]}
-        voided = over_budget(row)
-        if voided:
-            print(f"{attempt['id']} {scenario}: void for both servers, {voided}", flush=True)
-        if not recording and not voided and not required <= set(row["requests"]):
+        excess = over_budget(row)
+        if excess:
+            print(f"{attempt['id']} {scenario}: failed, {excess}", flush=True)
+        if not recording and not excess and not required <= set(row["requests"]):
             row["failures"].append("missing measured corpus requests")
         attempt["rows"][scenario] = row
         save()

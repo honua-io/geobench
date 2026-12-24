@@ -20,7 +20,7 @@ import {
   wfsChecks,
   WFS_BBOX_SIZES,
 } from "./wfs-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wfs_response_time", true);
 var scenarioDuration = __ENV.WFS_GETFEATURE_DURATION || "120s";
@@ -88,7 +88,7 @@ function runGetFeature(bbox) {
   var req = buildGetFeatureRequest({
     bbox: bbox,
   });
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, wfsChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
@@ -96,7 +96,7 @@ function runGetFeature(bbox) {
 
 export function baseRead() {
   var req = buildGetFeatureRequest();
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, wfsChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

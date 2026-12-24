@@ -150,7 +150,7 @@ roles answer different questions and must be published separately.
   unconfirmed WMTS rows out of `equal_work`.
 - While tiers confirmed by headers differ, throughput and latency are diagnostic with the reason `cache tier
   mismatch: warmed tile cache vs render per request`, never a win or a loss. Explicit errors
-  are still disclosed, and a rate over the [error budget](#error-threshold) voids the row for both servers.
+  are still disclosed, and a server over the [error budget](#error-threshold) fails its own cell.
 - When both servers have the same verified tier, WMTS rows are comparisons again. Vector tile rows
   stay diagnostic at any tier because edge features and compression can differ.
 - `OGC API Features`, `WFS`, `GeoServices query`, and primary `WMS GetMap` rows belong in the
@@ -296,31 +296,73 @@ Every request has one of three outcomes:
 | Outcome | Meaning | Tolerance |
 |---------|---------|-----------|
 | Success | The response passed every check | |
-| Explicit error | The server or connection failed openly: a status outside 2xx, a timeout or failed transfer, or a protocol exception report in place of the requested format | At most 0.1% of the requests in a measurement |
-| Wrong answer | The response claims success but fails a check: wrong count, IDs, order, totals, image or dimensions, or an empty, malformed or unexpected body | None, in any phase |
+| Explicit error | The server or connection failed openly: a status outside 2xx, a timeout or failed transfer, a request that never completed, or a protocol exception report in place of the requested format | At most 0.1% of the requests in a measurement |
+| Wrong answer | The response claims success but fails a check: wrong count, IDs, order, totals, image or dimensions, or an empty, malformed or unexpected body, including one that cannot be decompressed | None, in any phase |
 
-Protocol exception reports are an OGC `ServiceException` or `ExceptionReport`, a GeoServices
-`{"error": ...}` body, an OGC API exception and an HTTP problem document. A body that also carries
-features or results claims success, so it is a wrong answer. When the class is unclear, the response
-is a wrong answer.
+An exception report sent with a 2xx status is recognized by its complete shape:
+
+| Shape | Members or root element |
+|-------|-------------------------|
+| WMS, WFS 1.0 | `ServiceExceptionReport` |
+| OWS (WFS, WCS, WMTS) | `ExceptionReport` |
+| OWS report as JSON | `version` and `exceptions` |
+| GeoServices | `error` with a `code` or `message` |
+| OGC API | `code` and `description` |
+| HTTP problem document (RFC 7807, RFC 9457) | `type`, `title`, `status`, `detail` and `instance`, with at least a `title` or `detail` |
+
+A JSON report has no other member. An XML report is the root element and ends the document. A body
+that also carries features, IDs, a count or any other member claims success, so it is a wrong answer.
+When the class is unclear, the response is a wrong answer. Feature campaigns validate one response in
+100 in full. They check every other response for the start of an exception report as well.
 
 The budget is `MAX_EXPLICIT_ERROR_RATE` in `scripts/error_budget.py`. It is the same number for every
 server, track and client count, with no override.
 
 - A rate of exactly 0.1% is within the budget. The rate covers each run, each server and each row on its own.
-- Throughput and latency count successful responses only, so a fast refusal never improves a result.
-- A row within the budget is scored as usual. Reports, the loss ledger and publications show the
+- A row with fewer than 1,000 requests has no tolerance in practice. One error in 271 requests is 0.37%.
+- A request belongs to the window in which it started, wherever it ended. An error during the drain
+  counts toward the budget if its request started in the measurement. Explicit errors during warmup do not.
+  The later requests of a write sequence belong to the window of its first request.
+- A row within the budget is scored on its successes. Reports, the loss ledger and publications show the
   count, the requests and the rate for each server when any server had an explicit error.
-- If either server exceeds the budget, the row is void for both servers. The report names the server
-  and its rate, and no server gets a lead. Other rows stand.
-- Only the measurement window counts. Explicit errors during warmup or drain do not void a row.
+- A server over the budget fails its own cell, which keeps its error count, requests and rate. The other
+  servers keep their measurements. Each comparison with the failed cell is `invalid` and names the
+  `responsible` server, or both. It never counts as a lead. A third server has no effect on the
+  comparison between the other two.
+- Every summary shows the number of invalid rows by responsible server beside the wins and losses, so
+  a server cannot hide a loss by failing.
 - The semantic checks before the load tolerate no failure of any kind.
 
-A wrong answer still invalidates the whole run or campaign attempt. Missing or inconsistent error
-counts do the same. Paired GeoTIFF campaigns and the full-suite tile replay are stricter: any failed
-request withholds the product or rejects the evidence, for both servers. Evidence from before this
-rule has no error classes and keeps its zero tolerance on replay. It cannot be published, and neither
-can evidence that was scored under another budget.
+**Fast errors can raise a score.** Under closed-loop load a client sends its next request as soon as a
+refusal arrives. If a fraction `f` of requests fails and an error takes `r` times as long as a success,
+successes arrive at about `(1 - f) / (1 - f + f × r)` of the rate without errors. An error that takes as
+long as a success costs its full share, and an instant refusal costs almost nothing. If the refused
+requests would have been the slowest ones, or if refusing them relieves the server, the rate and the
+percentiles of the successes even improve. Every row with explicit errors therefore has an `error_bound`
+(`scripts/error_bound.py`), which charges each error the longest latency observed in the row:
+
+- Rate: multiplied by `successful time / (successful time + errors × longest latency)`.
+- Percentiles: recomputed with each error as a response of the longest latency. Feature campaigns use
+  the samples. Standard tracks interpolate between the exported percentiles, which is an estimate.
+
+If the leading server had errors and its bounded value no longer beats the plain value of the other
+server, the lead is withheld as `within-error-bound`. The rule is the same for every server.
+
+Throughput is a count divided by the scheduled window. Standard tracks other than raster count each
+success that started in the window. Raster tracks and feature campaigns count successes that also ended
+in it. Both servers always follow the same rule in a row.
+
+k6 must exit with code 0. Code 99 means a wrong answer or a data leak, and any other code means that the
+run was cut short. The runner stores the code beside each summary in `k6-status/`. Resume, the report
+and publication refuse a result without it.
+
+A wrong answer invalidates the whole run or campaign attempt. Missing or inconsistent error
+counts do the same. Some paths are stricter. A feature campaign window rejects a request that
+never completed. Paired GeoTIFF campaigns and the full-suite tile replay withhold the product or reject the
+evidence for any failed request. The full suite also rejects a standard-track run with any failed cell,
+because its plan requires every row of a track. In a single run of `run-benchmark.sh` the other rows
+stand. Evidence from before this rule has no error classes and keeps its zero tolerance on replay. It cannot
+be published, and neither can evidence that was scored under another budget.
 
 Honua application rate limiting is disabled in the isolated capacity benchmark. It is disclosed
 separately from database admission, which remains bounded.

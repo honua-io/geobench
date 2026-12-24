@@ -573,7 +573,7 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
 
 class BenchmarkRunTests(RunEvidence, unittest.TestCase):
     def rows(self, honua, *, tier="baseline", found=None, test="pagination", errors=(0, 0)):
-        report = {"runs": 5, "results": {"honua": {test: {"deep": {**honua, "error_rate_pct": errors[0]}}},
+        report = {"runs": 5, "invalid_rows": [], "results": {"honua": {test: {"deep": {**honua, "error_rate_pct": errors[0]}}},
                                          "geoserver": {test: {"deep": {"rps": 50, "p95": 5, "error_rate_pct": errors[1]}}}},
                   "run_metadata": {"tests": {test: {"cache_tier": tier}},
                                    # What the run requested never decides the tier.

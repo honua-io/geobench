@@ -14,7 +14,7 @@ import {
   geoservicesIdentifyChecks,
   randomGeoservicesBbox,
 } from "./geoservices-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("geoservices_identify_response_time", true);
 var scenarioDuration = __ENV.GEOSERVICES_IDENTIFY_DURATION || "120s";
@@ -126,10 +126,10 @@ function runIdentify(sizeKey, scenario) {
     dpi: "96",
     srid: "4326",
   });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     tags: { name: req.name },
     responseType: "text",
-  });
+  }));
 
   var ok = check(res, geoservicesIdentifyChecks(req));
   recordOutcome(res, ok);

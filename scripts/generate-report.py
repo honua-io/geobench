@@ -25,13 +25,21 @@ from benchmark_config import (
     omitted_totals,
     supports_test,
 )
+from error_bound import QUANTILES, error_bound
 from error_budget import combine_counts
-from error_disclosure import disclosure_lines, void_over_budget_rows
+from error_disclosure import (
+    counts_by_run,
+    disclosure_lines,
+    invalid_rows,
+    take_failed_cells,
+)
 from k6_results import (
     classifies_errors,
+    exit_status,
     integrity_failures,
     measured_error_counts,
     rate_value,
+    scored_successes,
     validation_failures,
 )
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
@@ -425,10 +433,13 @@ def successful_metrics(metrics, tags, seconds):
     if suffix is None or not requests or not requests.get("count"):
         return None
     counts = measured_error_counts(metrics, suffix)
-    succeeded = counts["requests"] - counts["errors"]
+    succeeded = scored_successes(metrics, suffix)
     rate = requests["rate"] * succeeded / requests["count"] if requests.get("rate") is not None else None
-    parsed = metrics_from_summary(metric_for_tags(metrics, "successful_duration", tags),
-                                  {"count": succeeded, "rate": rate}, seconds) or {}
+    latency = metric_for_tags(metrics, "successful_duration", tags)
+    parsed = metrics_from_summary(latency, {"count": succeeded, "rate": rate}, seconds) or {}
+    if counts["errors"] and parsed:
+        longest = metric_for_tags(metrics, "http_req_duration", tags)["max"]
+        parsed["error_bound"] = error_bound(parsed, counts, {"mean": latency["avg"], "longest": longest})
     return {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
 
 
@@ -759,17 +770,21 @@ def aggregate_runs(raw):
         for test in raw[server]:
             aggregated[server][test] = {}
             for scenario in raw[server][test]:
-                run_metrics = list(raw[server][test][scenario].values())
+                runs = raw[server][test][scenario]
+                run_metrics = list(runs.values())
                 scenario_metrics = {}
 
                 for key in ("rps", "p50", "p95", "p99", "error_rate_pct"):
                     values = [m[key] for m in run_metrics if m.get(key) is not None]
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
-                counts = [m["explicit_errors"] for m in run_metrics if "explicit_errors" in m]
-                if counts:
-                    scenario_metrics["explicit_errors"] = combine_counts(counts)
+                if counts := counts_by_run(runs):
+                    scenario_metrics.update(explicit_errors=combine_counts(counts.values()), explicit_errors_by_run=counts)
                     scenario_metrics["error_rate_pct"] = round(100 * scenario_metrics["explicit_errors"]["rate"], 4)
+                if any("error_bound" in m for m in run_metrics):
+                    scenario_metrics["error_bound"] = {
+                        key: round(statistics.median(m.get("error_bound", m)[key] for m in run_metrics), 4)
+                        for key in ("rps", *QUANTILES)}
 
                 if test in RASTER_TRACKS:
                     for key in RASTER_METRICS:
@@ -784,7 +799,7 @@ def aggregate_runs(raw):
 
 
 def collect_results(results_dir, run_metadata=None):
-    """Return the results across all runs, the overall results and the rows over the error budget."""
+    """Return the results across all runs, the overall results and the cells over the error budget."""
     scenario_runs = defaultdict(
         lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
     )
@@ -807,8 +822,8 @@ def collect_results(results_dir, run_metadata=None):
         if overall_metrics:
             overall_runs[server][test]["overall"][run_id] = overall_metrics
 
-    voided = void_over_budget_rows(scenario_runs)
-    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs), voided
+    failed_cells = take_failed_cells(scenario_runs)
+    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs), failed_cells
 
 
 def collect_shape_audits(results_dir):
@@ -1277,10 +1292,11 @@ def add_benchmark_semantics_section(lines, run_metadata):
 
 def generate_report(results_dir, output_path, runs, selected_servers=None):
     run_metadata = load_run_metadata(results_dir)
-    aggregated, aggregated_overall, invalid_rows = collect_results(results_dir, run_metadata)
+    aggregated, aggregated_overall, failed_cells = collect_results(results_dir, run_metadata)
     shape_audits = collect_shape_audits(results_dir)
     discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
     invalid_runs = {}
+    k6_exit_status = {}
     raster_delivery = []
     for path in sorted(Path(results_dir).glob("*-run*.json")):
         parsed_name = parse_result_filename(path.name)
@@ -1290,6 +1306,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             continue
         if parsed_name[1] in RASTER_TRACKS:
             raster_delivery.extend(raster_delivery_rows(path, parsed_name[1]))
+        k6_exit_status[path.name] = exit_status(path)
         reasons = integrity_failures(path, allow_point_stream=True)
         if reasons:
             invalid_runs[path.name] = reasons
@@ -1355,7 +1372,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         report_metadata["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
         lines.append(f"**DIAGNOSTIC CONFIGURATION `{OMITTED_TOTALS}`** — {gap}. Honua leads and ties on page tracks are not wins.")
         lines.append("")
-    lines.extend(disclosure_lines(aggregated, invalid_rows))
+    lines.extend(disclosure_lines(aggregated, failed_cells))
     add_benchmark_semantics_section(lines, report_metadata)
 
     for group_name, tests in REPORT_GROUPS:
@@ -1432,7 +1449,9 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "runs": runs,
                 "valid": not invalid_runs,
                 "invalid_runs": invalid_runs,
-                "invalid_rows": invalid_rows,
+                "k6_exit_status": k6_exit_status,
+                "failed_cells": failed_cells,
+                "invalid_rows": invalid_rows(aggregated, failed_cells),
                 "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {

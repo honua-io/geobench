@@ -310,6 +310,10 @@ result_file_successful() {
 
 }
 
+record_k6_exit_status() {
+  python3 "${SCRIPT_DIR}/k6_results.py" --record-exit-status "$2" "$1"
+}
+
 cleanup_on_exit() {
   local status=$?
 
@@ -1070,7 +1074,7 @@ for server in "${SERVERS[@]}"; do
         echo "    ERROR: tee failed to capture ${HOST_RESULT_PATH%.json}.log" >&2
         exit 1
       fi
-      if [ "${k6_status}" -ne 0 ] || ! result_file_successful "${HOST_RESULT_PATH}"; then
+      if ! record_k6_exit_status "${HOST_RESULT_PATH}" "${k6_status}" || [ "${k6_status}" -ne 0 ]; then
         FAILED_RUNS=$((FAILED_RUNS + 1))
         echo "    ERROR: k6 exited with status ${k6_status}"
         if [[ "${server}/${test}" == geoserver/wms-getfeatureinfo ]]; then

@@ -11,7 +11,7 @@ import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmtsGetTileRequest } from "./wms-helpers.js";
 import { sampleTile } from "./tile-samples.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wmts_response_time", true);
 var scenarioDuration = __ENV.WMTS_DURATION || "120s";
@@ -103,12 +103,12 @@ function runTile(scenario) {
   });
 
   req.headers = {};
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: req.headers,
     redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
 
   var validation = validateImageResponse(res, req.expectedSize);
   var ok = check(res, {

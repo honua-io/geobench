@@ -323,12 +323,12 @@ assert.equal(gc.get('FORMAT'), 'image/tiff');
 // 2. wcs.js and wmts.js accept SERVER=honua without throwing
 class FakeMetric { add() {} }
 const classifier = evalModule("src/tests/explicit-errors.js");
-const outcome = evalModule("src/tests/response-outcome.js", {}, {isExplicitError: classifier.isExplicitError, Rate: FakeMetric, Trend: FakeMetric});
+const outcome = evalModule("src/tests/response-outcome.js", {}, {isExplicitError: classifier.isExplicitError, Counter: FakeMetric, Rate: FakeMetric, Trend: FakeMetric});
 const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {outcomeThresholds: outcome.outcomeThresholds, Counter: FakeMetric, Rate: FakeMetric});
 const rasterHelpers = evalModule("src/tests/raster-helpers.js");
 const timing = evalModule('src/tests/duration-helpers.js');
 const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});
-const stub = {isExplicitError: classifier.isExplicitError, outcomeThresholds: outcome.outcomeThresholds, recordOutcome: outcome.recordOutcome, rasterTimeoutSeconds: schedule.rasterTimeoutSeconds, rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: timing.durationToSeconds, isolatedSchedule: timing.isolatedSchedule, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+const stub = {isExplicitError: classifier.isExplicitError, outcomeThresholds: outcome.outcomeThresholds, recordOutcome: outcome.recordOutcome, startRequest: outcome.startRequest, rasterTimeoutSeconds: schedule.rasterTimeoutSeconds, rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: timing.durationToSeconds, isolatedSchedule: timing.isolatedSchedule, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
 evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
 const wmts = evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
 assert.deepEqual(Object.values(wmts.options.scenarios).map(s => s.startTime), ['0s', '90s', '240s', '390s']);

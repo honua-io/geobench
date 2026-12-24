@@ -375,9 +375,10 @@ def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, ben
     require(report["publishable"] is True or (recording and invalid_measurements is not None and report["invalid_scenarios"]),
             f"feature evidence failed: {report['publication_failures']}")
     paired_features.verify_attempts(directory, report, manifest["order"], manifest["protocol"], allow_accounted=recording)
-    if voided := report.get("voided_scenarios"):
-        require(invalid_measurements is not None, f"scenarios over the explicit error budget: {sorted(voided)}")
-        invalid_measurements.update({f"{job['id']}/{scenario}": row["reasons"] for scenario, row in voided.items()})
+    if invalid_rows := report.get("invalid_rows"):
+        require(invalid_measurements is not None,
+                f"scenarios over the explicit error budget: {sorted(row['scenario'] for row in invalid_rows)}")
+        invalid_measurements.update({f"{job['id']}/{row['scenario']}": row["reasons"] for row in invalid_rows})
     if map_failures:
         require(invalid_measurements is not None, f"point map coverage mismatch: {map_failures}")
         invalid_measurements.update({f"{job['id']}/{scenario}": reasons
@@ -449,8 +450,8 @@ def check_raw(directory, metadata, *, raster_failures=None):
     report = load(directory / "report.json")
     check_fields(report, {"runs": 1, "valid": not raster_failures, "invalid_runs": raster_failures or {}})
     require(report["run_metadata"]["tests"] == metadata["tests"], "metadata differs from report")
-    results, overall, voided = REPORT["collect_results"](directory, metadata)
-    require(voided == report.get("invalid_rows", []), "voided rows differ from raw k6 evidence")
+    results, overall, failed_cells = REPORT["collect_results"](directory, metadata)
+    require(failed_cells == report.get("failed_cells", []), "failed cells differ from raw k6 evidence")
     require(results.keys() <= set(SERVERS) and {s: results.get(s, {}) for s in SERVERS} == report["results"],
             "results differ from raw k6 evidence")
     require({s: overall.get(s, {}) for s in SERVERS} == report["overall_results"], "overall results differ")
@@ -502,10 +503,10 @@ def benchmark_metrics(directory, track, scenario, server):
     require(duration and requests, f"missing k6 metrics for {track}/{scenario}/{server}")
     family = "raster" if track in PLAN["raster"]["tracks"] else "benchmark"
     if k6_results.classifies_errors(raw):
-        counts = k6_results.measured_error_counts(raw, f"{{{definition['tag_key']}:{definition['tag_value']}}}")
-        latency = REPORT["metric_for_tags"](raw, "successful_duration", tags)
-        return {"rps": (counts["requests"] - counts["errors"]) / PLAN[family]["measurement"],
-                "p95": latency["p(95)"], "explicit_errors": counts}
+        seconds, suffix = PLAN[family]["measurement"], f"{{{definition['tag_key']}:{definition['tag_value']}}}"
+        scored = REPORT["successful_metrics"](raw, tags, seconds)
+        return {**scored, "rps": k6_results.scored_successes(raw, suffix) / seconds,
+                "p95": REPORT["metric_for_tags"](raw, "successful_duration", tags)["p(95)"]}
     completed = requests["count"]
     if family == "raster" and "raster_drain" in raw:
         completed -= REPORT["raster_true_count"](raw, tags, "raster_drain", completed)

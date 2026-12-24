@@ -373,8 +373,11 @@ uses monotonic elapsed time. Negative wall-clock timings in k6's auxiliary HTTP 
 anomalies and block publication. Warmup,
 late completions, invalid responses, cancellations and dropped iterations are
 retained separately. Explicit errors such as an HTTP 503, a timeout or an exception report may reach 0.1% of the
-measured requests of each server in each repetition. Above that, the scenario is void for both servers and listed
-under `voided_scenarios`. The attempt continues with its other scenarios. A wrong answer in any phase still stops the
+requests that each server started in the measurement of each repetition, including errors that end in the drain. Above
+that, the server's cell in `scenarios` is `failed` and the pair is listed in `invalid_rows` with the `responsible`
+server. The other server keeps its measurement, and the attempt continues with its other scenarios.
+`leads_within_error_bound` lists the metrics in which the leading server's own errors could explain its lead. A
+cancelled request rejects the attempt. A wrong answer in any phase still stops the
 attempt. See [Error Threshold](../METHODOLOGY.md#error-threshold) for the rule. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
 
 

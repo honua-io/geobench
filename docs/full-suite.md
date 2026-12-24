@@ -167,8 +167,10 @@ five pairs. A missing check excludes that mixed client level for both servers.
 Warmup and drain responses cannot fill the gap.
 Any wrong answer excludes the entire scenario across both servers and all
 repetitions. A rate of explicit errors above the
-[error budget](../METHODOLOGY.md#error-threshold) voids the scenario in the
-same way and is listed in `voided_scenarios`. For a wrong answer, the reasons remain in `invalid_scenarios` and the
+[error budget](../METHODOLOGY.md#error-threshold) withholds the comparison but
+keeps the measurement of the other server. The review shows the failed cell and
+counts these rows by responsible server. For a standard track the suite
+rejects the run instead, because its plan requires every row of the track. For a wrong answer, the reasons remain in `invalid_scenarios` and the
 coverage index. The campaign can be accounted for with failed scenarios,
 but is still invalid and ineligible for publication.
 

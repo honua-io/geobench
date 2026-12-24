@@ -61,7 +61,7 @@ for (const server of ['geoserver', 'honua']) {
       const urls = [];
       const capture = new Error('request captured');
       const ctx = vm.createContext({ __ENV: env, __ITER: 0, __VU: 1, Rate: function(){}, Trend: function(){},
-        http: {get(url) { urls.push(url); throw capture; }}, rasterThresholds: () => ({}), recordOutcome: () => {},
+        http: {get(url) { urls.push(url); throw capture; }}, rasterThresholds: () => ({}), recordOutcome: () => {}, startRequest: params => params,
         durationToSeconds: () => 5, buildWcsGetCoverageRequest: wms.buildWcsGetCoverageRequest,
         coverageBbox: helpers.coverageBbox, NATIVE256_BBOX: helpers.NATIVE256_BBOX });
       load('raster-schedule', ctx);

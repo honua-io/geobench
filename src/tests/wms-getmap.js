@@ -9,7 +9,7 @@ import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildMapRequest, RASTER_SIZES, validateImageResponse } from "./raster-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("raster_response_time", true);
 var scenarioDuration = __ENV.WMS_GETMAP_DURATION || "120s";
@@ -89,11 +89,11 @@ function runMap(sizeDeg, salt, bboxSize) {
     height: 256,
   });
 
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
   var validation = validateImageResponse(res, req.expectedSize);
   if (validation.ok) samplePointMap("wms-getmap", req, res);
   var ok = check(res, {

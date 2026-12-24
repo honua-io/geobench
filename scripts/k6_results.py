@@ -1,12 +1,14 @@
 """Fail-closed validity checks shared by reports, resume, and release gates."""
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
 
 from error_budget import budget_failure, error_counts, is_count
 
+EXIT_STATUS_DIRECTORY = "k6-status"
 MEASURED_TAGS = {"query_type", "bbox_size", "concurrency", "tile_level", "page_depth", "variant"}
 
 
@@ -63,6 +65,16 @@ def _samples(metric):
     return values[0], sum(values)
 
 
+def unfinished_requests(metrics, suffix=""):
+    """Count the requests that started and never got an outcome."""
+    started = metrics.get("requests_started" + suffix)
+    count = started.get("count") if isinstance(started, dict) else None
+    _, outcomes = _samples(metrics.get("explicit_errors" + suffix))
+    if not is_count(count) or count < outcomes:
+        raise ValueError("invalid started request count")
+    return count - outcomes
+
+
 def _zero_error_failures(metrics):
     """Without classified errors, any failure can be a wrong answer."""
     failures = []
@@ -86,13 +98,14 @@ def _classified_error_failures(metrics):
         wrong = _samples(metrics.get("wrong_answers"))
         http_failed, _ = _samples(metrics.get("http_req_failed"))
         checks_failed = _samples(metrics.get("checks"))
+        unfinished = unfinished_requests(metrics)
     except (TypeError, ValueError):
         return ["missing or invalid outcome counts"]
     failures = []
     if wrong[0]:
         failures.append(f"wrong answers: {wrong[0]} of {wrong[1]}")
     if (not outcomes or explicit[1] != outcomes or wrong[1] != outcomes or failed != explicit[0] + wrong[0]
-            or http_failed > failed):
+            or http_failed > failed + unfinished):
         failures.append("unclassified errors")
     if not checks_failed[1] or (checks_failed[0] != checks_failed[1]) != bool(failed):
         failures.append("missing or failed response checks")
@@ -109,24 +122,36 @@ def _row_outcome_failures(metrics, suffix, tags):
         failed, outcomes = _samples(metrics.get("errors" + suffix))
         explicit = _samples(metrics.get("explicit_errors" + suffix))
         wrong = _samples(metrics.get("wrong_answers" + suffix))
-    except (TypeError, ValueError):
+        completed = metrics["http_reqs" + suffix]["count"]
+        started = outcomes + unfinished_requests(metrics, suffix)
+    except (KeyError, TypeError, ValueError):
         return [f"missing outcome counts: {label}"]
-    if outcomes != metrics["http_reqs" + suffix].get("count") or {explicit[1], wrong[1]} != {outcomes} or failed != explicit[0] + wrong[0]:
+    if (not outcomes <= completed <= started or {explicit[1], wrong[1]} != {outcomes}
+            or failed != explicit[0] + wrong[0]):
         return [f"incomplete outcome counts: {label}"]
+    fields = ("med", "p(95)", "p(99)", *(("avg", "max") if failed or started > outcomes else ()))
     latency = metrics.get("successful_duration" + suffix, {})
     if failed < outcomes and not all(isinstance(latency.get(field), (int, float)) and math.isfinite(latency[field])
-                                     and latency[field] >= 0 for field in ("med", "p(95)", "p(99)")):
+                                     and latency[field] >= 0 for field in fields):
         return [f"missing successful latency: {label}"]
     return []
 
 
 def measured_error_counts(metrics, suffix):
-    """Count the measurement window. Raster requests that finish in the drain are outside it."""
-    errors, requests = _samples(metrics.get("explicit_errors" + suffix))
+    """Count every request that started in the measurement window, wherever it ended."""
+    errors, outcomes = _samples(metrics.get("explicit_errors" + suffix))
+    unfinished = unfinished_requests(metrics, suffix)
+    return error_counts(errors + unfinished, outcomes + unfinished)
+
+
+def scored_successes(metrics, suffix):
+    """Count the successes behind the request rate. Raster rates leave out responses that ended in the drain."""
+    counts = measured_error_counts(metrics, suffix)
+    successes = counts["requests"] - counts["errors"]
     if "raster_drain" + suffix in metrics:
         drained, _ = _samples(metrics["raster_drain" + suffix])
-        return error_counts(errors - metrics["raster_drain_errors" + suffix]["count"], requests - drained)
-    return error_counts(errors, requests)
+        successes -= drained - metrics["raster_drain_errors" + suffix]["count"]
+    return successes
 
 
 def budget_failures(data):
@@ -283,6 +308,39 @@ def file_failures(path, allow_point_stream=False):
     return budget_failures(data)
 
 
+def _exit_status_path(path):
+    return Path(path).parent / EXIT_STATUS_DIRECTORY / Path(path).name
+
+
+def record_exit_status(path, status):
+    """Keep the exit code of k6 beside the summary it wrote. An aborted run can leave a complete-looking summary."""
+    receipt = _exit_status_path(path)
+    receipt.parent.mkdir(exist_ok=True)
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest() if Path(path).exists() else None
+    receipt.write_text(json.dumps({"k6_status": status, "summary_sha256": digest}) + "\n")
+
+
+def exit_status(path):
+    """Return the recorded exit code of the run that wrote this summary, or None."""
+    try:
+        receipt = json.loads(_exit_status_path(path).read_text())
+        if receipt["summary_sha256"] == hashlib.sha256(Path(path).read_bytes()).hexdigest():
+            return receipt["k6_status"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _exit_status_failures(path, data):
+    """Accept only exit code 0. Code 99 is a wrong answer or a leak, and any other code is a run cut short."""
+    if not isinstance(data, dict) or not classifies_errors(data.get("metrics") or {}):
+        return []
+    status = exit_status(path)
+    if status is None:
+        return ["missing k6 exit status"]
+    return [] if type(status) is int and status == 0 else [f"k6 exited with status {status}"]
+
+
 def integrity_failures(path, allow_point_stream=False):
     """Return why a file is not a complete measurement without wrong answers."""
     try:
@@ -294,7 +352,7 @@ def integrity_failures(path, allow_point_stream=False):
             if allow_point_stream:
                 return point_stream_failures(contents, expected)
             return ["invalid summary: expected a summary-export JSON object"]
-        return validation_failures(data, expected)
+        return validation_failures(data, expected) + _exit_status_failures(path, data)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return [f"invalid summary: {exc}"]
 
@@ -302,9 +360,13 @@ def integrity_failures(path, allow_point_stream=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="+")
+    parser.add_argument("--record-exit-status", type=int, metavar="CODE",
+                        help="store the exit code of k6 beside each summary before checking it")
     args = parser.parse_args()
     failed = False
     for path in args.paths:
+        if args.record_exit_status is not None:
+            record_exit_status(path, args.record_exit_status)
         reasons = integrity_failures(path)
         if reasons:
             failed = True

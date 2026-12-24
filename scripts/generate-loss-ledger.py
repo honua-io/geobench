@@ -19,8 +19,14 @@ from benchmark_config import (
     cache_tier_mismatch,
     honua_lead_limit,
 )
+from error_bound import lead_survives
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, require_current_budget
-from error_disclosure import describe_servers, rows_without_counts
+from error_disclosure import (
+    describe_responsibility,
+    describe_servers,
+    require_error_record,
+    responsibility,
+)
 
 BASELINE_SERVER = "honua"
 TILE_TRACKS = {"wmts", "mvt-tiles"}
@@ -117,7 +123,7 @@ def parse_args() -> argparse.Namespace:
         default="all",
         help=(
             "Row retention mode. 'all' keeps every report row; 'latest' keeps only the newest "
-            "row for each baseline/competitor/test/scenario/metric tuple before filtering wins."
+            "report for each baseline/competitor/test/scenario tuple before filtering wins."
         ),
     )
     parser.add_argument(
@@ -135,8 +141,7 @@ def load_report(path: Path) -> dict[str, Any]:
     if "results" not in data or not isinstance(data["results"], dict):
         raise ValueError(f"{path} is not a GeoBench report.json with a results object")
     require_current_budget(data.get("run_metadata"), path)
-    if missing := rows_without_counts(data["results"]):
-        raise ValueError(f"{path}: no explicit error counts for {', '.join(missing)}")
+    require_error_record(data, path)
     return data
 
 
@@ -329,29 +334,33 @@ def parse_row_time(row: dict[str, Any]) -> datetime:
 
 
 def dedupe_latest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    latest: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    """Keep each comparison from its latest report only, so an invalid row and older scores never mix."""
+
+    def comparison(row: dict[str, Any]) -> tuple[str, str, str, str]:
+        return row["baseline_server"], row["competitor_server"], row["test"], row["scenario"]
+
+    latest: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for row in rows:
-        key = (
-            row["baseline_server"],
-            row["competitor_server"],
-            row["test"],
-            row["scenario"],
-            row["metric"],
-        )
-        existing = latest.get(key)
+        existing = latest.get(comparison(row))
         if existing is None or parse_row_time(row) >= parse_row_time(existing):
-            latest[key] = row
-    return list(latest.values())
+            latest[comparison(row)] = row
+    return [row for row in rows if row["report"] == latest[comparison(row)]["report"]]
 
 
-def voided_row(status_row: Callable[..., dict[str, Any]], voided: dict[str, Any]) -> dict[str, Any]:
-    """Report a row over the error budget. It has no winner, whichever server exceeded the budget."""
-    row = status_row(voided["test"], voided["scenario"], None, None, "invalid")
-    counts = {server: voided["explicit_errors"][server] for server in (row["baseline_server"], row["competitor_server"])
-              if server in voided["explicit_errors"]}
-    row.update(metric="all", winner=None, metric_direction=None, explicit_errors=counts,
-               notes="; ".join(voided["reasons"]))
+def invalid_row(status_row: Callable[..., dict[str, Any]], verdict: dict[str, Any]) -> dict[str, Any]:
+    """Report a comparison in which a server exceeded the error budget. It has no winner."""
+    row = status_row(verdict["test"], verdict["scenario"], None, None, "invalid")
+    row.update(metric="all", winner=None, metric_direction=None, responsible=verdict["responsible"],
+               explicit_errors=verdict["explicit_errors"], notes="; ".join(verdict["reasons"]))
     return row
+
+
+def bounded_lead(metric: str, leader: dict[str, Any], other: dict[str, Any]) -> str | None:
+    """Return why the leader's own explicit errors could explain its lead, or None."""
+    if "error_bound" not in leader or lead_survives(metric, leader["error_bound"][metric], float(other[metric])):
+        return None
+    return (f"the lead is within the error bound: {format_value(leader[metric])} could be "
+            f"{format_value(leader['error_bound'][metric])} without the leader's explicit errors")
 
 
 def error_disclosure(scenarios: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -379,8 +388,6 @@ def compare_report(
     competitor_ids = competitors or [server for server in sorted(results) if server != baseline]
     rows: list[dict[str, Any]] = []
     support_gaps_seen: set[tuple[str, str, str]] = set()
-    invalid_rows = report.get("invalid_rows", [])
-    voided_scenarios = {(row["test"], row["scenario"]) for row in invalid_rows}
 
     for competitor in competitor_ids:
         competitor_results = results.get(competitor)
@@ -388,7 +395,9 @@ def compare_report(
             continue
 
         status_row = partial(support_status_row, report_path, report, baseline, competitor)
-        rows.extend(voided_row(status_row, row) for row in invalid_rows)
+        verdicts = [row for row in report["invalid_rows"] if set(row["servers"]) == {baseline, competitor}]
+        invalid_scenarios = {(row["test"], row["scenario"]) for row in verdicts}
+        rows.extend(invalid_row(status_row, row) for row in verdicts)
         tests = sorted(set(baseline_results) | set(competitor_results))
         for test in tests:
             baseline_test = baseline_results.get(test, {})
@@ -405,7 +414,7 @@ def compare_report(
             assisted = honua_lead_limit(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
             scenarios = sorted(set(baseline_test) | set(competitor_test))
             for scenario in scenarios:
-                if (test, scenario) in voided_scenarios:
+                if (test, scenario) in invalid_scenarios:
                     continue
                 baseline_status = audit_status(audit_index, baseline, test, scenario)
                 competitor_status = audit_status(audit_index, competitor, test, scenario)
@@ -545,6 +554,12 @@ def compare_report(
                     elif near_tie:
                         status = "near-tie"
                         winner = "tie"
+                    elif within_bound := bounded_lead(metric, *(
+                            (competitor_scenario, baseline_scenario) if winner_kind == "competitor"
+                            else (baseline_scenario, competitor_scenario))):
+                        diagnostic = within_bound
+                        status = "within-error-bound"
+                        winner = None
                     elif winner_kind == "competitor":
                         status = "loss"
                         winner = competitor
@@ -607,10 +622,15 @@ def markdown_table(rows: list[list[str]]) -> list[str]:
     return lines
 
 
+def invalid_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [row for row in rows if row["status"] == "invalid"]
+
+
 def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]]) -> None:
     payload = {
         "metadata": metadata,
         "summary": dict(Counter(row["status"] for row in rows)),
+        "invalid_by_responsible_server": responsibility(invalid_only(rows)),
         "rows": rows,
     }
     with (output_dir / "loss-ledger.json").open("w", encoding="utf-8") as handle:
@@ -636,10 +656,11 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
     counts = Counter(row["status"] for row in rows)
     lines.extend(["", "## Summary", ""])
     summary_rows = [["Status", "Count"]]
-    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "diagnostic", "invalid"):
+    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "within-error-bound", "diagnostic", "invalid"):
         if counts.get(status):
             summary_rows.append([status, str(counts[status])])
     lines.extend(markdown_table(summary_rows))
+    lines.extend(["", describe_responsibility(invalid_only(rows))])
 
     top_rows = rows[:max_rows]
     lines.extend(["", "## Ranked Rows", ""])
@@ -680,10 +701,9 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
                 describe_servers(row.get("explicit_errors") or {}) or "-",
             ])
         lines.extend(markdown_table(table))
-    voided = [row for row in rows if row["status"] == "invalid"]
-    if voided:
+    if invalid := invalid_only(rows):
         lines.extend(["", "## Invalid Rows", ""])
-        lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in voided)
+        lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in invalid)
 
     lines.extend([
         "",
@@ -701,8 +721,11 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
          "table total probe is missing or failed."),
         ("- `omitted_totals` rows come from a diagnostic configuration in which Honua left out page totals that GeoServer counts "
          "for every page. They follow the same rule."),
-        ("- `invalid` rows had a server over the explicit error budget. They are void for both servers and have no winner. "
+        ("- `invalid` rows had a server over the explicit error budget. They have no winner, and the summary counts them "
+         "for each responsible server. The other server's measurement stays in the report. "
          "Errors within the budget are listed for each server and are not scored."),
+        ("- `within-error-bound` rows have a leader with explicit errors. Its lead disappears when each error is charged "
+         "the longest latency in the row, so the row has no winner."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])

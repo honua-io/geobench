@@ -15,7 +15,7 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { buildItemsUrl, CATEGORIES, ogcChecks, randomBbox } from "./helpers.js";
 import { durationToSeconds } from "./duration-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var readErrorRate = new Rate("read_errors");
 var writeErrorRate = new Rate("write_errors");
@@ -124,7 +124,7 @@ export function runReader() {
   var req = (iter % 2 === 0)
     ? buildItemsUrl({ bbox: randomBbox(5.0, 0xA10 + (iter % 17)), limit: 100 })
     : buildItemsUrl({ filterSpec: { type: "eq", field: "category", value: CATEGORIES[iter % CATEGORIES.length] }, limit: 100 });
-  var res = http.get(req.url, { headers: authHeaders(), tags: { name: req.name, workload: "read" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ headers: authHeaders(), tags: { name: req.name, workload: "read" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
   readErrorRate.add(!ok);
   recordOutcome(res, ok);
@@ -143,10 +143,10 @@ function recordWrite(response, name, ok) {
 function runOgcPart4Cycle(seq) {
   var itemsUrl = baseUrl + "/ogc/features/collections/" + encodeURIComponent(collectionId) + "/items";
   var feature = buildOgcTransactionFeature(seq);
-  var createRes = http.post(itemsUrl, JSON.stringify(feature), {
+  var createRes = http.post(itemsUrl, JSON.stringify(feature), startRequest({
     headers: authHeaders("application/geo+json"),
     tags: { name: "ogc-part4:create", workload: "write" },
-  });
+  }));
   var createdId = null;
   if (createRes.status === 201 || createRes.status === 200) {
     var location = createRes.headers["Location"] || createRes.headers["location"] || "";
@@ -164,15 +164,15 @@ function runOgcPart4Cycle(seq) {
   if (createdId !== null) {
     feature.properties.priority = ((seq + 1) % 5) + 1;
     var itemUrl = itemsUrl + "/" + encodeURIComponent(createdId);
-    var updateRes = http.put(itemUrl, JSON.stringify(feature), {
+    var updateRes = http.put(itemUrl, JSON.stringify(feature), startRequest({
       headers: authHeaders("application/geo+json"),
       tags: { name: "ogc-part4:update", workload: "write" },
-    });
+    }));
     totalMs += updateRes.timings.duration;
-    var delRes = http.del(itemUrl, null, {
+    var delRes = http.del(itemUrl, null, startRequest({
       headers: authHeaders(),
       tags: { name: "ogc-part4:delete", workload: "write" },
-    });
+    }));
     totalMs += delRes.timings.duration;
     var updated = recordWrite(updateRes, "ogc update succeeded", updateRes.status === 200 || updateRes.status === 204);
     var deleted = recordWrite(delRes, "ogc delete succeeded", delRes.status === 200 || delRes.status === 204);
@@ -207,10 +207,10 @@ export function applyEditsSucceeded(response, resultKey) {
 function runApplyEditsCycle(seq) {
   var editsUrl = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) +
     "/FeatureServer/" + encodeURIComponent(collectionId) + "/applyEdits";
-  var addRes = http.post(editsUrl, buildApplyEditsPayload(seq, null), {
+  var addRes = http.post(editsUrl, buildApplyEditsPayload(seq, null), startRequest({
     headers: authHeaders("application/x-www-form-urlencoded"),
     tags: { name: "applyEdits:add", workload: "write" },
-  });
+  }));
   var addOk = applyEditsSucceeded(addRes, "addResults");
   var oid = null;
   if (addOk) {
@@ -222,15 +222,15 @@ function runApplyEditsCycle(seq) {
   var ok = recordWrite(addRes, "applyEdits add succeeded", addOk && oid !== null && oid !== undefined);
   var totalMs = addRes.timings.duration;
   if (oid !== null && oid !== undefined) {
-    var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), {
+    var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), startRequest({
       headers: authHeaders("application/x-www-form-urlencoded"),
       tags: { name: "applyEdits:update", workload: "write" },
-    });
+    }));
     totalMs += updRes.timings.duration;
-    var delRes = http.post(editsUrl, { f: "json", deletes: String(oid) }, {
+    var delRes = http.post(editsUrl, { f: "json", deletes: String(oid) }, startRequest({
       headers: authHeaders("application/x-www-form-urlencoded"),
       tags: { name: "applyEdits:delete", workload: "write" },
-    });
+    }));
     totalMs += delRes.timings.duration;
     var updated = recordWrite(updRes, "applyEdits update succeeded", applyEditsSucceeded(updRes, "updateResults"));
     var deleted = recordWrite(delRes, "applyEdits delete succeeded", applyEditsSucceeded(delRes, "deleteResults"));

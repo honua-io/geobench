@@ -14,7 +14,7 @@ import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions, validateImageResponse } from "./raster-helpers.js";
 import { logFirstRasterFailure, rasterInDrain, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
-import { recordOutcome } from "./response-outcome.js";
+import { recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("cog_export_response_time", true);
 var scenarioDuration = __ENV.COG_EXPORT_DURATION || "120s";
@@ -109,12 +109,12 @@ function runCog(scenario) {
     format: exportFormat,
     scenarioId: scenario.id,
   });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     tags: { name: req.name },
     responseType: "binary",
     timeout: rasterTimeoutSeconds() + "s",
     redirects: 0,
-  });
+  }));
   var drained = rasterInDrain();
   var isTiff = req.format === "tiff" || req.format === "geotiff";
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();

@@ -11,7 +11,7 @@ import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { GEOSERVICES_QUERY_SIZES, randomGeoservicesBbox } from "./geoservices-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("geoservices_pbf_response_time", true);
 var responseBytes = new Trend("geoservices_pbf_response_bytes");
@@ -114,14 +114,14 @@ function runPbf(variant) {
     limit: variant.limit,
     scenarioId: variant.id,
   });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: {
       Accept: "application/x-protobuf, application/octet-stream",
       "Accept-Encoding": acceptEncoding,
     },
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var bodyBytes = res.body && res.body.byteLength !== undefined ? res.body.byteLength : 0;
   var ok = check(res, {

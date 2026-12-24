@@ -18,7 +18,7 @@ import feature_evidence as evidence
 import test_feature_windows as windows
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
 from feature_contract import MODES
-from feature_error_budget import over_budget
+from feature_error_budget import failed_cells_by_scenario, over_budget
 
 RUNNER = runpy.run_path(str(ROOT / "scripts/run-feature-campaign.py"))
 PUBLISHER = runpy.run_path(str(ROOT / "scripts/publish-results.py"))
@@ -61,16 +61,21 @@ class FeatureErrorBudgetTests(unittest.TestCase):
         self.assertEqual((199.9, 5), (row["throughput"], row["latency_ms"]["p99"]))
         self.assertEqual({"errors": 1, "requests": 2000, "rate": 0.0005}, row["explicit_errors"])
         self.assertIsNone(over_budget(row))
+        self.assertAlmostEqual(199.9 * 1999 * 5 / (1999 * 5 + 30_000), row["error_bound"]["throughput"])
+        self.assertEqual((5, 5), (row["error_bound"]["p50"], row["error_bound"]["p99"]))
 
     def test_boundary(self):
-        for valid, expected in ((1000, None), (999, None), (998, "explicit error rate 0.1001% exceeds 0.1%")):
+        for valid, expected in ((1000, None), (999, None), (998, "1 of 999 (0.1001%) explicit errors, over the budget of 0.1%")):
             self.assertEqual(expected, over_budget(self.window(stream("measurement", valid=valid, explicit=1))))
 
-    def test_only_the_measurement_counts_and_a_wrong_answer_is_always_fatal(self):
+    def test_a_request_counts_where_it_started_and_a_wrong_answer_is_always_fatal(self):
         warm = self.window(stream("warmup", explicit=5), "warmup")
         self.assertEqual([], warm["failures"])
-        drained = self.window(stream("measurement", valid=10) + stream("drain", explicit=3))
-        self.assertEqual(([], 0), (drained["failures"], drained["explicit_errors"]["errors"]))
+        drained = self.window(stream("measurement", valid=10) + stream("drain", explicit=3, valid=2))
+        self.assertEqual(([], 3, 15), (drained["failures"], *(drained["explicit_errors"][k] for k in ("errors", "requests"))))
+        self.assertEqual(1, drained["throughput"])
+        self.assertTrue(over_budget(drained))
+        self.assertEqual([], self.window(stream("drain", explicit=3))["failures"])
         for phase, body in (("warmup", stream("warmup", valid=5000, wrong=1)),
                             ("measurement", stream("measurement", valid=5000, wrong=1)),
                             ("measurement", stream("measurement", valid=5000, explicit=1) + stream("drain", wrong=1))):
@@ -111,7 +116,7 @@ class FeatureErrorBudgetTests(unittest.TestCase):
             result = evidence.report(self.folder, self.plan, attempts)
         return result, (self.folder / "report.md").read_text()
 
-    def test_an_over_budget_scenario_is_void_for_both_and_the_others_stand(self):
+    def test_an_over_budget_server_fails_its_cell_and_the_other_measurement_stands(self):
         self.plan["scenarios"].reverse()
         self.plan["corpus"]["mixed"] = ["equality"]
         overload = {"mixed:vus:100-warmup": stream("warmup", explicit=50),
@@ -120,15 +125,32 @@ class FeatureErrorBudgetTests(unittest.TestCase):
             with self.subTest(server=server):
                 result, markdown = self.campaign(**{server: overload})
                 self.assertTrue(result["valid"])
-                self.assertEqual({"equality"}, set(result["scenarios"]))
+                other = next(name for name in self.plan["servers"] if name != server)
+                cells = result["scenarios"]["mixed:vus:100"]
+                self.assertEqual(("failed", {"errors": 273, "requests": 1000, "rate": 0.273}),
+                                 (cells[server]["status"], cells[server]["explicit_errors"]))
+                self.assertEqual(10, cells[other]["summary_of_repetitions"]["throughput"]["median"])
                 self.assertEqual({"equality"}, {pair["scenario"] for pair in result["paired_ratios"]})
-                reason = f"{server} repetition 1: explicit error rate 27.3% exceeds 0.1%"
-                self.assertEqual([reason], result["voided_scenarios"]["mixed:vus:100"]["reasons"])
+                reason = "repetition 1: 273 of 1,000 (27.3%) explicit errors, over the budget of 0.1%"
+                verdict, = result["invalid_rows"]
+                self.assertEqual(("mixed:vus:100", "invalid", [server], [f"{server} {reason}"]),
+                                 tuple(verdict[key] for key in ("scenario", "verdict", "responsible", "reasons")))
                 self.assertIn(reason, markdown)
+                self.assertIn(f"Invalid rows by responsible server: {server} 1.", markdown)
+                PUBLISHER["check_feature_errors"](self.plan, result)
 
-    def test_a_server_without_any_success_voids_only_that_scenario(self):
+    def test_a_server_without_any_success_fails_only_that_scenario(self):
         result, _ = self.campaign(geoserver={"mixed:vus:100-measurement": stream("measurement", explicit=50)})
-        self.assertEqual(({"equality"}, True), (set(result["scenarios"]), result["valid"]))
+        self.assertEqual((["mixed:vus:100"], True), ([row["scenario"] for row in result["invalid_rows"]], result["valid"]))
+
+    def test_a_lead_within_the_error_bound_is_withheld(self):
+        slower = stream("measurement", valid=1950)
+        for errors, expected in ((1, {"equality": ["throughput"]}), (0, {})):
+            result, markdown = self.campaign(
+                honua={"equality-measurement": stream("measurement", valid=1999, explicit=errors)},
+                geoserver={"equality-measurement": slower})
+            self.assertEqual(expected, result["leads_within_error_bound"])
+            self.assertEqual(bool(errors), "no lead in `equality` for throughput" in markdown)
 
     def test_a_wrong_answer_still_stops_the_attempt(self):
         for phase in ("warmup", "measurement"):
@@ -151,13 +173,29 @@ class FeatureErrorBudgetTests(unittest.TestCase):
         del missing["scenarios"]["equality"]["honua"]["explicit_errors"]
         with self.assertRaisesRegex(ValueError, "no explicit error counts for honua/equality"):
             check(self.plan, missing)
+        contradictory = copy.deepcopy(result)
+        contradictory["scenarios"]["equality"]["honua"]["repetitions"] = []
+        with self.assertRaisesRegex(ValueError, "for every repetition for honua/equality"):
+            check(self.plan, contradictory)
+        with self.assertRaisesRegex(ValueError, "account for every scenario"):
+            check(self.plan, {key: value for key, value in result.items() if key != "invalid_rows"})
+        with self.assertRaisesRegex(ValueError, "differ from its attempts"):
+            check(self.plan, {**result, "invalid_rows": [{}]})
         del missing["scenarios"]["equality"]
         with self.assertRaisesRegex(ValueError, "account for every scenario"):
             check(self.plan, missing)
 
-    def test_nothing_is_valid_when_every_scenario_is_void(self):
+    def test_publication_refuses_a_score_over_the_budget(self):
+        result, _ = self.campaign(honua={"equality-measurement": stream("measurement", valid=998, explicit=1)})
+        rows = result["attempts"][0]["rows"]["equality"]
+        result["scenarios"]["equality"]["honua"] = {"repetitions": [rows], "explicit_errors": rows["explicit_errors"]}
+        with self.assertRaisesRegex(ValueError, "score over the explicit error budget for honua/equality"):
+            PUBLISHER["check_feature_errors"](self.plan, result)
+
+    def test_nothing_is_valid_when_every_cell_failed(self):
         overload = {f"{name}-measurement": stream("measurement", explicit=9) for name in self.plan["scenarios"]}
-        self.assertFalse(self.campaign(honua=overload)[0]["valid"])
+        self.assertTrue(self.campaign(honua=overload)[0]["valid"])
+        self.assertFalse(self.campaign(honua=overload, geoserver=overload)[0]["valid"])
 
 
 class WindowReplayTests(windows.FeatureReplayFixture, unittest.TestCase):
@@ -186,7 +224,7 @@ class WindowReplayTests(windows.FeatureReplayFixture, unittest.TestCase):
             with self.subTest(protocol=protocol):
                 self.assertEqual({}, self.replay(protocol, EXPLICIT))
                 self.assertEqual(set(self.plan["scenarios"]),
-                                 set(evidence.voided_scenarios(self.plan, [self.attempt])))
+                                 set(failed_cells_by_scenario(self.plan, [self.attempt])))
 
     def test_replay_refuses_a_wrong_answer(self):
         with self.assertRaisesRegex(ValueError, "Warmup failed"):

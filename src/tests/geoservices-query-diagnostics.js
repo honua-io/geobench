@@ -15,7 +15,7 @@ import {
   geoservicesChecks,
   randomGeoservicesBbox,
 } from "./geoservices-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("geoservices_query_diagnostic_response_time", true);
 var phaseDuration = __ENV.GEOSERVICES_DIAG_DURATION || "20s";
@@ -163,7 +163,7 @@ function runVariant(variant) {
     returnGeometry: variant.returnGeometry,
     nameSuffix: variant.nameSuffix,
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, responseType: "text" }));
   var ok = check(res, geoservicesChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

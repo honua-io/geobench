@@ -3,7 +3,7 @@ import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
 import { validContentCrs, validateFeatureResponse } from './feature-validation.js';
-import { isExplicitError } from './explicit-errors.js';
+import { isExplicitError, startsLikeExceptionReport } from './explicit-errors.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
 // The v2 oracle can contain hundreds of thousands of vertices. Only materialize
@@ -104,6 +104,7 @@ function query(request, fullValidate, expectedBytes) {
   } else if (!failure) {
     if (bytes <= 0) failure = 'empty response body';
     else if (expectedBytes > 0 && bytes < Math.max(2, Math.floor(expectedBytes * 0.9) - 64)) failure = 'truncated response body';
+    else if (startsLikeExceptionReport(response.body)) failure = 'exception report';
   }
   return {response, failure, payload, bytes};
 }

@@ -14,7 +14,7 @@ import { Rate, Trend } from "k6/metrics";
 import { buildItemsUrl, randomBbox } from "./helpers.js";
 import { durationToSeconds } from "./duration-helpers.js";
 import { isExplicitError } from "./explicit-errors.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var securityLeakRate = new Rate("security_leaks");
 var responseTime = new Trend("rbac_rls_response_time", true);
@@ -97,7 +97,10 @@ export function setup() {
   }
   if (requireUnauthorizedRejection) {
     var req = buildItemsUrl({ bbox: randomBbox(5.0, 0xB01), limit: 10 });
-    var unauth = http.get(req.url, { headers: { Accept: "application/geo+json" } });
+    var unauth = http.get(req.url, {
+      headers: { Accept: "application/geo+json" },
+      responseCallback: http.expectedStatuses(401, 403),
+    });
     if (unauth.status !== 401 && unauth.status !== 403) {
       throw new Error("Expected unauthenticated RBAC request to return 401/403, got HTTP " + unauth.status);
     }
@@ -106,11 +109,11 @@ export function setup() {
 
 export function runAuthenticatedQuery() {
   var req = buildItemsUrl({ bbox: randomBbox(5.0, 0xB02), limit: 100 });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: buildAuthHeaders(),
     tags: { name: "rbac-rls:bbox", workload: "rbac_rls" },
     responseType: "text",
-  });
+  }));
   var leak = null;
   var parsed = null;
   if (res.status === 200) {

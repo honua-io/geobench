@@ -13,7 +13,7 @@ import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import exec from "k6/execution";
 import { sampleTile } from "./tile-samples.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("mvt_response_time", true);
 var responseBytes = new Trend("mvt_response_bytes");
@@ -207,12 +207,12 @@ function runMvt(scenario) {
     Accept: "application/vnd.mapbox-vector-tile, application/x-protobuf",
     "Accept-Encoding": acceptEncoding,
   };
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: req.headers,
     redirects: 0,
     tags: tags,
     responseType: "binary",
-  });
+  }));
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var bodyBytes = res.body && res.body.byteLength !== undefined ? res.body.byteLength : 0;

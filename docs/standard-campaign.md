@@ -273,7 +273,9 @@ Honua loss and marks Honua's leads and near-ties diagnostic. The suite review ke
 `equal_work`. If a server sends an explicit miss for every measured sample,
 declare `render_per_request`. Against a warmed cache, throughput and latency
 rows then have no winner, with the reason `cache tier mismatch: warmed tile
-cache vs render per request`. Error rates are always compared. Archives without a declaration have an unknown tier and
+cache vs render per request`. Explicit errors are
+disclosed for each server and never compared as a score. A server over the
+[error budget](../METHODOLOGY.md#error-threshold) fails its own row. Archives without a declaration have an unknown tier and
 never inherit the current plan. If a future configuration caches tiles on both
 servers, declare `warm_tile_cache` for both and the WMTS rows become
 comparisons. Vector tiles stay diagnostic because they can still differ in
@@ -442,6 +444,7 @@ The same scheduling rule applies to smoke tests and both calibration quotas.
 Each scenario's throughput is the count of its tagged requests divided by
 the scheduled measurement duration. Warm-up requests and the time reserved
 for draining are excluded from that calculation. Requests started in the
-measurement window can finish during the drain. Earlier pilot attempts
+measurement window can finish during the drain and still count. Each request
+times out after 25 seconds, before the drain ends. Earlier pilot attempts
 allowed overlapping windows. Their artifacts are retained separately and
 excluded from the comparison.

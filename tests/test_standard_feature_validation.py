@@ -242,9 +242,9 @@ for (const server of ["honua", "geoserver"]) {
   function Metric(name) {
     this.add = value => { if (name === "errors") errors.push(value); };
   }
-  const outcome = load("response-outcome", { Rate: Metric, Trend: Metric, isExplicitError: load("explicit-errors").isExplicitError });
+  const outcome = load("response-outcome", { Counter: Metric, Rate: Metric, Trend: Metric, isExplicitError: load("explicit-errors").isExplicitError });
   const page = load("pagination", {
-    outcomeThresholds: outcome.outcomeThresholds, recordOutcome: outcome.recordOutcome,
+    outcomeThresholds: outcome.outcomeThresholds, recordOutcome: outcome.recordOutcome, startRequest: outcome.startRequest,
     Rate: Metric, Trend: Metric, isolatedSchedule: scenarios => scenarios, RESULT_LIMIT: ogc.RESULT_LIMIT,
     buildItemsUrl: ogc.buildItemsUrl, ogcChecks: ogc.ogcChecks,
     check: (res, checks) => Object.values(checks).every(fn => fn(res)),

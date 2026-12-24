@@ -8,7 +8,7 @@ import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { deterministicChoice, deterministicInt, deterministicRange } from "./deterministic.js";
 import { buildItemsUrl, ogcChecks, CATEGORIES } from "./helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.ATTRIBUTE_FILTER_DURATION || "120s";
@@ -75,7 +75,7 @@ export function equalityFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "eq", field: "category", value: cat },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
@@ -100,7 +100,7 @@ export function rangeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "between", field: "temperature", low: low, high: high },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
@@ -112,7 +112,7 @@ export function likeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "prefix", field: "feature_name", prefix: prefix },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

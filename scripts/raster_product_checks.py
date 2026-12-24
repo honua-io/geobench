@@ -189,7 +189,8 @@ def audit_file(file, server, track, settings, shapes):
         require(receipt["k6_status"] == (99 if fatal else 0), "unexpected raster k6 exit status")
     messages = k6_results.integrity_failures(file)
     require(bool(messages) == bool(fatal) and all(m == "missing or failed response checks"
-            or m.startswith(("errors=", "http_req_failed=", "wrong answers:", "incomplete outcome counts:"))
+            or m.startswith(("errors=", "http_req_failed=", "wrong answers:", "incomplete outcome counts:",
+                          "k6 exited with status 99"))
             for m in messages),
             f"unexplained raster failure in {file}: {messages}")
     return rows, checked, failed, messages, isolated, raw

@@ -11,7 +11,7 @@ import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildBbox, buildGetFeatureInfoRequest, RASTER_SIZES } from "./raster-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wms_getfeatureinfo_response_time", true);
 var scenarioDuration = __ENV.WMS_GETFEATUREINFO_DURATION || "120s";
@@ -94,7 +94,7 @@ function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
     featureCount: 10,
   });
 
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, responseType: "text" }));
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var ok = check(res, {
     "status is 200": function () {

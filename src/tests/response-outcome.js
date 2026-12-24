@@ -1,12 +1,24 @@
 // Every request has one outcome: a valid answer, an explicit error or a wrong answer.
 // The error budget is applied to the exported counts by scripts/error_budget.py.
-import { Rate, Trend } from "k6/metrics";
+import { Counter, Rate, Trend } from "k6/metrics";
 import { isExplicitError } from "./explicit-errors.js";
 
+// A request sent at the end of a window must time out before the 30-second drain
+// ends. Otherwise k6 interrupts it and records nothing.
+var REQUEST_TIMEOUT = "25s";
+
+var started = new Counter("requests_started");
 var errors = new Rate("errors");
 var explicitErrors = new Rate("explicit_errors");
 var wrongAnswers = new Rate("wrong_answers");
 var successfulDuration = new Trend("successful_duration", true);
+
+// Returns the k6 parameters of a request that is about to be sent. A request that
+// starts and never reaches recordOutcome is an explicit error.
+export function startRequest(params, tags) {
+  started.add(1, tags);
+  return Object.assign({ timeout: REQUEST_TIMEOUT }, params);
+}
 
 export function recordOutcome(response, ok, tags) {
   var explicit = !ok && isExplicitError(response);
@@ -25,6 +37,7 @@ export function outcomeThresholds(selectors) {
     thresholds["http_req_duration" + tag] = ["max>=0"];
     thresholds["successful_duration" + tag] = ["max>=0"];
     thresholds["http_reqs" + tag] = ["count>=0"];
+    thresholds["requests_started" + tag] = ["count>=0"];
     thresholds["http_req_failed" + tag] = ["rate>=0"];
     thresholds["errors" + tag] = ["rate>=0"];
     thresholds["explicit_errors" + tag] = ["rate>=0"];

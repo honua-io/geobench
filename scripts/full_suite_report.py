@@ -17,8 +17,9 @@ from benchmark_config import (
     cache_tier_mismatch,
 )
 from error_budget import combine_counts
-from error_disclosure import describe_servers
+from error_disclosure import describe_responsibility, describe_servers, responsibility
 from feature_contract import CACHE_ASSISTED_PROFILES
+from feature_error_budget import leads_within_error_bound
 
 
 def distribution(values):
@@ -41,10 +42,37 @@ def summarize(pairs, repetitions):
 
 
 def error_disclosure(runs):
-    counts = {server: combine_counts(values) for server, values in runs.items()}
-    if not any(value["errors"] for value in counts.values()):
+    """Disclose the errors of a row and the leads that they could explain. runs holds the scored rows of each server."""
+    if not any(row["explicit_errors"]["errors"] for rows in runs.values() for row in rows):
         return {}
-    return {"explicit_errors": counts}
+    return {"explicit_errors": {server: combine_counts(row["explicit_errors"] for row in rows) for server, rows in runs.items()},
+            "leads_within_error_bound": leads_within_error_bound(runs)}
+
+
+def feature_shape(metrics):
+    """Name the metrics of a standard row like those of a feature row."""
+    def shaped(row):
+        return {"throughput": row["rps"], **{name: row[name] for name in ("p50", "p95", "p99")}}
+
+    result = {"throughput": metrics["rps"], "latency_ms": shaped(metrics), "explicit_errors": metrics["explicit_errors"]}
+    return {**result, "error_bound": shaped(metrics["error_bound"])} if "error_bound" in metrics else result
+
+
+def over_budget_rows(index, root):
+    """Return each comparison that a server's explicit errors made invalid, with the measurement of the other server."""
+    rows = {}
+    for directory in index["feature"]:
+        manifest, report = (suite.load(root / directory / name) for name in ("campaign.json", "report.json"))
+        job = suite.feature_id(manifest["protocol"], manifest["corpus_key"])
+        for row in report.get("invalid_rows", []):
+            cells = report["scenarios"].get(row["scenario"], {})
+            measured = {server: cells[server]["summary_of_repetitions"] for server in row["servers"]
+                        if server not in row["responsible"] and server in cells}
+            rows[f"{job}/{row['scenario']}"] = {
+                "verdict": "invalid", "responsible": row["responsible"], "explicit_errors": row["explicit_errors"],
+                "measured": {server: {"rps": summary["throughput"]["median"], "p95": summary["p95"]["median"]}
+                             for server, summary in measured.items()}}
+    return rows
 
 
 def measurements(index, root, eligible):
@@ -73,7 +101,7 @@ def measurements(index, root, eligible):
                     record(cell, repetitions[track], server,
                            metrics["rps"], metrics["p95"])
                     if "explicit_errors" in metrics:
-                        errors[cell][server].append(metrics["explicit_errors"])
+                        errors[cell][server].append(feature_shape(metrics))
     for directory in index["feature"]:
         manifest = suite.load(root / directory / "campaign.json")
         job = suite.feature_id(manifest["protocol"], manifest["corpus_key"])
@@ -87,7 +115,7 @@ def measurements(index, root, eligible):
                 record(cell, attempt["repetition"], attempt["server"],
                        row["throughput"], row["latency_ms"]["p95"])
                 if "explicit_errors" in row:
-                    errors[cell][attempt["server"]].append(row["explicit_errors"])
+                    errors[cell][attempt["server"]].append(row)
     for directory in index["wms_replay"]:
         mode = "moving" if suite.load(root / directory / "summary.json")["moving"] else "fixed"
         for block in suite.load(root / directory / "blocks.json"):
@@ -272,7 +300,9 @@ def review(path, *, replay_workers=1):
     withheld = set(coverage.get("supplemental_withheld_cells", []))
     suite.require(qualified.isdisjoint(withheld) and (qualified | withheld) <= cells.keys() - unavailable,
                   "inconsistent supplemental coverage")
-    rows = measurements(suite.load(path), path.parent, eligible | qualified)
+    index = suite.load(path)
+    rows = measurements(index, path.parent, eligible | qualified)
+    over_budget = over_budget_rows(index, path.parent)
 
     def table(passed, excluded, *, supplemental=False):
         results = {}
@@ -285,7 +315,7 @@ def review(path, *, replay_workers=1):
             elif status := next((status for status, names in excluded.items() if name in names), None):
                 explanation = reason(name, coverage, supplemental=supplemental)
                 suite.require(explanation, f"missing exclusion reason for {name}")
-                results[name] = {**context, "status": status, "reason": explanation}
+                results[name] = {**context, "status": status, "reason": explanation, **over_budget.get(name, {})}
         return results
 
     primary = table(eligible, {"withheld": invalid, "unsupported": unavailable, "untimed": untimed})
@@ -296,6 +326,7 @@ def review(path, *, replay_workers=1):
     report = {"accounted": coverage["accounted"], "complete": coverage["complete"],
               "planned": len(cells), "compared": len(eligible),
               "diagnostic": sum("diagnostic_reason" in row for row in primary.values()), "cells": primary,
+              "invalid_by_responsible_server": responsibility(over_budget.values()),
               "supplemental": additional, "shared_raster_requests": shared,
               "feature_control": coverage.get("feature_control")}
     if "v2_ogc_work_mem_mib" in coverage:
@@ -404,6 +435,9 @@ def markdown(report):
              "The table shows the median ratio and the full range across pairs. "
              "A range crossing 1 means the faster server changed between runs. "
              "These ranges describe observed variation, without estimating statistical significance."), ""]
+    if invalid := [row for row in report["cells"].values() if row.get("verdict") == "invalid"]:
+        lines.extend([(f"{describe_responsibility(invalid)} These servers exceeded the explicit error budget. "
+                       "Such a row has no winner, and the table keeps the measurement of the other server."), ""])
     cautions = sum(bool(row.get("cautions")) for row in report["cells"].values())
     if report.get("shared_raster_requests"):
         lines.extend([("The primary raster and imagery tables require a successful generator test at "
@@ -482,19 +516,23 @@ def table_lines(cells, level="##"):
         prefix = f"| {scenario} | {row['clients']} |"
         if row["status"] != "compared":
             note = explain(row["reason"])
-            lines.append(f"{prefix} — | — | — | — | — | {row['status']} ({note}) |")
+            values = [f"{row['measured'][server][key]:,.2f}" if server in row.get("measured", {}) else
+                      "failed" if server in row.get("responsible", ()) else "—" for key in ("rps", "p95") for server in suite.SERVERS]
+            lines.append(f"{prefix} — | {' | '.join(values)} | {row['status']} ({note}) |")
             continue
         values = [row[server][key]["median"] for key in ("rps", "p95") for server in suite.SERVERS]
         ratio = row["honua_over_geoserver"]["rps"]
         metrics = " | ".join(f"{v:,.2f}" for v in values)
         warning = ""
         reasons = list(row.get("cautions", []))
-        if "explicit_errors" in row:
-            reasons.append(f"Explicit errors: {describe_servers(row['explicit_errors'])}")
+        if withheld := row.get("leads_within_error_bound"):
+            reasons.append(f"The lead in {' and '.join(withheld)} is within the error bound of the leading server")
         if row.get("diagnostic_reason"):
             reasons.append(row["diagnostic_reason"])
         if reasons:
             warning = " **Diagnostic only** (" + explain(". ".join(reasons)) + ")"
+        if "explicit_errors" in row:
+            warning += " " + explain(f"Explicit errors: {describe_servers(row['explicit_errors'])}")
         lines.append(f"{prefix} {row['pairs']} | {metrics} | {format_ratio(ratio['median'])}× "
                      f"({format_ratio(ratio['min'])}–{format_ratio(ratio['max'])}){warning} |")
     finish_table()

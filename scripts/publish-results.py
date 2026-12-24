@@ -17,8 +17,9 @@ from urllib.parse import urlsplit
 
 import table_total_evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
-from error_budget import is_error_counts, require_current_budget
-from error_disclosure import rows_without_counts
+from error_budget import require_current_budget
+from error_disclosure import require_error_record, responsibility
+from feature_error_budget import require_feature_error_record
 from feature_sql_evidence import redact_probe_log
 from point_query_evidence import POLICIES
 from table_total_evidence import (
@@ -261,33 +262,30 @@ def validate_evidence(directory, contents):
 
 def check_reported_errors(metadata, report):
     """Refuse rows scored under another error budget or without their explicit error counts."""
-    recorded, results = run_record(report)
+    recorded, _ = run_record(report)
     require_current_budget(metadata, "benchmark-metadata.json")
     require_current_budget(recorded, "report.json")
-    if "invalid_rows" not in report:
-        raise ValueError("report.json does not list the rows voided by the explicit error budget")
-    if missing := rows_without_counts(results):
-        raise ValueError(f"report.json has no explicit error counts for {', '.join(missing)}")
+    require_error_record(report, "report.json")
 
 
 def check_feature_errors(campaign, report):
-    """Require every scheduled scenario to be scored with error counts or listed as void."""
+    """Require every scheduled cell to be scored within the budget in each repetition or listed as failed."""
     require_current_budget(campaign, "campaign.json")
     require_current_budget(report, "report.json")
-    scenarios, voided = report.get("scenarios"), report.get("voided_scenarios")
-    if (not isinstance(scenarios, dict) or not isinstance(voided, dict) or not scenarios
-            or scenarios.keys() & voided.keys() or scenarios.keys() | voided.keys() != set(campaign.get("scenarios", []))):
+    scenarios = report.get("scenarios")
+    if (not isinstance(scenarios, dict) or not scenarios or not isinstance(report.get("invalid_rows"), list)
+            or scenarios.keys() != set(campaign.get("scenarios", []))):
         raise ValueError("report.json does not account for every scenario under the explicit error budget")
-    missing = [f"{server}/{name}" for name, servers in scenarios.items() for server in campaign.get("servers", [])
-               if not is_error_counts(servers.get(server, {}).get("explicit_errors"))]
-    if missing:
-        raise ValueError(f"report.json has no explicit error counts for {', '.join(missing)}")
+    require_feature_error_record(campaign, report)
 
 
 def check_packaged_ledger(contents):
     if "loss-ledger.json" in contents:
         ledger = parse_json(contents["loss-ledger.json"])
         require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
+        invalid = [row for row in ledger.get("rows", []) if row.get("status") == "invalid"]
+        if ledger.get("invalid_by_responsible_server") != responsibility(invalid):
+            raise ValueError("loss-ledger.json does not count its invalid rows by responsible server")
 
 
 def check_packaged_probe(contents, servers):

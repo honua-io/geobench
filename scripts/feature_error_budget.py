@@ -1,15 +1,22 @@
 """Apply the explicit-error budget to feature campaign windows and scenarios."""
 
 from collections import defaultdict
+from statistics import median
 
+from error_bound import lead_survives
 from error_budget import (
     BUDGET_KEY,
     budget_failure,
     combine_counts,
     error_counts,
+    is_error_counts,
     require_current_budget,
 )
-from error_disclosure import describe_servers
+from error_disclosure import (
+    describe_responsibility,
+    describe_servers,
+    pair_verdicts,
+)
 
 INVALID_RESPONSES = "invalid responses or cancelled requests"
 LATENCY_MISMATCH = "completion/latency evidence mismatch"
@@ -45,13 +52,17 @@ class ErrorClasses:
             self.samples[tags.get("phase", "unknown")] += 1
 
     def summary(self, counts, phase):
-        """Return the counts of the phase, or nothing for a stream without classes."""
+        """Return the outcome counts, or nothing for a stream without classes.
+
+        Every request of a stream started in its phase, so an error in the drain counts too.
+        """
         if not self.samples and not self.wrong:
             return {}
         if (sum(self.samples.values()) != counts["completed"] or self.samples[phase] != counts[phase]
                 or sum(self.explicit.values()) + self.wrong != counts["invalid"]):
             raise ValueError("Inconsistent error classes")
-        return {"wrong_answers": self.wrong, "explicit_errors": error_counts(self.explicit[phase], counts[phase])}
+        return {"wrong_answers": self.wrong, "errors_before_drain": self.explicit[phase],
+                "explicit_errors": error_counts(sum(self.explicit.values()), counts["completed"])}
 
 
 def tolerate_explicit_errors(row, manifest, phase):
@@ -61,13 +72,13 @@ def tolerate_explicit_errors(row, manifest, phase):
     if "explicit_errors" not in row:
         row["failures"].append(UNCLASSIFIED)
         return row
-    counts, errors = row["counts"], row["explicit_errors"]["errors"]
+    counts, errors = row["counts"], row["errors_before_drain"]
     explained = set()
     if not row["wrong_answers"] and not counts["cancelled"]:
         explained.add(INVALID_RESPONSES)
-        if counts[phase] == sum(row["requests"].values()) + errors:
+        if counts.get(phase, 0) == sum(row["requests"].values()) + errors:
             explained.add(LATENCY_MISMATCH)
-        if errors:
+        if over_budget(row):
             explained.add(NO_VALID_COMPLETIONS)
     row["failures"] = [failure for failure in row["failures"] if failure not in explained]
     return row
@@ -77,16 +88,36 @@ def over_budget(row):
     return budget_failure(row["explicit_errors"]) if "explicit_errors" in row else None
 
 
-def voided_scenarios(manifest, attempts):
-    """Return each scenario in which any measurement of either server exceeds the budget."""
-    voided = {}
+def _failed_cells(rows):
+    """Return the failed cell of each server that exceeds the budget in any repetition of a scenario."""
+    counts, cells = server_errors(rows), {}
+    for attempt, row in rows:
+        if reason := over_budget(row):
+            cell = cells.setdefault(attempt["server"], {
+                "status": "failed", "reasons": [], "explicit_errors": counts[attempt["server"]]})
+            cell["reasons"].append(f"repetition {attempt['repetition']}: {reason}")
+    return cells
+
+
+def failed_cells_by_scenario(manifest, attempts):
+    """Return the failed cells of each scenario by server."""
+    cells = {}
     for scenario in manifest["scenarios"] if budgeted(manifest) else ():
-        rows = [(attempt, attempt.get("rows", {}).get(scenario, {})) for attempt in attempts]
-        reasons = [f"{attempt['server']} repetition {attempt['repetition']}: {over_budget(row)}"
-                   for attempt, row in rows if over_budget(row)]
-        if reasons:
-            voided[scenario] = {"reasons": reasons, "explicit_errors": server_errors(rows)}
-    return voided
+        if found := _failed_cells(_scenario_rows(scenario, attempts)):
+            cells[scenario] = found
+    return cells
+
+
+def _scenario_rows(scenario, attempts):
+    return [(attempt, attempt.get("rows", {}).get(scenario, {})) for attempt in attempts]
+
+
+def invalid_rows(failed, attempts):
+    """Return the invalid pair of each scenario with a failed cell, with the servers responsible for it."""
+    return [{"scenario": scenario, **verdict} for scenario, cells in failed.items()
+            for verdict in pair_verdicts(
+                {server: counts for server, counts in server_errors(_scenario_rows(scenario, attempts)).items()
+                 if server not in cells}, cells)]
 
 
 def server_errors(rows):
@@ -98,10 +129,62 @@ def server_errors(rows):
     return {server: combine_counts(values) for server, values in counts.items()}
 
 
-def report_lines(scenarios, voided):
-    lines = [f"- void for both servers, `{name}`: {'; '.join(row['reasons'])}" for name, row in voided.items()]
+def leads_within_error_bound(rows):
+    """Return the metrics in which a server leads only because its own errors were cheap.
+
+    rows holds the measurements of one or more repetitions for each of two servers.
+    """
+    if not any("error_bound" in row for values in rows.values() for row in values):
+        return []
+    found = []
+    for metric in ("throughput", "p50", "p95", "p99"):
+        plain = {server: median(_score(row)[metric] for row in values) for server, values in rows.items()}
+        bounded = {server: median(row.get("error_bound", _score(row))[metric] for row in values)
+                   for server, values in rows.items()}
+        first, second = plain
+        leader, other = (first, second) if lead_survives(metric, plain[first], plain[second]) else (second, first)
+        if plain[leader] != plain[other] and not lead_survives(metric, bounded[leader], plain[other]):
+            found.append(metric)
+    return found
+
+
+def _score(row):
+    return {"throughput": row["throughput"], **row["latency_ms"]}
+
+
+def _cell_problem(cell, repetitions):
+    """Return why a server's counts cannot support the status of its cell, or None."""
+    if not is_error_counts(cell.get("explicit_errors")):
+        return "no explicit error counts"
+    if cell.get("status") == "failed":
+        return None
+    counts = [row.get("explicit_errors") for row in cell.get("repetitions", [])]
+    if len(counts) != repetitions or not all(map(is_error_counts, counts)) or combine_counts(counts) != cell["explicit_errors"]:
+        return "no matching explicit error counts for every repetition"
+    return "a score over the explicit error budget" if any(map(budget_failure, counts)) else None
+
+
+def require_feature_error_record(campaign, report):
+    """Refuse a feature report whose cells and verdicts do not follow from the counts of its attempts."""
+    problems = [f"{problem} for {server}/{name}" for name, servers in report["scenarios"].items()
+                for server in campaign["servers"]
+                if (problem := _cell_problem(servers.get(server, {}), campaign["repetitions"]))]
+    if problems:
+        raise ValueError(f"report.json has {', '.join(problems)}")
+    failed = failed_cells_by_scenario(campaign, report["attempts"])
+    listed = {name: cells for name, servers in report["scenarios"].items()
+              if (cells := {server: cell for server, cell in servers.items() if cell.get("status") == "failed"})}
+    if listed != failed or report["invalid_rows"] != invalid_rows(failed, report["attempts"]):
+        raise ValueError("report.json lists failed cells or invalid rows that differ from its attempts")
+
+
+def report_lines(scenarios, failed, rows):
+    lines = [describe_responsibility(rows), *(
+        f"- {server} failed `{name}`: {'; '.join(cell['reasons'])}" for name, cells in failed.items()
+        for server, cell in cells.items())] if failed else []
     for name, servers in scenarios.items():
-        counts = {server: data["explicit_errors"] for server, data in servers.items() if "explicit_errors" in data}
+        counts = {server: data["explicit_errors"] for server, data in servers.items() if "repetitions" in data
+                  and data.get("explicit_errors")}
         if described := describe_servers(counts):
             lines.append(f"- explicit errors in `{name}`: {described}")
-    return ["", "Explicit errors (measured windows):", *lines] if lines else []
+    return ["", "Explicit errors (requests that started in the measured windows):", "", *lines] if lines else []

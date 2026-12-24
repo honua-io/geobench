@@ -352,11 +352,12 @@ def campaign(directory, step, job, revision):
             "Final manifest drift")
     report = read(directory / "report.json")
     verify_attempts(directory, report, ORDER, plan["protocol"])
+    invalid = {row["scenario"] for row in report.get("invalid_rows", [])}
     require(report["publishable"] is True and not report["publication_failures"] and not report["failures"]
             and report["attempts"] == read(directory / "attempts.json")
             and all(set(a["rows"]) == set(scenarios) for a in report["attempts"])
             and sorted((p["repetition"], p["scenario"]) for p in report["paired_ratios"])
-            == sorted((n, s) for n in range(1, 6) for s in scenarios), "Incomplete or failed comparison")
+            == sorted((n, s) for n in range(1, 6) for s in scenarios if s not in invalid), "Incomplete or failed comparison")
     for server, item in summary.items():
         require(digest(directory / f"calibration-{server}.json") == item["receipt_sha256"],
                 f"{server} calibration receipt changed")

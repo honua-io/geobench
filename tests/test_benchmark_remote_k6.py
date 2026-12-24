@@ -143,7 +143,7 @@ RASTER_IO_PATH=""
 FAILED_RUNS=0
 fake_k6() { echo 'unfiltered line'; echo 'last line' >&2; return "$K6_STATUS"; }
 tee() { command tee "$@" && return "$TEE_STATUS"; }
-result_file_successful() { return "$SUMMARY_STATUS"; }
+record_k6_exit_status() { return "$SUMMARY_STATUS"; }
 """
         for host, k6, tee, summary in (("load", 0, 0, 0), ("load", 99, 0, 0), ("load", 0, 1, 0),
                                        ("load", 0, 0, 1), ("", 0, 0, 0)):

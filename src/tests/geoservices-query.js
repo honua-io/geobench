@@ -18,7 +18,7 @@ import {
   geoservicesChecks,
   randomGeoservicesBbox,
 } from "./geoservices-helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("geoservices_query_response_time", true);
 var scenarioDuration = __ENV.GEOSERVICES_QUERY_DURATION || "120s";
@@ -101,7 +101,7 @@ export var options = {
 
 function runQuery(bbox) {
   var req = buildGeoservicesQueryRequest({ bbox: bbox });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, responseType: "text" }));
   var ok = check(res, geoservicesChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

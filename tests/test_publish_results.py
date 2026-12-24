@@ -30,13 +30,15 @@ def scored_under_budget(name, value):
     """State the current error budget, so that each test reaches the check it names."""
     value = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value}
     if name == "campaign.json":
-        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], **value}
+        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, **value}
     if name == "report.json" and "run_metadata" in value:
         value["run_metadata"] = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value["run_metadata"]}
-        return {"invalid_rows": [], **value}
+        return {"failed_cells": [], "invalid_rows": [], "k6_exit_status": {}, **value}
     if name == "report.json":
-        counts = {"explicit_errors": error_counts(6, 180_564)}
-        return {"scenarios": {"equality": {"honua": counts, "geoserver": counts}}, "voided_scenarios": {}, **value}
+        row = {"explicit_errors": error_counts(6, 180_564)}
+        servers = ("honua", "geoserver")
+        return {"scenarios": {"equality": {server: {**row, "repetitions": [row]} for server in servers}}, "invalid_rows": [],
+                "attempts": [{"server": server, "repetition": 1, "rows": {"equality": row}} for server in servers], **value}
     return value
 
 

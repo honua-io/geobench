@@ -19,7 +19,7 @@ import {
   randomPointBbox,
   CATEGORIES,
 } from "./helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("ogc_response_time", true);
 var workloadNames = ["bbox", "equality", "range", "like"];
@@ -144,9 +144,9 @@ export function mixedWorkload() {
     workload = "like";
   }
 
-  var res = http.get(req.url, { tags: { name: req.name, workload: workload }, headers: { "Accept-Encoding": "identity" }, responseType: "text" });
-  var ok = check(res, ogcChecks(req));
   var metricTags = { workload: workload };
+  var res = http.get(req.url, startRequest({ tags: { name: req.name, workload: workload }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }, metricTags));
+  var ok = check(res, ogcChecks(req));
   recordOutcome(res, ok, metricTags);
   responseTime.add(res.timings.duration, metricTags);
 }

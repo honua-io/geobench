@@ -41,7 +41,7 @@ def budget_failure(counts):
     """Return why a measurement exceeds the budget, or None."""
     if counts["rate"] <= MAX_EXPLICIT_ERROR_RATE:
         return None
-    return f"explicit error rate {percent(counts['rate'])} exceeds {percent(MAX_EXPLICIT_ERROR_RATE)}"
+    return f"{describe_counts(counts)} explicit errors, over the budget of {percent(MAX_EXPLICIT_ERROR_RATE)}"
 
 
 def describe_counts(counts):

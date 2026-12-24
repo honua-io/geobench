@@ -44,7 +44,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from k6_results import file_failures, rate_value
+from k6_results import classifies_errors, file_failures, rate_value
 
 # Metrics extracted per test (result file).  Keys match k6 summary JSON fields.
 TRACKED_METRICS: list[tuple[str, str, str]] = [
@@ -103,6 +103,14 @@ def extract_metric(metrics: dict, dotted_key: str) -> float | None:
     return None
 
 
+def successful_traffic(metrics: dict) -> dict:
+    """Judge latency and rate on successes. Without errors the values equal those of all requests."""
+    failed, rate = rate_value(metrics.get("errors")), extract_metric(metrics, "http_reqs.rate")
+    if not classifies_errors(metrics) or failed is None or rate is None:
+        return metrics
+    return {**metrics, "http_req_duration": metrics.get("successful_duration"), "http_reqs": {"rate": rate * (1 - failed)}}
+
+
 def aggregate_runs(result_files: list[Path], metric_key: str) -> float | None:
     """Read multiple run JSON files and return the median of the extracted metric."""
     values = []
@@ -113,7 +121,7 @@ def aggregate_runs(result_files: list[Path], metric_key: str) -> float | None:
         except (OSError, ValueError) as exc:
             print(f"WARNING: cannot read result {f}: {exc}", file=sys.stderr)
             continue
-        metrics = data.get("metrics", {})
+        metrics = successful_traffic(data.get("metrics", {}))
         v = extract_metric(metrics, metric_key)
         if v is not None:
             values.append(v)

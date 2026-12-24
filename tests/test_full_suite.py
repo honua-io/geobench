@@ -626,13 +626,25 @@ class MatrixTest(unittest.TestCase):
         for metric in [name for name in original if name.startswith("errors")]:
             tag, total = metric.removeprefix("errors"), sum(original[metric][k] for k in ("passes", "fails"))
             raw["metrics"].update({"explicit_errors" + tag: original[metric], "wrong_answers" + tag: rate(0, total),
-                                   "successful_duration" + tag: {"med": 2, "p(95)": 3, "p(99)": 4}})
+                                   "requests_started" + tag: {"count": total},
+                                   "successful_duration" + tag: {"avg": 2, "med": 2, "p(95)": 3, "p(99)": 4, "max": 5}})
         replace_summary()
+        suite.k6_results.record_exit_status(self.root / filename, 0)
         receipt = suite.load(self.root / "generators" / filename)
         self.save("generators/" + filename, dict(receipt, k6_status=0))
         with patch.dict(report, {"valid": True, "invalid_runs": {}}):
             self.assertEqual(set(isolate()[1]), {"wcs/small"})
         self.save("generators/" + filename, receipt)
+        # A wrong answer makes k6 exit with code 99 and invalidates the file.
+        for metric in [name for name in original if name.startswith("errors")]:
+            tag = metric.removeprefix("errors")
+            raw["metrics"].update({"wrong_answers" + tag: original[metric],
+                                   "explicit_errors" + tag: raw["metrics"]["wrong_answers" + tag]})
+        file = self.save(filename, raw)
+        suite.k6_results.record_exit_status(file, 99)
+        replace_summary()
+        self.assertIn("k6 exited with status 99", failures[filename])
+        self.assertEqual(set(isolate()[1]), {"wcs/small"})
         raw["metrics"] = original
         checks[raster.HTTP_COMPLETE_CHECK] = rate(7, 8)
         raw["metrics"]["checks"] = rate(35, 40)

@@ -382,7 +382,7 @@ class Metric {
   }
 }
 const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config),
-  Counter:Metric, Trend:Metric, validateFeatureResponse:()=>null, console,
+  Counter:Metric, Trend:Metric, validateFeatureResponse:()=>null, startsLikeExceptionReport:()=>false, console,
   http:{get:(_url, opts)=>{
     if (opts.responseType === 'text') selected.push(exec.scenario.iterationInTest);
     exec.scenario.progress += 0.0001;

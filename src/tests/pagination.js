@@ -13,7 +13,7 @@ import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildItemsUrl, ogcChecks, RESULT_LIMIT } from "./helpers.js";
-import { outcomeThresholds, recordOutcome } from "./response-outcome.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.PAGINATION_DURATION || "120s";
@@ -92,11 +92,11 @@ export var options = {
 function pageRequest(offset) {
   // Validate the full ordered window for this same offset on both adapters.
   var req = buildItemsUrl({ offset: offset });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: { "Accept-Encoding": "identity" },
     tags: { name: req.name },
     responseType: "text",
-  });
+  }));
   var ok = check(res, ogcChecks(req));
   recordOutcome(res, ok);
   responseTime.add(res.timings.duration);

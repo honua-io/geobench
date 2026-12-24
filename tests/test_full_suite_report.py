@@ -103,6 +103,40 @@ class ReviewTables(unittest.TestCase):
         self.assertEqual(report.reason("feature-gsr-v2/empty", coverage),
                          "Honua passed this request but failed the shared feature checks (parcel-equality: HTTP 500)")
 
+    def test_an_over_budget_row_names_the_server_and_keeps_the_other_measurement(self):
+        counts = {"honua": report.suite.k6_results.error_counts(5, 1000), "geoserver": report.suite.k6_results.error_counts(0, 1000)}
+        measured = {"throughput": {"median": 50}, "p95": {"median": 7}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "run").mkdir()
+            for name, data in (
+                ("campaign.json", {"protocol": "gsr", "corpus_key": "v1"}),
+                ("report.json", {"invalid_rows": [{"scenario": "equality", "servers": ["geoserver", "honua"],
+                                                   "responsible": ["honua"], "explicit_errors": counts}],
+                                 "scenarios": {"equality": {"honua": {"status": "failed"},
+                                                            "geoserver": {"summary_of_repetitions": measured}}}})):
+                (Path(tmp) / "run" / name).write_text(json.dumps(data))
+            rows = report.over_budget_rows({"feature": ["run"]}, Path(tmp))
+        self.assertEqual({"geoserver": {"rps": 50, "p95": 7}}, rows["feature-gsr/equality"]["measured"])
+        cell = {"clients": 10, "status": "withheld", "cache_tier": "baseline", "reason": "honua failed", **rows["feature-gsr/equality"]}
+        text = report.markdown({"planned": 1, "compared": 0, "cells": {"feature-gsr/equality": cell}})
+        self.assertIn("Invalid rows by responsible server: honua 1.", text)
+        self.assertIn("| equality | 10 | — | failed | 50.00 | failed | 7.00 | withheld (honua failed) |", text)
+
+    def test_errors_are_disclosed_and_only_a_lead_within_their_bound_is_diagnostic(self):
+        def row(errors, rps, bounded):
+            metrics = {"rps": rps, "p50": 1, "p95": 2, "p99": 3,
+                       "explicit_errors": report.suite.k6_results.error_counts(errors, 10_000)}
+            return report.feature_shape({**metrics, "error_bound": {**metrics, "rps": bounded}} if errors else metrics)
+
+        pair = {"honua": {"rps": 100, "p95": 2}, "geoserver": {"rps": 95, "p95": 2}}
+        for bounded, diagnostic in ((99, False), (90, True)):
+            disclosed = report.error_disclosure({"honua": [row(5, 100, bounded)], "geoserver": [row(0, 95, 95)]})
+            self.assertEqual(["throughput"] if diagnostic else [], disclosed["leads_within_error_bound"])
+            cell = {"clients": 10, "pairs": 1, "status": "compared", "cache_tier": "baseline", **report.summarize({1: pair}, 1), **disclosed}
+            text = "\n".join(report.table_lines({"feature-gsr/equality": cell}))
+            self.assertIn("honua 5 of 10,000 (0.05%)", text)
+            self.assertEqual(diagnostic, "Diagnostic only" in text)
+
     def test_long_exclusions_are_listed_once_below_each_table(self):
         note = "Response check failed. " * 9
         row = {"status": "withheld", "clients": 10, "reason": note, "cache_tier": "baseline"}
