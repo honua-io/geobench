@@ -7,11 +7,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import full_suite_plan
 
 
 class RasterControlShardsTest(unittest.TestCase):
     def setUp(self):
-        self.jobs = {job["id"]: job for job in (suite.raster_job(), suite.wms_job("fixed"), suite.wms_job("moving"))}
+        self.jobs = {job["id"]: job for job in (full_suite_plan.raster_job(), full_suite_plan.wms_job("fixed"), full_suite_plan.wms_job("moving"))}
         self.gaps = {f"raster/wcs/large/vu{vu}" for vu in (1, 4, 16)}
         self.measured = {f"{name}/{s}" for name, job in self.jobs.items() for s in job["scenarios"]} - self.gaps
         products = {s.rsplit("/", 1)[0] for s in self.jobs["raster"]["scenarios"]} - {"wcs/large"}

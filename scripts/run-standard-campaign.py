@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from full_suite import PLAN, REPETITIONS, ROOT, benchmark_job, inventory, require
+from full_suite_plan import PLAN, REPETITIONS, ROOT, benchmark_job, inventory, require
 
 
 def plan(phase, campaign, tracks):

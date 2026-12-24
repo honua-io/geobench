@@ -55,7 +55,6 @@ from urllib.parse import parse_qs, urlparse
 
 import benchmark_config
 import feature_evidence
-import gsr_page_gap
 import identify_tolerance
 import k6_results
 import paired_features
@@ -65,261 +64,46 @@ import raster_identity
 import release_evidence
 import table_total_evidence
 import tile_evidence
-from benchmark_findings import (
-    BenchmarkFindings,
-    errors_explain,
-    series_verdicts,
-)
+from benchmark_findings import BenchmarkFindings, errors_explain, series_verdicts
 from error_budget import MAX_EXPLICIT_ERROR_RATE
 from error_disclosure import invalid_rows
 from evidence_json import unique_json
-from feature_contract import (
-    ARRIVAL_RATES,
-    BUDGET,
-    CONCURRENCY,
-    CORPORA,
-    DRAIN_SECONDS,
-    GSR_CAPTURE_MAX_BYTES,
-    MODES,
-    fingerprint,
-    generator_budget,
-    protocol_corpus,
-    request_url,
+from full_suite_deployment import benchmark_identity, check_benchmark_deployments
+from full_suite_failures import (
+    check_gsr_preflight,
+    fatal_feature,
+    gsr_inputs,
+    invalid_feature,
+    support_gap,
 )
-from feature_runtime import validate_ogc_work_mem
+from full_suite_plan import (
+    HERE,
+    PLAN,
+    REPETITIONS,
+    REPORT,
+    SERVERS,
+    check_fields,
+    check_isolation,
+    check_v2_ogc_statistics,
+    feature_id,
+    feature_plan,
+    inventory,
+    load,
+    order,
+    require,
+    sha256,
+)
+from full_suite_preflight import (
+    check_query_logs,
+    check_query_runtime,
+    check_query_streams,
+    check_v1_ogc_preflight,
+    check_v2_ogc_preflight,
+)
 from geoserver_logging import require_geoserver_logging, verified_geoserver_logging
 from geoserver_options import has_lookup_options
-from geoserver_plugins import plugin_inventory
 from point_map_evidence import MissingSamples
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
-
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-
-
-def load(path):
-    return unique_json(path.read_text(encoding="utf-8"), "evidence")
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-PLAN = load(ROOT / "config/full-suite.json")
-REPORT = runpy.run_path(str(HERE / "generate-report.py"))
-SERVERS = PLAN["servers"]
-REPETITIONS = PLAN["repetitions"]
-
-
-def feature_scenarios(corpus):
-    requests = [r["id"] for r in load(ROOT / CORPORA[corpus])["requests"]]
-    return requests + [f"mixed:vus:{n}" for n in CONCURRENCY]
-
-
-def benchmark_job(track, scenarios):
-    spec = PLAN["benchmark"]
-    prefix = "MVT" if track == "mvt-tiles" else track.replace("-", "_").upper()
-    gsr = track in benchmark_config.GSR_TRACKS
-    env = {
-        "SERVERS": " ".join(SERVERS), "TESTS": track, "RUNS": "1",
-        # Map exports use the default visible layers. Keep v2 layers in their separate feature jobs.
-        "GEOBENCH_CORPUS": "v1",
-        "GEOBENCH_GENERATOR_HOST": "<generator-host>", "GEOBENCH_SUT_HOST": "<sut-host>",
-        "GEOBENCH_GENERATOR_CPUS": str(PLAN["generator_cpus"]),
-        "BENCHMARK_MODE": "", "HONUA_NUMBER_MATCHED_POLICY": "Exact",
-        "HONUA_GSR_LAYER_ID": "0", "HONUA_STORAGE_PROFILE": "source", "HONUA_WFS_NUMBER_MATCHED_POLICY": "Exact",
-        "GEOSERVER_GSR_ENABLED": str(int(gsr)), "AUDIT_SHAPES": "1",
-        "STRICT_EQUAL_DB_BUDGET": "1", "STRICT_PAYLOAD_COMPARABLE": "1",
-        "CACHE_TIER_DEFAULT": "baseline", "HONUA_REUSE_TABLE_TOTALS": "false",
-        "RESULT_TIMESTAMP": "<campaign>",
-        f"{prefix}_DURATION": f"{spec['measurement']}s", f"{prefix}_WARMUP": f"{spec['warmup']}s",
-    }
-    env.update(point_query_evidence.query_env(track))
-    if track in tile_evidence.TRACKS:
-        env.update(tile_evidence.REQUEST_ENV[track])
-        env.update(HONUA_PORT="8081", GEOSERVER_PORT="8082", WMTS_CACHE_POLICY="warm", WMTS_CACHE_TIER="native_tile_delivery")
-    if track == "wms-filtered":
-        env["WMS_FILTERED_ENCODING"] = "cql"
-    if track == "concurrent":
-        env.update(CONCURRENT_LEVELS=",".join(scenarios), CONCURRENT_WORKLOADS=",".join(spec["mix"]))
-        rows = {s: int(s) for s in scenarios}
-    else:
-        env[f"{prefix}_SCENARIOS"] = ",".join(scenarios)
-        env[f"{prefix}_VUS"] = str(spec["vus"])
-        rows = dict.fromkeys(scenarios, spec["vus"])
-    orders = [SERVERS if i % 2 == 0 else SERVERS[::-1] for i in range(REPETITIONS)]
-    return {"orders": orders, "id": f"benchmark-{track}", "runner": "benchmark", "track": track,
-            "scenarios": rows, "env": env, "argv": ["scripts/run-benchmark.sh"]}
-
-
-def feature_id(protocol, corpus):
-    return f"feature-{protocol}" + ("-v2" if corpus == "v2" else "")
-
-
-def feature_job(protocol, corpus):
-    spec = PLAN["feature"]
-    scenarios = feature_scenarios(corpus)
-    scenarios.remove(spec["first_scenario"])
-    scenarios.insert(0, spec["first_scenario"])
-    rows = {s: int(s.split(":")[-1]) if s.startswith("mixed:vus:") else 10 for s in scenarios}
-    argv = ["python3", "scripts/run-feature-campaign.py", "--mode", "comparison", "--protocol", protocol,
-            "--servers", *SERVERS, "--compression", "identity", "--number-matched-policy", "Exact",
-            "--honua-profile", spec["honua_profile"], "--seed", str(spec["seed"]), "--aws-kms-instance-profile",
-            "--generator-host", "<generator-host>", "--sut-host", "<sut-host>",
-            "--generator-cpus", str(PLAN["generator_cpus"]), "--scenarios", ",".join(scenarios),
-            "--output", "<output>", "--calibration", "<calibration>", "--resume"]
-    if corpus == "v2":
-        argv.extend(["--corpus", corpus])
-        if protocol == "ogc":
-            argv.append("--record-invalid-windows")
-    elif corpus == "v1" and protocol == "ogc":
-        argv.append("--rotate-v1-controls")
-    return {"id": feature_id(protocol, corpus), "runner": "feature", "protocol": protocol, "corpus": corpus,
-            "scenarios": rows, "env": {}, "argv": argv}
-
-
-def raster_job():
-    spec = PLAN["raster"]
-    rows = {f"{track}/{s}/vu{v}": v for track, names in spec["tracks"].items() for s in names for v in spec["vus"]}
-    argv = ["python3", "scripts/run-raster-campaign.py", "--campaign", "<campaign>", "--profile", spec["profile"],
-            "--generator-host", "<generator-host>", "--sut-host", "<sut-host>",
-            "--generator-cpus", str(PLAN["generator_cpus"]), "--vus", *map(str, spec["vus"]),
-            "--repetitions", str(REPETITIONS), "--duration", str(spec["measurement"]),
-            "--warmup", str(spec["warmup"]), "--window-mode", spec["window_mode"],
-            "--timeout", str(spec["timeout"]), "--keep-going",
-            "--wcs", *spec["tracks"]["wcs"], "--export", *spec["tracks"]["cog-export"]]
-    return {"id": "raster", "runner": "raster", "scenarios": rows, "env": {}, "argv": argv}
-
-
-def wms_job(mode):
-    spec = PLAN["wms_replay"]
-    rows = {f"{p}/vu{v}": v for p in spec["products"] for v in spec["clients"]}
-    argv = ["python3", "scripts/replay-wms-raster.py", "--source", "<source>", "--output", "<output>",
-            "--project", "<project>", "--honua", "<honua-url>", "--geoserver", "<geoserver-url>",
-            "--repeats", str(spec["repetitions"]), "--attempts", str(spec["attempts"]),
-            "--clients", *map(str, spec["clients"]), "--warm-per-client", str(spec["warm_per_client"]),
-            "--generator-host", "<generator-host>", "--sut-host", "<sut-host>",
-            "--generator-cpus", str(PLAN["generator_cpus"]), "--retain-failed-bodies"]
-    if mode == "moving":
-        argv.append("--moving")
-    return {"id": f"wms-{mode}", "runner": "wms_replay", "scenarios": rows,
-            "repetitions": spec["repetitions"], "env": {}, "argv": argv}
-
-
-def inventory():
-    tracks = PLAN["benchmark"]["tracks"] | PLAN["raster"]["tracks"]
-    separate = PLAN["separate_tracks"]
-    require(set(tracks).isdisjoint(separate) and tracks.keys() | separate.keys() == benchmark_config.KNOWN_TRACKS,
-            "Unclassified or overlapping benchmark tracks")
-    require(SERVERS == ["honua", "geoserver"] and REPETITIONS == MODES["comparison"]["repetitions"],
-            "Comparison requires both servers and five repetitions")
-    families = PLAN["benchmark"]["calibration_families"]
-    require(families.keys() == PLAN["benchmark"]["calibration"].keys()
-            and sorted(itertools.chain.from_iterable(families.values())) == sorted(PLAN["benchmark"]["tracks"])
-            and all(key in members for key, members in families.items()), "incomplete calibration families")
-    definitions = REPORT["TEST_DEFINITIONS"]
-    for track, scenarios in tracks.items():
-        require(all(benchmark_config.supports_test(s, track, True) for s in SERVERS), f"Unmatched {track}")
-        require(sorted(scenarios) == sorted(s["id"] for s in definitions[track]["scenarios"]),
-                f"Planned scenarios differ from report definitions for {track}")
-    jobs = [benchmark_job(track, scenarios) for track, scenarios in PLAN["benchmark"]["tracks"].items()]
-    jobs.extend(feature_job(p, c) for p, c in PLAN["feature"]["protocols"].items())
-    jobs.extend(feature_job(p, "v2") for p in PLAN["feature"]["v2_protocols"])
-    jobs.append(raster_job())
-    jobs.extend(wms_job(mode) for mode in PLAN["wms_replay"]["modes"])
-    controls = {j["id"]: sorted(set(j["scenarios"].values()) - {16}) for j in jobs
-                if j["runner"] in ("raster", "wms_replay")}
-    require(PLAN["supplemental_calibration"] == controls, "incomplete lower-load controls")
-    cells = sum(len(j["scenarios"]) for j in jobs)
-    return {
-        "servers": SERVERS, "repetitions": REPETITIONS, "cells": cells,
-        "measurements": sum(len(j["scenarios"]) * j.get("repetitions", REPETITIONS) for j in jobs) * len(SERVERS),
-        "jobs": jobs, "benchmark_calibration": PLAN["benchmark"]["calibration"], "calibration_families": families,
-        "separate_tracks": {t: {"reason": reason, "scenarios": [s["id"] for s in definitions[t]["scenarios"]]}
-                            for t, reason in separate.items()},
-        "supplemental_calibration": controls,
-        "separate_profiles": PLAN["separate_profiles"],
-        "arrival_rate_scenarios": [f"mixed:rate:{n}" for n in ARRIVAL_RATES],
-    }
-
-
-def check_fields(actual, expected):
-    for key, value in expected.items():
-        item = actual.get(key)
-        equal_type = type(item) is type(value) or (type(item) in (int, float) and type(value) in (int, float))
-        require(item == value and equal_type,
-                f"unexpected or missing {key}: expected {value!r}")
-
-
-def check_isolation(generator):
-    require(generator["generator_host"] and generator["sut_host"]
-            and generator["generator_host"] != generator["sut_host"], "missing isolated generator")
-
-
-def sha256(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def order(rep):
-    return SERVERS if rep % 2 else SERVERS[::-1]
-
-
-def check_v2_ogc_databases(manifest):
-    """The full v2 OGC run raises shared memory equally under the original cgroup cap."""
-    limits = {"cpus": str(BUDGET["cpus"]), "memory": str(BUDGET["memory_bytes"])}
-    for server in SERVERS:
-        service = manifest["effective_compose"][server]["services"][f"postgis-{server}"]
-        check_fields(service, {"shm_size": 1024 ** 3})
-        check_fields(service["deploy"]["resources"]["limits"], limits)
-
-
-def check_v2_ogc_statistics(directory, attempt):
-    prefix = attempt["id"]
-    relative = f"{prefix}/post-load.json"
-    path = directory / relative
-    require(Path(prefix).name == prefix and prefix not in {"", ".."}
-            and sha256(path) == attempt["artifact_sha256"][relative], "missing or altered post-load receipt")
-    data = load(path)
-    tables = sorted(PLAN["feature"]["v2_table_rows"])
-    statement = "VACUUM (ANALYZE) " + ", ".join("public." + name for name in tables)
-    expected_index = "CREATE INDEX idx_bench_parcels_category_id ON public.bench_parcels USING btree (category, id)"
-    require(data["statement"] == statement and data["ready"] is True and data.get("index") == expected_index
-            and 0 < data["vacuum_seconds"] <= 610 and 2 <= data["wait_seconds"] <= 300
-            and data["workers"][-3:] == [0, 0, 0]
-            and all(type(n) is int and n >= 0 for n in data["workers"]),
-            "incomplete post-load maintenance")
-
-
-def feature_plan(directory, jobs):
-    """Verify the saved plan and harness before reviewing controls or timing."""
-    manifest = load(directory / "campaign.json")
-    job = jobs[feature_id(manifest["protocol"], manifest["corpus_key"])]
-    spec = PLAN["feature"]
-    check_fields(manifest, {
-        **MODES["comparison"], "mode": "comparison", "servers": SERVERS,
-        "corpus_key": job["corpus"],
-        "corpus": protocol_corpus(load(ROOT / CORPORA[job["corpus"]]), manifest["protocol"]),
-        "scenarios": list(job["scenarios"]), "honua_profile": spec["honua_profile"],
-        "compression": "identity", "number_matched_policy": "Exact", "seed": spec["seed"],
-        "honua_compilation": "native-aot", "budget": BUDGET, "generator_budget": generator_budget(PLAN["generator_cpus"]),
-        "order": [order(i) for i in range(1, REPETITIONS + 1)],
-        "validation_sample_rate": 100, "reuse_fixture": False,
-    })
-    require(not manifest.get("smoke"), "smoke is not a comparison")
-    validate_ogc_work_mem(manifest)
-    if "v2_ogc_work_mem_mib" in manifest:
-        paired_features.require_design(manifest)
-    if job["id"] == "feature-ogc-v2":
-        check_v2_ogc_databases(manifest)
-    require(manifest["managed_kms"] and manifest["snapshot_sha256"], "missing KMS or harness evidence")
-    check_isolation(manifest["isolated_generator"])
-    mutable = {"binding", "calibration", "owner", "host", "order", "snapshot_sha256", "fixtures"}
-    require(manifest["binding"] == fingerprint({k: v for k, v in manifest.items() if k not in mutable}),
-            "feature configuration fingerprint mismatch")
-    runpy.run_path(str(HERE / "run-feature-campaign.py"))["verify_snapshot"](directory, manifest)
-    return manifest
 
 
 def feature(directory, jobs, *, invalid_measurements=None, replay_workers=1, benchmarks=None):
@@ -1134,688 +918,6 @@ def measured_support_gaps(directories):
     return gaps
 
 
-def preflight_hashes(directory, attempt, names):
-    repetition = attempt["repetition"]
-    require(type(repetition) is int and 1 <= repetition <= REPETITIONS and attempt["server"] in SERVERS
-            and attempt["id"] == f"pair{repetition}-{attempt['server']}", "invalid preflight attempt")
-    for name in names:
-        relative = f"{attempt['id']}/{name}"
-        path = directory / relative
-        require(not path.parent.is_symlink() and not path.is_symlink() and path.is_file()
-                and sha256(path) == attempt["artifact_sha256"].get(relative),
-                f"missing or modified {relative}")
-    return directory / attempt["id"]
-
-
-def preflight_query(corpus, server, protocol, request, spec, oracle, i):
-    table = spec.get("table", corpus.get("table", "bench_points"))
-    fields = corpus.get("tables", {}).get(table, {}).get("fields", corpus["fields"])
-    query = {k: v for k, v in request.items() if k not in ("url", "expected", "expected_count", "expected_index")}
-    if "boundary_id" in spec:
-        bbox = query.pop("bbox")
-        require(len(bbox) == 4 and bbox[2:] == [v + 0.000001 for v in bbox[:2]], "invalid boundary probe")
-    require(query == {**spec, "fields": fields}, f"unexpected {server} preflight request for {spec['id']}")
-    url = urlparse(request["url"])
-    require(url.scheme == "http" and url.hostname and request["url"] == request_url(
-        server, protocol, request, f"{url.scheme}://{url.netloc}", corpus["limit"], corpus),
-        f"incorrect {server} preflight URL for {spec['id']}")
-    if oracle is not None:
-        require(request["expected_index"] == i, "wrong v2 preflight oracle index")
-        expected = len(oracle[i]["features"])
-        require(request["expected_count"] == expected, "v2 oracle count mismatch")
-    else:
-        expected = len(request["expected"]["features"])
-    return expected
-
-
-def logged_preflight(path, server, name):
-    """Require a single unambiguous k6 receipt matching the archived sidecar."""
-    marker = "PREFLIGHT "
-    checks = None
-    with (path / f"{name}.log").open(encoding="utf-8") as stream:
-        for line in stream:
-            # The plain-text summary can include "{ expected_response:true }".
-            # Parse JSON records even when the marker itself is escaped.
-            if not re.match(r'^\s*\{\s*"', line) and marker not in line:
-                continue
-            entry = unique_json(line, "k6 log")
-            message = entry.get("msg") if isinstance(entry, dict) else None
-            if isinstance(message, str) and message.startswith(marker):
-                require(checks is None, f"{name}: multiple {server} preflight receipts")
-                checks = unique_json(message[len(marker):], "PREFLIGHT")
-                require(isinstance(checks, list), f"{name}: invalid {server} preflight receipt")
-            else:
-                require(marker not in line, f"{name}: invalid {server} preflight log")
-    require(checks is not None and fingerprint(checks) == fingerprint(load(path / f"{name}-preflight.json")),
-            f"{name}: missing or inconsistent {server} preflight receipt")
-    return checks
-
-
-def check_query_logs(directory, manifest, attempts):
-    """Check each measured window and pressure probe against its original console output."""
-    names = ["pressure-probe"]
-    names.extend(f"{scenario}-{phase}" for scenario in manifest["scenarios"]
-                 for phase in ("warmup", "measurement"))
-    for attempt in attempts:
-        for name in names:
-            path = preflight_hashes(directory, attempt, [f"{name}.log", f"{name}-preflight.json"])
-            logged_preflight(path, attempt["server"], name)
-
-
-def semantic_receipt(directory, attempt, corpus, protocol):
-    corpus_key = f"v{corpus['version']}"
-    specifications = corpus["requests"] + [{"id": "ordering-desc", "order": "desc"}]
-    expected_ids = [r["id"] for r in specifications]
-    server = attempt["server"]
-    names = ["preflight.log", "preflight-input.json", "preflight-preflight.json"]
-    if corpus_key == "v2":
-        names.append("oracle-values.json")
-    path = preflight_hashes(directory, attempt, names)
-    checks = logged_preflight(path, server, "preflight")
-    config = load(path / "preflight-input.json")
-    check_fields(config, {"protocol": protocol, "limit": corpus["limit"], "compression": "identity",
-                          "require_exact_count": protocol == "ogc"})
-    requests = config["requests"] + config["preflight_requests"]
-    require([r["id"] for r in checks] == expected_ids == [r["id"] for r in requests],
-            f"incomplete or inconsistent {server} preflight receipt")
-    failed, passed = [], []
-    oracle = None
-    if corpus_key == "v2":
-        oracle = load(path / "oracle-values.json")
-        require(config["expected_file"] == "oracle-values.json" and len(oracle) == len(requests),
-                "wrong v2 preflight oracle")
-    for i, (request, row, spec) in enumerate(zip(requests, checks, specifications, strict=True)):
-        expected = preflight_query(corpus, server, protocol, request, spec, oracle, i)
-        require(type(row["expected"]) is int and row["expected"] == expected <= request.get("limit", corpus["limit"]),
-                f"missing {server} expectation for {row['id']}")
-        if row["failure"]:
-            require(isinstance(row["failure"], str), "missing failure reason")
-            failure = {k: row.get(k) for k in ("id", "failure", "expected", "returned")}
-            if protocol == "gsr" and server == "geoserver":
-                answer = oracle[i] if oracle is not None else request["expected"]
-                ignored = gsr_page_gap.ignored_parameters(request, row, answer, corpus["limit"])
-                if ignored:
-                    failure["ignored_parameters"] = list(ignored)
-            failed.append(failure)
-        else:
-            require(row["failure"] is None and type(row["returned"]) is int and row["returned"] == expected,
-                    f"invalid {server} preflight success")
-            passed.append(row["id"])
-    return failed, passed
-
-
-def check_query_runtime(directory, manifest, attempts):
-    """Bind each measured OGC and GSR fixture to its images, resource budgets and database."""
-    protocol = manifest["protocol"].upper()
-    images = manifest["images"]
-    labels = images["honua"]["labels"]
-    require(labels["honua.runtime.compilation"] == "native-aot"
-            and re.fullmatch("[0-9a-f]{40}", labels["org.opencontainers.image.revision"])
-            and re.fullmatch("[0-9a-f]{64}", manifest["dataset_sha256"]), f"invalid {protocol} build or dataset")
-    ids = [images[role]["id"] for role in (*SERVERS, "postgis", "k6")]
-    require(len(set(ids)) == len(ids) and all(re.fullmatch("sha256:[0-9a-f]{64}", value) for value in ids),
-            f"invalid {protocol} images")
-    probe = load(directory / "generator-probe.json")
-    require(probe["k6_image_id"] == images["k6"]["id"] and probe["docker_cpus"] >= manifest["generator_budget"]["cpus"],
-            f"{protocol} generator image or CPU budget differs")
-    validate_database = runpy.run_path(str(HERE / "run-feature-campaign.py"))["validate_database"]
-    containers, databases = set(), set()
-    for attempt in attempts:
-        server = attempt["server"]
-        path = preflight_hashes(directory, attempt, ["runtime.json", "database.json"])
-        runtime = load(path / "runtime.json")
-        require(attempt["cleaned"] is True and runtime["docker_engine"] == manifest["host_identity"]["docker_engine"],
-                f"invalid {protocol} fixture cleanup or Docker engine")
-        services = manifest["effective_compose"][server]["services"]
-        for name, role in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
-            actual = runtime.get(name)
-            require(isinstance(actual, dict), f"missing {protocol} runtime: {name}")
-            budget = manifest["generator_budget"] if role == "k6" else BUDGET
-            check_fields(actual, {"image": images[role]["id"], "cpus": budget["cpus"], "memory": budget["memory_bytes"]})
-            container = actual["container"]
-            require(re.fullmatch("[0-9a-f]{64}", container) and container not in containers
-                    and actual.get("cpuset") == (services[name].get("cpuset") or None),
-                    f"invalid or reused {protocol} container or CPU placement: {name}")
-            containers.add(container)
-        if server == "honua":
-            require(runtime[server]["coreclr_mapped"] is False, "expected native Honua runtime")
-        database = load(path / "database.json")
-        require(database["analyzed"] is True and fingerprint(database) == attempt["database_fingerprint"],
-                f"{protocol} database receipt differs from fixture")
-        validate_database(database, manifest["corpus_key"])
-        databases.add(attempt["database_fingerprint"])
-    require(len(databases) == 1, f"{protocol} database fingerprints differ across measurement attempts")
-
-
-def check_query_streams(directory, manifest, attempts):
-    """The raw stream hashes replayed for each window must also be unique across the campaign."""
-    protocol = manifest["protocol"].upper()
-    seen = set()
-    for server in SERVERS:
-        receipt = load(directory / f"calibration-{server}.json")
-        seen.update(row["sha256"] for group in paired_features.GROUPS for row in receipt[group])
-    for pattern in ("observer-*-report.json", "isolated-*-report.json"):
-        for report_path in directory.glob(pattern):
-            for attempt in load(report_path)["attempts"]:
-                seen.update(digest for name, digest in attempt["artifact_sha256"].items()
-                            if name.endswith(("-warmup.jsonl", "-measurement.jsonl")))
-    for attempt in attempts:
-        for scenario in manifest["scenarios"]:
-            for phase in ("warmup", "measurement"):
-                name = f"{attempt['id']}/{scenario}-{phase}.jsonl"
-                digest = attempt["artifact_sha256"].get(name)
-                require(digest and digest not in seen, f"missing or reused {protocol} point stream: {name}")
-                seen.add(digest)
-
-
-def _checked_ogc_preflight(directory, manifest, attempt):
-    """Independently verify the baseline used to check this fixture's timed k6 inputs."""
-    corpus = manifest["corpus"]
-    failed, _ = semantic_receipt(directory, attempt, corpus, "ogc")
-    require(not failed, f"{attempt['id']}: failed measurement preflight")
-    path = preflight_hashes(directory, attempt, ["oracle.json"])
-    config = load(path / "preflight-input.json")
-    check_ogc_preflight_input(manifest, attempt, config)
-    return path, config, load(path / "oracle.json")
-
-
-def check_ogc_preflight_input(manifest, attempt, config):
-    corpus = manifest["corpus"]
-    metadata = {k: v for k, v in corpus.items() if k != "requests"}
-    check_fields(config, {**metadata, "phase": "warmup", "duration": 1, "drain": DRAIN_SECONDS,
-                          "scenario": corpus["requests"][0]["id"], "vus": 1, "validation_sample_rate": 1})
-    requests = config["requests"] + config["preflight_requests"]
-    host = manifest["isolated_generator"]["sut_host"]
-    urls = [urlparse(request["url"]) for request in requests]
-    require(urls[0].port and all(url.netloc == f"{host}:{urls[0].port}" for url in urls),
-            f"{attempt['id']}: incorrect measurement endpoint")
-
-
-def query_oracle_fingerprint(source):
-    # Ports and product routes differ. Everything else, including the boundary
-    # coordinates, exact matched count and all ordered fields, must agree.
-    return fingerprint({section: [{k: v for k, v in request.items() if k != "url"}
-                                  for request in source[section]]
-                        for section in ("requests", "preflight_requests")})
-
-
-def check_v1_ogc_preflight(directory, manifest, attempt):
-    _, config, source = _checked_ogc_preflight(directory, manifest, attempt)
-    return check_inline_oracle(manifest, attempt, config, source)
-
-
-def check_inline_oracle(manifest, attempt, config, source):
-    # v1 embeds each expected page in every k6 input, without a separate values file.
-    settings = {"protocol", "duration", "drain", "phase", "scenario", "vus",
-                "validation_sample_rate", "require_exact_count"}
-    inline = {key: value for key, value in config.items() if key not in settings}
-    require(set(source) == set(manifest["corpus"]) | {"preflight_requests"}
-            and fingerprint(inline) == fingerprint(source),
-            f"{attempt['id']}: measurement input differs from the inline database oracle")
-    return query_oracle_fingerprint(source)
-
-
-def check_v2_ogc_preflight(directory, manifest, attempt):
-    path, config, source = _checked_ogc_preflight(directory, manifest, attempt)
-    requests = config["requests"] + config["preflight_requests"]
-    values = load(path / "oracle-values.json")
-    queries = source["requests"] + source["preflight_requests"]
-    for request, value, query in zip(requests, values, queries, strict=True):
-        expected = {k: v for k, v in request.items() if k not in ("expected_index", "expected_count")}
-        require("expected" not in request and fingerprint(query) == fingerprint(dict(expected, expected=value)),
-                f"{attempt['id']}: measurement input differs from the database oracle")
-    return query_oracle_fingerprint(source)
-
-
-def additional_failure(attempt, failed):
-    """Explain a failed run with successful semantic checks without exposing raw log text."""
-    if failed or attempt["status"] != "failed":
-        return []
-    messages = {
-        "SQL trace requires executed source feature projections":
-            "The SQL trace did not verify feature projections",
-        "SQL trace requires executed source feature projections and source counts":
-            "The SQL trace did not verify both feature projections and source counts",
-        "Missing executed Honua planner-profile evidence":
-            "The SQL trace did not verify the planner profile",
-        "SQL trace requires a plain source count or a stored total":
-            "The SQL trace did not show any source count",
-        "Stored table total without a known table and database session":
-            "The SQL trace stored a table total that it could not bind to a table",
-        "Stored table total without an earlier count of its table on its database session":
-            "The SQL trace stored a table total that it never counted",
-        "Stored table total twice in one database snapshot":
-            "The SQL trace stored a table total again without showing a new count",
-        "SQL trace has fewer whole-table counts than unfiltered total requests for public.bench_points":
-            "The SQL trace showed fewer whole-table counts than requests for a whole-table total",
-        "Remembered table total in a Honua run that must not reuse totals":
-            "The SQL trace showed table totals reused from the database session in a baseline run",
-    }
-    detail = messages.get(attempt.get("error"), "A subsequent campaign check failed")
-    return [{"server": attempt["server"], "detail": detail}]
-
-
-def check_geoservices_deployment(benchmarks, ids, source, *, harness=None, geoserver_jars=None):
-    """Compare images and any captured extensions with every measured REST deployment."""
-    if benchmarks is None:
-        return  # Standalone receipt replay without a suite index.
-    matched = False
-    for directory in benchmarks:
-        metadata = load(directory / "benchmark-metadata.json")
-        if "geoservices-query" not in metadata["tests"]:
-            continue
-        deployment = benchmark_identity(directory, metadata)
-        for server, services, image in zip(SERVERS, deployment["services"], ids, strict=True):
-            require(image == services[server]["image_id"],
-                    f"{server} {source} differs from measured GeoServices deployment")
-            if server == "geoserver" and geoserver_jars is not None:
-                require(tuple(services[server]["jar_sha256"]) == geoserver_jars,
-                        "GSR JARs differ from measured GeoServices deployment")
-        if harness is not None:
-            require(harness["commit"] == deployment["commit"], "different GeoServices harness revision")
-        matched = True
-    require(matched, f"no measured GeoServices deployment for {source}")
-
-
-def check_gsr_target(manifest, server, config):
-    """Pin every page, including the order probe, to the same deployed service."""
-    requests = config["requests"] + config["preflight_requests"]
-    urls = [urlparse(r["url"]) for r in requests]
-    isolated = manifest.get("isolated_generator")
-    target = f"{server}:8080"
-    if isolated:
-        require(urls and urls[0].port, f"missing {server} GSR service port")
-        target = f"{isolated['sut_host']}:{urls[0].port}"
-    require(urls and all(url.scheme == "http" and url.netloc == target for url in urls),
-            f"incorrect {server} GSR endpoint")
-
-
-def check_gsr_preflight(directory, manifest, attempt):
-    """Bind the timed input to a complete passing preflight for the scheduled corpus."""
-    corpus = manifest["corpus"]
-    failed, _ = semantic_receipt(directory, attempt, corpus, "gsr")
-    require(not failed, f"{attempt['id']}: failed measurement preflight")
-    config = load(directory / attempt["id"] / "preflight-input.json")
-    metadata = {k: v for k, v in config.items() if k not in ("requests", "preflight_requests")}
-    expected = {k: v for k, v in corpus.items() if k != "requests"}
-    expected.update(protocol="gsr", phase="warmup", duration=1, drain=DRAIN_SECONDS, vus=1,
-                    scenario=corpus["requests"][0]["id"], validation_sample_rate=1, require_exact_count=False)
-    if manifest["corpus_key"] == "v2":
-        expected["expected_file"] = "oracle-values.json"
-    require(fingerprint(metadata) == fingerprint(expected), f"{attempt['id']}: unexpected GSR preflight settings")
-
-
-def gsr_oracle(path, v2, config):
-    """Reconcile both request lists with the database answers before comparing servers."""
-    source = load(path / "oracle.json")
-    values = load(path / "oracle-values.json") if v2 else None
-    index = 0
-    problem = "GSR fixture or oracle differs from preflight"
-    if v2:
-        require(config.get("expected_file") == "oracle-values.json" and isinstance(values, list), problem)
-    for section in ("requests", "preflight_requests"):
-        require(len(source[section]) == len(config[section]), problem)
-        for query, request in zip(source[section], config[section], strict=True):
-            answer = query["expected"]
-            if v2:
-                expected = {k: v for k, v in query.items() if k != "expected"}
-                expected.update(expected_index=index, expected_count=len(answer["features"]))
-                require(index < len(values) and fingerprint(values[index]) == fingerprint(answer), problem)
-            else:
-                expected = query
-            require(fingerprint(request) == fingerprint(expected), problem)
-            index += 1
-    if v2:
-        require(len(values) == index, problem)
-        return sha256(path / "oracle-values.json")
-    return query_oracle_fingerprint(source)
-
-
-def require_gsr_logging(directory, attempt):
-    """Failed preflights bypass the usual timed feature report and its logging checks."""
-    failures = feature_evidence.geoserver_logging_failures(directory, attempt)
-    require(not failures, "; ".join(failures))
-
-
-def gsr_inputs(directory, manifest, attempts, *, benchmarks=None):
-    """Require equal database answers and bind each server to the recorded diagnostic build."""
-    check_fields(manifest, {"honua_compilation": "native-aot", "budget": BUDGET})
-    images = manifest["images"]
-    labels = images["honua"]["labels"]
-    revision = labels["org.opencontainers.image.revision"]
-    require(labels["honua.runtime.compilation"] == "native-aot" and re.fullmatch("[0-9a-f]{40}", revision)
-            and re.fullmatch("[0-9a-f]{64}", manifest["dataset_sha256"]), "invalid GSR build or dataset")
-    ids = tuple(images[server]["id"] for server in SERVERS)
-    require(len(set(ids)) == 2 and all(re.fullmatch("sha256:[0-9a-f]{64}", value) for value in ids),
-            "invalid GSR server images")
-    inventories = {paired_features.plugin_identity(directory, attempt, "gsr")[1]
-                   for attempt in attempts if attempt["server"] == "geoserver"}
-    require(len(inventories) == 1, "missing or inconsistent GSR JAR inventories")
-    jars = inventories.pop()
-    if benchmarks is not None:
-        require(isinstance(manifest.get("harness"), dict), "missing GSR harness")
-        check_geoservices_deployment(benchmarks, ids, "GSR campaign", harness=manifest["harness"], geoserver_jars=jars)
-    validate_database = runpy.run_path(str(HERE / "run-feature-campaign.py"))["validate_database"]
-    fixtures = set()
-    for attempt in attempts:
-        server = attempt["server"]
-        v2 = manifest["corpus_key"] == "v2"
-        names = ["runtime.json", "database.json", "oracle.json", "preflight-input.json"]
-        if v2:
-            names.append("oracle-values.json")
-        path = preflight_hashes(directory, attempt, names)
-        require_gsr_logging(directory, attempt)
-        runtime = load(path / "runtime.json")[server]
-        check_fields(runtime, {"image": images[server]["id"], "cpus": BUDGET["cpus"], "memory": BUDGET["memory_bytes"]})
-        require(attempt["cleaned"] is True and re.fullmatch("[0-9a-f]{64}", runtime["container"])
-                and re.fullmatch("[0-9a-f]{64}", attempt["database_fingerprint"]), "invalid GSR runtime")
-        if server == "honua":
-            require(runtime["coreclr_mapped"] is False, "expected native Honua runtime")
-        database = load(path / "database.json")
-        require(isinstance(database, dict) and database.get("analyzed") is True
-                and fingerprint(database) == attempt["database_fingerprint"],
-                "GSR fixture or oracle differs from database receipt")
-        validate_database(database, manifest["corpus_key"])
-        if v2:
-            counts = PLAN["feature"]["v2_table_rows"]
-            check_fields(database, {"table_rows": counts, "rows": sum(counts.values())})
-        config = load(path / "preflight-input.json")
-        check_gsr_target(manifest, server, config)
-        fixtures.add((attempt["database_fingerprint"], gsr_oracle(path, v2, config)))
-    require(len(fixtures) == 1, "different GSR fixture or oracle")
-    return ids, revision, manifest["dataset_sha256"], fixtures.pop(), jars
-
-
-def invalid_feature(directory, jobs, *, benchmarks=None):
-    """Replay both semantic preflight receipts and separate paired page gaps from other mismatches."""
-    manifest = load(directory / "campaign.json")
-    require("v2_ogc_work_mem_mib" not in manifest, "tuned OGC requires a measured feature campaign")
-    protocol = manifest["protocol"]
-    require(protocol == "gsr", "invalid_feature is limited to GSR preflight diagnostics")
-    corpus_key = manifest["corpus_key"]
-    job = jobs[feature_id(protocol, corpus_key)]
-    corpus = protocol_corpus(load(ROOT / CORPORA[job["corpus"]]), protocol)
-    check_fields(manifest, {"servers": SERVERS, "corpus_key": job["corpus"], "corpus": corpus,
-                            "number_matched_policy": "Exact", "compression": "identity"})
-    attempts = [a for a in load(directory / "attempts.json") if a["repetition"] == 1]
-    require(sorted(a["server"] for a in attempts) == sorted(SERVERS), "missing paired preflight")
-    gsr_inputs(directory, manifest, attempts, benchmarks=benchmarks)
-    result = {"job": job["id"], "failures": {}, "passed_requests": {}, "additional_failures": []}
-    limits = directory / "diagnostic-limits.json"
-    if limits.exists():
-        result["limits"] = load(limits)
-        maximum = result["limits"]["geoserver_max_features"]
-        require(type(maximum) is int and maximum > max(r.get("limit", corpus["limit"]) for r in corpus["requests"]),
-                "diagnostic server cap must exceed every requested page")
-    for attempt in attempts:
-        server = attempt["server"]
-        failed, passed = semantic_receipt(directory, attempt, corpus, protocol)
-        if failed:
-            require(attempt["status"] == "failed", "invalid failure status")
-            result["failures"][server] = failed
-        result["passed_requests"][server] = passed
-        result["additional_failures"].extend(additional_failure(attempt, failed))
-    require(result["failures"], "no failed feature preflight")
-    # Neither an error nor one server's response can establish a gap on its own.
-    gap = {row["id"]: row["ignored_parameters"] for row in result["failures"].get("geoserver", [])
-           if "ignored_parameters" in row and row["id"] in result["passed_requests"]["honua"]}
-    unverified = any(row["server"] == "honua" for row in result["additional_failures"])
-    withheld = unverified or (gap and "honua" in result["failures"])
-    if withheld:
-        gap = {}  # A server that failed its own checks cannot establish a gap in the other.
-    ids = {row["id"] for rows in result["failures"].values() for row in rows} - gap.keys()
-    result["mandatory_ordering_failure"] = gsr_page_gap.ORDER_PROBE in ids
-    if withheld:
-        result["scenarios"] = list(job["scenarios"])
-        return result
-    explanation = "Both servers passed this request. The campaign stopped before timing"
-    result.update(gsr_exclusions(directory, attempts, job, corpus, gap, ids, explanation))
-    return result
-
-
-def gsr_exclusions(directory, attempts, job, corpus, gap, invalid, explanation):
-    """Scope each verdict to its own requests. Without a gap, unaffected rows stay unaccounted for.
-
-    The gap maps each request with paired evidence to the parameters it showed were ignored.
-    """
-    def ignored(scenario):
-        requests = corpus["mixed"] if scenario.startswith("mixed:") else [scenario]
-        return {name for request in requests for name in gap.get(request, ())}
-
-    groups = gsr_page_gap.split_scenarios(job["scenarios"], corpus["mixed"], gap.keys(), invalid)
-    result = {"scenarios": groups["invalid"]}
-    if gap:
-        geoserver = next(a for a in attempts if a["server"] == "geoserver")
-        version = paired_features.plugin_identity(directory, geoserver, "gsr")[0]["gs-gsr"]
-        result["unsupported"] = [
-            {"scenarios": scenarios, "server": "geoserver", "reason": gsr_page_gap.reason(version, names)}
-            for names, scenarios in gsr_page_gap.by_parameters(groups["unsupported"], ignored).items()]
-        result["untimed"] = {"scenarios": groups["unaffected"], "reason": explanation}
-    return result
-
-
-def gsr_failed_preflight(directory, manifest, attempt, corpus, *, captured=False):
-    check_fields(attempt, {"server": "geoserver", "repetition": 1, "status": "failed", "rows": {},
-                           "cleaned": True})
-    names = ["runtime.json", "oracle-values.json", "preflight-input.json"]
-    if captured:
-        check_fields(attempt, {"error": "GSR page retained for offline validation before k6"})
-        names.extend(["gsr-page.body", "gsr-page.json"])
-    else:
-        check_fields(attempt, {"error": "Missing semantic preflight receipt"})
-        names.extend(["preflight.log", "geoserver-container.log"])
-    path = preflight_hashes(directory, attempt, names)
-    require_gsr_logging(directory, attempt)
-    require(not (path / "preflight-preflight.json").exists(), "use semantic preflight evidence when available")
-    runtime = load(path / "runtime.json")["geoserver"]
-    check_fields(runtime, {"image": manifest["images"]["geoserver"]["id"], "cpus": 4, "memory": 4 * 1024**3})
-    require(re.fullmatch(r"[0-9a-f]{64}", runtime["container"]), "missing fresh GeoServer identity")
-    config = load(path / "preflight-input.json")
-    check_gsr_target(manifest, "geoserver", config)
-    check_fields(config, {"protocol": "gsr", "tables": manifest["corpus"]["tables"], "limit": 100,
-                          "compression": "identity", "vus": 1, "expected_file": "oracle-values.json",
-                          "require_exact_count": False})
-    requests = config["requests"] + config["preflight_requests"]
-    specs = corpus["requests"] + [{"id": "ordering-desc", "order": "desc"}]
-    require([r["id"] for r in requests] == [r["id"] for r in specs], "must attempt the entire GSR preflight")
-    oracle = load(path / "oracle-values.json")
-    require(len(oracle) == len(specs) and oracle[0]["matched"] > 100 and len(oracle[0]["features"]) == 100,
-            "missing v2 parcel oracle")
-    for i, (request, spec) in enumerate(zip(requests, specs, strict=True)):
-        preflight_query(manifest["corpus"], "geoserver", "gsr", request, spec, oracle, i)
-    first = requests[0]
-    return path, runtime, first, oracle[0]["matched"]
-
-
-def gsr_page_failure(directory, manifest, attempt, corpus):
-    """Count the uncapped response offline, independently of the generator's memory limit."""
-    path, runtime, first, matched = gsr_failed_preflight(directory, manifest, attempt, corpus, captured=True)
-    body = path / "gsr-page.body"
-    receipt = load(path / "gsr-page.json")
-    check_fields(receipt, {"url": first["url"], "status": 200, "encoding": "identity", "bytes": body.stat().st_size})
-    require(receipt["bytes"] <= GSR_CAPTURE_MAX_BYTES, "invalid GSR capture size")
-    features = load(body).get("features")
-    require(isinstance(features, list) and 100 < len(features) <= matched
-            and all(isinstance(f, dict) and isinstance(f.get("attributes"), dict)
-                    and isinstance(f.get("geometry"), dict) for f in features),
-            "expected a complete oversized GSR feature page")
-    return {"container": runtime["container"], "time": receipt["time"], "matched": matched,
-            "expected": 100, "returned": len(features), "request": first["id"],
-            "failure": "resultRecordCount exceeded"}
-
-
-def gsr_heap_failure(directory, manifest, attempt, corpus):
-    """A failed setup, timeout by itself, or unrelated JVM error is inconclusive."""
-    path, runtime, first, matched = gsr_failed_preflight(directory, manifest, attempt, corpus)
-    logs = [unique_json(line, "preflight") for line in (path / "preflight.log").read_text().splitlines() if line.strip()]
-    require(not any(entry.get("msg", "").startswith("PREFLIGHT ") for entry in logs),
-            "unexpected semantic preflight receipt in GSR heap failure")
-    timeout = [entry for entry in logs if entry.get("msg") == "Request Failed"
-               and entry.get("error") == f'Get "{first["url"]}": request timeout']
-    require(len(timeout) == 1, "missing parcel timeout from k6")
-    trace = (path / "geoserver-container.log").read_text()
-    require(re.search(r"java\.lang\.OutOfMemoryError: Java heap space\n(?:\s*at [^\n]+\n){0,20}"
-                      r"\s*at org\.geoserver\.gsr\.(?:api\.map\.QueryController\.query|translate\.feature\.FeatureEncoder\.feature)\(",
-                      trace), "missing GeoServer GSR heap failure")
-    return {"container": runtime["container"], "time": timeout[0]["time"], "matched": matched,
-            "expected": 100, "request": first["id"], "failure": "java.lang.OutOfMemoryError: Java heap space"}
-
-
-def fatal_feature(directories, jobs, *, benchmarks=None):
-    """Retain the scope of a mandatory preflight failure without attributing every request to the crash."""
-    require(len(directories) == 2, "need two independent GSR parcel failures")
-    job = jobs["feature-gsr-v2"]
-    corpus = protocol_corpus(load(ROOT / CORPORA["v2"]), "gsr")
-    runs = []
-    additional = []
-    owners = set()
-    inputs = set()
-    for i, directory in enumerate(directories):
-        manifest = load(directory / "campaign.json")
-        check_fields(manifest, {"servers": SERVERS, "corpus_key": "v2", "protocol": "gsr", "mode": "diagnostic",
-                                "smoke": True, "compression": "identity", "number_matched_policy": "Exact",
-                                "reuse_fixture": False, "repetitions": 1, "honua_compilation": "native-aot",
-                                "budget": BUDGET})
-        require(manifest["corpus"] == corpus and not (directory / "diagnostic-limits.json").exists(),
-                "unmatched or capped GSR diagnostic")
-        attempts = load(directory / "attempts.json")
-        require([a["server"] for a in attempts] == SERVERS, "expected exactly one paired GSR attempt")
-        honua, geoserver = attempts
-        if manifest.get("capture_gsr_page") is True:
-            runs.append(gsr_page_failure(directory, manifest, geoserver, corpus))
-        else:
-            runs.append(gsr_heap_failure(directory, manifest, geoserver, corpus))
-        owners.add(manifest["owner"])
-        inputs.add(gsr_inputs(directory, manifest, attempts, benchmarks=benchmarks))
-        failed, passed = semantic_receipt(directory, honua, corpus, "gsr")
-        check_fields(honua, {"repetition": 1})
-        require(honua["status"] in {"failed", "passed"} and (not failed or honua["status"] == "failed"),
-                "inconsistent Honua preflight result")
-        additional.extend(additional_failure(honua, failed))
-        if i == 0:
-            first_checks = (failed, passed)
-        else:
-            require(first_checks == (failed, passed), "inconsistent Honua preflight checks")
-    require(len(owners) == 2 and len({r["container"] for r in runs}) == 2 and len({r["time"] for r in runs}) == 2
-            and len(inputs) == 1, "GSR failures must use distinct containers and the same fixture and image")
-    result = {"job": job["id"], "server": "geoserver", "failures": runs, "scenarios": list(job["scenarios"]),
-              "honua_failures": failed, "honua_passed_requests": passed, "additional_failures": additional}
-    gap = {} if failed or additional else gsr_captured_gap(runs, passed)
-    if gap:
-        explanation = (f"GeoServer never received this request. Its preflight stopped at {runs[0]['request']}, "
-                       "so a gap here would only be inferred from that request")
-        result.update(gsr_exclusions(directory, attempts, job, corpus, gap, set(), explanation))
-    return result
-
-
-def gsr_captured_gap(runs, passed):
-    """Pair two captured pages with the other server's passing check of the same request.
-
-    The captures say nothing about requests that GeoServer never received.
-    """
-    probe = runs[0]["request"]
-    if probe in passed and all(run["request"] == probe and run.get("returned") == run["matched"] for run in runs):
-        return {probe: ("resultRecordCount",)}
-    return {}
-
-
-def rejects_pbf_format(data):
-    """Only an unqualified format rejection can cover pages beyond the probe."""
-    error = data.get("error") if isinstance(data, dict) else None
-    if not isinstance(error, dict) or type(error.get("code")) is not int or error["code"] not in (400, 406, 415, 501):
-        return False
-    details = error.get("details", [])
-    if not isinstance(details, list) or data.keys() != {"error"} or error.keys() - {"code", "message", "details"}:
-        return False
-    rejection = r"(?:(?:output )?format ['\"]?pbf['\"]?|pbf(?: (?:output )?format)?) (?:is )?(?:not supported|unsupported)\.?"
-    explicit = False
-    for text in [error.get("message", ""), *details]:
-        if not isinstance(text, str):
-            return False
-        if re.fullmatch(rejection, text.strip(), re.IGNORECASE):
-            explicit = True
-        elif text.strip().casefold() not in ("", "output format not supported"):
-            return False
-    return explicit
-
-
-def check_pbf_page(body):
-    """Decode the ID and XY point of every returned FeatureCollectionPBuffer row."""
-    oracle = runpy.run_path(str(HERE / "honua-performance/follow-up/mixed-http/oracles.py"))
-    fields, varint = oracle["fields"], oracle["varint"]
-    try:
-        result = dict(fields(dict(fields(body))[2]))[1]
-        header = dict(fields(result))
-        require(header.get(7, 0) == 0 and not header.get(10) and not header.get(11), "expected XY point PBF")
-        names = [dict(fields(v))[1] for k, v in fields(result) if k == 13]
-        features = [v for k, v in fields(result) if k == 15]
-        require(len(set(names)) == len(names) and b"id" in names and 0 < len(features) <= 100,
-                "expected a non-empty PBF page with an ID field")
-        seen = set()
-        for feature in features:
-            parts = list(fields(feature))
-            attributes = [dict(fields(v)) for k, v in parts if k == 1]
-            require(len(attributes) == len(names), "incomplete attributes")
-            object_id = attributes[names.index(b"id")][6]
-            require(type(object_id) is int and 0 < object_id < (1 << 63) and object_id not in seen, "invalid ID")
-            seen.add(object_id)
-            packed = dict(fields(dict(parts)[2]))[3]
-            _, pos = varint(packed, 0)
-            _, pos = varint(packed, pos)
-            require(pos == len(packed), "expected two ordinates")
-    except (KeyError, TypeError, ValueError, IndexError) as exc:
-        raise ValueError("invalid PBF feature response") from exc
-
-
-def support_gap(path, jobs, *, benchmarks=None):
-    """Support receipts explain a missing comparison. They never count as timings."""
-    receipt = unique_json(path.read_bytes(), "support receipt")
-    job = jobs[receipt["job"]]
-    require(job["id"] == "benchmark-geoservices-pbf", "unverified support gap family")
-    scenarios = receipt["scenarios"]
-    require(isinstance(scenarios, list) and scenarios and len(set(scenarios)) == len(scenarios)
-            and set(scenarios) <= job["scenarios"].keys() and receipt["reason"].strip(), "invalid gap scope or reason")
-    responses = receipt["responses"]
-    require(responses.keys() == set(SERVERS), "need both support probes")
-    failed = []
-    inputs = []
-    for server, probe in responses.items():
-        response = (path.parent / probe["body"]).resolve()
-        url = urlparse(probe["url"])
-        require(response.is_relative_to(path.parent.resolve()) and response.stat().st_size
-                and sha256(response) == probe["sha256"], "missing or modified support probe body")
-        require(re.fullmatch("sha256:[0-9a-f]{64}", probe["image_id"]) and url.scheme in ("http", "https")
-                and url.hostname, "invalid image or URL in support probe")
-        status = probe["status"]
-        require(type(status) is int and status in (200, 400, 405, 406, 415, 501), "inconclusive support probe status")
-        prefix = "/rest/services/default" if server == "honua" else "/geoserver/gsr/services/geobench"
-        require(url.path == f"{prefix}/FeatureServer/0/query", "wrong PBF query endpoint")
-        params = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
-        require(params.get("f") == ["pbf"], "PBF probe must explicitly request f=pbf")
-        require(params == {"f": ["pbf"], "where": ["1=1"], "outFields": ["*"], "returnGeometry": ["true"],
-                           "resultRecordCount": ["100"], "inSR": ["4326"], "outSR": ["4326"],
-                           "geometryType": ["esriGeometryEnvelope"], "spatialRel": ["esriSpatialRelIntersects"],
-                           "geometry": ["139.5650,35.5650,139.8150,35.8150"]}, "wrong PBF probe window or page")
-        inputs.append(probe["image_id"])
-        media = probe["content_type"].partition(";")[0].lower().strip()
-        body = response.read_bytes()
-        if body.lstrip().startswith(b"{"):
-            data = unique_json(body, "PBF response")
-            require(media in ("", "application/json", "application/geo+json") and rejects_pbf_format(data),
-                    "unverified PBF format rejection")
-            failed.append(server)
-            continue
-        require(status == 200 and media in ("application/x-protobuf", "application/protobuf",
-                                            "application/vnd.google.protobuf", "application/octet-stream"),
-                "unverified PBF response")
-        check_pbf_page(body)
-    require(len(set(inputs)) == len(SERVERS), "support probes require distinct server images")
-    require(len(failed) == 1, "expected one successful and one explicitly unsupported response")
-    check_geoservices_deployment(benchmarks, [responses[s]["image_id"] for s in SERVERS], "PBF probe")
-    return {"job": job["id"], "scenarios": scenarios,
-            "reason": "The server explicitly rejected the PBF output format", "server": failed[0]}
-
-
 def check_calibration(report, expected, key):
     check_fields(report, {"eligible": True, "issues": []})
     rows = report["rows"]
@@ -1838,62 +940,6 @@ def classify_calibration(report, expected, key):
     check_calibration({"eligible": True, "issues": [], "rows": passed},
                       expected - {key(row) for row in failures}, key)
     return failures
-
-
-def benchmark_snapshot(directory, runtime):
-    """Bind patched runs to the frozen files recorded alongside the calibration and measurements."""
-    match = re.fullmatch(r"([a-z0-9-]+)-(?:benchmark|calibration)-[48]cpu-[1-5]", directory.name)
-    name = match[1] if match else None
-    snapshot = PLAN["benchmark"]["harness_snapshots"].get(name)
-    if snapshot is None:
-        require(runtime["geobench_dirty"] is False, "unrecorded harness changes")
-        return None
-    require(runtime["geobench_dirty"] is True and runtime["geobench_commit"] == snapshot["base_commit"],
-            f"{name} harness base or patch state differs")
-    archive = directory.parent / f"{name}-tools.tar.gz"
-    require(archive.is_file() and sha256(archive) == snapshot["tools_sha256"],
-            f"{name} missing or changed harness snapshot")
-    return snapshot["tools_sha256"]
-
-
-def benchmark_identity(directory, metadata):
-    """Identify the deployment without the workload selection, CPU treatment or arm order."""
-    runtimes = [load(directory / f"{server}-runtime.json") for server in SERVERS]
-    for server, runtime in zip(SERVERS, runtimes, strict=True):
-        require(re.fullmatch("[a-f0-9]{40}", runtime["geobench_commit"])
-                and re.fullmatch("[a-f0-9]{64}", runtime["dataset_sha256"]),
-                f"{server} lacks a harness revision or dataset digest")
-        for service, kind in ((server, server), (f"postgis-{server}", "postgis"), ("k6", "k6")):
-            actual = runtime["services"][service]
-            image = metadata["server_images"][kind]
-            require(actual["configured_image"] == image and re.fullmatch("sha256:[a-f0-9]{64}", actual["image_id"])
-                    and (not image.startswith("sha256:") or actual["image_id"] == image),
-                    f"{service} runtime image differs from declared image")
-        if server == "geoserver":
-            service = runtime["services"][server]
-            gsr = (metadata["server_tuning"].get("geoserver", {}).get("gsr_enabled") is True
-                   or bool(benchmark_config.GSR_TRACKS.intersection(metadata["tests"])))
-            _, jars = plugin_inventory(service.get("jar_sha256"), "gsr" if gsr else "ogc")
-            service["jar_sha256"] = list(jars)
-            service["logging"] = verified_geoserver_logging(directory, metadata)
-    for field in ("geobench_commit", "dataset_sha256", "geobench_dirty"):
-        require(runtimes[0][field] == runtimes[1][field], f"unmatched {field}")
-    return {
-        "generator": {k: v for k, v in metadata["load_generator"].items() if k != "cpus"},
-        "tuning": metadata["server_tuning"],
-        "services": [r["services"] for r in runtimes],
-        "dataset": runtimes[0]["dataset_sha256"],
-        "commit": runtimes[0]["geobench_commit"],
-        "tools_sha256": benchmark_snapshot(directory, runtimes[0]),
-    }
-
-
-def check_benchmark_deployments(directories, calibrated):
-    for directory in directories:
-        metadata = load(directory / "benchmark-metadata.json")
-        current = benchmark_identity(directory, metadata)
-        for track in metadata["tests"]:
-            require(current == calibrated.get(track), f"{track} deployment differs from calibration")
 
 
 def benchmark_calibration(root, groups, excluded=(), *, measurements=()):
@@ -2033,210 +1079,248 @@ def supplemental_controls(root, groups, jobs, measured, preflight_gaps, failed_m
             "supplemental_withheld_cells": sorted(withheld), "invalid_supplemental_calibrations": failures}
 
 
-def verify(index_path, *, replay_workers=1, require_release=False):
-    index = unique_json(index_path.read_bytes(), "index")
-    require(isinstance(index, dict), "expected an index object")
-    root = index_path.parent
-    jobs = {j["id"]: j for j in inventory()["jobs"]}
-    planned = {f"{j}/{s}" for j, job in jobs.items() for s in job["scenarios"]}
-    covered = set()
-    issues = []
-    gaps = []
-    invalid = {"invalid_feature": [], "invalid_raster": []}
-    unsupported_cells = set()
-    untimed = {}
-    invalid_cells = set()
-    failed_measurements = {}
-    over_budget_benchmarks = {}
-    failed_calibrations = []
+REVIEW_ERRORS = (KeyError, ValueError, TypeError, IndexError, OSError, AttributeError, ArithmeticError,
+                 EOFError, RuntimeError, ImportError, subprocess.SubprocessError, csv.Error, zlib.error)
+REQUIRED_INDEX_FIELDS = {"benchmark", "feature", "raster", "wms_replay", "benchmark_calibration", "raster_calibration",
+                         "wms_calibration"}
+DIAGNOSTIC_FIELDS = ("invalid_feature", "invalid_raster", "unsupported")
+OPTIONAL_INDEX_FIELDS = {*DIAGNOSTIC_FIELDS, "fatal_feature", "supplemental_calibration", "feature_control"}
 
-    def add(job_id):
-        cells = job_id if isinstance(job_id, frozenset) else {f"{job_id}/{s}" for s in jobs[job_id]["scenarios"]}
-        require(cells and cells <= planned and covered.isdisjoint(cells), f"invalid or duplicate results for {job_id}")
-        covered.update(cells)
 
-    def check(label, action):
+class CampaignReview:
+    """Account for each planned cell of an archived campaign under exactly one verdict."""
+
+    def __init__(self, root, index, *, replay_workers):
+        self.root, self.index, self.replay_workers = root, index, replay_workers
+        self.jobs = {j["id"]: j for j in inventory()["jobs"]}
+        self.planned = {f"{j}/{s}" for j, job in self.jobs.items() for s in job["scenarios"]}
+        self.covered, self.unsupported_cells, self.invalid_cells = set(), set(), set()
+        self.untimed = {}
+        self.issues, self.gaps = [], []
+        self.invalid = {"invalid_feature": [], "invalid_raster": [], "fatal_feature": []}
+        self.failed_measurements, self.over_budget_benchmarks = {}, {}
+        self.failed_calibrations = []
+        self.supplemental = {"supplemental_qualified_cells": [], "supplemental_withheld_cells": [],
+                             "invalid_supplemental_calibrations": []}
+        self.release, self.tile_tiers, self.measured_requests = {}, {}, {}
+        self.profile = self.check_index()
+        self.benchmark_dirs = [root / name for name in index["benchmark"]]
+        self.raster_measurements = raster_identity.Measurements()
+
+    def check_index(self):
+        """Return the tuned OGC profile, if the index names one."""
+        index, profile = self.index, {}
+        if "v2_ogc_work_mem_mib" in index:
+            mib = index["v2_ogc_work_mem_mib"]
+            require(type(mib) is int and mib == 16, "expected v2_ogc_work_mem_mib of 16")
+            require("feature_control" not in index, "tuned OGC cannot reuse legacy controls")
+            profile["v2_ogc_work_mem_mib"] = mib
+            self.jobs["feature-ogc-v2"] = {**self.jobs["feature-ogc-v2"], **profile}
+        known = REQUIRED_INDEX_FIELDS | OPTIONAL_INDEX_FIELDS
+        require(REQUIRED_INDEX_FIELDS <= index.keys() <= known | profile.keys() | {"release"},
+                "invalid or incomplete index keys")
+        for field in known:
+            require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
+                    f"malformed {field} index")
+        return profile
+
+    def check(self, label, action, *args):
         try:
-            action()
-        except (KeyError, ValueError, TypeError, IndexError, OSError, AttributeError, ArithmeticError,
-                EOFError, RuntimeError, ImportError, subprocess.SubprocessError, csv.Error, zlib.error) as exc:
-            issues.append(f"{label}: {exc}")
+            action(*args)
+        except REVIEW_ERRORS as exc:
+            self.issues.append(f"{label}: {exc}")
 
-    def series():
-        measured, withheld, verdicts = benchmark_series(benchmark_dirs, jobs)
-        found = measured_support_gaps(benchmark_dirs)
-        for job_id, scenarios in {gap["job"]: gap["scenarios"] for gap in found}.items():
-            claim({f"{job_id}/{s}" for s in scenarios}, unsupported_cells)
-        gaps.extend(found)
-        for job_id in measured - {gap["job"] for gap in gaps}:
-            add(job_id)
-        failed_measurements.update({name: reasons for name, reasons in withheld.items() if name in planned - unsupported_cells})
-        over_budget_benchmarks.update(verdicts)
-        tile_tiers.update(recorded_tile_tiers(benchmark_dirs))
+    def cover(self, job_id):
+        cells = (job_id if isinstance(job_id, frozenset)
+                 else {f"{job_id}/{s}" for s in self.jobs[job_id]["scenarios"]})
+        require(cells and cells <= self.planned and self.covered.isdisjoint(cells),
+                f"invalid or duplicate results for {job_id}")
+        self.covered.update(cells)
 
-    tile_tiers = {}
-    measured_requests = {}
-    raster_measurements = raster_identity.Measurements()
-
-    def raster_results(path, runner):
-        requests = {}
-        options = {"requests": requests} if runner is raster else {}
-        job_id, withheld = runner(path, jobs, measurements=raster_measurements, **options)
-        add(job_id)
-        measured_requests.update(requests)
-        failed_measurements.update(withheld)
-
-    def claim(cells, target):
-        require(cells and cells <= planned
-                and (covered | invalid_cells | unsupported_cells | untimed.keys()).isdisjoint(cells),
+    def claim(self, cells, target):
+        taken = self.covered | self.invalid_cells | self.unsupported_cells | self.untimed.keys()
+        require(cells and cells <= self.planned and taken.isdisjoint(cells),
                 "invalid or overlapping diagnostic evidence")
         target.update(cells)
 
-    def claim_feature(receipt, source, field):
+    def review_release(self):
+        self.release.update(release_evidence.verify(
+            self.root, self.index, PLAN["raster_source_sha256"], invalid_raster))
+
+    def review_benchmarks(self):
+        measured, withheld, verdicts = benchmark_series(self.benchmark_dirs, self.jobs)
+        found = measured_support_gaps(self.benchmark_dirs)
+        for job_id, scenarios in {gap["job"]: gap["scenarios"] for gap in found}.items():
+            self.claim({f"{job_id}/{s}" for s in scenarios}, self.unsupported_cells)
+        self.gaps.extend(found)
+        for job_id in measured - {gap["job"] for gap in self.gaps}:
+            self.cover(job_id)
+        self.failed_measurements.update({name: reasons for name, reasons in withheld.items()
+                                         if name in self.planned - self.unsupported_cells})
+        self.over_budget_benchmarks.update(verdicts)
+        self.tile_tiers.update(recorded_tile_tiers(self.benchmark_dirs))
+
+    def review_feature(self, source):
+        self.cover(feature(self.root / source, self.jobs, invalid_measurements=self.failed_measurements,
+                           replay_workers=self.replay_workers, benchmarks=self.benchmark_dirs))
+
+    def review_raster(self, source):
+        requests = {}
+        self.add_raster_results(*raster(self.root / source, self.jobs, measurements=self.raster_measurements,
+                                        requests=requests))
+        self.measured_requests.update(requests)
+
+    def review_wms(self, source):
+        self.add_raster_results(*wms_replay(self.root / source, self.jobs, measurements=self.raster_measurements))
+
+    def add_raster_results(self, job_id, withheld):
+        self.cover(job_id)
+        self.failed_measurements.update(withheld)
+
+    def claim_feature(self, receipt, source, field):
         """Account for each scenario of a failed preflight under its own verdict."""
         def named(scenarios):
             return {f"{receipt['job']}/{s}" for s in scenarios}
 
         rest = receipt.get("untimed")
         if receipt["scenarios"] or not rest:
-            claim(named(receipt["scenarios"]), invalid_cells)
+            self.claim(named(receipt["scenarios"]), self.invalid_cells)
         for gap in receipt.get("unsupported", []):
-            claim(named(gap["scenarios"]), unsupported_cells)
-            gaps.append({"job": receipt["job"], **gap, "receipt": source})
+            self.claim(named(gap["scenarios"]), self.unsupported_cells)
+            self.gaps.append({"job": receipt["job"], **gap, "receipt": source})
         if rest and rest["scenarios"]:
-            claim(named(rest["scenarios"]), set())
-            untimed.update(dict.fromkeys(named(rest["scenarios"]), rest["reason"]))
-        invalid[field].append(receipt)
+            self.claim(named(rest["scenarios"]), set())
+            self.untimed.update(dict.fromkeys(named(rest["scenarios"]), rest["reason"]))
+        self.invalid[field].append(receipt)
 
-    def diagnostic(source, field):
-        path = root / source
-        if field == "invalid_feature":
-            claim_feature(invalid_feature(path, jobs, benchmarks=benchmark_dirs), source, field)
-            return
-        if field == "invalid_raster":
-            receipt = invalid_raster(path)
-            scenarios = [f"{name}/vu{v}" for name in receipt["failed"] for v in PLAN["raster"]["vus"]]
-        else:
-            receipt = support_gap(path, jobs, benchmarks=benchmark_dirs)
-            scenarios = receipt["scenarios"]
-        cells = {f"{receipt['job']}/{s}" for s in scenarios}
-        if field == "unsupported":
-            claim(cells, unsupported_cells)
-            gaps.append({**receipt, "receipt": source})
-        else:
-            claim(cells, invalid_cells)
-            invalid[field].append(receipt)
+    def review_fatal_feature(self):
+        sources = self.index["fatal_feature"]
+        receipt = fatal_feature([self.root / path for path in sources], self.jobs, benchmarks=self.benchmark_dirs)
+        self.claim_feature(receipt, sources, "fatal_feature")
 
-    def standard_calibrations():
-        excluded = {track for track, family in PLAN["benchmark"]["calibration_families"].items()
-                    if all(f"benchmark-{member}/{s}" in unsupported_cells for member in family
-                           for s in PLAN["benchmark"]["tracks"][member])}
-        for row in benchmark_calibration(root, index["benchmark_calibration"], excluded, measurements=benchmark_dirs):
-            failed_calibrations.append({"job": f"benchmark-{row['track']}", **row})
-
-    def raster_calibrations(field):
-        wms = field == "wms_calibration"
-        groups = index[field]
-        found = set()
-        for group in groups if isinstance(groups, list) else [groups]:
-            name, products, failed = raster_calibration(root, group, wms, measurements=raster_measurements)
-            cells = {f"{name}/{s}" for s in jobs[name]["scenarios"] if s.rsplit("/", 1)[0] in products}
-            require(cells and found.isdisjoint(cells), "empty or duplicated raster calibration")
-            found.update(cells)
-            failed_calibrations.extend({"job": name, **row} for row in failed)
-        prefixes = ("wms-fixed/", "wms-moving/") if wms else ("raster/",)
-        expected = {s for s in planned - unsupported_cells - invalid_cells if s.startswith(prefixes)}
-        require(found == expected, "missing or unexpected raster calibration rows")
-
-    required = {"benchmark", "feature", "raster", "wms_replay", "benchmark_calibration", "raster_calibration",
-                "wms_calibration"}
-    optional = {"unsupported", "fatal_feature", "supplemental_calibration", "feature_control", *invalid}
-    profile = {}
-    if "v2_ogc_work_mem_mib" in index:
-        mib = index["v2_ogc_work_mem_mib"]
-        require(type(mib) is int and mib == 16, "expected v2_ogc_work_mem_mib of 16")
-        require("feature_control" not in index, "tuned OGC cannot reuse legacy controls")
-        profile["v2_ogc_work_mem_mib"] = mib
-        jobs["feature-ogc-v2"] = {**jobs["feature-ogc-v2"], **profile}
-    require(required <= index.keys() <= required | optional | profile.keys() | {"release"}, "invalid or incomplete index keys")
-    for field in required | optional:
-        require(isinstance(index.get(field, []), (list, dict) if field == "raster_calibration" else list),
-                f"malformed {field} index")
-    benchmark_dirs = [root / name for name in index["benchmark"]]
-    checked_release = {}
-    if "release" in index:
-        check("release", lambda: checked_release.update(
-            release_evidence.verify(root, index, PLAN["raster_source_sha256"], invalid_raster)))
-    elif require_release:
-        issues.append("release pins required")
-    check("benchmark", series)
-    for path in index["feature"]:
-        check(f"feature {path}", lambda path=path: add(
-            feature(root / path, jobs, invalid_measurements=failed_measurements, replay_workers=replay_workers,
-                    benchmarks=benchmark_dirs)))
-    if profile and not any(name.startswith("feature-ogc-v2/") for name in covered):
-        issues.append("tuned work_mem requires the measured complex OGC campaign")
-    for name, runner in (("wms_replay", wms_replay), ("raster", raster)):
-        for path in index[name]:
-            check(f"{name} {path}", lambda path=path, runner=runner: raster_results(root / path, runner))
-    def fatal_diagnostics():
-        receipt = fatal_feature([root / path for path in index["fatal_feature"]], jobs, benchmarks=benchmark_dirs)
-        claim_feature(receipt, index["fatal_feature"], "fatal_feature")
-
-    invalid["fatal_feature"] = []
-    if "fatal_feature" in index:
-        check("fatal_feature", fatal_diagnostics)
-
-    def repeated_controls():
+    def review_repeated_controls(self):
         import feature_control_review
 
-        original, repeat = (root / name for name in index["feature_control"])
+        original, repeat = (self.root / name for name in self.index["feature_control"])
         require(original.resolve() != repeat.resolve(), "calibration repeat must be independent")
         review = feature_control_review.review(original, repeat)
         require(review["original"]["passed"] is False, "expected a failed original calibration")
         if review["repeat"]["passed"]:
-            require(repeat.resolve() in {(root / name).resolve() for name in index["feature"]},
+            require(repeat.resolve() in {(self.root / name).resolve() for name in self.index["feature"]},
                     "passing repeat needs its own measurements")
         else:
             require(review["repeat"]["passed"] is False, "missing calibration decision")
-            claim({f"feature-ogc-v2/{s}" for s in jobs["feature-ogc-v2"]["scenarios"]}, invalid_cells)
-        invalid["feature_control"] = review
+            self.claim({f"feature-ogc-v2/{s}" for s in self.jobs["feature-ogc-v2"]["scenarios"]}, self.invalid_cells)
+        self.invalid["feature_control"] = review
 
-    if "feature_control" in index:
-        check("feature_control", repeated_controls)
-    for field in sorted(optional - {"fatal_feature", "supplemental_calibration", "feature_control"}):
-        for path in index.get(field, []):
-            check(f"{field} {path}", lambda path=path, field=field: diagnostic(path, field))
-    check("benchmark_calibration", standard_calibrations)
-    for field in ("raster_calibration", "wms_calibration"):
-        check(field, lambda field=field: raster_calibrations(field))
-    supplemental = {"supplemental_qualified_cells": [], "supplemental_withheld_cells": [],
-                    "invalid_supplemental_calibrations": []}
-    if "supplemental_calibration" in index:
-        check("supplemental_calibration", lambda: supplemental.update(supplemental_controls(
-            root, index["supplemental_calibration"], jobs, covered, invalid_cells | unsupported_cells,
-            failed_measurements, measurements=raster_measurements)))
-    # A failed calibration never explains a missing measurement. Only withhold
-    # measured cells for the affected family (standard) or product (raster).
-    invalid_cells.update(failed_measurements)
-    for row in failed_calibrations:
-        if row["job"].startswith("benchmark-"):
-            family = PLAN["benchmark"]["calibration_families"][row["track"]]
-            prefixes = tuple(f"benchmark-{member}/" for member in family)
+    def review_diagnostic(self, source, field):
+        path = self.root / source
+        if field == "invalid_feature":
+            self.claim_feature(invalid_feature(path, self.jobs, benchmarks=self.benchmark_dirs), source, field)
+        elif field == "invalid_raster":
+            receipt = invalid_raster(path)
+            self.claim({f"{receipt['job']}/{name}/vu{v}" for name in receipt["failed"] for v in PLAN["raster"]["vus"]},
+                       self.invalid_cells)
+            self.invalid[field].append(receipt)
         else:
-            prefixes = (f"{row['job']}/{row['scenario']}/",)
-        invalid_cells.update(s for s in covered if s.startswith(prefixes))
-    covered.difference_update(invalid_cells)
-    unaccounted = planned - covered - unsupported_cells - invalid_cells - untimed.keys()
-    return {"complete": covered == planned and not issues, "accounted": not unaccounted and not issues,
-            "release": checked_release or None, "release_verified": bool(checked_release) and not unaccounted and not issues,
-            "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
-            "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
-            "untimed": dict(sorted(untimed.items())), "tile_cache_tiers": tile_tiers,
-            **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
-            "over_budget_benchmarks": over_budget_benchmarks,
-            "shared_raster_requests": shared_raster_requests(measured_requests),
-            "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}
+            receipt = support_gap(path, self.jobs, benchmarks=self.benchmark_dirs)
+            self.claim({f"{receipt['job']}/{s}" for s in receipt["scenarios"]}, self.unsupported_cells)
+            self.gaps.append({**receipt, "receipt": source})
+
+    def review_standard_calibrations(self):
+        excluded = {track for track, family in PLAN["benchmark"]["calibration_families"].items()
+                    if all(f"benchmark-{member}/{s}" in self.unsupported_cells for member in family
+                           for s in PLAN["benchmark"]["tracks"][member])}
+        for row in benchmark_calibration(self.root, self.index["benchmark_calibration"], excluded,
+                                         measurements=self.benchmark_dirs):
+            self.failed_calibrations.append({"job": f"benchmark-{row['track']}", **row})
+
+    def review_raster_calibrations(self, field):
+        wms = field == "wms_calibration"
+        groups = self.index[field]
+        found = set()
+        for group in groups if isinstance(groups, list) else [groups]:
+            name, products, failed = raster_calibration(self.root, group, wms, measurements=self.raster_measurements)
+            cells = {f"{name}/{s}" for s in self.jobs[name]["scenarios"] if s.rsplit("/", 1)[0] in products}
+            require(cells and found.isdisjoint(cells), "empty or duplicated raster calibration")
+            found.update(cells)
+            self.failed_calibrations.extend({"job": name, **row} for row in failed)
+        prefixes = ("wms-fixed/", "wms-moving/") if wms else ("raster/",)
+        expected = {s for s in self.planned - self.unsupported_cells - self.invalid_cells if s.startswith(prefixes)}
+        require(found == expected, "missing or unexpected raster calibration rows")
+
+    def review_supplemental_controls(self):
+        self.supplemental.update(supplemental_controls(
+            self.root, self.index["supplemental_calibration"], self.jobs, self.covered,
+            self.invalid_cells | self.unsupported_cells, self.failed_measurements, measurements=self.raster_measurements))
+
+    def withhold_invalid_cells(self):
+        """Withhold measured cells of a failed calibration: its family (standard) or its product (raster).
+
+        A failed calibration never explains a missing measurement.
+        """
+        self.invalid_cells.update(self.failed_measurements)
+        for row in self.failed_calibrations:
+            if row["job"].startswith("benchmark-"):
+                family = PLAN["benchmark"]["calibration_families"][row["track"]]
+                prefixes = tuple(f"benchmark-{member}/" for member in family)
+            else:
+                prefixes = (f"{row['job']}/{row['scenario']}/",)
+            self.invalid_cells.update(s for s in self.covered if s.startswith(prefixes))
+        self.covered.difference_update(self.invalid_cells)
+
+    def run(self, *, require_release):
+        """Diagnostics can only claim cells that no measurement covered. Calibrations need both."""
+        index = self.index
+        if "release" in index:
+            self.check("release", self.review_release)
+        elif require_release:
+            self.issues.append("release pins required")
+        self.check("benchmark", self.review_benchmarks)
+        for source in index["feature"]:
+            self.check(f"feature {source}", self.review_feature, source)
+        if self.profile and not any(name.startswith("feature-ogc-v2/") for name in self.covered):
+            self.issues.append("tuned work_mem requires the measured complex OGC campaign")
+        for field, action in (("wms_replay", self.review_wms), ("raster", self.review_raster)):
+            for source in index[field]:
+                self.check(f"{field} {source}", action, source)
+        for field, action in (("fatal_feature", self.review_fatal_feature),
+                              ("feature_control", self.review_repeated_controls)):
+            if field in index:
+                self.check(field, action)
+        for field in DIAGNOSTIC_FIELDS:
+            for source in index.get(field, []):
+                self.check(f"{field} {source}", self.review_diagnostic, source, field)
+        self.check("benchmark_calibration", self.review_standard_calibrations)
+        for field in ("raster_calibration", "wms_calibration"):
+            self.check(field, self.review_raster_calibrations, field)
+        if "supplemental_calibration" in index:
+            self.check("supplemental_calibration", self.review_supplemental_controls)
+        self.withhold_invalid_cells()
+
+    def verdict(self):
+        planned, covered, issues = self.planned, self.covered, self.issues
+        unaccounted = planned - covered - self.unsupported_cells - self.invalid_cells - self.untimed.keys()
+        accounted = not unaccounted and not issues
+        return {"complete": covered == planned and not issues, "accounted": accounted,
+                "release": self.release or None, "release_verified": bool(self.release) and accounted,
+                "planned": len(planned), "covered": len(covered), "missing": sorted(planned - covered),
+                "unaccounted": sorted(unaccounted), "unsupported": self.gaps,
+                "unsupported_cells": sorted(self.unsupported_cells),
+                "untimed": dict(sorted(self.untimed.items())), "tile_cache_tiers": self.tile_tiers,
+                **self.profile, **self.invalid, "invalid_cells": sorted(self.invalid_cells),
+                "invalid_measurements": self.failed_measurements,
+                "over_budget_benchmarks": self.over_budget_benchmarks,
+                "shared_raster_requests": shared_raster_requests(self.measured_requests),
+                "invalid_calibrations": self.failed_calibrations, **self.supplemental, "issues": issues}
+
+
+def verify(index_path, *, replay_workers=1, require_release=False):
+    index = unique_json(index_path.read_bytes(), "index")
+    require(isinstance(index, dict), "expected an index object")
+    review = CampaignReview(index_path.parent, index, replay_workers=replay_workers)
+    review.run(require_release=require_release)
+    return review.verdict()
 
 
 def main(argv=None):

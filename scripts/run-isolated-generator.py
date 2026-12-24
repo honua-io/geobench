@@ -16,7 +16,8 @@ from feature_calibration import (
     verify_distinct_generator,
 )
 from feature_contract import DEFAULT_VALIDATION_SAMPLE_RATE, generator_budget
-from feature_evidence import HOST_MEASUREMENT_LOCK, summarize
+from feature_evidence import HOST_MEASUREMENT_LOCK
+from feature_samples import summarize
 
 
 def load_runner():

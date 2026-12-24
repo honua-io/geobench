@@ -59,8 +59,6 @@ from feature_evidence import (
     mixed_validation_offset,
     record_invalid_windows,
     report,
-    summarize,  # noqa: F401 - Re-exported for the bbox follow-up scripts.
-    summarize_phase,
     summarize_window,
 )
 from feature_geoserver import geoserver_sorting
@@ -84,6 +82,10 @@ from feature_runtime import (
     read_process_file,
     sql,
     validate_ogc_work_mem,
+)
+from feature_samples import (
+    summarize,  # noqa: F401 - Re-exported for the bbox follow-up scripts.
+    summarize_phase,
 )
 from feature_sql_evidence import (
     record_source_oids,

@@ -17,11 +17,15 @@ from plugin_fixture import plugin_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import feature_contract
 import feature_evidence as evidence
 import full_suite
+import full_suite_failures
+import full_suite_plan
+import full_suite_preflight
 import paired_features
-from geoserver_logging import expected_logging
 from feature_contract import DRAIN_SECONDS, MODES, fingerprint
+from geoserver_logging import expected_logging
 
 RUNNER = runpy.run_path(str(ROOT / "scripts" / "run-feature-campaign.py"))
 
@@ -54,7 +58,7 @@ class FeatureReplayFixture:
         self.folder = self.directory / "pair1-honua"
         self.folder.mkdir()
         corpus = json.loads((ROOT / "config" / f"feature-corpus-{key}.json").read_text())
-        corpus = full_suite.protocol_corpus(corpus, protocol)
+        corpus = feature_contract.protocol_corpus(corpus, protocol)
         self.plan = {"mode": "comparison", **MODES["comparison"], "protocol": protocol, "corpus_key": key,
                      "isolated_generator": {"sut_host": "sut"}, "corpus": corpus, "compression": "identity",
                      "validation_sample_rate": 100, "scenarios": [self.mixed, corpus["requests"][0]["id"]]}
@@ -125,7 +129,7 @@ class V1ReplayTests(FeatureReplayFixture, unittest.TestCase):
         return evidence.replay_recorded_attempt(self.directory, self.plan, self.attempt)
 
     def test_full_suite_checks_the_v1_endpoint_and_enables_window_replay(self):
-        job = full_suite.feature_job("ogc", "v1")
+        job = full_suite_plan.feature_job("ogc", "v1")
         job["scenarios"] = {key: 10 for key in self.plan["scenarios"]}
         self.plan.update(order=[["honua"]], calibration={group: [] for group in paired_features.GROUPS})
         report = {"publishable": True, "publication_failures": []}
@@ -213,17 +217,17 @@ class GsrReplayTests(FeatureReplayFixture, unittest.TestCase):
         self.setup_workload("gsr", "v1")
         corpus = self.plan["corpus"]
         config = full_suite.load(self.folder / "preflight-input.json")
-        original = full_suite.gsr_oracle(self.folder, False, config)
+        original = full_suite_failures.gsr_oracle(self.folder, False, config)
         probe = next(r for r in config["requests"] if "boundary_id" in r)
         spec = next(r for r in corpus["requests"] if "boundary_id" in r)
 
         def geoserver_oracle():
             for request in config["requests"] + config["preflight_requests"]:
-                request["url"] = full_suite.request_url(
+                request["url"] = feature_contract.request_url(
                     "geoserver", "gsr", request, "http://sut:8090", corpus["limit"], corpus)
             write(self.folder / "oracle.json", config)
-            full_suite.preflight_query(corpus, "geoserver", "gsr", probe, spec, None, 0)
-            return full_suite.gsr_oracle(self.folder, False, config)
+            full_suite_preflight.preflight_query(corpus, "geoserver", "gsr", probe, spec, None, 0)
+            return full_suite_failures.gsr_oracle(self.folder, False, config)
 
         self.assertEqual(geoserver_oracle(), original)
         x, y = probe["bbox"][:2]
@@ -233,7 +237,7 @@ class GsrReplayTests(FeatureReplayFixture, unittest.TestCase):
 
     def test_measured_gsr_checks_fixture_streams_and_raw_preflight_logs(self):
         self.setup_workload("gsr", "v1")
-        job = full_suite.feature_job("gsr", "v1")
+        job = full_suite_plan.feature_job("gsr", "v1")
         job["scenarios"] = {key: 10 for key in self.plan["scenarios"]}
         self.plan.update(order=[["honua"]], calibration={group: [] for group in paired_features.GROUPS})
         report = {"publishable": True, "publication_failures": []}
@@ -331,7 +335,7 @@ class RecordWindowTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
-        self.job = full_suite.feature_job("ogc", "v2")
+        self.job = full_suite_plan.feature_job("ogc", "v2")
         corpus = json.loads((ROOT / "config" / "feature-corpus-v2.json").read_text())
         self.plan = {
             "mode": "comparison", **MODES["comparison"], "record_invalid_windows": True,
@@ -687,7 +691,7 @@ class RecordWindowTests(unittest.TestCase):
         self.assertTrue(evidence.record_invalid_windows(self.plan))
         self.assertIn("--record-invalid-windows", self.job["argv"])
         for protocol, corpus in (("gsr", "v2"), ("ogc", "v1")):
-            self.assertNotIn("--record-invalid-windows", full_suite.feature_job(protocol, corpus)["argv"])
+            self.assertNotIn("--record-invalid-windows", full_suite_plan.feature_job(protocol, corpus)["argv"])
         for field, value in {
             "record_invalid_windows": False, "isolated_generator": None, "servers": ["honua"],
             "corpus_key": "v1", "protocol": "gsr", "smoke": True, "reuse_fixture": True,

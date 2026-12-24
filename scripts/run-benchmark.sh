@@ -144,6 +144,11 @@ fi
 GEOSERVER_EXTRA_JAVA_OPTS="$(python3 "${SCRIPT_DIR}/geoserver_options.py")"
 export GEOSERVER_EXTRA_JAVA_OPTS
 
+if [[ " ${SERVERS[*]} " == *" honua "* ]]; then
+  COMPOSE_FILE="$(python3 "${SCRIPT_DIR}/honua_key_provider.py")"
+  export COMPOSE_FILE
+fi
+
 case " ${TESTS[*]} " in
   *" wmts "*|*" mvt-tiles "*)
     export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}config/docker-compose.tiles.yml"
@@ -282,6 +287,13 @@ write_diagnostics_marker() {
     -c "select 'geobench_diagnostics_${marker}:$(date -Iseconds)';" >/dev/null 2>&1 || true
 }
 
+get_server_service() {
+  case "$1" in
+    qgis) echo "qgis-server" ;;
+    *)    echo "$1" ;;
+  esac
+}
+
 write_diagnostics_artifacts() {
   local server="$1"
 
@@ -293,10 +305,8 @@ write_diagnostics_artifacts() {
   diag_dir="$(diagnostics_dir_for_server "${server}")"
   mkdir -p "${diag_dir}"
 
-  local server_service="${server}"
-  if [ "${server}" = "qgis" ]; then
-    server_service="qgis-server"
-  fi
+  local server_service
+  server_service="$(get_server_service "${server}")"
 
   # Inspect before Compose removes the container, including servers that have exited.
   local container_id state
@@ -610,6 +620,18 @@ validate_cache_policy() {
   exit 1
 }
 
+server_has_exited() {
+  [ -n "$(docker compose --profile "$1" ps --all --status exited --quiet "$(get_server_service "$1")")" ]
+}
+
+print_server_failure() {
+  local service
+  service="$(get_server_service "$1")"
+  docker compose --profile "$1" ps --all "${service}" || true
+  echo "  Last log lines of ${service}:"
+  docker compose --profile "$1" logs --no-color --no-log-prefix --tail 60 "${service}" 2>&1 | sed 's/^/    /' || true
+}
+
 wait_for_server() {
   local server="$1"
   local max_wait=300
@@ -620,10 +642,14 @@ wait_for_server() {
       echo "  ${server} ready (${elapsed}s)"
       return 0
     fi
+    if server_has_exited "${server}"; then
+      break
+    fi
     sleep 5
     elapsed=$((elapsed + 5))
   done
-  echo "  ERROR: ${server} not ready after ${max_wait}s"
+  echo "  ERROR: ${server} not ready after ${elapsed}s"
+  print_server_failure "${server}"
   return 1
 }
 
@@ -731,206 +757,7 @@ write_run_metadata() {
   GEOBENCH_QGIS_IMAGE="${QGIS_IMAGE:-qgis/qgis-server:3.38}" \
   GEOBENCH_POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}" \
   GEOBENCH_K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}" \
-  PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${output_path}" <<'PY2'
-from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON, tile_cache_tiers
-from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
-from geoserver_logging import PROFILE as GEOSERVER_LOGGING_PROFILE
-from point_query_evidence import query_env
-from table_total_evidence import page_offsets, requested_policies
-import json
-import os
-import secrets
-import sys
-
-output_path = sys.argv[1]
-default_cache_tier = os.environ.get("GEOBENCH_CACHE_TIER_DEFAULT", "baseline")
-reuse_table_totals = os.environ["HONUA_REUSE_TABLE_TOTALS"] == "true"
-wmts_cache_tier = os.environ.get("GEOBENCH_WMTS_CACHE_TIER", "native_tile_delivery")
-wmts_cache_policy = os.environ.get("GEOBENCH_WMTS_CACHE_POLICY", "warm")
-default_concurrent_workloads = ["bbox", "equality", "range", "like"]
-default_concurrent_mix = {
-    "bbox": 0.40,
-    "equality": 0.30,
-    "range": 0.20,
-    "like": 0.10,
-}
-
-
-def csv_values(name, default):
-    raw = os.environ.get(name, default)
-    return [part.strip() for part in raw.split(",") if part.strip()]
-
-
-def env_bool(name, default=False):
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def duration_seconds(value, default):
-    raw = os.environ.get(value, default)
-    text = str(raw).strip().lower()
-    if text.endswith("ms"):
-        return float(text[:-2]) / 1000.0
-    if text.endswith("s"):
-        return float(text[:-1])
-    if text.endswith("m"):
-        return float(text[:-1]) * 60.0
-    if text.endswith("h"):
-        return float(text[:-1]) * 3600.0
-    return float(text)
-
-
-TEST_PROFILES = {
-    "attribute-filter": ("ATTRIBUTE_FILTER_DURATION", "120s", "ATTRIBUTE_FILTER_WARMUP", "60s", "ATTRIBUTE_FILTER_VUS", "10", "ATTRIBUTE_FILTER_SCENARIOS", "equality,range,like"),
-    "spatial-bbox": ("SPATIAL_BBOX_DURATION", "120s", "SPATIAL_BBOX_WARMUP", "60s", "SPATIAL_BBOX_VUS", "10", "SPATIAL_BBOX_SCENARIOS", "small,medium,large"),
-    "concurrent": ("CONCURRENT_DURATION", "120s", "CONCURRENT_WARMUP", "60s", None, None, None, None),
-    "pagination": ("PAGINATION_DURATION", "120s", "PAGINATION_WARMUP", "60s", "PAGINATION_VUS", "10", "PAGINATION_SCENARIOS", "shallow,medium,deep"),
-    "wfs-getfeature": ("WFS_GETFEATURE_DURATION", "120s", "WFS_GETFEATURE_WARMUP", "60s", "WFS_GETFEATURE_VUS", "10", "WFS_GETFEATURE_SCENARIOS", "base,small,medium,large"),
-    "wfs-filtered": ("WFS_FILTERED_DURATION", "120s", "WFS_FILTERED_WARMUP", "60s", "WFS_FILTERED_VUS", "10", "WFS_FILTERED_SCENARIOS", "equality,range,like"),
-    "wms-getmap": ("WMS_GETMAP_DURATION", "120s", "WMS_GETMAP_WARMUP", "60s", "WMS_GETMAP_VUS", "10", "WMS_GETMAP_SCENARIOS", "small,medium,large"),
-    "wms-reprojection": ("WMS_REPROJECTION_DURATION", "120s", "WMS_REPROJECTION_WARMUP", "60s", "WMS_REPROJECTION_VUS", "10", "WMS_REPROJECTION_SCENARIOS", "small,medium,large"),
-    "wms-getfeatureinfo": ("WMS_GETFEATUREINFO_DURATION", "120s", "WMS_GETFEATUREINFO_WARMUP", "60s", "WMS_GETFEATUREINFO_VUS", "10", "WMS_GETFEATUREINFO_SCENARIOS", "small,medium,large"),
-    "wms-filtered": ("WMS_FILTERED_DURATION", "120s", "WMS_FILTERED_WARMUP", "60s", "WMS_FILTERED_VUS", "10", "WMS_FILTERED_SCENARIOS", "equality,range,like"),
-    "wmts": ("WMTS_DURATION", "120s", "WMTS_WARMUP", "60s", "WMTS_VUS", "10", "WMTS_SCENARIOS", "z0,z1,z2"),
-    "wcs": ("WCS_DURATION", "120s", "WCS_WARMUP", "60s", "WCS_VUS", "10", "WCS_SCENARIOS", "small,medium,large"),
-    "geoservices-query": ("GEOSERVICES_QUERY_DURATION", "120s", "GEOSERVICES_QUERY_WARMUP", "60s", "GEOSERVICES_QUERY_VUS", "10", "GEOSERVICES_QUERY_SCENARIOS", "small,medium,large"),
-    "geoservices-query-diagnostics": ("GEOSERVICES_DIAG_DURATION", "20s", "GEOSERVICES_DIAG_WARMUP", "15s", None, None, "GEOSERVICES_DIAG_VARIANTS", "medium-full-1vu,medium-full-10vu,medium-attrs-10vu,medium-geom-oid-10vu,large-full-1vu,large-full-10vu,large-attrs-10vu,large-geom-oid-10vu"),
-    "geoservices-export": ("GEOSERVICES_EXPORT_DURATION", "120s", "GEOSERVICES_EXPORT_WARMUP", "60s", "GEOSERVICES_EXPORT_VUS", "10", "GEOSERVICES_EXPORT_SCENARIOS", "small,medium,large"),
-    "geoservices-identify": ("GEOSERVICES_IDENTIFY_DURATION", "120s", "GEOSERVICES_IDENTIFY_WARMUP", "60s", "GEOSERVICES_IDENTIFY_VUS", "10", "GEOSERVICES_IDENTIFY_SCENARIOS", "small,medium,large"),
-    "geoservices-pbf": ("GEOSERVICES_PBF_DURATION", "120s", "GEOSERVICES_PBF_WARMUP", "60s", "GEOSERVICES_PBF_VUS", "10", "GEOSERVICES_PBF_SCENARIOS", "small,medium,large,page1000"),
-    "mvt-tiles": ("MVT_DURATION", "120s", "MVT_WARMUP", "60s", "MVT_VUS", "10", "MVT_SCENARIOS", "z4,z8,z12,z14"),
-    "cog-export": ("COG_EXPORT_DURATION", "120s", "COG_EXPORT_WARMUP", "60s", "COG_EXPORT_VUS", "10", "COG_EXPORT_SCENARIOS", "small,medium,large,hd512"),
-    "mixed-read-write": ("MIXED_RW_DURATION", "120s", "MIXED_RW_WARMUP", "30s", None, None, None, None),
-    "rbac-rls": ("RBAC_RLS_DURATION", "120s", "RBAC_RLS_WARMUP", "30s", "RBAC_RLS_VUS", "10", None, None),
-}
-
-# These tracks always run every scenario.
-FIXED_SCENARIOS = {"mixed-read-write": ["read", "write"], "rbac-rls": ["rbac_rls"]}
-
-tests = os.environ.get("GEOBENCH_TESTS", "").split()
-test_metadata = {}
-for test in tests:
-    entry = {
-        "cache_tier": (wmts_cache_tier if test == "wmts" else
-                       "native_tile_delivery" if test == "mvt-tiles" else default_cache_tier),
-    }
-    if reuse_table_totals and entry["cache_tier"] == CACHE_ASSISTED:
-        entry["cache_tier_reason"] = REMEMBERED_TOTALS_REASON
-    profile = TEST_PROFILES.get(test)
-    if profile:
-        duration_env, duration_default, warmup_env, warmup_default, vus_env, vus_default, scenarios_env, scenarios_default = profile
-        entry["scenario_duration_seconds"] = duration_seconds(duration_env, duration_default)
-        entry["warmup_duration_seconds"] = duration_seconds(warmup_env, warmup_default)
-        if vus_env:
-            entry["vus"] = int(os.environ.get(vus_env, vus_default))
-        if scenarios_env:
-            entry["selected_scenarios"] = csv_values(scenarios_env, scenarios_default)
-        elif test in FIXED_SCENARIOS:
-            entry["selected_scenarios"] = FIXED_SCENARIOS[test]
-    if test == "pagination":
-        entry["page_offsets"] = page_offsets(entry["selected_scenarios"], os.environ)
-    if test in ("wcs", "cog-export"):
-        entry["postgis_log_min_duration_statement"] = os.environ.get("POSTGIS_LOG_MIN_DURATION_STATEMENT") or "-1"
-        entry["window_mode"] = os.environ["RASTER_WINDOW_MODE"]
-        entry["per_product_warmup"] = True
-        entry["separate_drain"] = True
-        entry["timeout_seconds"] = int(os.environ.get("RASTER_TIMEOUT_SECONDS") or "60")
-    if test == "wms-filtered":
-        entry["filter_encoding"] = os.environ.get("WMS_FILTERED_ENCODING", "xml")
-    if test == "geoservices-query-diagnostics":
-        entry["id_field_by_server"] = {
-            server: os.environ.get("GEOSERVICES_DIAG_ID_FIELD") or ("id" if server == "honua" else "objectid")
-            for server in os.environ.get("GEOBENCH_SERVERS", "").split()
-        }
-    if test in ("wmts", "mvt-tiles"):
-        entry["server_cache_tiers"] = tile_cache_tiers(test)
-    if test == "wmts":
-        entry["wmts_cache_policy"] = wmts_cache_policy
-    if test == "concurrent":
-        selected_workloads = csv_values("GEOBENCH_CONCURRENT_WORKLOADS", "bbox,equality,range,like")
-        selected_levels = csv_values("GEOBENCH_CONCURRENT_LEVELS", "1,10,50,100")
-        if selected_workloads == default_concurrent_workloads:
-            workload_mix = default_concurrent_mix
-            workload_profile = "canonical_mixed"
-        else:
-            share = round(1 / len(selected_workloads), 6) if selected_workloads else 0
-            workload_mix = {workload: share for workload in selected_workloads}
-            workload_profile = "focused"
-        entry["concurrent_levels"] = selected_levels
-        entry["concurrent_workloads"] = selected_workloads
-        entry["concurrent_workload_profile"] = workload_profile
-        entry["concurrent_mix"] = workload_mix
-    if controls := query_env(test):
-        entry["point_query_env"] = {name: os.environ.get(name) for name in controls}
-    test_metadata[test] = entry
-
-# A resumed run keeps its nonce, so its receipts stay valid until they are replaced.
-run_nonce = None
-if os.path.exists(output_path):
-    with open(output_path) as f:
-        run_nonce = json.load(f).get("run_nonce")
-
-metadata = {
-    "run_nonce": run_nonce or secrets.token_hex(16),
-    "servers": os.environ.get("GEOBENCH_SERVERS", "").split(),
-    BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
-    "runs": int(os.environ.get("GEOBENCH_RUNS", "0")),
-    "audit_shapes": int(os.environ.get("GEOBENCH_AUDIT_SHAPES", "0")),
-    "default_cache_tier": default_cache_tier,
-    "wmts_cache_policy": wmts_cache_policy,
-    "bbox_tolerance_deg": float(os.environ.get("GEOBENCH_BBOX_TOLERANCE_DEG", "0.0001")),
-    "measurement_policy": {
-        "response_body_policy": "k6 discards default bodies; measured feature requests set responseType=text so checks can validate payload semantics",
-        "spatial_bbox_semantics": "viewport_windowing",
-        "spatial_response_caching_default": False,
-        "concurrent_mix": default_concurrent_mix,
-    },
-    "server_images": {
-        "honua": os.environ.get("GEOBENCH_HONUA_IMAGE", "ghcr.io/honua-io/honua-server:nightly-aot"),
-        "geoserver": os.environ.get("GEOBENCH_GEOSERVER_IMAGE", "docker.osgeo.org/geoserver:3.0.1"),
-        "qgis": os.environ.get("GEOBENCH_QGIS_IMAGE", "qgis/qgis-server:3.38"),
-        "postgis": os.environ.get("GEOBENCH_POSTGIS_IMAGE", "postgis/postgis:17-3.5"),
-        "k6": os.environ.get("GEOBENCH_K6_IMAGE", "grafana/k6:0.54.0"),
-    },
-    "server_tuning": {
-        "honua": {
-            "max_concurrent_queries": int(os.environ.get("GEOBENCH_HONUA_MAX_CONCURRENT_QUERIES", "6")),
-            "max_connection_pool_size": int(os.environ.get("GEOBENCH_HONUA_MAX_CONNECTION_POOL_SIZE", "6")),
-            "min_connection_pool_size": int(os.environ.get("GEOBENCH_HONUA_MIN_CONNECTION_POOL_SIZE", "3")),
-            "adaptive_admission_enabled": env_bool("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_ENABLED"),
-            "adaptive_admission_min_target": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_MIN_TARGET", "3")),
-            "adaptive_admission_max_target": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_MAX_TARGET", "6")),
-            "adaptive_admission_initial_target": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_INITIAL_TARGET", "6")),
-            "adaptive_admission_target_duration_ms": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_TARGET_DURATION_MS", "100")),
-            "adaptive_admission_update_interval_ms": int(os.environ.get("GEOBENCH_HONUA_ADAPTIVE_ADMISSION_UPDATE_INTERVAL_MS", "1000")),
-            "response_caching_enabled": False,
-            "reuse_table_totals": reuse_table_totals,
-            "rate_limiting_enabled": False,
-            **requested_policies(os.environ),
-        },
-        "geoserver": {
-            "logging_profile": GEOSERVER_LOGGING_PROFILE,
-            "gsr_enabled": env_bool("GEOBENCH_GEOSERVER_GSR_ENABLED"),
-            "max_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_CONNECTIONS", "6")),
-            "min_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MIN_CONNECTIONS", "3")),
-            "prepared_statements": env_bool("GEOBENCH_GEOSERVER_PREPARED_STATEMENTS", True),
-            "max_open_prepared_statements": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS", "50")),
-            "extra_java_opts": os.environ["GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS"],
-        },
-    },
-    "tests": test_metadata,
-}
-
-if os.environ.get("GEOBENCH_GENERATOR_HOST"):
-    metadata["load_generator"] = json.loads(os.environ["GEOBENCH_GENERATOR_METADATA"])
-elif os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST"):
-    metadata["load_generator"] = {"mode": "ssh", "receipt_glob": "generators/*-run*.json"}
-
-with open(output_path, "w") as f:
-    json.dump(metadata, f, indent=2)
-PY2
+  python3 "${SCRIPT_DIR}/run_metadata.py" "${output_path}"
 }
 
 copy_system_cards() {

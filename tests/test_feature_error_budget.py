@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 import feature_evidence as evidence
+import feature_samples
 import test_feature_windows as windows
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
 from feature_contract import MODES
@@ -53,7 +54,7 @@ class FeatureErrorBudgetTests(unittest.TestCase):
     def window(self, body, phase="measurement", plan=None):
         path = self.folder / "points.jsonl"
         path.write_text(body)
-        return evidence.summarize_phase(path, plan or self.plan, "equality", phase)
+        return feature_samples.summarize_phase(path, plan or self.plan, "equality", phase)
 
     def test_explicit_errors_leave_throughput_and_latency_to_successes(self):
         row = self.window(stream("measurement", valid=1999, explicit=1))

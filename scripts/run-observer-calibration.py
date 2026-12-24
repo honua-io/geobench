@@ -25,13 +25,12 @@ from feature_calibration import (
     verify_distinct_generator,
 )
 from feature_evidence import (
-    artifact_matches,
     balanced_calibration,
     calibration_sample_failures,
     geoserver_logging_failures,
-    summarize,
 )
 from feature_runtime import Observer
+from feature_samples import artifact_matches, summarize
 
 
 def load_runner():

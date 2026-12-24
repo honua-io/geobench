@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_suite as suite
+import full_suite_plan
 import full_suite_report as report
 from feature_runtime import validate_ogc_work_mem
 
@@ -46,7 +47,7 @@ class WorkMemoryProfileTests(unittest.TestCase):
 
     def test_index_and_campaign_must_agree_before_replay(self):
         for tuned in (True, False):
-            job = suite.feature_job("ogc", "v2")
+            job = full_suite_plan.feature_job("ogc", "v2")
             if not tuned:
                 job["v2_ogc_work_mem_mib"] = 16
             with patch.object(suite, "feature_plan", return_value=self.plan(tuned)), \
@@ -54,7 +55,7 @@ class WorkMemoryProfileTests(unittest.TestCase):
                 suite.feature(Path("campaign"), {job["id"]: job})
 
     def test_tuned_profile_is_visible_on_withheld_rows_and_only_in_complex_ogc(self):
-        jobs = [suite.feature_job("ogc", corpus) for corpus in ("v1", "v2")]
+        jobs = [full_suite_plan.feature_job("ogc", corpus) for corpus in ("v1", "v2")]
         cells = [f"{j['id']}/{s}" for j in jobs for s in j["scenarios"]]
         coverage = {"accounted": True, "complete": False, "planned": len(cells), "covered": 0,
                     "unsupported_cells": [], "invalid_cells": cells, "issues": [], "unaccounted": [],

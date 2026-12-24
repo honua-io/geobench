@@ -9,17 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import CACHE_ASSISTED_PROFILES, HONUA_PROFILES
 from feature_evidence import report
 from feature_sql_evidence import (
-    COUNTING_COLUMNS,
-    EXACT_TOTAL_SEEK_PAGE,
-    GUARDED_SEEK_PAGE,
-    HONUA_SEEK_PAGE,
-    executed_statements,
+    record_source_oids,
     source_trace_options,
     validate_source_trace,
-    may_use_kept_total,
-    record_source_oids,
-    whole_table_count,
 )
+from honua_page_sql import EXACT_TOTAL_SEEK_PAGE, GUARDED_SEEK_PAGE, HONUA_SEEK_PAGE
+from honua_table_totals import COUNTING_COLUMNS, may_use_kept_total, whole_table_count
+from postgres_statement_log import executed_statements
 
 
 def execution(sql, phase='execute <unnamed>'):
@@ -36,6 +32,14 @@ NATIVE_COLUMNS = ''.join(f', "{name}" AS __honua_native_attribute_{index}' for i
 # The captured outer columns, whose attributes bind the first eleven parameters.
 PROJECTION = ' '.join(SEEK_PAGE.split()).partition(' AS attributes, ')[0] + ' AS attributes, page_source.__honua_matched_total' + NATIVE_COLUMNS
 EXACT_SEEK = PROJECTION + ' ' + re.sub(r'\$(\d)', lambda match: f'${int(match[1]) + 11}', ' '.join(EXACT_TOTAL_SEEK_PAGE.split()))
+SUMMED_ORDINATES = (
+    '"id"::bigint AS objectid, ST_AsBinary(CASE WHEN COALESCE((ST_3DPerimeter("geom"::geometry) + '
+    'ST_3DLength("geom"::geometry) + ST_XMin("geom"::geometry) + ST_XMax("geom"::geometry) + '
+    'ST_YMin("geom"::geometry) + ST_YMax("geom"::geometry) + ST_ZMin("geom"::geometry) + ST_ZMax("geom"::geometry) + '
+    "CASE ST_GeometryType(\"geom\"::geometry) WHEN 'ST_Point' THEN ST_X(\"geom\"::geometry) + ST_Y(\"geom\"::geometry) + "
+    'COALESCE(ST_Z("geom"::geometry), 0) + COALESCE(ST_M("geom"::geometry), 0) '
+    "WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid(\"geom\"::geometry)) + ST_Y(ST_Centroid(\"geom\"::geometry)) "
+    'ELSE 0 END) * 0, 0) = 0 THEN "geom"::geometry END)')
 
 
 class ManifestSourceEvidenceTests(unittest.TestCase):
@@ -498,6 +502,19 @@ class RememberedTotalTests(unittest.TestCase):
                     with self.subTest(shape=name, replacement=replacement):
                         self.assertIn(original, statement)
                         self.assert_rejected(statement.replace(original, replacement, 1))
+
+    def test_summed_ordinate_geometry_is_accepted_only_as_captured(self):
+        _, separator, rest = without_memo(OFFSET_PAGE).partition(' AS geometry,')
+        summed = f'SELECT {SUMMED_ORDINATES}{separator}{rest}'
+        validate_source_trace(logged(summed), REUSE)
+        for original, replacement in (
+            (') * 0, 0) = 0', ') * 0, 0) >= 0'), ('+ ST_ZMax("geom"::geometry)', ''),
+            ('THEN "geom"::geometry END', 'THEN ST_Simplify("geom"::geometry, 1) END'),
+            ('"id"::bigint AS objectid', '"id"::bigint + 1 AS objectid'),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assertIn(original, summed)
+                self.assert_rejected(summed.replace(original, replacement, 1))
 
     def test_no_source_read_may_call_a_function_of_another_schema(self):
         for call in ('honua.cached_total($3)', '"honua"."cached_total"()'):

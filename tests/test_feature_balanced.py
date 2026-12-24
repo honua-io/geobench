@@ -20,7 +20,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import feature_control_review as review
 import feature_evidence as evidence
+import feature_samples
 import full_suite
+import full_suite_plan
 import paired_features as paired
 from feature_contract import MODES, fingerprint
 
@@ -58,7 +60,7 @@ class RotatingControls(unittest.TestCase):
             "corpus": json.loads((ROOT / "config/feature-corpus-v2.json").read_text()),
             "reuse_fixture": False, "compression": "identity", "number_matched_policy": "Exact",
             "validation_sample_rate": 100, "binding": "test",
-            "scenarios": list(full_suite.feature_job("ogc", "v2")["scenarios"]),
+            "scenarios": list(full_suite_plan.feature_job("ogc", "v2")["scenarios"]),
             "images": {"k6": {"reference": "k6", "id": "abc"}}, "generator_budget": {"cpus": 8},
             "host_identity": {"node": "sut"}, "order": paired.ORDER, "harness": {"content": "abc"},
         }
@@ -71,7 +73,7 @@ class RotatingControls(unittest.TestCase):
     def use_v1(self):
         self.plan.pop("record_invalid_windows")
         self.plan.update(corpus_key="v1", corpus=json.loads((ROOT / "config/feature-corpus-v1.json").read_text()),
-                         scenarios=list(full_suite.feature_job("ogc", "v1")["scenarios"]),
+                         scenarios=list(full_suite_plan.feature_job("ogc", "v1")["scenarios"]),
                          isolated_generator={"sut_host": "sut"})
         paired.write(self.directory / "campaign.json", self.plan)
 
@@ -121,7 +123,7 @@ class RotatingControls(unittest.TestCase):
         return config
 
     def test_measurements_reconstruct_both_servers_preflights_in_every_pair(self):
-        job = full_suite.feature_job("ogc", "v2")
+        job = full_suite_plan.feature_job("ogc", "v2")
         self.plan["isolated_generator"]["sut_host"] = "sut"
         self.plan["calibration"] = {group: [] for group in paired.GROUPS}
         attempts = []
@@ -411,7 +413,7 @@ assert.deepEqual(selected, Array.from({length:12}, (_, i)=>100 * i + (mixed ? (i
                 subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                                check=True, text=True, input=json.dumps(config), stdout=points)
             slots = config["mixed"] if scenario == "mixed" else [scenario]
-            result = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots,
+            result = feature_samples.summarize(raw, 120, window_requests=set(slots), validation_slots=slots,
                                         validation_offset=offset)
             self.assertEqual(result["failures"], [])
             self.assertEqual(result["counts"]["validated_full"], 11 if offset else 12)
@@ -421,15 +423,15 @@ assert.deepEqual(selected, Array.from({length:12}, (_, i)=>100 * i + (mixed ? (i
                 self.assertNotIn("full_validation_counts", result)
             if offset:
                 with self.assertRaisesRegex(ValueError, "sample differs"):
-                    evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+                    feature_samples.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
 
     def test_full_validation_includes_draining_requests(self):
         slots = self.plan["corpus"]["mixed"]
         points = list(stream(slots, 203, "measurement", 100, drain_last=True))
         raw = self.directory / "raw.jsonl"
         raw.write_text("\n".join(points))
-        summary = evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+        summary = feature_samples.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
         self.assertEqual(summary["counts"]["validated_full"], 2)
         raw.write_text("\n".join(points[:-1]))
         with self.assertRaisesRegex(ValueError, "sample differs"):
-            evidence.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)
+            feature_samples.summarize(raw, 120, window_requests=set(slots), validation_slots=slots)

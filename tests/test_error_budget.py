@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import run_metadata
 import table_total_evidence
 from error_bound import error_bound, lead_survives, leads
 from error_budget import (
@@ -422,10 +423,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(("competitor-unsupported", None), (row["status"], row["winner"]))
 
     def test_the_fixed_scenarios_of_a_track_are_scheduled(self):
-        script = (ROOT / "scripts/run-benchmark.sh").read_text()
-        fixed = ast.literal_eval(re.search(r"FIXED_SCENARIOS = (\{.*\})", script)[1])
         self.assertEqual({track: [scenario["id"] for scenario in REPORT["TEST_DEFINITIONS"][track]["scenarios"]]
-                          for track in ("mixed-read-write", "rbac-rls")}, fixed)
+                          for track in ("mixed-read-write", "rbac-rls")}, run_metadata.FIXED_SCENARIOS)
 
     def test_a_failure_without_errors_cannot_relabel_a_loss(self):
         report, _, folder = self.report()

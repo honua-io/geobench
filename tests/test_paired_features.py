@@ -13,8 +13,8 @@ from plugin_fixture import plugin_receipt, seal_plugins
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import geoserver_plugins
 import paired_features as paired
-from feature_evidence import artifact_matches
 from feature_runtime import local_observer_placement
+from feature_samples import artifact_matches
 
 
 def point(metric, value):

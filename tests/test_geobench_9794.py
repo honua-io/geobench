@@ -17,7 +17,8 @@ from feature_contract import (
     GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS,
     validation_sample_rate,
 )
-from feature_evidence import report, summarize
+from feature_evidence import report
+from feature_samples import summarize
 from feature_sql_evidence import validate_source_trace
 from geoserver_options import with_lookup_options
 

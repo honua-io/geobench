@@ -42,9 +42,11 @@ class HonuaRuntimeTests(unittest.TestCase):
         scripts.mkdir()
         harness = scripts / "measure-cold-start.sh"
         harness.write_bytes((Path(runtime.__file__).parent / harness.name).read_bytes())
+        (scripts / "honua_key_provider.py").write_text("print('base.yml:keys.yml')")
         docker = root / "docker"
         docker.write_text("""#!/bin/sh
 echo "$COMPOSE_PROJECT_NAME" >> projects
+echo "$COMPOSE_FILE" >> compose-files
 case "$*" in
     *" up -d honua") echo "$GEOBENCH_AUDIT_CHAIN_KEY" >> keys ;;
     *" ps "*) echo honua ;;
@@ -88,6 +90,7 @@ esac
             projects = set((root / "projects").read_text().splitlines())
             self.assertEqual(len(projects), 1)
             self.assertNotIn("unrelated", projects)
+            self.assertEqual({"base.yml:keys.yml"}, set((root / "compose-files").read_text().splitlines()))
             self.assertEqual((root / "cleanup").read_text().splitlines(), ["done"])
 
     def test_cold_start_rejects_failed_or_invalid_requests_and_failed_cleanup(self):
