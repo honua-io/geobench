@@ -166,6 +166,8 @@ therefore received more requests in the same time.
 - **Response time** uses k6's monotonic `feature_latency` from just before
   the request through client validation. Each p95 is the nearest-rank 95th
   percentile for that window. The summary takes the median of five p95s.
+  In later runs, `feature_latency` ends when the response arrives, before
+  validation. These latencies are not directly comparable with those.
 - **Correctness** used PostGIS to compute expected results before timing.
   All ten stacks passed the 11 corpus queries and a reverse-sort probe.
   During measurement, a rotating sample of one request in 100 received

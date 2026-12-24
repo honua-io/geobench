@@ -54,7 +54,10 @@
       "geoservices-query": ["geoservices-query", "geoservices-identify"],
       "geoservices-pbf": ["geoservices-pbf"]
     },
-    "warm_tile_cache": ["wmts"]
+    "native_tile_delivery": {
+      "wmts": {"honua": "no_hit_observed", "geoserver": "warm_tile_cache"},
+      "mvt-tiles": {"honua": "no_hit_observed", "geoserver": "warm_tile_cache"}
+    }
   },
   "feature": {
     "protocols": {"ogc": "v1", "gsr": "v1", "wms": "raster"},

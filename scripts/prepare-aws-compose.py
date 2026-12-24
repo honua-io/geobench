@@ -41,6 +41,8 @@ def render(env, raster=False):
         "    pull_policy: never",
         "    environment:",
         '      INSTALL_EXTENSIONS: "false"',
+        '      STABLE_EXTENSIONS: ""',
+        '      COMMUNITY_EXTENSIONS: ""',
         "  postgis-honua:",
         "    ports: !override " + ('["127.0.0.1:${RASTER_DB_PORT:-25432}:5432"]' if raster else "[]"),
     ]
@@ -50,7 +52,8 @@ def render(env, raster=False):
 def prepare_mounts(root):
     # PostgreSQL drops privileges before reading these individual bind mounts.
     # Do not change permissions on HOME or other host files.
-    for relative, mode in (("data/small/init.sql", 0o644), ("adapters/honua/init-raster.sh", 0o755)):
+    for relative, mode in (("data/small/init.sql", 0o644), ("adapters/honua/init-raster.sh", 0o755),
+                           ("adapters/honua/init-logging.sh", 0o755)):
         path = root / relative
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Expected regular {relative}. Generate the small fixture first.")

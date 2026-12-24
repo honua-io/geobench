@@ -1,4 +1,4 @@
-"""Replay complex OGC generator controls, including both original failed campaigns.
+"""Replay OGC generator controls, including both original failed campaigns.
 
 Only the repeat's own controls can qualify its measurements. Medians pooled
 over the two campaigns are a sensitivity check, never an acceptance gate.
@@ -34,39 +34,55 @@ def _preflight(directory, plan, attempt):
         path = (directory / name).resolve()
         require(path.parent == folder and path.relative_to(directory).as_posix() == name
                 and evidence.artifact_matches(path, digest), f"Missing or altered control artifact: {name}")
-    required = ("database.json", "oracle.json", "oracle-values.json", "preflight-input.json", "preflight-preflight.json")
+    v1 = plan["corpus_key"] == "v1"
+    required = ("database.json", "oracle.json", "preflight-input.json", "preflight-preflight.json",
+                "preflight.log" if v1 else "oracle-values.json")
     require(attempt["cleaned"] is True and attempt["rows"] == {}
             and all(f"{prefix}/{name}" in hashes for name in required), "Incomplete control setup")
-    suite.check_v2_ogc_statistics(directory, attempt)
-    counts = suite.PLAN["feature"]["v2_table_rows"]
     database = evidence.verify_ogc_database(directory, plan, attempt)
-    suite.check_fields(database, {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True})
+    if v1:
+        suite.check_fields(database, {"rows": 100000, "analyzed": True})
+    else:
+        suite.check_v2_ogc_statistics(directory, attempt)
+        counts = suite.PLAN["feature"]["v2_table_rows"]
+        suite.check_fields(database, {"table_rows": counts, "rows": sum(counts.values()), "analyzed": True})
     base = read(folder / "preflight-input.json")
     oracle = read(folder / "oracle.json")
     fixed = plan["corpus"]["requests"]
     require(base["drain"] == DRAIN_SECONDS and base["protocol"] == "ogc" and base["compression"] == "identity"
+            and "mixed_validation_offset" not in base
             and base["require_exact_count"] is True and base["mixed"] == plan["corpus"]["mixed"]
             and len(oracle["requests"]) == len(fixed) and len(base["requests"]) == len(fixed)
             and [r["id"] for r in base["preflight_requests"]] == ["ordering-desc"],
             "Control input differs from the scheduled workload")
     for request, expected in zip(oracle["requests"], fixed, strict=True):
         suite.check_fields(request, expected)
-    values = read(folder / "oracle-values.json")
-    if evidence.balanced_calibration(plan):
+    inputs = base["requests"] + base["preflight_requests"]
+    specs = fixed + [{"id": "ordering-desc", "order": "desc"}]
+    if v1:
+        suite.check_ogc_preflight_input(plan, attempt, base)
+        suite.check_inline_oracle(plan, attempt, base, oracle)
+        suite.logged_preflight(folder, attempt["server"], "preflight")
+        values = None
+    else:
+        values = read(folder / "oracle-values.json")
+    if not v1 and evidence.balanced_calibration(plan):
         suite.check_fields(base, {"expected_file": "oracle-values.json", "phase": "warmup", "duration": 1,
                                   "scenario": fixed[0]["id"], "vus": 1, "validation_sample_rate": 1})
-        specs = fixed + [{"id": "ordering-desc", "order": "desc"}]
-        inputs = base["requests"] + base["preflight_requests"]
-        for idx, (request, spec) in enumerate(zip(inputs, specs, strict=True)):
-            suite.preflight_query(plan["corpus"], attempt["server"], "ogc", request, spec, values, idx)
     queries = oracle["requests"] + oracle["preflight_requests"]
     checks = []
-    for idx, (request, value) in enumerate(zip(queries, values, strict=True)):
-        query = {k: v for k, v in request.items() if k != "expected"}
-        count = len(value["features"])
-        expected = dict(query, expected_index=idx, expected_count=count)
-        require(request["expected"] == value and (base["requests"] + base["preflight_requests"])[idx] == expected,
-                "Calibration input does not match the oracle")
+    if not v1:
+        require(len(values) == len(queries), "Wrong calibration oracle size")
+    for idx, (request, query, spec) in enumerate(zip(inputs, queries, specs, strict=True)):
+        count = len(query["expected"]["features"])
+        if v1 or evidence.balanced_calibration(plan):
+            suite.preflight_query(plan["corpus"], attempt["server"], "ogc", request, spec, values, idx)
+        if v1:
+            require(count <= spec.get("limit", plan["corpus"]["limit"]), "Oversized control page")
+        else:
+            expected = {k: v for k, v in query.items() if k != "expected"}
+            expected.update(expected_index=idx, expected_count=count)
+            require(query["expected"] == values[idx] and request == expected, "Calibration input does not match the oracle")
         checks.append({"id": query["id"], "returned": count, "expected": count, "countMetadata": "number", "encoding": "identity"})
     require(len(checks) == len(fixed) + 1 and checks == attempt["response_contract"],
             "Failed or incomplete calibration preflight")
@@ -76,6 +92,8 @@ def _preflight(directory, plan, attempt):
 
 
 def _sample(directory, plan, attempt, setup, group, row, used):
+    import full_suite as suite
+
     prefix = attempt["id"]
     treatment = "isolated" if group == ISOLATED else group
     hashes = attempt["artifact_sha256"]
@@ -89,6 +107,9 @@ def _sample(directory, plan, attempt, setup, group, row, used):
         require(all(name + suffix in hashes for suffix in ("-input.json", "-preflight.json", ".jsonl"))
                 and read(directory / (name + "-input.json")) == expected
                 and read(directory / (name + "-preflight.json")) == checks, "Control input or preflight changed")
+        if plan["corpus_key"] == "v1":
+            require(name + ".log" in hashes, "Missing control preflight log")
+            suite.logged_preflight(directory / prefix, attempt["server"], Path(name).name)
         digest = hashes[points]
         if group == ISOLATED and evidence.balanced_calibration(plan):
             status = name + "-status.json"
@@ -112,6 +133,8 @@ def _sample(directory, plan, attempt, setup, group, row, used):
 
 
 def _ledger(directory, plan, path, report, server, used):
+    import full_suite as suite
+
     name = path.name.removesuffix("-report.json")
     require(report["binding"] == plan["binding"] and report["attempts"] == read(directory / (name + "-attempts.json")),
             "Control report and ledger disagree")
@@ -120,12 +143,16 @@ def _ledger(directory, plan, path, report, server, used):
     require(not (balanced and server), "Unexpected independent generator control")
     treatments = GROUPS if balanced else ((ISOLATED,) if server else (OFF, ON))
     groups = {s: {g: [] for g in treatments} for s in ([server] if server else SERVERS)}
+    oracles = set()
     for attempt in report["attempts"]:
         rep = attempt["repetition"]
         arm = attempt["server"]
         suffix = "rep" if server else "pair"
         require(attempt["id"] == f"{name}-{suffix}{rep}-{arm}", "Unbound control attempt")
         setup = _preflight(directory, plan, attempt)
+        if plan["corpus_key"] == "v1":
+            oracles.add(suite.query_oracle_fingerprint(setup[0]))
+            require(len(oracles) == 1, "Control database oracles disagree across fixtures")
         if server:
             require(set(attempt["isolated_rows"]) == {SCENARIO}, "Unexpected isolated scenarios")
             rows = {ISOLATED: attempt["isolated_rows"][SCENARIO]}
@@ -255,12 +282,13 @@ def _independent(directory, plan, probe, used):
     return groups, passed, failed_step, failures
 
 
-def _attempt(directory, used):
+def _attempt(directory, used, corpus="v2"):
     import full_suite as suite
 
-    job = suite.feature_job("ogc", "v2")
+    job = suite.feature_job("ogc", corpus)
     plan = suite.feature_plan(directory, {job["id"]: job})
-    require(evidence.record_invalid_windows(plan) and plan["scenarios"][0] == SCENARIO, "Wrong control workload")
+    require(corpus in {"v1", "v2"} and evidence.record_invalid_windows(plan) == (corpus == "v2")
+            and plan["scenarios"][0] == SCENARIO, "Wrong control workload")
     status = read(directory / "runner-status.json")
     probe = read(directory / "generator-probe.json")
     if evidence.balanced_calibration(plan):
@@ -286,7 +314,8 @@ def _attempt(directory, used):
 
 def review_attempt(directory):
     """Replay one terminal control ledger, whether accepted or rejected."""
-    return _attempt(Path(directory).resolve(), set())[0]
+    directory = Path(directory).resolve()
+    return _attempt(directory, set(), read(directory / "campaign.json")["corpus_key"])[0]
 
 
 def review(r7_dir, r8_dir):

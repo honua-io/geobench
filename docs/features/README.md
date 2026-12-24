@@ -21,4 +21,4 @@ This map summarizes source-backed benchmark capabilities in this repository.
 
 ## Release Notes
 
-GeoBench is useful for release proof, but headline claims should stay tied to pinned images, published result directories, and the fairness audit output. The README snapshot already carries the current caveat that some rows have response-shape or metadata drift that must be disclosed in public claims.
+GeoBench is useful for release proof, but headline claims should stay tied to pinned images, published result directories, and the fairness audit output. The April 2026 README snapshot is superseded because Honua omitted page totals that GeoServer counts, and it must not support a public claim. A rerun with exact counts is pending.

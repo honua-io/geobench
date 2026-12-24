@@ -17,6 +17,12 @@ function allowedCrsNames(outputCrs) {
   };
 }
 
+export function validContentCrs(value, outputCrs) {
+  const crs = value.trim();
+  const name = crs.startsWith('<') && crs.endsWith('>') ? crs.slice(1, -1) : crs;
+  return allowedCrsNames(outputCrs).ogc.includes(name);
+}
+
 function compareCoordList(actual, expected, tolerance) {
   if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== expected.length) return false;
   for (let i = 0; i < expected.length; i++) {
@@ -103,9 +109,16 @@ export function validateFeatureResponse(payload, expected, protocol, fields, opt
   const opts = options || {};
   const requireExactCount = opts.requireExactCount !== false;
   const crsSpec = allowedCrsNames(opts.outputCrs);
-  if (!payload || !Array.isArray(payload.features) || payload.error ||
-      (protocol === 'ogc' && payload.type !== 'FeatureCollection')) return 'missing feature collection';
-  if (protocol === 'ogc' && requireExactCount && typeof payload.numberMatched !== 'number') return 'missing exact count metadata';
+  if (!payload || !Array.isArray(payload.features)) return 'missing feature collection';
+  if (protocol === 'ogc') {
+    if (payload.error !== undefined || payload.exceptions !== undefined) return 'OGC error response';
+    if (payload.type !== 'FeatureCollection') return 'missing feature collection';
+    if (requireExactCount && typeof payload.numberMatched !== 'number') return 'missing exact count metadata';
+    // GeoServer may also report the total across all pages.
+    if (payload.totalFeatures !== undefined && payload.totalFeatures !== expected.matched) return 'wrong totalFeatures';
+  } else if (payload.error) {
+    return 'missing feature collection';
+  }
   if (payload.features.length !== expected.features.length) return 'wrong feature count';
   if (payload.numberReturned !== undefined && payload.numberReturned !== expected.features.length) return 'wrong numberReturned';
   if (payload.numberMatched !== undefined && payload.numberMatched !== expected.matched) return 'wrong numberMatched';

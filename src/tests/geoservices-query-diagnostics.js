@@ -7,7 +7,7 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { durationToSeconds } from "./duration-helpers.js";
 import {
   buildGeoservicesQueryRequest,
@@ -15,8 +15,8 @@ import {
   geoservicesChecks,
   randomGeoservicesBbox,
 } from "./geoservices-helpers.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("geoservices_query_diagnostic_response_time", true);
 var phaseDuration = __ENV.GEOSERVICES_DIAG_DURATION || "20s";
 var warmupDuration = __ENV.GEOSERVICES_DIAG_WARMUP || "15s";
@@ -117,13 +117,9 @@ if (VARIANTS.length === 0) {
   throw new Error("No GeoServices diagnostic variants selected");
 }
 
-var scenarioThresholds = {};
-VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{variant:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{variant:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{variant:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{variant:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(VARIANTS.map(function (variant) {
+  return "variant:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -156,9 +152,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function runVariant(variant) {
@@ -169,9 +163,9 @@ function runVariant(variant) {
     returnGeometry: variant.returnGeometry,
     nameSuffix: variant.nameSuffix,
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, responseType: "text" }));
   var ok = check(res, geoservicesChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 

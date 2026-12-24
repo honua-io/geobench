@@ -1,5 +1,7 @@
 // GeoBench: shared helpers for GeoServices REST benchmarks.
 
+import { lookupFailure, returnedIds } from "./feature-lookup.js";
+import { fixtureOracle, hasLookupOracle } from "./fixture-lookup.js";
 import { randomBbox } from "./helpers.js";
 
 var SERVERS = {
@@ -141,29 +143,19 @@ export function geoservicesChecks(request) {
   };
 }
 
-function identifyPayloadHasResults(response) {
+function identifiesExpectedFeatures(results, lookup) {
+  var ids = returnedIds(results.map(function (result) { return result.attributes; }));
+  return lookupFailure(ids, fixtureOracle(lookup)) === null;
+}
+
+// Returns the results of a valid identify answer, or null.
+export function identifyResults(response) {
   var payload = parsePayload(response);
-  if (!payload || typeof payload !== "object") {
-    return false;
-  }
-
-  if (payload.error) {
-    return false;
-  }
-
-  if (payload.results !== undefined) {
-    return true;
-  }
-
-  if (payload.layers !== undefined) {
-    return Array.isArray(payload.layers);
-  }
-
-  if (payload.features !== undefined) {
-    return Array.isArray(payload.features);
-  }
-
-  return false;
+  var valid = !!payload && !payload.error && Array.isArray(payload.results) &&
+    payload.results.every(function (result) {
+      return result !== null && typeof result === "object" && !Array.isArray(result);
+    });
+  return valid ? payload.results : null;
 }
 
 export function buildGeoservicesIdentifyRequest(params) {
@@ -201,7 +193,10 @@ export function buildGeoservicesIdentifyRequest(params) {
   return {
     url: url,
     name: server.name + ":identify",
-    validate: identifyPayloadHasResults,
+    validate: function (response) {
+      var results = identifyResults(response);
+      return results !== null && (!hasLookupOracle() || identifiesExpectedFeatures(results, params.lookup));
+    },
   };
 }
 

@@ -44,7 +44,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from k6_results import file_failures, rate_value
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
+from k6_results import classifies_errors, file_failures, rate_value
 
 # Metrics extracted per test (result file).  Keys match k6 summary JSON fields.
 TRACKED_METRICS: list[tuple[str, str, str]] = [
@@ -103,6 +104,14 @@ def extract_metric(metrics: dict, dotted_key: str) -> float | None:
     return None
 
 
+def successful_traffic(metrics: dict) -> dict:
+    """Judge latency and rate on successes. Without errors the values equal those of all requests."""
+    failed, rate = rate_value(metrics.get("errors")), extract_metric(metrics, "http_reqs.rate")
+    if not classifies_errors(metrics) or failed is None or rate is None:
+        return metrics
+    return {**metrics, "http_req_duration": metrics.get("successful_duration"), "http_reqs": {"rate": rate * (1 - failed)}}
+
+
 def aggregate_runs(result_files: list[Path], metric_key: str) -> float | None:
     """Read multiple run JSON files and return the median of the extracted metric."""
     values = []
@@ -113,7 +122,7 @@ def aggregate_runs(result_files: list[Path], metric_key: str) -> float | None:
         except (OSError, ValueError) as exc:
             print(f"WARNING: cannot read result {f}: {exc}", file=sys.stderr)
             continue
-        metrics = data.get("metrics", {})
+        metrics = successful_traffic(data.get("metrics", {}))
         v = extract_metric(metrics, metric_key)
         if v is not None:
             values.append(v)
@@ -137,7 +146,7 @@ def save_baseline(
 ) -> None:
     metrics: dict[str, dict[str, float]] = {}
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             print(f"  WARNING: no result files found for {server}/{test}, skipping", file=sys.stderr)
             continue
@@ -162,6 +171,7 @@ def save_baseline(
 
     baseline = {
         "valid": True,
+        BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
         "server": server,
         "release_tag": release_tag,
         "measured_at": datetime.now(UTC).isoformat(),
@@ -175,6 +185,14 @@ def save_baseline(
     print(f"Baseline saved to {output}")
 
 
+def usable_baseline(baseline: dict) -> bool:
+    """A baseline saved under the current budget has had each row checked against it. An older one must have no failed request."""
+    budgeted = baseline.get(BUDGET_KEY) == MAX_EXPLICIT_ERROR_RATE
+    rates = [values.get(key) for values in baseline.get("metrics", {}).values() for key in ("errors.rate", "http_req_failed.rate")]
+    return baseline.get("valid") is not False and all(
+        rate is not None and (rate == 0 or budgeted) for rate in rates)
+
+
 def validate_results_complete(
     results_dir: Path,
     server: str,
@@ -186,7 +204,7 @@ def validate_results_complete(
     failures: list[str] = []
 
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             failures.append(f"MISSING {server}/{test}: no result files found")
             continue
@@ -237,7 +255,7 @@ def check_regression(
     regressions: list[str] = []
 
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             print(f"  WARNING: no result files for {server}/{test}, skipping regression check")
             continue
@@ -260,12 +278,12 @@ def check_regression(
                 continue
 
             if direction == "lower_is_better":
-                # Regression: current is too much higher than baseline.
-                if base_val > 1e-9:
+                # Regression: current is too much higher than baseline. The error budget
+                # already limits each row, so a change of a tiny error rate is absolute.
+                if base_val > 1e-9 and baseline_key not in ERROR_METRICS:
                     ratio = (current - base_val) / base_val
                 else:
-                    # baseline is zero; any current value > 0 is a regression.
-                    ratio = current
+                    ratio = current - base_val
                 if ratio > threshold:
                     pct = round(ratio * 100, 1)
                     regressions.append(
@@ -411,16 +429,12 @@ def main() -> int:
 
     print(f"Loading baseline from {args.baseline}")
     baseline = load_baseline(args.baseline)
-    if baseline.get("valid") is False or any(
-        values.get(key, 1) != 0
-        for values in baseline.get("metrics", {}).values()
-        for key in ("errors.rate", "http_req_failed.rate")
-    ):
+    if not usable_baseline(baseline):
         if args.allow_invalid_baseline:
             print("NOTICE: stored baseline is invalid; new evidence passed validation. "
                   "Explicit baseline replacement requested, so no relative comparison was made.")
             return 0
-        print("FAILED — stored baseline contains failed requests; establish a valid baseline.")
+        print("FAILED — stored baseline is invalid or contains failed requests outside the current error budget; establish a valid baseline.")
         return 1
 
     print(f"Checking {args.server} results in {results_dir} (threshold={args.threshold*100:.0f}%)...")

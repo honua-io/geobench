@@ -19,6 +19,7 @@ from feature_contract import (
 )
 from feature_evidence import report, summarize
 from feature_sql_evidence import validate_source_trace
+from geoserver_options import with_lookup_options
 
 
 def load_script(name):
@@ -38,7 +39,7 @@ class GeoBench9794Tests(unittest.TestCase):
         self.assertIn('EXTRA_JAVA_OPTS: "${GEOSERVER_EXTRA_JAVA_OPTS:--Xms2g -Xmx2g -XX:+UseG1GC}"', compose)
         card = json.loads((ROOT / "system-cards/geoserver.json").read_text())
         self.assertEqual("3.0.1", card["version"])
-        self.assertEqual(GEOSERVER_EXTRA_JAVA_OPTS, card["jvmFlags"])
+        self.assertEqual(with_lookup_options(GEOSERVER_EXTRA_JAVA_OPTS), card["jvmFlags"])
         self.assertTrue(card["connectionPooling"]["preparedStatements"])
         self.assertEqual(GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS, card["connectionPooling"]["maxOpenPreparedStatements"])
         self.assertFalse(card["connectionPooling"]["looseBbox"])
@@ -80,6 +81,9 @@ class GeoBench9794Tests(unittest.TestCase):
         with patch.object(runner, "inspect", return_value=info), \
                 patch.object(runner, "docker_engine_identity", return_value={}):
             receipt = runner.runtime_receipt({"geoserver": "cid"}, images)
+            info["Config"]["Env"].append("JAVA_TOOL_OPTIONS=-DRELINQUISH_LOG4J_CONTROL=true")
+            with self.assertRaisesRegex(ValueError, "logging"):
+                runner.runtime_receipt({"geoserver": "cid"}, images)
         self.assertEqual([f"EXTRA_JAVA_OPTS={GEOSERVER_EXTRA_JAVA_OPTS}"], receipt["geoserver"]["environment"])
 
     def test_sql_evidence_handles_prepared_statements_and_gt_limited_count_probe(self):
@@ -104,9 +108,10 @@ import assert from 'node:assert/strict';
 
 let source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
   .replace(/^import .*;$/gm, '')
-  .replace('export default function ()', 'function iterate()')
+  .replace('export default function (data)', 'function iterate(data)')
   .replaceAll('export function ', 'function ')
-  .replaceAll('export const ', 'const ');
+  .replaceAll('export const ', 'const ')
+  + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 
 const records = [];
 const requests = [
@@ -171,7 +176,8 @@ vm.runInNewContext(source + ';this.setup=setup;this.iterate=iterate;', context);
 const setupData = context.setup();
 assert.equal(validateCalls, 4);
 assert.equal(jsonCalls, 4);
-assert.ok(setupData.bytes['bbox-medium'] === bodyText.length);
+assert.deepEqual(JSON.parse(JSON.stringify(setupData.validated['bbox-medium'])),
+  {bytes: bodyText.length, start: '{"type":"FeatureCollection"'});
 
 // Run 1000 timed iterations (= 100 cycles x 10 slots).
 validateCalls = 0;
@@ -354,9 +360,12 @@ for (const bad of [
         self.assertEqual("10.0.1.5", env["HostValidation__AllowedHosts__3"])
 
         seen_cmds = []
+        payload = b'{"point":1}\n'
 
         def fake_run(cmd, **kwargs):
             seen_cmds.append(cmd)
+            if cmd[0] == "scp" and cmd[-2].startswith("ubuntu@10.0.1.9:"):
+                Path(cmd[-1]).write_bytes(payload)
             if kwargs.get("stdout") is not None:
                 kwargs["stdout"].write(json.dumps({"msg": 'PREFLIGHT [{"id":"equality","failure":null}]'}) + "\n")
                 kwargs["stdout"].flush()
@@ -370,7 +379,9 @@ for (const bad of [
             (tests_dir / "feature-validation.js").write_text("")
             out_dir = base / "out"
             out_dir.mkdir()
-            with patch.object(runner.subprocess, "run", side_effect=fake_run):
+            digest = hashlib.sha256(payload).hexdigest()
+            with patch.object(runner.subprocess, "run", side_effect=fake_run), \
+                    patch.object(runner.subprocess, "check_output", return_value=digest + "  -\n") as checksum:
                 runner.run_remote_k6(
                     {"generator_host": "ubuntu@10.0.1.9"},
                     "grafana/k6@sha256:" + "a" * 64,
@@ -380,6 +391,9 @@ for (const bad of [
                     {"requests": [{"id": "equality"}], "duration": 1, "protocol": "ogc"},
                     "preflight",
                 )
+            checksum.assert_called_once()
+            self.assertIn("preflight.jsonl", checksum.call_args.args[0][-1])
+            self.assertEqual((out_dir / "preflight.jsonl").read_bytes(), payload)
         docker_invocations = [c[-1] for c in seen_cmds if c[0] == "ssh" and "docker run" in c[-1]]
         self.assertEqual(1, len(docker_invocations))
         self.assertIn('--user "$(id -u):$(id -g)"', docker_invocations[0])

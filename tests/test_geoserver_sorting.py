@@ -164,8 +164,9 @@ import assert from 'node:assert/strict';
 const validator = fs.readFileSync('src/tests/feature-validation.js');
 const {validateFeatureResponse} = await import('data:text/javascript;base64,' + validator.toString('base64'));
 let source = fs.readFileSync('src/tests/feature-campaign.js','utf8')
- .replace(/^import .*;$/gm,'').replace('export default function ()','function iterate()')
- .replaceAll('export function ','function ').replaceAll('export const ','const ');
+ .replace(/^import .*;$/gm,'').replace('export default function (data)', 'function iterate(data)')
+ .replaceAll('export function ','function ').replaceAll('export const ','const ')
+ + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const geometry = {type:'Point',coordinates:[1,2]};
 const rows = [{id:1,geometry},{id:2,geometry}];
 const config = {requests:[{id:'normal',url:'http://normal',expected:{features:rows,matched:2}}],
@@ -176,7 +177,7 @@ class Metric {add() {}}
 const context = {__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),Counter:Metric,Trend:Metric,
  exec:{scenario:{progress:0.5,iterationInTest:0}},console:{log:()=>{},error:()=>{}},validateFeatureResponse,
  http:{get:url=>{called.push(url);const selected=url==='http://reverse'&&!ignoreSort?[...rows].reverse():rows;
- return {status:200,headers:{},json:()=>({type:'FeatureCollection',numberMatched:2,
+ return {status:200,headers:{'Content-Type':'application/geo+json'},body:'{"type":"FeatureCollection"}',json:()=>({type:'FeatureCollection',numberMatched:2,
  features:selected.map(r=>({type:'Feature',id:r.id,properties:{},geometry:r.geometry}))})};}}};
 vm.runInNewContext(source+';this.iterate=iterate;',context);
 assert.throws(()=>context.setup(),/Corpus validation failed/);

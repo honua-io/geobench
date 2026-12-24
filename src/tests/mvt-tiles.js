@@ -9,11 +9,12 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
-import { deterministicChoice } from "./deterministic.js";
+import exec from "k6/execution";
+import { sampleTile } from "./tile-samples.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("mvt_response_time", true);
 var responseBytes = new Trend("mvt_response_bytes");
 var scenarioDuration = __ENV.MVT_DURATION || "120s";
@@ -112,10 +113,10 @@ var SERVER_NAME = (function () {
 }());
 
 var SCENARIOS = [
-  { id: "z4", zoom: 4, exec: "z4Tile", salt: 0xE04 },
-  { id: "z8", zoom: 8, exec: "z8Tile", salt: 0xE08 },
-  { id: "z12", zoom: 12, exec: "z12Tile", salt: 0xE12 },
-  { id: "z14", zoom: 14, exec: "z14Tile", salt: 0xE14 },
+  { id: "z4", zoom: 4, exec: "z4Tile" },
+  { id: "z8", zoom: 8, exec: "z8Tile" },
+  { id: "z12", zoom: 12, exec: "z12Tile" },
+  { id: "z14", zoom: 14, exec: "z14Tile" },
 ].filter(function (scenario) {
   return selectedScenarios.indexOf(scenario.id) !== -1;
 });
@@ -124,12 +125,13 @@ if (SCENARIOS.length === 0) {
   throw new Error("No MVT scenarios selected");
 }
 
-var scenarioThresholds = {};
+var scenarioThresholds = outcomeThresholds(SCENARIOS.map(function (scenario) {
+  return "tile_level:" + scenario.id;
+}));
 SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{tile_level:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{tile_level:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{tile_level:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{tile_level:" + scenario.id + "}"] = ["rate<=0"];
+  HOTSPOTS.forEach(function (spot) {
+    scenarioThresholds["http_reqs{tile_case:" + scenario.id + "_" + spot.name + "}"] = ["count>0"];
+  });
 });
 
 function buildScenarios() {
@@ -156,42 +158,80 @@ function buildScenarios() {
 
 export var options = {
   scenarios: buildScenarios(),
-  thresholds: Object.assign({ errors: ["rate<=0"] }, scenarioThresholds),
+  thresholds: Object.assign({
+    "http_reqs{phase:warmup}": ["count>0"],
+  }, scenarioThresholds),
 };
 
+// A complete single layer with a point feature is required on every request.
+// Stop at the first feature. The offline replay inspects all features in each
+// retained tile against the source, outside the timed workload.
+export function hasMvtFeature(body) {
+  if (!body || body.byteLength < 128 || body.byteLength > 8388608) return false;
+  var bytes = new Uint8Array(body);
+  var pos = 0;
+  function length() {
+    var n = 0;
+    for (var shift = 0; shift <= 21 && pos < bytes.length; shift += 7) {
+      var b = bytes[pos++];
+      n += (b & 127) << shift;
+      if (b < 128) return n;
+    }
+    return -1;
+  }
+  if (bytes[pos++] !== 0x1a || length() !== bytes.length - pos) return false;
+  while (pos < bytes.length) {
+    var field = bytes[pos++];
+    var n = length();
+    if (n < 0) return false;
+    if (field === 0x78 || field === 0x28) continue; // layer version or extent
+    if (n > bytes.length - pos) return false;
+    if (field === 0x12) return n > 0;
+    if (field !== 0x0a && field !== 0x1a && field !== 0x22) return false;
+    pos += n;
+  }
+  return false;
+}
+
 function runMvt(scenario) {
-  var spot = deterministicChoice(scenario.zoom === 14 ? Z14_HOTSPOTS : HOTSPOTS, scenario.salt);
+  // Ordinals are shared across VUs and restart at each scenario. A slower
+  // endpoint therefore sees a prefix of exactly the same five-city cycle.
+  var spots = scenario.zoom === 14 ? Z14_HOTSPOTS : HOTSPOTS;
+  var spot = spots[exec.scenario.iterationInTest % spots.length];
   var tile = lonLatToTile(spot.lon, spot.lat, scenario.zoom);
   var req = buildMvtRequest(SERVER_NAME, tile);
-  var res = http.get(req.url, {
-    headers: {
-      Accept: "application/vnd.mapbox-vector-tile, application/x-protobuf",
-      "Accept-Encoding": acceptEncoding,
-    },
-    tags: { name: req.name },
+  var product = scenario.id + "_" + spot.name;
+  var tags = { name: req.name };
+  if (exec.scenario.name !== "warmup") tags.tile_case = product;
+  req.headers = {
+    Accept: "application/vnd.mapbox-vector-tile, application/x-protobuf",
+    "Accept-Encoding": acceptEncoding,
+  };
+  var res = http.get(req.url, startRequest({
+    headers: req.headers,
+    redirects: 0,
+    tags: tags,
     responseType: "binary",
-  });
+  }));
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var bodyBytes = res.body && res.body.byteLength !== undefined ? res.body.byteLength : 0;
   var ok = check(res, {
-    "status is 200 or 204": function () {
-      return res.status === 200 || res.status === 204;
+    "status is 200": function () {
+      return res.status === 200;
     },
     "content-type is mvt/pbf": function () {
-      return res.status === 204 ||
-        contentType.indexOf("mapbox-vector-tile") !== -1 ||
-        contentType.indexOf("protobuf") !== -1 ||
-        contentType.indexOf("octet-stream") !== -1;
+      return /^(application\/(vnd\.mapbox-vector-tile|x-protobuf|protobuf|octet-stream))(;|$)/.test(contentType);
     },
-    "non-empty binary tile on 200": function () {
-      return res.status === 204 || bodyBytes > 0;
+    "non-empty MVT layer": function () {
+      return hasMvtFeature(res.body);
     },
   });
 
-  errorRate.add(!ok, { tile_level: scenario.id });
-  responseTime.add(res.timings.duration, { tile_level: scenario.id });
-  responseBytes.add(bodyBytes, { tile_level: scenario.id });
+  recordOutcome(res, ok);
+  responseTime.add(res.timings.duration);
+  responseBytes.add(bodyBytes);
+  if (ok) sampleTile(SERVER_NAME, "mvt-tiles", product, req, res, spots.length);
 }
 
 function getScenario(id) {

@@ -6,13 +6,13 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { rasterSchedule, rasterTimeoutSeconds } from "./raster-schedule.js";
 import { NATIVE256_BBOX, coverageBbox, parseTiffDimensions } from "./raster-helpers.js";
-import { logFirstRasterFailure, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
+import { logFirstRasterFailure, rasterInDrain, rasterThresholds, recordRasterDelivery, tiffChecks } from "./raster-telemetry.js";
 import { buildWcsGetCoverageRequest } from "./wms-helpers.js";
+import { recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("wcs_response_time", true);
 var scenarioDuration = __ENV.WCS_DURATION || "120s";
 var warmupDuration = __ENV.WCS_WARMUP || "60s";
@@ -99,12 +99,13 @@ function runCoverage(scenario) {
     format: defaultFormat,
   });
 
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     tags: { name: req.name },
     responseType: "binary",
     timeout: rasterTimeoutSeconds() + "s",
     redirects: 0,
-  });
+  }));
+  var drained = rasterInDrain();
 
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var dimensions = parseTiffDimensions(res.body);
@@ -113,9 +114,9 @@ function runCoverage(scenario) {
   if (!ok) {
     logFirstRasterFailure("wcs", SERVER_NAME, scenario, "tiff", res, contentType, dimensions);
   }
-  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions);
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
+  recordRasterDelivery(ok, res.body ? res.body.byteLength : 0, dimensions, drained);
 }
 
 export function smallCoverage() {

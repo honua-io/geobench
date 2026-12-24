@@ -28,13 +28,13 @@ services:
       - postgres
       - -c
       - max_connections=200
-      - -c
-      - "log_min_duration_statement=${POSTGIS_LOG_MIN_DURATION_STATEMENT:--1}"
     volumes:
       - pgdata-honua:/var/lib/postgresql/data
+      - ./adapters/honua/init-logging.sh:/docker-entrypoint-initdb.d/00-honua-logging.sh:ro
       - ./data/small/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - ./adapters/honua/init-raster.sh:/docker-entrypoint-initdb.d/02-honua-raster.sh:ro
     environment:
+      POSTGIS_LOG_MIN_DURATION_STATEMENT: "${POSTGIS_LOG_MIN_DURATION_STATEMENT:--1}"
       GEOBENCH_RASTER_ENABLED: ${GEOBENCH_RASTER_ENABLED:-0}
       POSTGRES_DB: geobench
       POSTGRES_USER: geobench
@@ -129,6 +129,8 @@ services:
       # operation secret channel. Production accepts only env/aws references for the secret.
       Operations__SecretChannel__KeyRingSecret: "env:GEOBENCH_OPERATION_KEYRING_SECRET"
       GEOBENCH_OPERATION_KEYRING_SECRET: "${HONUA_KEYRING_SECRET:-geobench-disposable-operation-keyring-secret-0001}"
+      # The runner supplies a disposable key only when creating the Honua container.
+      AuditLog__ChainVerification__Key: "${GEOBENCH_AUDIT_CHAIN_KEY:-}"
       Security__ConnectionEncryption__MasterKey: "geobench-master-key-at-least-32-characters-long"
       Security__ConnectionEncryption__Salt: "Z2VvYmVuY2gtc2FsdC1mb3ItZW5jcnlwdGlvbi10ZXN0aW5n"
       HostValidation__AllowedHosts__0: "localhost"
@@ -139,9 +141,13 @@ services:
       # Each benchmark owns its database; request schema-isolation hooks are unnecessary.
       HONUA_TEST_SCHEMA_HEADERS: "false"
       Cache__ResponseCachingEnabled: "false"
-      OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-OmitWhenExpensive}"
+      # Newer servers remember unfiltered table totals on the database session by default.
+      # Baseline rows keep that off. Older images ignore the key.
+      Database__ReuseTableTotals: "${HONUA_REUSE_TABLE_TOTALS:-false}"
+      # GeoServer counts the matches for every page. Any value but Exact is a diagnostic configuration.
+      OgcFeatures__NumberMatchedPolicy: "${HONUA_NUMBER_MATCHED_POLICY:-Exact}"
       OgcFeatures__IncludeFeatureLinks: "false"
-      Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-UnknownWhenExpensive}"
+      Wfs20__NumberMatchedPolicy: "${HONUA_WFS_NUMBER_MATCHED_POLICY:-Exact}"
       Limits__Query__MaxRecordCount: "10000"
       Limits__Query__DefaultRecordCount: "1000"
       Limits__Connections__MaxConcurrentQueries: "${HONUA_MAX_CONCURRENT_QUERIES:-6}"

@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
+from benchmark_findings import BenchmarkFindings
 from full_suite import (
     PLAN,
     SERVERS,
@@ -21,9 +22,19 @@ from full_suite import (
 from full_suite import benchmark_metrics as metrics
 
 
-def compare_rows(samples):
-    rows = []
-    issues = []
+def rejected_row(cell, failures):
+    """A trial over the error budget says nothing about the generator. Name its server instead of its speed."""
+    track, scenario, server = cell
+    details = [f"{server} {failure}" for failure in failures]
+    return {"track": track, "scenario": scenario, "server": server, "samples": {}, "details": details,
+            "rps_delta_pct": None, "p95_delta_pct": None, "eligible": False}
+
+
+def compare_rows(samples, rejected=None):
+    """Compare the medians of each cell. rejected maps the cells of failed trials to their reasons."""
+    rows = [rejected_row(cell, failures) for cell, failures in sorted((rejected or {}).items())]
+    issues = [f"{row['track']}/{row['scenario']}/{row['server']}: {'; '.join(row['details'])}" for row in rows]
+    samples = {cell: values for cell, values in samples.items() if cell not in (rejected or {})}
     for (track, scenario, server), values in sorted(samples.items()):
         row = {"track": track, "scenario": scenario, "server": server, "samples": values}
         for key in ("rps", "p95"):
@@ -43,6 +54,7 @@ def compare(four, eight):
             "expected three distinct pairs")
     targets = PLAN["benchmark"]["calibration"]
     samples = defaultdict(lambda: {"four": [], "eight": []})
+    rejected = defaultdict(list)
     expected = None
     observed = set()
     for label, cpus, directories in (("four", 4, four), ("eight", 8, eight)):
@@ -51,7 +63,8 @@ def compare(four, eight):
             tracks = metadata["tests"]
             require(tracks and set(tracks) <= targets.keys(), "unexpected calibration selection")
             jobs = [benchmark_job(track, targets[track]) for track in tracks]
-            servers, hashes = benchmark(directory, {j["id"]: j for j in jobs}, cpus=cpus)
+            findings = BenchmarkFindings()
+            servers, hashes = benchmark(directory, {j["id"]: j for j in jobs}, cpus=cpus, findings=findings)
             require(servers == order(i), f"unexpected calibration order in {directory}")
             current = benchmark_identity(directory, metadata), metadata["tests"]
             if expected is None:
@@ -64,8 +77,11 @@ def compare(four, eight):
             for track in tracks:
                 for scenario in targets[track]:
                     for server in SERVERS:
-                        samples[track, scenario, server][label].append(metrics(directory, track, scenario, server))
-    return compare_rows(samples)
+                        if reasons := findings.failed_servers(f"benchmark-{track}/{scenario}").get(server):
+                            rejected[track, scenario, server].extend(f"on {cpus} CPUs, trial {i}: {reason}" for reason in reasons)
+                        else:
+                            samples[track, scenario, server][label].append(metrics(directory, track, scenario, server))
+    return compare_rows(samples, rejected)
 
 
 def main(argv=None):

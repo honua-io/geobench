@@ -6,16 +6,18 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
+import { lookupBbox } from "./fixture-lookup.js";
 import {
   buildGeoservicesIdentifyRequest,
   GEOSERVICES_QUERY_SIZES,
   geoservicesIdentifyChecks,
-  randomGeoservicesBbox,
+  identifyResults,
 } from "./geoservices-helpers.js";
+import { lookupThresholds, recordFoundFeatures } from "./lookup-outcome.js";
+import { recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("geoservices_identify_response_time", true);
 var scenarioDuration = __ENV.GEOSERVICES_IDENTIFY_DURATION || "120s";
 var warmupDuration = __ENV.GEOSERVICES_IDENTIFY_WARMUP || "60s";
@@ -64,13 +66,9 @@ if (SCENARIOS.length === 0) {
   throw new Error("No identify scenarios selected");
 }
 
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{bbox_size:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + scenario.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = lookupThresholds(SCENARIOS.map(function (scenario) {
+  return "bbox_size:" + scenario.id;
+}));
 
 function parseBboxCenter(bbox) {
   var parts = String(bbox).split(",").map(function (value) {
@@ -116,13 +114,12 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function runIdentify(sizeKey, scenario) {
-  var bbox = randomGeoservicesBbox(scenario.bboxSize, scenario.salt);
+  var position = { imageSize: 256, column: 128, row: 128 };
+  var bbox = lookupBbox(Object.assign({ sizeDeg: scenario.bboxSize, salt: scenario.salt }, position));
   var req = buildGeoservicesIdentifyRequest({
     geometry: parseBboxCenter(bbox),
     mapExtent: bbox,
@@ -131,14 +128,16 @@ function runIdentify(sizeKey, scenario) {
     imageHeight: "256",
     dpi: "96",
     srid: "4326",
+    lookup: Object.assign({ bbox: bbox, tolerance: scenario.tolerance, limit: Infinity }, position),
   });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     tags: { name: req.name },
     responseType: "text",
-  });
+  }));
 
   var ok = check(res, geoservicesIdentifyChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
+  if (ok) recordFoundFeatures(identifyResults(res).length);
   responseTime.add(res.timings.duration);
 }
 

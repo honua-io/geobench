@@ -15,9 +15,46 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from benchmark_config import supports_test
-from k6_results import file_failures, rate_value, validation_failures
+import summary_archive
+import superseded_runs
+import table_total_evidence
+from benchmark_config import (
+    NO_HIT_OBSERVED,
+    OMITTED_TOTALS,
+    PAGE_TRACKS,
+    RASTER_TRACKS,
+    cache_tier_mismatch,
+    honua_lead_limit,
+    omitted_totals,
+    supports_test,
+)
+from error_bound import BOUNDED_METRICS
+from error_budget import combine_counts
+from error_disclosure import (
+    disclosure_lines,
+    invalid_rows,
+    metric_cells,
+    take_failed_cells,
+    values_by_run,
+)
+from error_record import unsupported_cells
+from identify_tolerance import REPORT_KEY, measured_unsupported, unmeasured_lines
+from k6_results import (
+    classifies_errors,
+    client_pool_suffix,
+    exit_status,
+    integrity_failures,
+    longest_request,
+    measured_error_counts,
+    rate_value,
+    scored_successes,
+    validation_failures,
+)
+from lookup_rows import SHARE, lookup_lines
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
+from raster_window import DRAIN_COUNTS, window_counts
+from run_scores import median_bound, round_metric, run_bound
+from tile_evidence import log_supports_tier
 
 SERVERS = ("honua", "geoserver", "qgis")
 CONCURRENT_LEVELS = ("1", "10", "50", "100")
@@ -319,12 +356,6 @@ def parse_result_filename(filename):
     return None
 
 
-def round_metric(value):
-    if value is None:
-        return None
-    return round(float(value), 1)
-
-
 def duration_seconds(value, default=None):
     if value is None:
         return default
@@ -398,6 +429,35 @@ def metrics_from_summary(duration_metric, request_metric, scenario_duration_seco
     return parsed
 
 
+def successful_metrics(metrics, tags, seconds):
+    """Score one classified row on its successful requests. Return None if the row is absent."""
+    suffix = next((name.removeprefix("explicit_errors") for name in metrics
+                   if parse_metric_name(name) == ("explicit_errors", tags)), None)
+    requests = metric_for_tags(metrics, "http_reqs", tags)
+    if suffix is None or not requests or not requests.get("count"):
+        return None
+    counts = measured_error_counts(metrics, suffix)
+    succeeded = scored_successes(metrics, suffix)
+    rate = requests["rate"] * succeeded / requests["count"] if requests.get("rate") is not None else None
+    latency = metric_for_tags(metrics, "successful_duration", tags)
+    parsed = metrics_from_summary(latency, {"count": succeeded, "rate": rate}, seconds) or {}
+    row = {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
+    if (share := rate_value(metric_for_tags(metrics, "empty_answers", tags))) is not None:
+        row[SHARE] = share
+    if not parsed:
+        return row
+    score = {**{name: parsed[name] for name in BOUNDED_METRICS}, "scored_requests": succeeded, "measured_seconds": seconds,
+             "mean_ms": latency.get("avg"), "longest_ms": longest_request(metrics, client_pool_suffix(metrics, tags))}
+    return {**row, "score": score, **charged_errors(row, score, metrics, tags)}
+
+
+def charged_errors(row, score, metrics, tags):
+    """Bound a row by every error of its clients. A cheap error in one workload of a level leaves time for the others."""
+    pool_counts = measured_error_counts(metrics, client_pool_suffix(metrics, tags))
+    bound = run_bound(score, row["explicit_errors"], pool_counts)
+    return {**({"level_errors": pool_counts} if "workload" in tags else {}), **({"error_bound": bound} if bound else {})}
+
+
 def parse_metric_name(metric_name):
     if "{" not in metric_name or not metric_name.endswith("}"):
         return metric_name, {}
@@ -421,7 +481,6 @@ def metric_for_tags(metrics, metric_name, expected_tags):
     return None
 
 
-RASTER_TRACKS = {"wcs", "cog-export"}
 RASTER_METRICS = {
     "waiting_p95_ms": "waiting / TTFB p95 ms",
     "receiving_p95_ms": "receiving p95 ms",
@@ -430,7 +489,8 @@ RASTER_METRICS = {
     "output_mpix_per_second": "output Mpix/s",
     "body_bytes_per_second": "delivered body bytes/s",
 }
-RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels"}
+RASTER_POINTS = {"http_req_waiting", "http_req_receiving", "raster_response_body_bytes", "raster_output_pixels",
+                 "raster_drain", "raster_drain_errors", "raster_drain_body_bytes", "raster_drain_pixels"}
 
 
 def valid_raster_value(value):
@@ -451,7 +511,19 @@ def raster_metrics(count, seconds, waiting, receiving, body_bytes, pixels):
     return {key: value for key, value in values.items() if valid_raster_value(value)}
 
 
-def raster_point_metrics(series, count, seconds):
+def raster_window_metrics(counts, seconds, waiting, receiving, separate_drain):
+    if separate_drain is None:
+        separate_drain = "drained_requests" in counts
+    window = window_counts(counts, separate_drain=separate_drain)
+    delivered = window["requests"] - (window.get("errors") or 0)
+    metrics = raster_metrics(delivered, seconds, waiting, receiving,
+                             window["delivered_body_bytes"], window["delivered_pixels"])
+    if separate_drain:
+        metrics["rps"] = round_metric(delivered / seconds) if seconds else None
+    return metrics
+
+
+def raster_point_metrics(series, count, seconds, separate_drain=None):
     def p95(name):
         values = sorted(series.get(name, []))
         if len(values) != count:
@@ -463,10 +535,20 @@ def raster_point_metrics(series, count, seconds):
 
     def total(name):
         samples = series.get(name, [])
-        return sum(samples) if len(samples) == count else None
+        if len(samples) != count or any(int(value) != value for value in samples):
+            return None
+        if name in ("raster_drain", "raster_drain_errors") and any(value not in (0, 1) for value in samples):
+            return None
+        return int(sum(samples))
 
-    return raster_metrics(count, seconds, p95("http_req_waiting"), p95("http_req_receiving"),
-                          total("raster_response_body_bytes"), total("raster_output_pixels"))
+    counts = {"requests": count, "delivered_body_bytes": total("raster_response_body_bytes"),
+              "delivered_pixels": total("raster_output_pixels")}
+    if any(name.startswith("raster_drain") for name in series):
+        # Point streams are parsed only after all checks, including drain, pass.
+        counts.update(errors=0, http_failures=0, drained_requests=total("raster_drain"),
+                      drained_errors=total("raster_drain_errors"), drained_body_bytes=total("raster_drain_body_bytes"),
+                      drained_pixels=total("raster_drain_pixels"))
+    return raster_window_metrics(counts, seconds, p95("http_req_waiting"), p95("http_req_receiving"), separate_drain)
 
 
 def parse_k6_point_stream(filepath, run_metadata=None):
@@ -533,7 +615,8 @@ def parse_k6_point_stream(filepath, run_metadata=None):
         metrics = compute_metrics(values, scenario_duration_seconds)
         if metrics:
             if test in RASTER_TRACKS:
-                metrics.update(raster_point_metrics(raster_points[scenario], len(values), scenario_duration_seconds))
+                separate = (run_metadata or {}).get("tests", {}).get(test, {}).get("separate_drain")
+                metrics.update(raster_point_metrics(raster_points[scenario], len(values), scenario_duration_seconds, separate))
             parsed[scenario] = metrics
     return parsed
 
@@ -547,15 +630,13 @@ def measured_overall_from_summary(metrics):
     return
 
 
-def raster_summary_metrics(metrics, tags, requests, duration_seconds):
+def raster_summary_metrics(metrics, tags, requests, duration_seconds, separate_drain=None):
     def field(name, key):
         return (metric_for_tags(metrics, name, tags) or {}).get(key)
 
-    return raster_metrics(
-        requests, duration_seconds,
-        field("http_req_waiting", "p(95)"), field("http_req_receiving", "p(95)"),
-        field("raster_response_body_bytes", "count"), field("raster_output_pixels", "count"),
-    )
+    counts = raster_delivery_counts(metrics, tags, requests)
+    return raster_window_metrics(counts, duration_seconds, field("http_req_waiting", "p(95)"),
+                                 field("http_req_receiving", "p(95)"), separate_drain)
 
 
 def raster_counter(metrics, tags, name, field="count"):
@@ -564,11 +645,29 @@ def raster_counter(metrics, tags, name, field="count"):
     return value if type(value) is int and value >= 0 else None
 
 
-def raster_failure_count(metrics, tags, name, requests):
-    # k6 Rate "passes" counts true samples. True means a failed request.
+def raster_true_count(metrics, tags, name, requests):
+    # k6 Rate "passes" counts true samples, including failures or late completions.
     yes = raster_counter(metrics, tags, name, "passes")
     no = raster_counter(metrics, tags, name, "fails")
     return yes if yes is not None and no is not None and yes + no == requests else None
+
+
+def raster_delivery_counts(metrics, tags, requests):
+    counts = {
+        "requests": requests,
+        "errors": raster_true_count(metrics, tags, "errors", requests),
+        "http_failures": raster_true_count(metrics, tags, "http_req_failed", requests),
+        "delivered_body_bytes": raster_counter(metrics, tags, "raster_response_body_bytes"),
+        "delivered_pixels": raster_counter(metrics, tags, "raster_output_pixels"),
+    }
+    if any(name.startswith("raster_drain") for name in metrics):
+        counts.update(
+            drained_requests=raster_true_count(metrics, tags, "raster_drain", requests),
+            drained_errors=raster_counter(metrics, tags, "raster_drain_errors"),
+            drained_body_bytes=raster_counter(metrics, tags, "raster_drain_body_bytes"),
+            drained_pixels=raster_counter(metrics, tags, "raster_drain_pixels"),
+        )
+    return counts
 
 
 def raster_delivery_rows(path, test):
@@ -588,11 +687,8 @@ def raster_delivery_rows(path, test):
         if requests is None:
             continue
         rows.append({
-            "run": path.name, "scenario": definition["id"], "requests": requests,
-            "errors": raster_failure_count(metrics, tags, "errors", requests),
-            "http_failures": raster_failure_count(metrics, tags, "http_req_failed", requests),
-            "delivered_body_bytes": raster_counter(metrics, tags, "raster_response_body_bytes"),
-            "delivered_pixels": raster_counter(metrics, tags, "raster_output_pixels"),
+            "run": path.name, "scenario": definition["id"],
+            **raster_delivery_counts(metrics, tags, requests),
         })
     return rows
 
@@ -617,7 +713,8 @@ def parse_k6_summary(data, test, run_metadata=None):
             or metric_for_tags(metrics, "http_req_failed", {tag_key: tag_value})
             or metrics.get("errors")  # Validated zero globally, therefore zero per scenario.
         )
-        parsed = metrics_from_summary(
+        parsed = successful_metrics(metrics, {tag_key: str(tag_value)}, scenario_duration_seconds) if (
+            classifies_errors(metrics)) else metrics_from_summary(
             duration_metric,
             request_metric,
             scenario_duration_seconds,
@@ -627,6 +724,7 @@ def parse_k6_summary(data, test, run_metadata=None):
             if test in RASTER_TRACKS:
                 parsed.update(raster_summary_metrics(
                     metrics, {tag_key: tag_value}, request_metric.get("count"), scenario_duration_seconds,
+                    (run_metadata or {}).get("tests", {}).get(test, {}).get("separate_drain"),
                 ))
             by_scenario[scenario_id] = parsed
 
@@ -641,7 +739,8 @@ def parse_k6_summary(data, test, run_metadata=None):
                     or metric_for_tags(metrics, "http_req_failed", tags)
                     or metrics.get("errors")
                 )
-                parsed = metrics_from_summary(
+                parsed = successful_metrics(metrics, tags, scenario_duration_seconds) if (
+                    classifies_errors(metrics)) else metrics_from_summary(
                     duration_metric,
                     request_metric,
                     scenario_duration_seconds,
@@ -663,7 +762,7 @@ def parse_k6_summary(data, test, run_metadata=None):
 
 def parse_result_file(filepath, test, run_metadata=None):
     """Parse either summary JSON or point-stream JSON results."""
-    if file_failures(filepath, allow_point_stream=True):
+    if integrity_failures(filepath, allow_point_stream=True):
         return {}, None
     try:
         with open(filepath) as f:
@@ -677,6 +776,22 @@ def parse_result_file(filepath, test, run_metadata=None):
     return {}, None
 
 
+def aggregate_errors(runs):
+    """Total the explicit errors of a row over its runs and take the median of its bounded scores."""
+    found = {}
+    if counts := values_by_run(runs):
+        found.update(explicit_errors=combine_counts(counts.values()), explicit_errors_by_run=counts)
+        found["error_rate_pct"] = round(100 * found["explicit_errors"]["rate"], 4)
+    if level := values_by_run(runs, "level_errors"):
+        found.update(level_errors=combine_counts(level.values()), level_errors_by_run=level)
+    if scores := values_by_run(runs, "score"):
+        found["score_by_run"] = scores
+        bounds = [runs[run].get("error_bound") for run in scores]
+        if bound := median_bound(list(scores.values()), bounds):
+            found["error_bound"] = bound
+    return found
+
+
 def aggregate_runs(raw):
     aggregated = {}
 
@@ -685,13 +800,18 @@ def aggregate_runs(raw):
         for test in raw[server]:
             aggregated[server][test] = {}
             for scenario in raw[server][test]:
-                run_metrics = list(raw[server][test][scenario].values())
+                runs = raw[server][test][scenario]
+                run_metrics = list(runs.values())
                 scenario_metrics = {}
 
                 for key in ("rps", "p50", "p95", "p99", "error_rate_pct"):
                     values = [m[key] for m in run_metrics if m.get(key) is not None]
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
+                scenario_metrics.update(aggregate_errors(runs))
+                shares = [m[SHARE] for m in run_metrics if SHARE in m]
+                if shares and len(shares) == len(run_metrics):
+                    scenario_metrics[SHARE] = max(shares)
 
                 if test in RASTER_TRACKS:
                     for key in RASTER_METRICS:
@@ -706,7 +826,7 @@ def aggregate_runs(raw):
 
 
 def collect_results(results_dir, run_metadata=None):
-    """Collect and aggregate results across all runs."""
+    """Return the results across all runs, the overall results and the cells over the error budget."""
     scenario_runs = defaultdict(
         lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
     )
@@ -729,7 +849,8 @@ def collect_results(results_dir, run_metadata=None):
         if overall_metrics:
             overall_runs[server][test]["overall"][run_id] = overall_metrics
 
-    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs)
+    failed_cells = take_failed_cells(scenario_runs)
+    return aggregate_runs(scenario_runs), aggregate_runs(overall_runs), failed_cells
 
 
 def collect_shape_audits(results_dir):
@@ -787,18 +908,19 @@ def add_scenario_section(lines, aggregated, servers, test, heading, first_column
             labels.extend((key, label) for key, label in RASTER_METRICS.items()
                           if any(key in aggregated.get(s, {}).get(test, {}).get(scenario, {}) for s in servers))
         for metric, metric_label in labels:
-            row = [definition["label"] if metric == "rps" else "", metric_label]
-            for server in servers:
-                row.append(
-                    aggregated.get(server, {})
-                    .get(test, {})
-                    .get(scenario, {})
-                    .get(metric)
-                )
-            rows.append(row)
+            cells = {server: aggregated.get(server, {}).get(test, {}).get(scenario, {}) for server in servers}
+            rows.append([definition["label"] if metric == "rps" else "", metric_label, *metric_cells(cells, metric)])
 
     lines.append(format_table(headers, rows))
     lines.append("")
+
+
+def with_failed_cells(aggregated, failed_cells):
+    """Return the scored rows with each failed cell in its place, for display only."""
+    shown = {server: {test: dict(rows) for test, rows in tests.items()} for server, tests in aggregated.items()}
+    for cell in failed_cells:
+        shown.setdefault(cell["server"], {}).setdefault(cell["test"], {})[cell["scenario"]] = cell
+    return shown
 
 
 def has_concurrent_workload_data(aggregated, servers):
@@ -875,14 +997,8 @@ def add_concurrent_workload_section(lines, aggregated, servers, run_metadata):
                     workload_weight if metric == "rps" else "",
                     metric_label,
                 ]
-                for server in servers:
-                    row.append(
-                        aggregated.get(server, {})
-                        .get("concurrent", {})
-                        .get(scenario, {})
-                        .get(metric)
-                    )
-                rows.append(row)
+                cells = {server: aggregated.get(server, {}).get("concurrent", {}).get(scenario, {}) for server in servers}
+                rows.append([*row, *metric_cells(cells, metric)])
 
     if rows:
         lines.append(format_table(headers, rows))
@@ -1196,83 +1312,40 @@ def add_benchmark_semantics_section(lines, run_metadata):
     lines.append("")
 
 
-def generate_report(results_dir, output_path, runs, selected_servers=None):
-    run_metadata = load_run_metadata(results_dir)
-    aggregated, aggregated_overall = collect_results(results_dir, run_metadata)
-    shape_audits = collect_shape_audits(results_dir)
-    discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
-    invalid_runs = {}
-    raster_delivery = []
-    for path in sorted(Path(results_dir).glob("*-run*.json")):
-        parsed_name = parse_result_filename(path.name)
-        if not parsed_name:
-            continue
-        if selected_servers and path.name.split("-", 1)[0] not in selected_servers:
-            continue
-        if parsed_name[1] in RASTER_TRACKS:
-            raster_delivery.extend(raster_delivery_rows(path, parsed_name[1]))
-        reasons = file_failures(path, allow_point_stream=True)
-        if reasons:
-            invalid_runs[path.name] = reasons
-        discovered_servers.add(path.name.split("-", 1)[0])
-    expected_servers = selected_servers or run_metadata.get("servers", [])
-    discovered_servers.update(expected_servers)
+def missing_runs(results_dir, run_metadata, servers, runs):
+    """Return the reason for each scheduled run without a result, and for each unknown track."""
+    missing = {}
     # Old receipts did not record this flag. Require GSR evidence when unknown;
     # only an explicitly disabled profile may skip the GeoServer GSR tracks.
     geoserver_gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
-    for server in expected_servers:
+    measured = measured_unsupported(results_dir, run_metadata)
+    for server in servers:
         for test in run_metadata.get("tests", {}):
             try:
                 supported = supports_test(server, test, geoserver_gsr)
             except ValueError as exc:
-                invalid_runs[f"{server}-{test}"] = [str(exc)]
+                missing[f"{server}-{test}"] = [str(exc)]
                 continue
-            if not supported:
+            if not supported or test in measured.get(server, {}):
                 continue
             for run in range(1, runs + 1):
                 name = f"{server}-{test}-run{run}.json"
                 if not (Path(results_dir) / name).exists():
-                    invalid_runs[name] = ["missing expected run"]
-    if not invalid_runs and not aggregated and not aggregated_overall:
-        invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
-    if selected_servers:
-        servers = [server for server in selected_servers if server in discovered_servers]
-    else:
-        servers = [server for server in SERVERS if server in discovered_servers]
-        servers.extend(sorted(discovered_servers - set(servers)))
+                    missing[name] = ["missing expected run"]
+    return missing
 
-    if not servers:
-        print("No results found in " + results_dir, file=sys.stderr)
-        sys.exit(1)
 
-    report_metadata = dict(run_metadata)
-    report_metadata["servers"] = servers
-
-    lines = []
-    lines.append("# GeoBench Results")
-    lines.append("")
-    lines.append(
-        f"Generated: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}"
-    )
-    lines.append(f"Dataset: Small (100K points) | Runs: {runs} (median reported)")
-    lines.append("")
-    if invalid_runs:
-        lines.append("**INVALID / INCOMPLETE EVIDENCE — failed runs are excluded from performance tables.**")
-        lines.append("Do not publish comparisons or promote a baseline from this campaign.")
-        lines.append("")
-        for name, reasons in sorted(invalid_runs.items()):
-            lines.append(f"- `{name}`: {'; '.join(reasons)}")
-        lines.append("")
-    add_benchmark_semantics_section(lines, report_metadata)
-
+def add_measurement_tables(lines, shown, overall, report_metadata):
+    """Add the tables of every group. shown holds the scored rows with each failed cell in its place."""
+    servers = report_metadata["servers"]
     for group_name, tests in REPORT_GROUPS:
         rendered_group = False
         for test in tests:
             has_scenario_data = any(
-                aggregated.get(server, {}).get(test) for server in servers
+                shown.get(server, {}).get(test) for server in servers
             )
             has_overall_data = any(
-                aggregated_overall.get(server, {}).get(test) for server in servers
+                overall.get(server, {}).get(test) for server in servers
             )
 
             if not has_scenario_data and not has_overall_data:
@@ -1286,63 +1359,168 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             heading = TEST_DEFINITIONS[test]["heading"]
             first_column = TEST_DEFINITIONS[test]["first_column"]
             if has_scenario_data:
-                add_scenario_section(lines, aggregated, servers, test, heading, first_column)
+                add_scenario_section(lines, shown, servers, test, heading, first_column)
                 if test == "concurrent":
-                    add_concurrent_workload_section(lines, aggregated, servers, report_metadata)
+                    add_concurrent_workload_section(lines, shown, servers, report_metadata)
             else:
-                add_overall_section(lines, aggregated_overall, servers, test, heading)
+                add_overall_section(lines, overall, servers, test, heading)
 
-    if raster_delivery:
-        lines.extend(["## Raster delivery by run", ""])
-        lines.append(
-            "Measured requests only. Errors count failed raster checks, including HTTP failures. "
-            "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
-            "The payload audit separately checks the source and decoded samples."
-        )
+
+def add_raster_delivery_section(lines, raster_delivery):
+    if not raster_delivery:
+        return
+    lines.extend(["## Raster delivery by run", ""])
+    lines.append(
+        "Measured requests only. Errors count failed raster checks, including HTTP failures. "
+        "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
+        "The payload audit separately checks the source and decoded samples."
+    )
+    lines.append("")
+    lines.append(format_table(
+        ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
+        [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
+                               "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
+    ))
+    lines.append("")
+    drained = [row for row in raster_delivery if "drained_requests" in row]
+    if drained:
+        lines.append("Delivery totals, latency and checks include responses completed at or after the cutoff. "
+                     "Rates exclude the drain counts shown below.")
         lines.append("")
         lines.append(format_table(
-            ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
-            [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
-                                   "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
+            ["Run", "Scenario", "Drain requests", "Drain errors", "Drain bytes", "Drain pixels"],
+            [[row[key] for key in ("run", "scenario", *DRAIN_COUNTS)] for row in drained],
         ))
         lines.append("")
 
-    add_cache_tier_section(lines, report_metadata)
-    add_server_images_section(lines, report_metadata, servers)
-    add_server_tuning_section(lines, report_metadata, servers)
-    add_payload_comparability_section(lines, shape_audits, servers)
-    add_audit_findings_section(lines, shape_audits, servers)
-    add_shape_audit_section(lines, shape_audits, servers)
 
-    report = "\n".join(lines)
+def scheduled_results(results_dir, selected_servers):
+    """Yield the path and track of every k6 result of the selected servers."""
+    for path in sorted(Path(results_dir).glob("*-run[0-9]*.json")):
+        parsed_name = parse_result_filename(path.name)
+        if parsed_name and not (selected_servers and parsed_name[0] not in selected_servers):
+            yield path, parsed_name[1]
 
-    with open(output_path, "w") as f:
-        f.write(report)
+
+def reported_servers(run_metadata, observed, selected_servers):
+    """Return the servers of a report in display order."""
+    discovered = observed | set(selected_servers or run_metadata.get("servers", []))
+    if selected_servers:
+        return [server for server in selected_servers if server in discovered]
+    known = [server for server in SERVERS if server in discovered]
+    return known + sorted(discovered - set(known))
+
+
+def verified_metadata(results_dir, run_metadata, aggregated):
+    """Return what the receipts of a run prove about its configuration, and what contradicts the declared one."""
+    found = {}
+    if measured := measured_unsupported(results_dir, run_metadata):
+        found[REPORT_KEY] = measured
+    if "honua" not in aggregated:
+        return found, None
+    reuse = table_total_evidence.verify(results_dir, run_metadata)
+    found["verified_table_total_reuse"] = reuse
+    problem = table_total_evidence.contradiction(reuse, run_metadata)
+    if not problem and PAGE_TRACKS.intersection(run_metadata.get("tests", {})) and (gap := omitted_totals(reuse)):
+        found["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
+    return found, problem
+
+
+def reported_cache_tiers(metadata, aggregated):
+    """Return the cache tier of each track, which a limit on Honua's leads replaces."""
+    return {test: ((honua_lead_limit(metadata, test) if "honua" in aggregated else None) or [entry.get("cache_tier")])[0]
+            for test, entry in metadata.get("tests", {}).items()}
+
+
+def derive_report(results_dir, runs, selected_servers=None):
+    """Derive the content of report.json from the files of a run."""
+    run_metadata = load_run_metadata(results_dir)
+    aggregated, overall, failed_cells = collect_results(results_dir, run_metadata)
+    shape_audits = collect_shape_audits(results_dir)
+    paths = dict(scheduled_results(results_dir, selected_servers))
+    observed = {*aggregated, *overall, *shape_audits, *(path.name.split("-", 1)[0] for path in paths)}
+    servers = reported_servers(run_metadata, observed, selected_servers)
+    if not servers:
+        print("No results found in " + results_dir, file=sys.stderr)
+        sys.exit(1)
+    invalid_runs = {path.name: reasons for path in paths if (reasons := integrity_failures(path, allow_point_stream=True))}
+    if (Path(results_dir) / "benchmark-metadata.json").exists() and run_metadata.get("runs") != runs:
+        invalid_runs["campaign-runs"] = [f"the report covers {runs} runs, but {run_metadata.get('runs')!r} were scheduled"]
+    invalid_runs.update(missing_runs(results_dir, run_metadata, selected_servers or run_metadata.get("servers", []), runs))
+    if not invalid_runs and not overall and not any(rows for tests in aggregated.values() for rows in tests.values()):
+        invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
+    verified, problem = verified_metadata(results_dir, run_metadata, aggregated)
+    if problem:
+        invalid_runs["honua-table-total-reuse"] = [problem]
+    # Kept apart from the declarations in "tests", which must match the run metadata.
+    tiers = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
+    metadata = {**run_metadata, "servers": servers, "confirmed_tile_cache_tiers": tiers, **verified}
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "dataset": "small",
+        "runs": runs,
+        "valid": not invalid_runs,
+        "invalid_runs": invalid_runs,
+        "k6_exit_status": {path.name: exit_status(path) for path in paths},
+        "superseded_runs": superseded_runs.read_record(results_dir),
+        "failed_cells": failed_cells,
+        "invalid_rows": invalid_rows(aggregated, failed_cells),
+        "unsupported_cells": unsupported_cells(metadata),
+        "raster_delivery": [row for path, track in paths.items() if track in RASTER_TRACKS
+                            for row in raster_delivery_rows(path, track)],
+        "run_metadata": metadata,
+        "cache_tiers": reported_cache_tiers(metadata, aggregated),
+        "results": {server: aggregated.get(server, {}) for server in servers},
+        "overall_results": {server: overall.get(server, {}) for server in servers},
+        "response_shape_audits": {server: shape_audits.get(server, []) for server in servers},
+    }
+
+
+def validity_lines(report):
+    """State what keeps a report from being evidence, or from holding a win."""
+    lines = []
+    if report["invalid_runs"]:
+        lines += ["**INVALID / INCOMPLETE EVIDENCE — failed runs are excluded from performance tables.**",
+                  "Do not publish comparisons or promote a baseline from this campaign.", "",
+                  *(f"- `{name}`: {'; '.join(reasons)}" for name, reasons in sorted(report["invalid_runs"].items())), ""]
+    if configuration := report["run_metadata"].get("diagnostic_configuration"):
+        lines += [(f"**DIAGNOSTIC CONFIGURATION `{configuration['name']}`** — {configuration['reason']}. "
+                   "Honua leads and ties on page tracks are not wins."), ""]
+    return lines
+
+
+def render_report(report):
+    """Render report.md from the content of report.json alone, so that a publication can render it again."""
+    metadata, servers, audits = report["run_metadata"], report["run_metadata"]["servers"], report["response_shape_audits"]
+    lines = ["# GeoBench Results", "",
+             f"Generated: {datetime.fromisoformat(report['timestamp']).strftime('%Y-%m-%d %H:%M UTC')}",
+             f"Dataset: Small (100K points) | Runs: {report['runs']} (median reported)", "",
+             *validity_lines(report),
+             *disclosure_lines(report["results"], report["failed_cells"]),
+             *superseded_runs.report_lines(report["superseded_runs"]),
+             *unmeasured_lines(metadata), *lookup_lines(report["results"], metadata)]
+    add_benchmark_semantics_section(lines, metadata)
+    add_measurement_tables(lines, with_failed_cells(report["results"], report["failed_cells"]), report["overall_results"], metadata)
+    add_raster_delivery_section(lines, report["raster_delivery"])
+    add_cache_tier_section(lines, metadata)
+    add_server_images_section(lines, metadata, servers)
+    add_server_tuning_section(lines, metadata, servers)
+    add_payload_comparability_section(lines, audits, servers)
+    add_audit_findings_section(lines, audits, servers)
+    add_shape_audit_section(lines, audits, servers)
+    return "\n".join(lines)
+
+
+def generate_report(results_dir, output_path, runs, selected_servers=None):
+    # The saved JSON is the only input of the Markdown.
+    data = json.dumps(derive_report(results_dir, runs, selected_servers), indent=2)
+    report = json.loads(data)
+    Path(output_path).write_text(render_report(report))
     print(f"Report written to {output_path}", file=sys.stderr)
-
-    json_path = output_path.replace(".md", ".json")
-    with open(json_path, "w") as f:
-        json.dump(
-            {
-                "timestamp": datetime.now(UTC).isoformat(),
-                "dataset": "small",
-                "runs": runs,
-                "valid": not invalid_runs,
-                "invalid_runs": invalid_runs,
-                "raster_delivery": raster_delivery,
-                "run_metadata": report_metadata,
-                "cache_tiers": {
-                    test: entry.get("cache_tier")
-                    for test, entry in report_metadata.get("tests", {}).items()
-                },
-                "results": {server: aggregated.get(server, {}) for server in servers},
-                "overall_results": {server: aggregated_overall.get(server, {}) for server in servers},
-                "response_shape_audits": {server: shape_audits.get(server, []) for server in servers},
-            },
-            f,
-            indent=2,
-        )
+    json_path = Path(output_path).with_suffix(".json")
+    json_path.write_text(data)
     print(f"JSON written to {json_path}", file=sys.stderr)
+    summary_archive.write_archive(results_dir, report["k6_exit_status"])
 
 
 def ordered_tests(test_entries):
@@ -1372,7 +1550,7 @@ def load_run_metadata(results_dir):
     raw_tests = metadata.get("tests") if isinstance(metadata.get("tests"), dict) else {}
 
     observed_tests = []
-    for path in sorted(results_path.glob("*-run*.json")):
+    for path in sorted(results_path.glob("*-run[0-9]*.json")):
         parsed = parse_result_filename(path.name)
         if not parsed:
             continue
@@ -1385,7 +1563,9 @@ def load_run_metadata(results_dir):
     # that failed before producing their first result file.
     for test in ordered_tests(set(raw_tests) | set(observed_tests)):
         raw_entry = raw_tests.get(test) if isinstance(raw_tests.get(test), dict) else {}
-        cache_tier = raw_entry.get("cache_tier") or ("warm_tile_cache" if test == "wmts" else default_cache_tier)
+        cache_tier = raw_entry.get("cache_tier") or (
+            "native_tile_delivery" if test in ("wmts", "mvt-tiles") else default_cache_tier
+        )
         entry = dict(raw_entry)
         entry["cache_tier"] = cache_tier
         wmts_cache_policy = raw_entry.get("wmts_cache_policy") or metadata.get("wmts_cache_policy")
@@ -1398,6 +1578,18 @@ def load_run_metadata(results_dir):
     return metadata
 
 
+def verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs):
+    """Keep a declared tile tier only if the sampled headers of every run support it."""
+    verified = {}
+    for test, entry in run_metadata.get("tests", {}).items():
+        for server, tier in (entry.get("server_cache_tiers") or {}).items():
+            levels = aggregated.get(server, {}).get(test)
+            logs = [Path(results_dir) / f"{server}-{test}-run{run}.log" for run in range(1, runs + 1)]
+            if levels and all(log_supports_tier(log, server, test, tier, levels) for log in logs):
+                verified.setdefault(test, {})[server] = tier
+    return verified
+
+
 def add_cache_tier_section(lines, run_metadata):
     tests = run_metadata.get("tests", {}) if isinstance(run_metadata, dict) else {}
     if not tests:
@@ -1405,7 +1597,7 @@ def add_cache_tier_section(lines, run_metadata):
 
     lines.append("## Cache Tiers")
     lines.append("")
-    lines.append(f"Default non-WMTS tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
+    lines.append(f"Default non-tile tier: `{run_metadata.get('default_cache_tier', 'baseline')}`")
     lines.append("")
     lines.append("| Test | Cache tier | Notes |")
     lines.append("| --- | --- | --- |")
@@ -1414,6 +1606,16 @@ def add_cache_tier_section(lines, run_metadata):
         notes = []
         if test == "wmts" and entry.get("wmts_cache_policy"):
             notes.append(f"wmts_cache_policy={entry['wmts_cache_policy']}")
+        if assisted := "verified_table_total_reuse" in run_metadata and honua_lead_limit(run_metadata, test):
+            notes.append(f"Honua `{assisted[0]}`, its leads are diagnostic only: {assisted[1]}")
+        declared = entry.get("server_cache_tiers") or {}
+        verified = run_metadata.get("confirmed_tile_cache_tiers", {}).get(test, {})
+        if mismatch := cache_tier_mismatch(verified):
+            notes.append(f"diagnostic only, {mismatch}")
+        if unconfirmed := sorted(server for server, tier in verified.items() if tier == NO_HIT_OBSERVED):
+            notes.append(f"no cache hit observed for {', '.join(unconfirmed)}, but no header confirms a render per request")
+        if unknown := sorted(declared.keys() - verified.keys()):
+            notes.append(f"cache tier unknown for {', '.join(unknown)}, sampled headers do not support the declaration")
         if test == "spatial-bbox" and run_metadata.get("bbox_tolerance_deg") is not None:
             notes.append(f"bbox_tolerance_deg={run_metadata['bbox_tolerance_deg']}")
         lines.append(

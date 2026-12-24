@@ -10,11 +10,11 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { buildItemsUrl, ogcChecks, RESULT_LIMIT } from "./helpers.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.PAGINATION_DURATION || "120s";
 var warmupDuration = __ENV.PAGINATION_WARMUP || "60s";
@@ -28,11 +28,20 @@ var selectedDepths = (__ENV.PAGINATION_SCENARIOS || "shallow,medium,deep")
     return value.length > 0;
   });
 
-// Offsets are expressed as page indices scaled by the result limit so the
-// same depth lands on a comparable row across servers regardless of limit.
-var SHALLOW_OFFSET = parseInt(__ENV.PAGINATION_SHALLOW_OFFSET || String(RESULT_LIMIT), 10);
-var MEDIUM_OFFSET = parseInt(__ENV.PAGINATION_MEDIUM_OFFSET || String(RESULT_LIMIT * 100), 10);
-var DEEP_OFFSET = parseInt(__ENV.PAGINATION_DEEP_OFFSET || String(RESULT_LIMIT * 900), 10);
+// Defaults scale with the page size. Explicit overrides are absolute row
+// offsets, including zero. Reject malformed overrides instead of truncating.
+function pageOffset(name, pages) {
+  var raw = __ENV[name] || String(RESULT_LIMIT * pages);
+  var offset = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(offset)) {
+    throw new Error("Invalid " + name + ": " + raw);
+  }
+  return offset;
+}
+
+var SHALLOW_OFFSET = pageOffset("PAGINATION_SHALLOW_OFFSET", 1);
+var MEDIUM_OFFSET = pageOffset("PAGINATION_MEDIUM_OFFSET", 100);
+var DEEP_OFFSET = pageOffset("PAGINATION_DEEP_OFFSET", 900);
 
 var PAGE_VARIANTS = [
   { id: "shallow", exec: "shallowPage", offset: SHALLOW_OFFSET },
@@ -46,13 +55,9 @@ if (PAGE_VARIANTS.length === 0) {
   throw new Error("No pagination scenarios selected");
 }
 
-var scenarioThresholds = {};
-PAGE_VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{page_depth:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{page_depth:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{page_depth:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{page_depth:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(PAGE_VARIANTS.map(function (variant) {
+  return "page_depth:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -81,19 +86,19 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function pageRequest(offset) {
-  // buildItemsUrl applies the server-specific offset param (offset/startIndex)
-  // and sortby, and attaches an offsetValidator that confirms the returned page
-  // is the contiguous, ordered window starting at offset+1.
+  // Validate the full ordered window for this same offset on both adapters.
   var req = buildItemsUrl({ offset: offset });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({
+    headers: { "Accept-Encoding": "identity" },
+    tags: { name: req.name },
+    responseType: "text",
+  }));
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 

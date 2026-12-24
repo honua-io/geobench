@@ -8,11 +8,11 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { GEOSERVICES_QUERY_SIZES, randomGeoservicesBbox } from "./geoservices-helpers.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("geoservices_pbf_response_time", true);
 var responseBytes = new Trend("geoservices_pbf_response_bytes");
 var scenarioDuration = __ENV.GEOSERVICES_PBF_DURATION || "120s";
@@ -77,13 +77,9 @@ if (VARIANTS.length === 0) {
   throw new Error("No GeoServices PBF scenarios selected");
 }
 
-var scenarioThresholds = {};
-VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{bbox_size:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{bbox_size:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{bbox_size:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(VARIANTS.map(function (variant) {
+  return "bbox_size:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -109,7 +105,7 @@ function buildScenarios() {
 
 export var options = {
   scenarios: buildScenarios(),
-  thresholds: Object.assign({ errors: ["rate<=0"] }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 function runPbf(variant) {
@@ -118,14 +114,14 @@ function runPbf(variant) {
     limit: variant.limit,
     scenarioId: variant.id,
   });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: {
       Accept: "application/x-protobuf, application/octet-stream",
       "Accept-Encoding": acceptEncoding,
     },
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
   var bodyBytes = res.body && res.body.byteLength !== undefined ? res.body.byteLength : 0;
   var ok = check(res, {
@@ -135,7 +131,7 @@ function runPbf(variant) {
     },
     "non-empty binary pbf": function () { return bodyBytes > 0; },
   });
-  errorRate.add(!ok, { bbox_size: variant.id });
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration, { bbox_size: variant.id });
   responseBytes.add(bodyBytes, { bbox_size: variant.id });
 }

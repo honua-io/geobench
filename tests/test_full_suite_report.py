@@ -62,9 +62,14 @@ class ReviewTables(unittest.TestCase):
         cells = {f"{job['id']}/{scenario}": {"status": "compared"} for job in report.suite.inventory()["jobs"]
                  for scenario in job["scenarios"]}
         cells["feature-wms/mixed:vus:50"] = {"status": "withheld"}
-        report.flag_endpoint_differences(cells)
+        report.flag_endpoint_differences(cells, {})
         marked = {name for name, row in cells.items() if "diagnostic_reason" in row}
-        self.assertEqual(len(marked), 12)
+        self.assertEqual(len(marked), 19)
+        for size in ("small", "medium", "large"):
+            self.assertIn(f"benchmark-geoservices-identify/{size}", marked)
+            self.assertNotIn(f"benchmark-geoservices-query/{size}", marked)
+        self.assertIn("benchmark-mvt-tiles/z4", marked)
+        self.assertIn("benchmark-mvt-tiles/z14", marked)
         self.assertIn("feature-wms/mixed:vus:1", marked)
         self.assertIn("feature-wms/wms-getfeatureinfo-medium", marked)
         self.assertIn("benchmark-wms-getfeatureinfo/small", marked)
@@ -72,6 +77,65 @@ class ReviewTables(unittest.TestCase):
         self.assertNotIn("feature-wms/mixed:vus:50", marked)
         self.assertNotIn("feature-wms/wms-reprojection-small", marked)
         self.assertNotIn("feature-ogc/mixed:vus:1", marked)
+
+    def test_tile_rows_use_recorded_tiers_and_keep_other_differences(self):
+        def reasons(tiers):
+            cells = {name: {"status": "compared"} for name in ("benchmark-wmts/z0", "benchmark-mvt-tiles/z4")}
+            report.flag_endpoint_differences(cells, tiers)
+            return [row.get("diagnostic_reason") for row in cells.values()]
+
+        planned = report.suite.PLAN["benchmark"]["native_tile_delivery"]
+        contents = "Vector tiles can differ in edge features and compression"
+        unknown = "WMTS includes each server’s native caching behavior. The cache tiers are unknown"
+        self.assertEqual(reasons(planned), [unknown, contents])
+        confirmed = dict.fromkeys(planned, {"honua": "render_per_request", "geoserver": "warm_tile_cache"})
+        self.assertEqual(reasons(confirmed), ["cache tier mismatch: warmed tile cache vs render per request"] * 2)
+        for tier in ("warm_tile_cache", "render_per_request"):
+            matched = {track: dict.fromkeys(report.suite.SERVERS, tier) for track in planned}
+            self.assertEqual(reasons(matched), [None, contents])
+        # An archive without a declaration never inherits the tiers of today's plan.
+        self.assertEqual(reasons({}), [unknown, contents])
+
+    def test_shared_check_failures_name_the_failed_request(self):
+        coverage = {"invalid_feature": [{"job": "feature-gsr-v2", "scenarios": ["empty"],
+                                         "failures": {"honua": [{"id": "parcel-equality", "failure": "HTTP 500"}]},
+                                         "passed_requests": {"honua": ["empty"]}}]}
+        self.assertEqual(report.reason("feature-gsr-v2/empty", coverage),
+                         "Honua passed this request but failed the shared feature checks (parcel-equality: HTTP 500)")
+
+    def test_an_over_budget_row_names_the_server_and_keeps_the_other_measurement(self):
+        counts = {"honua": report.suite.k6_results.error_counts(5, 1000), "geoserver": report.suite.k6_results.error_counts(0, 1000)}
+        measured = {"throughput": {"median": 50}, "p95": {"median": 7}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "run").mkdir()
+            for name, data in (
+                ("campaign.json", {"protocol": "gsr", "corpus_key": "v1"}),
+                ("report.json", {"invalid_rows": [{"scenario": "equality", "servers": ["geoserver", "honua"],
+                                                   "responsible": ["honua"], "explicit_errors": counts}],
+                                 "scenarios": {"equality": {"honua": {"status": "failed"},
+                                                            "geoserver": {"summary_of_repetitions": measured}}}})):
+                (Path(tmp) / "run" / name).write_text(json.dumps(data))
+            rows = report.over_budget_rows({"feature": ["run"]}, Path(tmp))
+        self.assertEqual({"geoserver": {"rps": 50, "p95": 7}}, rows["feature-gsr/equality"]["measured"])
+        cell = {"clients": 10, "status": "withheld", "cache_tier": "baseline", "reason": "honua failed", **rows["feature-gsr/equality"]}
+        text = report.markdown({"planned": 1, "compared": 0, "cells": {"feature-gsr/equality": cell}})
+        self.assertIn("Invalid rows by responsible server: honua 1.", text)
+        self.assertIn("| equality | 10 | — | failed | 50.00 | failed | 7.00 | withheld (honua failed) |", text)
+
+    def test_errors_are_disclosed_and_only_a_lead_within_their_bound_is_diagnostic(self):
+        def row(errors, rps, bounded):
+            metrics = {"rps": rps, "p50": 1, "p95": 2, "p99": 3,
+                       "explicit_errors": report.suite.k6_results.error_counts(errors, 10_000)}
+            return report.feature_shape({**metrics, "error_bound": {**metrics, "rps": bounded}} if errors else metrics)
+
+        pair = {"honua": {"rps": 100, "p95": 2}, "geoserver": {"rps": 95, "p95": 2}}
+        for bounded, diagnostic in ((99, False), (90, True)):
+            disclosed = report.error_disclosure({"honua": [row(5, 100, bounded)], "geoserver": [row(0, 95, 95)]})
+            self.assertEqual(["throughput"] if diagnostic else [], disclosed["leads_within_error_bound"])
+            cell = {"clients": 10, "pairs": 1, "status": "compared", "cache_tier": "baseline", **report.summarize({1: pair}, 1), **disclosed}
+            text = "\n".join(report.table_lines({"feature-gsr/equality": cell}))
+            self.assertIn("honua 5 of 10,000 (0.05%)", text)
+            self.assertEqual(diagnostic, "Diagnostic only" in text)
 
     def test_long_exclusions_are_listed_once_below_each_table(self):
         note = "Response check failed. " * 9
@@ -127,6 +191,22 @@ class ReviewTables(unittest.TestCase):
         self.assertEqual(report.reason("wms-moving/zoom256/vu1", coverage), "")
         self.assertEqual(report.reason("wms-fixed/zoom256/vu1", coverage, supplemental=True), "")
 
+    def test_feature_reasons_distinguish_direct_pass_fail_and_shared_checks(self):
+        coverage = {"invalid_feature": [{
+            "job": "feature-gsr", "scenarios": ["page-medium", "bbox-small", "empty", "mixed:vus:10"],
+            "passed_requests": {"geoserver": ["empty"]},
+            "failures": {"geoserver": [
+                {"id": "page-medium", "failure": "wrong feature count", "expected": 100, "returned": 100000},
+                {"id": "bbox-small", "failure": "wrong ID sequence", "expected": 35, "returned": 35}]}}]}
+        self.assertIn("100,000 features. The expected count was 100",
+                      report.reason("feature-gsr/page-medium", coverage))
+        self.assertEqual(report.reason("feature-gsr/bbox-small", coverage),
+                         "GeoServer failed this request (wrong ID sequence)")
+        self.assertIn("passed this request", report.reason("feature-gsr/empty", coverage))
+        mix = report.reason("feature-gsr/mixed:vus:10", coverage)
+        self.assertIn("failed the shared feature checks", mix)
+        self.assertNotIn("this request", mix)
+
     def test_report_includes_both_servers_failed_preflight_checks(self):
         coverage = {"fatal_feature": [{"job": "feature-gsr-v2", "scenarios": ["parcel-equality", "buffer-distance"],
                                       "honua_failures": [{"id": "buffer-distance", "failure": "wrong feature count"}],
@@ -136,10 +216,13 @@ class ReviewTables(unittest.TestCase):
             self.assertIn("Honua failed buffer-distance (wrong feature count)", reason)
             self.assertIn("GeoServer ran out of Java heap memory in two separate preflights", reason)
         self.assertEqual(report.reason("feature-ogc-v2/buffer-distance", coverage), "")
-        coverage["fatal_feature"][0]["failures"] = [{"expected": 100, "returned": 101}] * 2
+        coverage["fatal_feature"][0]["failures"] = [{"expected": 100, "returned": 101,
+                                                     "request": "parcel-equality"}] * 2
         coverage["fatal_feature"][0]["honua_failures"] = []
         reason = report.reason("feature-gsr-v2/parcel-equality", coverage)
         self.assertEqual(reason, "GeoServer received a request for 100 parcels and returned 101 in both preflights")
+        self.assertIn("preflight stopped at parcel-equality",
+                      report.reason("feature-gsr-v2/buffer-distance", coverage))
         failure = {"server": "honua", "detail": "The SQL trace did not verify the planner profile"}
         coverage["fatal_feature"][0]["additional_failures"] = [failure] * 2
         note = report.reason("feature-gsr-v2/parcel-equality", coverage)
@@ -206,10 +289,17 @@ class ReviewTables(unittest.TestCase):
             save("summary.json", {"moving": True})
             save("blocks.json", blocks)
             save("raster.json", {})
+            pairs = [{"results_dir": str(rep)} for rep in range(1, 6)]
+            for pair in pairs:
+                (root / pair["results_dir"]).mkdir(exist_ok=True)
+                for arm in servers:
+                    save(f"{pair['results_dir']}/{arm}-wcs-run1.json", {"metrics": {
+                        "http_reqs{bbox_size:small}": {"count": 60},
+                        "http_req_duration{bbox_size:small}": {"p(95)": 3.012 if arm == "honua" else 3.035}}})
             metrics = {"rps": report.distribution([2]), "p95": report.distribution([3])}
             result = {"arms": dict.fromkeys(report.suite.SERVERS, metrics), "eligible_pairs": 5,
                       "honua_over_geoserver": {"rps": report.distribution([1])}}
-            groups = [{"vus": 16, "scenarios": {"wcs/small": result}}]
+            groups = [{"vus": 16, "pairs": pairs, "scenarios": {"wcs/small": result}}]
             all_cells = {f"{j['id']}/{s}" for j in report.suite.inventory()["jobs"] for s in j["scenarios"]}
             compared = {"benchmark-concurrent/1", "feature-ogc/mixed:vus:50",
                         "wms-moving/zoom256/vu4", "raster/wcs/small/vu16"}
@@ -235,17 +325,21 @@ class ReviewTables(unittest.TestCase):
             self.assertEqual(set(rows), all_cells)
             self.assertEqual(rows["feature-gsr/page-deep"], {"clients": 10, "cache_tier": "baseline",
                 "status": "withheld",
-                "reason": "geoserver failed the feature checks (count)"})
+                "reason": "GeoServer failed the shared feature checks (count)"})
             self.assertEqual(rows["wms-moving/zoom256/vu4"]["honua"]["rps"]["median"], 3.5)
             self.assertEqual(rows["feature-ogc/mixed:vus:50"]["clients"], 50)
             self.assertEqual(rows["raster/wcs/small/vu16"]["pairs"], 5)
+            self.assertAlmostEqual(rows["raster/wcs/small/vu16"]["honua_over_geoserver"]["p95"]["median"],
+                                   3.012 / 3.035)
+            self.assertEqual(report.suite.benchmark_metrics(root / "1", "wcs", "small", "honua")["rps"], 2)
             text = report.markdown(output)
             self.assertIn("| mixed | 1 | 5 | 3.01 | 3.00 |", text)
             ratios = rows["benchmark-concurrent/1"]["honua_over_geoserver"]
             self.assertAlmostEqual(ratios["rps"]["median"], 361 / 360)
             self.assertAlmostEqual(ratios["p95"]["median"], 1.012 / 1.035)
             self.assertIn("| zoom256 | 4 | 6 |", text)
-            self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld (geoserver failed the feature checks (count)) |", text)
+            self.assertIn("| page-deep | 10 | — | — | — | — | — | withheld "
+                          "(GeoServer failed the shared feature checks (count)) |", text)
             self.assertTrue(output["accounted"])
             self.assertFalse(output["complete"])
             self.assertEqual(rows["benchmark-wmts/z0"]["cache_tier"], "native_tile_delivery")
@@ -253,7 +347,7 @@ class ReviewTables(unittest.TestCase):
             self.assertEqual(rows["benchmark-concurrent/1"]["cache_tier"], "baseline")
             self.assertEqual(text.count("*Native tile delivery*"), 2)
             self.assertIn("*Baseline with warm service state*", text)
-            self.assertIn("Delivery diagnostic only", text)
+            self.assertIn("This measures tile delivery", text)
             self.assertEqual(output["compared"], 4)
 
             # The same timings can pass different controls at different loads.

@@ -6,12 +6,13 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { validateImageResponse } from "./raster-helpers.js";
 import { buildWmtsGetTileRequest } from "./wms-helpers.js";
+import { sampleTile } from "./tile-samples.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("wmts_response_time", true);
 var scenarioDuration = __ENV.WMTS_DURATION || "120s";
 var warmupDuration = __ENV.WMTS_WARMUP || "60s";
@@ -51,13 +52,9 @@ if (SCENARIOS.length === 0) {
   throw new Error("No WMTS scenarios selected");
 }
 
-var scenarioThresholds = {};
-SCENARIOS.forEach(function (scenario) {
-  scenarioThresholds["http_req_duration{tile_level:" + scenario.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{tile_level:" + scenario.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{tile_level:" + scenario.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{tile_level:" + scenario.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(SCENARIOS.map(function (scenario) {
+  return "tile_level:" + scenario.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -87,7 +84,7 @@ export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
   thresholds: Object.assign({
-    errors: ["rate<=0"],
+    "http_reqs{phase:warmup}": ["count>0"],
   }, scenarioThresholds),
 };
 
@@ -105,10 +102,13 @@ function runTile(scenario) {
     tileRow: scenario.tileRow,
   });
 
-  var res = http.get(req.url, {
+  req.headers = {};
+  var res = http.get(req.url, startRequest({
+    headers: req.headers,
+    redirects: 0,
     tags: { name: req.name },
     responseType: "binary",
-  });
+  }));
 
   var validation = validateImageResponse(res, req.expectedSize);
   var ok = check(res, {
@@ -123,8 +123,11 @@ function runTile(scenario) {
     },
   });
 
-  errorRate.add(!ok, { tile_level: scenario.id });
-  responseTime.add(res.timings.duration, { tile_level: scenario.id });
+  // Scenario tags attach tile_level only during measurement. A wrong answer in
+  // the warmup still fails the run.
+  recordOutcome(res, ok);
+  responseTime.add(res.timings.duration);
+  if (ok) sampleTile(SERVER_NAME, "wmts", scenario.id, req, res, 1);
 }
 
 export function z0Tile() {

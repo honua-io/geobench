@@ -4,12 +4,12 @@
 
 import http from "k6/http";
 import { check } from "k6";
-import { Rate, Trend } from "k6/metrics";
+import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { deterministicChoice, deterministicInt, deterministicRange } from "./deterministic.js";
 import { buildItemsUrl, ogcChecks, CATEGORIES } from "./helpers.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var responseTime = new Trend("ogc_response_time", true);
 var scenarioDuration = __ENV.ATTRIBUTE_FILTER_DURATION || "120s";
 var warmupDuration = __ENV.ATTRIBUTE_FILTER_WARMUP || "60s";
@@ -35,13 +35,9 @@ if (FILTER_VARIANTS.length === 0) {
   throw new Error("No attribute-filter scenarios selected");
 }
 
-var scenarioThresholds = {};
-FILTER_VARIANTS.forEach(function (variant) {
-  scenarioThresholds["http_req_duration{query_type:" + variant.id + "}"] = ["max>=0"];
-  scenarioThresholds["http_reqs{query_type:" + variant.id + "}"] = ["count>=0"];
-  scenarioThresholds["errors{query_type:" + variant.id + "}"] = ["rate<=0"];
-  scenarioThresholds["http_req_failed{query_type:" + variant.id + "}"] = ["rate<=0"];
-});
+var scenarioThresholds = outcomeThresholds(FILTER_VARIANTS.map(function (variant) {
+  return "query_type:" + variant.id;
+}));
 
 function buildScenarios() {
   var scenarios = {
@@ -70,9 +66,7 @@ function buildScenarios() {
 export var options = {
   discardResponseBodies: true,
   scenarios: buildScenarios(),
-  thresholds: Object.assign({
-    errors: ["rate<=0"],
-  }, scenarioThresholds),
+  thresholds: scenarioThresholds,
 };
 
 // Equality: category = 'X' — rotates through all 10 categories.
@@ -81,9 +75,9 @@ export function equalityFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "eq", field: "category", value: cat },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 
@@ -106,9 +100,9 @@ export function rangeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "between", field: "temperature", low: low, high: high },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }
 
@@ -118,8 +112,8 @@ export function likeFilter() {
   var req = buildItemsUrl({
     filterSpec: { type: "prefix", field: "feature_name", prefix: prefix },
   });
-  var res = http.get(req.url, { tags: { name: req.name }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ tags: { name: req.name }, headers: { "Accept-Encoding": "identity" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
-  errorRate.add(!ok);
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }

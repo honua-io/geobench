@@ -1,7 +1,10 @@
+import os
 import runpy
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -10,6 +13,24 @@ CALIBRATION = runpy.run_path(str(SCRIPTS / "compare-benchmark-calibration.py"))
 
 
 class StandardCampaignTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GEOBENCH_CORPUS": "v2", "GEOBENCH_GENERATOR_HOST": "load", "GEOBENCH_SUT_HOST": "sut"})
+    def test_standard_maps_always_use_the_points_corpus(self):
+        tracks = ["geoservices-export", "wms-filtered"]
+        for phase in ("smoke", "calibration", "benchmark"):
+            with self.subTest(phase=phase), patch("subprocess.run") as run, patch("builtins.print"):
+                self.assertEqual(LAUNCHER["main"](["--phase", phase, "--campaign", "corpus", "--tracks", *tracks]), 0)
+                calls = [c for c in run.call_args_list if c.args[0][0] == "bash"]
+                self.assertTrue(calls)
+                for call in calls:
+                    self.assertEqual(call.kwargs["env"]["GEOBENCH_CORPUS"], "v1")
+
+    def test_direct_standard_runner_rejects_complex_corpus_before_setup(self):
+        # The incomplete host pair also prevents setup if the corpus guard regresses.
+        env = dict(PATH=os.environ["PATH"], GEOBENCH_CORPUS="v2", GEOBENCH_GENERATOR_HOST="load")
+        result = subprocess.run(["bash", SCRIPTS / "run-benchmark.sh"], env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GEOBENCH_CORPUS", result.stderr)
+
     def test_merge_tracks_alternate_starting_server(self):
         tracks = ["attribute-filter", "spatial-bbox", "concurrent", "wfs-getfeature"]
         runs = list(LAUNCHER["plan"]("benchmark", "test", tracks))
@@ -24,6 +45,19 @@ class StandardCampaignTests(unittest.TestCase):
             self.assertEqual(env["CONCURRENT_LEVELS"], "1,10,50,100")
             self.assertNotIn("GEOBENCH_GENERATOR_HOST", env)
             self.assertEqual(env["RUNS"], "1")
+
+    def test_combined_maps_and_tiles_use_native_delivery_throughout(self):
+        tracks = ["wms-getmap", "wms-reprojection", "wms-getfeatureinfo", "wms-filtered", "wmts", "mvt-tiles"]
+        for phase, size in (("smoke", 1), ("calibration", 6), ("benchmark", 5)):
+            runs = list(LAUNCHER["plan"](phase, "test", tracks))
+            self.assertEqual(len(runs), size)
+            for run in runs:
+                env = run["env"]
+                self.assertEqual(env["WMTS_CACHE_TIER"], "native_tile_delivery")
+                self.assertEqual(env["WMTS_CACHE_POLICY"], "warm")
+                self.assertEqual(env["CACHE_TIER_DEFAULT"], "baseline")
+                self.assertIn("wmts", env["TESTS"].split())
+                self.assertIn("mvt-tiles", env["TESTS"].split())
 
     def test_calibration_pairing_and_workload_selection(self):
         tracks = ["attribute-filter", "concurrent", "wfs-getfeature"]

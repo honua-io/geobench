@@ -13,8 +13,9 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { buildItemsUrl, randomBbox } from "./helpers.js";
 import { durationToSeconds } from "./duration-helpers.js";
+import { isExplicitError } from "./explicit-errors.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
-var errorRate = new Rate("errors");
 var securityLeakRate = new Rate("security_leaks");
 var responseTime = new Trend("rbac_rls_response_time", true);
 
@@ -85,14 +86,9 @@ export var options = {
       startTime: String(warmupSeconds) + "s",
     },
   },
-  thresholds: {
-    errors: ["rate<=0"],
+  thresholds: Object.assign({
     security_leaks: ["rate<=0"],
-    "http_req_duration{query_type:rbac_rls}": ["max>=0"],
-    "http_reqs{query_type:rbac_rls}": ["count>=0"],
-    "errors{query_type:rbac_rls}": ["rate<=0"],
-    "http_req_failed{query_type:rbac_rls}": ["rate<=0"],
-  },
+  }, outcomeThresholds(["query_type:rbac_rls"])),
 };
 
 export function setup() {
@@ -101,7 +97,10 @@ export function setup() {
   }
   if (requireUnauthorizedRejection) {
     var req = buildItemsUrl({ bbox: randomBbox(5.0, 0xB01), limit: 10 });
-    var unauth = http.get(req.url, { headers: { Accept: "application/geo+json" } });
+    var unauth = http.get(req.url, {
+      headers: { Accept: "application/geo+json" },
+      responseCallback: http.expectedStatuses(401, 403),
+    });
     if (unauth.status !== 401 && unauth.status !== 403) {
       throw new Error("Expected unauthenticated RBAC request to return 401/403, got HTTP " + unauth.status);
     }
@@ -110,11 +109,11 @@ export function setup() {
 
 export function runAuthenticatedQuery() {
   var req = buildItemsUrl({ bbox: randomBbox(5.0, 0xB02), limit: 100 });
-  var res = http.get(req.url, {
+  var res = http.get(req.url, startRequest({
     headers: buildAuthHeaders(),
     tags: { name: "rbac-rls:bbox", workload: "rbac_rls" },
     responseType: "text",
-  });
+  }));
   var leak = null;
   var parsed = null;
   if (res.status === 200) {
@@ -133,7 +132,7 @@ export function runAuthenticatedQuery() {
     "status is 200": function () { return res.status === 200; },
     "no RLS or field masking leak": function () { return leak === null; },
   });
-  securityLeakRate.add(leak !== null);
-  errorRate.add(!ok);
+  securityLeakRate.add(leak !== null && !isExplicitError(res));
+  recordOutcome(res, ok);
   responseTime.add(res.timings.duration);
 }

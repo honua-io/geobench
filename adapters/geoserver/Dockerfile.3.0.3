@@ -1,0 +1,44 @@
+# Rebuild from the pinned release. Do not fetch community nightlies on startup.
+FROM docker.osgeo.org/geoserver:3.0.3@sha256:eeae96c4d1d38602bdfe1b97b4a1511564d9666b35a8e254a01da468ea0cd988
+
+ENV INSTALL_EXTENSIONS=false STABLE_EXTENSIONS="" COMMUNITY_EXTENSIONS=""
+RUN <<'BASH'
+#!/bin/bash
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+for plugin in ogcapi-features vectortiles; do
+    file="geoserver-3.0.3-${plugin}-plugin.zip"
+    curl --proto '=https' -fsSL --retry 3 -o "$file" \
+        "https://downloads.sourceforge.net/project/geoserver/GeoServer/3.0.3/extensions/$file"
+done
+curl --proto '=https' -fsSL --retry 3 -o gs-gsr-3.0.3.jar \
+    https://repo.osgeo.org/repository/release/org/geoserver/community/gs-gsr/3.0.3/gs-gsr-3.0.3.jar
+sha256sum -c <<'CHECKSUMS'
+002aeff5ea2da987f8ab4de8311a7d7182bb30a3a554a85a97c3b2a65d886e01  geoserver-3.0.3-ogcapi-features-plugin.zip
+e19a99bd7ab13d623e1104da1664891d7a024af876e10d95bc5c9abdd71b5638  geoserver-3.0.3-vectortiles-plugin.zip
+43a3976d616a1187d62ea6d7d76cb1d7741b6d7bf0880eadaee15c422fd61a8a  gs-gsr-3.0.3.jar
+CHECKSUMS
+for file in *.zip; do
+    unzip -q "$file" '*.jar' -d "$file.d"
+done
+# Some libraries are included in both a plugin and the base server.
+for file in *.jar *.zip.d/*.jar; do
+    dest="${GEOSERVER_LIB_DIR%/}/${file##*/}"
+    if [[ -f "$dest" ]]; then
+        cmp "$file" "$dest"
+    else
+        install -m 0644 "$file" "$dest"
+    fi
+done
+cd "$GEOSERVER_LIB_DIR"
+for module in main ogcapi-core ogcapi-features vectortiles wcs gsr; do
+    revision=b7a3cd39a088dc70f29a1928b9f072ea3e3d477b
+    if [[ $module == gsr ]]; then
+        revision=2ee045444ccaed4f24f1618027202fb614196b53
+    fi
+    unzip -p "gs-$module-3.0.3.jar" META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx "Git-Revision: $revision"
+done
+LC_ALL=C sha256sum "$PWD"/*.jar | LC_ALL=C sort > /opt/geobench-jars.sha256
+BASH

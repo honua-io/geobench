@@ -35,6 +35,7 @@ def varint(data, pos):
         require(pos < len(data), "truncated varint")
         byte = data[pos]
         pos += 1
+        require(shift != 63 or byte <= 1, "protobuf varint exceeds 64 bits")
         num |= (byte & 127) << shift
         if byte < 128:
             return num, pos

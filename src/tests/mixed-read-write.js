@@ -15,10 +15,10 @@ import { check } from "k6";
 import { Rate, Trend } from "k6/metrics";
 import { buildItemsUrl, CATEGORIES, ogcChecks, randomBbox } from "./helpers.js";
 import { durationToSeconds } from "./duration-helpers.js";
+import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
 var readErrorRate = new Rate("read_errors");
 var writeErrorRate = new Rate("write_errors");
-var overallErrorRate = new Rate("errors");
 var readLatency = new Trend("mixed_read_latency", true);
 var writeLatency = new Trend("mixed_write_latency", true);
 
@@ -87,6 +87,8 @@ export function buildApplyEditsPayload(seq, objectId) {
   };
 }
 
+// A write cycle sends up to three requests, and each can take the whole 25-second timeout.
+var WRITE_CYCLE_DRAIN = "80s";
 var warmupSeconds = durationToSeconds(warmupDuration);
 
 export var options = {
@@ -111,24 +113,13 @@ export var options = {
       executor: "constant-vus",
       vus: writerVus,
       duration: scenarioDuration,
+      gracefulStop: WRITE_CYCLE_DRAIN,
       exec: "runWriter",
       tags: { workload: "write", query_type: "write", write_protocol: writeProtocol },
       startTime: String(warmupSeconds) + "s",
     },
   },
-  thresholds: {
-    errors: ["rate<=0"],
-    read_errors: ["rate<=0"],
-    write_errors: ["rate<=0"],
-    "http_req_duration{query_type:read}": ["max>=0"],
-    "http_reqs{query_type:read}": ["count>=0"],
-    "errors{query_type:read}": ["rate<=0"],
-    "http_req_failed{query_type:read}": ["rate<=0"],
-    "http_req_duration{query_type:write}": ["max>=0"],
-    "http_reqs{query_type:write}": ["count>=0"],
-    "errors{query_type:write}": ["rate<=0"],
-    "http_req_failed{query_type:write}": ["rate<=0"],
-  },
+  thresholds: outcomeThresholds(["query_type:read", "query_type:write"]),
 };
 
 export function runReader() {
@@ -136,20 +127,29 @@ export function runReader() {
   var req = (iter % 2 === 0)
     ? buildItemsUrl({ bbox: randomBbox(5.0, 0xA10 + (iter % 17)), limit: 100 })
     : buildItemsUrl({ filterSpec: { type: "eq", field: "category", value: CATEGORIES[iter % CATEGORIES.length] }, limit: 100 });
-  var res = http.get(req.url, { headers: authHeaders(), tags: { name: req.name, workload: "read" }, responseType: "text" });
+  var res = http.get(req.url, startRequest({ headers: authHeaders(), tags: { name: req.name, workload: "read" }, responseType: "text" }));
   var ok = check(res, ogcChecks(req));
   readErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
+  recordOutcome(res, ok);
   readLatency.add(res.timings.duration);
+}
+
+// Each request of a write cycle has its own outcome.
+function recordWrite(response, name, ok) {
+  var checks = {};
+  checks[name] = function () { return ok; };
+  check(response, checks);
+  recordOutcome(response, ok);
+  return ok;
 }
 
 function runOgcPart4Cycle(seq) {
   var itemsUrl = baseUrl + "/ogc/features/collections/" + encodeURIComponent(collectionId) + "/items";
   var feature = buildOgcTransactionFeature(seq);
-  var createRes = http.post(itemsUrl, JSON.stringify(feature), {
+  var createRes = http.post(itemsUrl, JSON.stringify(feature), startRequest({
     headers: authHeaders("application/geo+json"),
     tags: { name: "ogc-part4:create", workload: "write" },
-  });
+  }));
   var createdId = null;
   if (createRes.status === 201 || createRes.status === 200) {
     var location = createRes.headers["Location"] || createRes.headers["location"] || "";
@@ -162,31 +162,26 @@ function runOgcPart4Cycle(seq) {
       } catch (_) {}
     }
   }
-  var ok = check(createRes, {
-    "ogc create succeeded": function () { return (createRes.status === 201 || createRes.status === 200) && createdId !== null; },
-  });
+  var ok = recordWrite(createRes, "ogc create succeeded", createdId !== null);
   var totalMs = createRes.timings.duration;
   if (createdId !== null) {
     feature.properties.priority = ((seq + 1) % 5) + 1;
     var itemUrl = itemsUrl + "/" + encodeURIComponent(createdId);
-    var updateRes = http.put(itemUrl, JSON.stringify(feature), {
+    var updateRes = http.put(itemUrl, JSON.stringify(feature), startRequest({
       headers: authHeaders("application/geo+json"),
       tags: { name: "ogc-part4:update", workload: "write" },
-    });
+    }));
     totalMs += updateRes.timings.duration;
-    var delRes = http.del(itemUrl, null, {
+    var delRes = http.del(itemUrl, null, startRequest({
       headers: authHeaders(),
       tags: { name: "ogc-part4:delete", workload: "write" },
-    });
+    }));
     totalMs += delRes.timings.duration;
-    ok = ok && check(updateRes, {
-      "ogc update succeeded": function () { return updateRes.status === 200 || updateRes.status === 204; },
-    }) && check(delRes, {
-      "ogc delete succeeded": function () { return delRes.status === 200 || delRes.status === 204; },
-    });
+    var updated = recordWrite(updateRes, "ogc update succeeded", updateRes.status === 200 || updateRes.status === 204);
+    var deleted = recordWrite(delRes, "ogc delete succeeded", delRes.status === 200 || delRes.status === 204);
+    ok = updated && deleted;
   }
   writeErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
   writeLatency.add(totalMs);
 }
 
@@ -215,10 +210,10 @@ export function applyEditsSucceeded(response, resultKey) {
 function runApplyEditsCycle(seq) {
   var editsUrl = baseUrl + "/rest/services/" + encodeURIComponent(serviceId) +
     "/FeatureServer/" + encodeURIComponent(collectionId) + "/applyEdits";
-  var addRes = http.post(editsUrl, buildApplyEditsPayload(seq, null), {
+  var addRes = http.post(editsUrl, buildApplyEditsPayload(seq, null), startRequest({
     headers: authHeaders("application/x-www-form-urlencoded"),
     tags: { name: "applyEdits:add", workload: "write" },
-  });
+  }));
   var addOk = applyEditsSucceeded(addRes, "addResults");
   var oid = null;
   if (addOk) {
@@ -227,29 +222,24 @@ function runApplyEditsCycle(seq) {
       oid = addBody.addResults[0].objectId;
     } catch (_) {}
   }
-  var ok = check(addRes, {
-    "applyEdits add succeeded": function () { return addOk && oid !== null && oid !== undefined; },
-  });
+  var ok = recordWrite(addRes, "applyEdits add succeeded", addOk && oid !== null && oid !== undefined);
   var totalMs = addRes.timings.duration;
   if (oid !== null && oid !== undefined) {
-    var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), {
+    var updRes = http.post(editsUrl, buildApplyEditsPayload(seq + 1, oid), startRequest({
       headers: authHeaders("application/x-www-form-urlencoded"),
       tags: { name: "applyEdits:update", workload: "write" },
-    });
+    }));
     totalMs += updRes.timings.duration;
-    var delRes = http.post(editsUrl, { f: "json", deletes: String(oid) }, {
+    var delRes = http.post(editsUrl, { f: "json", deletes: String(oid) }, startRequest({
       headers: authHeaders("application/x-www-form-urlencoded"),
       tags: { name: "applyEdits:delete", workload: "write" },
-    });
+    }));
     totalMs += delRes.timings.duration;
-    ok = ok && check(updRes, {
-      "applyEdits update succeeded": function () { return applyEditsSucceeded(updRes, "updateResults"); },
-    }) && check(delRes, {
-      "applyEdits delete succeeded": function () { return applyEditsSucceeded(delRes, "deleteResults"); },
-    });
+    var updated = recordWrite(updRes, "applyEdits update succeeded", applyEditsSucceeded(updRes, "updateResults"));
+    var deleted = recordWrite(delRes, "applyEdits delete succeeded", applyEditsSucceeded(delRes, "deleteResults"));
+    ok = updated && deleted;
   }
   writeErrorRate.add(!ok);
-  overallErrorRate.add(!ok);
   writeLatency.add(totalMs);
 }
 

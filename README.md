@@ -92,6 +92,11 @@ ATTRIBUTE_FILTER_DURATION=10s \
 ./scripts/run-benchmark.sh
 ```
 
+Honua counts the matches for every page by default, as GeoServer does. Setting
+`HONUA_NUMBER_MATCHED_POLICY=OmitWhenExpensive` or
+`HONUA_WFS_NUMBER_MATCHED_POLICY=UnknownWhenExpensive` selects a diagnostic
+configuration in which Honua's leads are never wins (see [METHODOLOGY.md](METHODOLOGY.md)).
+
 Each run writes raw k6 JSON, copied system cards, `benchmark-metadata.json`,
 response-shape audits, and a generated report. Optionally copy `.env.example`
 to `.env` to change image tags, host ports, credentials, and defaults —
@@ -126,6 +131,7 @@ TESTS="wfs-getfeature wfs-filtered" SERVERS="honua geoserver" ./scripts/run-benc
 GEOSERVER_IMAGE=docker.osgeo.org/geoserver:3.0.x \
 COMPOSE_FILE=docker-compose.yml:docker-compose.gsr.yml \
 GEOSERVER_GSR_ENABLED=1 \
+GEOBENCH_POINT_FIXTURE_SHA256=152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276 \
 TESTS="geoservices-query geoservices-identify" \
 SERVERS="honua geoserver" \
 ./scripts/run-benchmark.sh
@@ -199,10 +205,15 @@ provides all three. To check another image, run
 database after raster initialization. This checks installed drivers as well as
 the database's `postgis.gdal_enabled_drivers` setting.
 
-The Honua adapter imports source pixels with an explicitly empty
-`tileZoomLevels` list (a comma in the multipart form), checks the importer
-reported zero generated display tiles, and verifies the tile table is empty
-for the imported raster. It records the source hash, storage layer and raster
+The pinned 7,200 × 3,600 GeoTIFF exceeds Honua's direct upload limit.
+During untimed setup the adapter verifies its SHA-256 and calls Honua's
+PostGIS function `honua.insert_raster_data` in the disposable `geobench`
+database. It checks the source grid, 435 native blocks and 25,920,000 valid
+pixels before committing. Honua also stores its default lower-resolution blocks.
+GeoServer reads the same file from a GeoTIFF store.
+Other files use the admin importer with an empty `tileZoomLevels` list.
+The adapter checks for zero display tiles on both Honua loading paths.
+It records the source hash, storage layer and raster
 IDs in `honua-raster-publication.json`. For WCS, the adapter also saves the
 GetCapabilities and DescribeCoverage documents and passes the verified public
 coverage name to the workload. Set `HONUA_WCS_COVERAGE` when a service
@@ -345,14 +356,19 @@ isolated benchmark profile runs with the server's general request limiting off,
 validates every run, and records actual image identities and resource limits.
 See [the refresh investigation](docs/refresh-2026-09-26.md).
 
-The historical multi-protocol snapshot (Honua vs GeoServer, April 28, 2026,
-100K-point dataset, 5-run median, 30s warmup + 30s measured windows, baseline
-cache tier, strict bounded database profile: Honua active-query/pool `6/6/3`,
-GeoServer datastore pool `6/3`, GeoServer running the GSR community extension
-for GeoServices rows) is summarized below. In that snapshot all 204 comparable
-performance cells favored Honua; the six comparable error-rate cells tied at
-`0.0%`. QGIS Server remains runnable in the harness but was not part of this
-two-server profile.
+**Superseded: April 28, 2026 snapshot (Honua vs GeoServer).** Do not cite this
+table as a comparison result. The harness of that time set Honua's
+`OmitWhenExpensive` and `UnknownWhenExpensive` count policies, so Honua left out
+page totals that GeoServer counts for every page. The attribute filter, spatial
+bbox, concurrent, WFS `GetFeature` and WFS filtered rows are therefore
+diagnostic (`omitted_totals`), not wins. The run's own metadata is not in this
+repository, so it cannot show that the other rows are unaffected, and the whole
+table is superseded. A rerun with exact counts is pending.
+
+The run used the 100K-point dataset, a 5-run median, 30s warmup + 30s measured
+windows, a strict bounded database profile (Honua active-query/pool `6/6/3`,
+GeoServer datastore pool `6/3`) and the GSR community extension for the
+GeoServices rows. QGIS Server was not part of it.
 
 | Track | Scenario | Honua | GeoServer |
 |-------|----------|------:|----------:|
@@ -369,10 +385,10 @@ two-server profile.
 | GeoServices `MapServer/identify` | large bbox | 2868.9 req/s, p95 6.3 ms | 6.1 req/s, p95 2833.6 ms |
 | GeoServices `MapServer/export` | large bbox | 152.2 req/s, p95 108.6 ms | Not available |
 
-Read this snapshot with its caveats:
+The snapshot also has these caveats:
 
 - Some feature and native rows show payload metadata or property-key drift in
-  the response-shape audits; public claims should carry those caveats.
+  the response-shape audits.
 - The Honua image used for this exact snapshot
   (`honua-geobench:trunk-b650a321-rendergate2`) was a local benchmark build
   from Honua source around `b650a321` (raster render-gate defaults: 8
@@ -395,7 +411,8 @@ docker.osgeo.org/geoserver@sha256:48fcd9488f35c29ef8b8dd2d0b6ae491d1bef73cea83f0
 The local image was created on April 20, 2026 and was run with
 `GEOSERVER_COMMUNITY_EXTENSIONS=gsr` for the GeoServices rows.
 
-To rerun the same two-server headline profile:
+To run the same two-server profile again. The current harness counts every page
+(`Exact`), so the results are not comparable with the table above:
 
 ```bash
 HONUA_IMAGE=honua-geobench:trunk-b650a321-rendergate2 \
@@ -408,6 +425,7 @@ GEOSERVER_COMMUNITY_EXTENSIONS=gsr \
 GEOSERVER_GSR_ENABLED=1 \
 GEOSERVER_MAX_CONNECTIONS=6 \
 GEOSERVER_MIN_CONNECTIONS=3 \
+GEOBENCH_POINT_FIXTURE_SHA256=152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276 \
 SERVERS="honua geoserver" \
 TESTS="attribute-filter spatial-bbox concurrent wms-getmap wms-reprojection wfs-getfeature wfs-filtered wms-getfeatureinfo wms-filtered geoservices-query geoservices-export geoservices-identify" \
 RUNS=5 \

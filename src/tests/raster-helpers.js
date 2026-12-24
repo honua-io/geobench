@@ -5,6 +5,7 @@ import { randomBbox } from "./helpers.js";
 export var NATIVE256_BBOX = "-61.1,18.3,-48.3,31.1";
 
 var PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+var PNG_IEND = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
 
 var SERVERS = {
   geoserver: {
@@ -224,6 +225,19 @@ export function buildProjectedBbox(sizeDeg, salt, targetCrs) {
   return reprojectBbox(buildBbox(sizeDeg, salt), targetCrs);
 }
 
+// Check every response, including those whose pixels are not sampled for
+// replay. A truncated PNG may still declare the right size in its IHDR.
+function hasPngTerminator(bytes) {
+  var offset = bytes.length - PNG_IEND.length;
+  // A signature + IHDR uses 33 bytes. Even a single IDAT needs 12 bytes
+  // of framing plus its compressed payload before IEND.
+  if (offset <= 33 + 12) return false;
+  for (var i = 0; i < PNG_IEND.length; i++) {
+    if (bytes[offset + i] !== PNG_IEND[i]) return false;
+  }
+  return true;
+}
+
 export function validateImageResponse(response, expectedSize) {
   var contentType = (response.headers["Content-Type"] || response.headers["content-type"] || "")
     .toLowerCase();
@@ -234,7 +248,7 @@ export function validateImageResponse(response, expectedSize) {
     ok:
       response.status === 200 &&
       contentType.indexOf("image/png") !== -1 &&
-      bodyBytes.length > 32 &&
+      hasPngTerminator(bodyBytes) &&
       dimensions !== null &&
       (!expectedSize || (
         dimensions.width === expectedSize.width &&

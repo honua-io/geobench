@@ -23,7 +23,10 @@ separate from warm-tile-cache and other cache-assisted tracks.
 
 ## Current Status
 
-### Complete and publishable baseline/common rows
+### Baseline/common rows considered complete at the time
+
+Correction: this harness let Honua omit page totals that GeoServer counts. The feature and WFS rows
+below are diagnostic (`omitted_totals`), not publishable, until a rerun with exact counts.
 
 - `attribute-filter`
 - `spatial-bbox`

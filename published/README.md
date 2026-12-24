@@ -47,6 +47,22 @@ After an operator actually approves these bytes, edit the plan to record:
   for the excluded raw recordings. Keeping them in local results alone does
   not make them available to other reviewers.
 
+A baseline run that probed Honua's table totals needs either that reference or
+the probe itself in the package: honua-table-total-probe.log,
+honua-table-total-probe.json and honua-runtime.json, and for each other server
+its table-total-requests.json and runtime.json files, such as
+geoserver-table-total-requests.json and geoserver-runtime.json. The command
+replays the probe from the packaged files. It refuses a log that holds anything
+but the probe's markers, pinned statements and numeric binds.
+
+A run-benchmark.sh run that includes Honua is refused when benchmark-metadata.json
+has no `run_nonce`, or when report.json has no verified tier and count policies.
+Only runs limited to `wmts`, `mvt-tiles`, `wcs` and `cog-export` are exempt, so
+WMS-only runs from before the probe are refused too, and so are runs that record
+no tracks. They must be measured again. A raw evidence reference does not replace
+these records. Any run is refused when the servers, results, nonce, count policies
+or other run metadata in report.json differ from benchmark-metadata.json.
+
 The operator's reference records the scientific approval. The command validates
 that explicit record and its bound artifact hashes; it does not authenticate
 the reviewer or query the linked service. Changes after review require a fresh

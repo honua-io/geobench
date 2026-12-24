@@ -4,8 +4,8 @@ set -euo pipefail
 
 GS_URL="${GS_URL:-http://geoserver:8080}"
 GS_USER="${GS_USER:-admin}"
-GS_PASS="${GS_PASS:-geoserver}"
-AUTH="-u ${GS_USER}:${GS_PASS}"
+GS_PASS="${GS_PASS:-${GEOSERVER_ADMIN_PASSWORD:-geoserver}}"
+AUTH=(-u "${GS_USER}:${GS_PASS}")
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STYLE_NAME="${GEOBENCH_STYLE_NAME:-geobench_simple_point}"
 STYLE_FILE="${SCRIPT_DIR}/geobench_simple_point.sld"
@@ -38,12 +38,14 @@ case " ${GEOBENCH_TESTS} " in
 esac
 
 echo "=== GeoServer Adapter ==="
+GS_URL="$GS_URL" GS_USER="$GS_USER" GS_PASS="$GS_PASS" \
+  python3 -B "$SCRIPT_DIR/../../scripts/geoserver_logging.py" --configure
 echo "Server: ${GS_URL}"
 
 # Step 1: Create workspace
 echo "[1/6] Creating workspace 'geobench'..."
 curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d '{"workspace":{"name":"geobench"}}' \
   -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (workspace may already exist)"
@@ -51,7 +53,7 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces" \
 # Step 2: Create PostGIS datastore
 echo "[2/6] Creating PostGIS datastore..."
 curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d '{
     "dataStore": {
@@ -83,7 +85,7 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores" \
 # Step 3: Publish bench_points feature type
 echo "[3/6] Publishing bench_points feature type..."
 curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d '{
     "featureType": {
@@ -107,11 +109,11 @@ curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgi
 if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
   echo "Publishing complex geometry feature types..."
   for tbl in bench_parcels bench_roads bench_admin_boundaries; do
-    if curl -sf "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes/${tbl}.json" ${AUTH} -o /dev/null; then
+    if curl -sf "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes/${tbl}.json" "${AUTH[@]}" -o /dev/null; then
       continue
     fi
     curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/datastores/postgis/featuretypes" \
-      ${AUTH} \
+      "${AUTH[@]}" \
       -H "Content-Type: application/json" \
       -d '{
         "featureType": {
@@ -130,19 +132,19 @@ fi
 # Step 4: Upload and bind explicit benchmark style
 echo "[4/6] Uploading benchmark point style..."
 curl -sf -X POST "${GS_URL}/geoserver/rest/workspaces/geobench/styles" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d "{\"style\":{\"name\":\"${STYLE_NAME}\",\"filename\":\"${STYLE_NAME}.sld\"}}" \
   -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (style may already exist)"
 
 curl -sf -X PUT "${GS_URL}/geoserver/rest/workspaces/geobench/styles/${STYLE_NAME}" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/vnd.ogc.sld+xml" \
   --data-binary @"${STYLE_FILE}" \
   -o /dev/null -w "  HTTP %{http_code}\n"
 
 curl -sf -X PUT "${GS_URL}/geoserver/rest/layers/geobench:bench_points" \
-  ${AUTH} \
+  "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d "{\"layer\":{\"defaultStyle\":{\"name\":\"${STYLE_NAME}\",\"workspace\":\"geobench\"}}}" \
   -o /dev/null -w "  HTTP %{http_code}\n"
@@ -158,7 +160,7 @@ if [ "${ENABLE_WCS}" = "1" ]; then
   fi
 
   WCS_UPLOAD_URL="${GS_URL}/geoserver/rest/workspaces/geobench/coveragestores/${WCS_STORE_NAME}/file.geotiff?configure=first&coverageName=${WCS_COVERAGE_NAME}"
-  WCS_UPLOAD_CODE="$({ curl -s -o /dev/null -w "%{http_code}" -X PUT "${WCS_UPLOAD_URL}" ${AUTH} -H "Content-Type: image/tiff" --data-binary @"${TIF_PATH}"; } || true)"
+  WCS_UPLOAD_CODE="$({ curl -s -o /dev/null -w "%{http_code}" -X PUT "${WCS_UPLOAD_URL}" "${AUTH[@]}" -H "Content-Type: image/tiff" --data-binary @"${TIF_PATH}"; } || true)"
   if [ "${WCS_UPLOAD_CODE}" != "200" ] && [ "${WCS_UPLOAD_CODE}" != "201" ]; then
     echo "ERROR: WCS coverage upload failed (HTTP ${WCS_UPLOAD_CODE})" >&2
     rm -rf "${TMPDIR}"
@@ -180,8 +182,10 @@ if [ "${ENABLE_WCS}" = "1" ]; then
   rm -rf "${TMPDIR}"
 fi
 
+echo "[5/6] Checking GeoWebCache for bench_points..."
+GS_URL="$GS_URL" GS_USER="$GS_USER" GS_PASS="$GS_PASS" \
+  python3 -B "$SCRIPT_DIR/../../scripts/geoserver_gwc.py" "$ENABLE_GWC"
 if [ "${ENABLE_GWC}" = "1" ]; then
-  echo "[5/6] Keeping GeoWebCache enabled for bench_points..."
   if [ "${ENABLE_MVT}" = "1" ]; then
     # The vector tiles extension registers the encoder. GeoWebCache must
     # also advertise this MIME type on the published layer.
@@ -202,13 +206,6 @@ if [ "${ENABLE_GWC}" = "1" ]; then
       exit 1
     fi
   fi
-else
-  echo "[5/6] Disabling GeoWebCache for bench_points..."
-  curl -sf -X PUT "${GS_URL}/geoserver/gwc/rest/layers/geobench:bench_points" \
-    ${AUTH} \
-    -H "Content-Type: application/json" \
-    -d '{"GeoServerLayer":{"enabled":false}}' \
-    -o /dev/null -w "  HTTP %{http_code}\n" || echo "  (GWC disable may have failed — non-critical)"
 fi
 
 # Step 6: Verify OGC API Features endpoint

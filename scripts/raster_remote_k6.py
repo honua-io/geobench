@@ -13,7 +13,8 @@ from generator_ssh import K6_IMAGE, TESTS, generator_config, run_k6
 __all__ = ["K6_IMAGE", "TESTS", "generator_config", "main", "run"]
 
 SUPPORT_SCRIPTS = ("raster-schedule", "raster-helpers", "raster-telemetry", "wms-helpers",
-                   "helpers", "deterministic", "duration-helpers")
+                   "helpers", "point-counts", "deterministic", "duration-helpers",
+                   "explicit-errors", "response-outcome")
 RASTER_ENV = (
     "WCS_DURATION", "WCS_WARMUP", "WCS_VUS", "WCS_SCENARIOS", "WCS_FORMAT", "WCS_COVERAGE",
     "COG_EXPORT_DURATION", "COG_EXPORT_WARMUP", "COG_EXPORT_VUS", "COG_EXPORT_SCENARIOS",

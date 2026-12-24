@@ -1,0 +1,15 @@
+# Not a captured log. The count is the text that Honua Server's own unit tests expect for a whole-table
+# count with skipped rows, with this dataset's table name and the line breaks of the server's SQL
+# template. Those tests do not cover the EXPLAIN probe or the index lookup, which are copied from the
+# server source. Timestamps, backend and durations are placeholders.
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 1.000 ms  execute <unnamed>: EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM "public"."bench_points"
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 1.000 ms  execute <unnamed>: SELECT a.attname::pg_catalog.text
+	FROM pg_catalog.pg_index i
+	JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+	JOIN pg_catalog.pg_am m ON m.oid = x.relam
+	JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+	WHERE i.indrelid = pg_catalog.to_regclass($1) AND x.relname = $2 AND m.amname = 'btree' AND i.indnatts = 1
+2026-12-22 12:00:00.000 UTC [42] LOG:  duration: 1.000 ms  execute <unnamed>: SELECT CASE WHEN tail.remaining > 0 THEN $1::pg_catalog.int8 + tail.remaining
+	    ELSE (SELECT COUNT(*)::bigint FROM "public"."bench_points") END
+	FROM (SELECT COUNT(pg_catalog.num_nonnulls(rest."status")) AS remaining
+	      FROM (SELECT "status" FROM "public"."bench_points" OFFSET $1::pg_catalog.int8) AS rest) AS tail

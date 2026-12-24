@@ -39,12 +39,13 @@ class AwsComposeTests(unittest.TestCase):
     def test_bind_mount_permissions_are_scoped_to_inputs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            paths = [root / "data/small/init.sql", root / "adapters/honua/init-raster.sh"]
+            paths = [root / "data/small/init.sql", root / "adapters/honua/init-raster.sh",
+                     root / "adapters/honua/init-logging.sh"]
             for file in paths:
-                file.parent.mkdir(parents=True)
+                file.parent.mkdir(parents=True, exist_ok=True)
                 file.touch(mode=0o600)
             aws["prepare_mounts"](root)
-            self.assertEqual([file.stat().st_mode & 0o777 for file in paths], [0o644, 0o755])
+            self.assertEqual([file.stat().st_mode & 0o777 for file in paths], [0o644, 0o755, 0o755])
             self.assertEqual(root.stat().st_mode & 0o777, 0o700)
             paths[1].unlink()
             paths[1].symlink_to(paths[0])

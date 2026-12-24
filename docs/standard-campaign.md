@@ -5,6 +5,36 @@ This page covers the three groups run through `scripts/run-benchmark.sh`.
 feature and raster campaigns. The setup below records the test conditions.
 Any performance claims require the complete evidence review.
 
+## Reproducing the GeoServer 3.0.3 image
+
+Build the same server for all groups using the
+[pinned Dockerfile](../adapters/geoserver/Dockerfile.3.0.3).
+
+```sh
+docker buildx build --platform=linux/amd64 --provenance=false --load \
+  -f adapters/geoserver/Dockerfile.3.0.3 -t geobench-geoserver:release-3.0.3 .
+```
+
+The recipe pins the OSGeo base image by digest and checks both release
+extension archives and the OSGeo Maven community GSR JAR by SHA-256.
+The core and bundled extensions report revision
+`b7a3cd39a088dc70f29a1928b9f072ea3e3d477b`. The GSR JAR reports
+[`2ee0454`](https://github.com/geoserver/geoserver/commit/2ee045444ccaed4f24f1618027202fb614196b53),
+the subsequent version update in the Maven project files.
+
+Use the built image in the AWS Compose override with
+`INSTALL_EXTENSIONS=false` and both extension lists empty. The separate
+`docker-compose.gsr.yml` profile installs nightly extensions and is unsuitable
+for this configuration. Check the running container with
+`sha256sum -c /opt/geobench-jars.sha256` and retain the image ID and
+post-startup JAR inventory with the run. Keep trials using different
+images in separate campaigns.
+
+## Earlier campaign with separate GeoServer images
+
+The following setup and observations describe the earlier builds only.
+Recheck support and response validation on 3.0.3 before timing any case.
+
 | Group | GeoServer | Standard tracks in execution order |
 | --- | --- | --- |
 | Base | 3.0.2 with OGC API Features | attribute-filter, spatial-bbox, pagination, concurrent, wfs-getfeature, wfs-filtered |
@@ -118,6 +148,17 @@ and `COUNT=100` without a sort order. The checks cover result counts and
 geographic bounds. The servers can return different point IDs within a
 window, so these measurements describe the cost of a bounded search.
 
+For random OGC point windows in the spatial and mixed workloads, both
+servers use the same deterministic draw. With the pinned 100,000-point
+fixture and exact counts, we move the west and east edges outward by
+0.0000000001° after four-decimal rounding, clipped to ±180°. This avoids
+longitude normalization moving a closed edge inward in GeoServer 3.0.3.
+Every fixture point is on a six-decimal grid, so this adjustment cannot
+include another point. Counts must still match exactly. Explicit boundary
+requests, WFS and the two fixed OGC corpora are unchanged. Report unadjusted
+edge failures separately and repeat all base calibrations after this change.
+Do not pool results across the two sampling rules.
+
 Pagination uses offsets of 100, 10,000 and 90,000 records. The mixed
 workload varies the search width from 0.5° to 10.5°.
 
@@ -131,19 +172,44 @@ For both the GeoServices and tiles groups, the Honua Compose override sets
 render slots. These changes preserve the CPU and database budgets.
 
 The default GeoServer GetFeatureInfo renderer intermittently returned a
-service exception in an HTTP 200 response. On the tiles host only,
-`GEOSERVER_EXTRA_JAVA_OPTS` appends
+service exception in an HTTP 200 response. The runner therefore appends
 `-Dorg.geoserver.wms.featureinfo.render.enabled=false` and
-`-Dorg.geoserver.wms.featureinfo.minBuffer=3` to use a bounding-box search
-with the same nominal three-pixel tolerance as Honua. The request uses a
-256 by 256 map in CRS:84, pixel (128, 128) and a ten-feature limit.
+`-Dorg.geoserver.wms.featureinfo.minBuffer=3` to `GEOSERVER_EXTRA_JAVA_OPTS`
+to use a bounding-box search with the same nominal three-pixel tolerance as
+Honua. The request uses a 256 by 256 map in CRS:84, pixel (128, 128) and a
+ten-feature limit.
 
-The response probes centered on five fixture points. Both servers returned
-the same single feature for all five 0.1° views. Counts differed by at
-most two in the 5° views. All five 30° views hit the ten-feature cap on
-both servers and the returned IDs differed. No sort was requested. This
+The original response probes centered on five fixture points. Both servers
+returned the same single feature for all five 0.1° views. Counts differed
+by at most two in the 5° views. All five 30° views hit the ten-feature cap
+on both servers and the returned IDs differed. No sort was requested.
+The timed requests of that time did not center on features: of the first
+4,000 positions in 0.1° views, 3,998 have no fixture feature that a server
+must return. Timed lookups now lie within half a
+pixel of a fixture feature on each axis, so every one has a feature to find.
+Most 30° views still reach the ten-feature cap. This
 track measures the same user action with each product's own selection
-rules. It does not establish identical feature selection.
+rules. Every timed response is checked against the fixture, allowing one
+pixel of rounding around the three-pixel search. See
+[Error Threshold](../METHODOLOGY.md#error-threshold). This does not establish
+identical feature selection.
+
+The runner adds both options to every GeoServer container of every group, so
+that calibration and measurement use the same deployment. They only affect
+GetFeatureInfo. Other JVM flags in `GEOSERVER_EXTRA_JAVA_OPTS` are kept. The
+runner refuses any other value for the two options, including a later
+duplicate. `benchmark-metadata.json` records the arguments under
+`server_tuning.geoserver.extra_java_opts`.
+
+If k6 or summary validation fails for GeoServer GetFeatureInfo, the runner
+tries to save `diagnostics/geoserver/wms-getfeatureinfo-runN.signals.json`
+before teardown. It counts fixed exception and stack frame strings in the
+last two million Docker log lines since the start of that invocation.
+Reading stops at 128 MiB or 25 seconds. It also counts appearances of the
+two options on the Java command line if available. This file contains no
+raw logs, request data or option values. Counts can include repeated stack
+frames and cannot establish how many requests failed or which settings the
+JVM actually used. All failed runs remain invalid.
 
 ### Attribute filters on maps
 
@@ -195,11 +261,72 @@ summaries and logs. Verify it from the root of the tiles archive with
 
 ### Tile delivery
 
+Report WMTS and vector tiles separately as `native_tile_delivery`. Warmup
+primes the same request paths on each server. Each server can apply its
+own caching and encoding rules, so these timings cannot isolate rendering
+speed. Keep them separate from the ranked comparisons.
+
+`native_tile_delivery` in [the plan](../config/full-suite.json) declares a
+cache tier for each server on the `wmts` and `mvt-tiles` tracks. GeoServer
+answers from its warmed GeoWebCache layer (`warm_tile_cache`), which
+`adapters/geoserver/setup.sh` enables for these two tracks. Honua sends no
+cache header, so its tier is `no_hit_observed`: the samples can show that no
+hit was seen, not that each request was rendered. The runner copies
+the declaration into `benchmark-metadata.json` as `server_cache_tiers`.
+Replay checks it against the cache headers in the `TILE_SAMPLE` log records
+and rejects a contradicted run. See the [cache tier rules](../METHODOLOGY.md#cache-tier-rules)
+for the 90% hit threshold. `generate-report.py` applies the same check and
+writes the supported tiers to `confirmed_tile_cache_tiers`.
+
+Unless headers confirm a tier for both servers, the loss ledger lists every
+Honua loss and marks Honua's leads and near-ties diagnostic. The suite review keeps both tracks out of
+`equal_work`. If a server sends an explicit miss for every measured sample,
+declare `render_per_request`. Against a warmed cache, throughput and latency
+rows then have no winner, with the reason `cache tier mismatch: warmed tile
+cache vs render per request`. Explicit errors are
+disclosed for each server and never compared as a score. A server over the
+[error budget](../METHODOLOGY.md#error-threshold) fails its own row. Archives without a declaration have an unknown tier and
+never inherit the current plan. If a future configuration caches tiles on both
+servers, declare `warm_tile_cache` for both and the WMTS rows become
+comparisons. Vector tiles stay diagnostic because they can still differ in
+edge features and compression.
+
+#### Evidence for a new full-suite run
+
+Use `scripts/run-benchmark.sh` with the generated plan. The runner adds
+`config/docker-compose.tiles.yml` for tile tests. Retain the running container
+settings, generator receipts, sealed k6 logs and summaries for both
+calibration and measurement. The first warmup cycle records the response
+bodies in the log. The first measured cycle records their SHA-256 digests.
+Replay checks the actual request route and headers, matches the measured
+digests to the warmup bodies, then decodes each distinct tile. Every request
+also gets status, content type and structural checks during the run. The
+decoded checks apply to sampled responses. They do not inspect every body.
+Earlier runs without this evidence remain useful as diagnostics.
+
+WMTS repeats one XYZ tile per zoom, `(0,0,0)`, `(1,1,0)` and `(2,0,1)`.
+Replay projects the seed-42 fixture and checks PNG dimensions, point
+coverage, symbol color and unexpected marks. Symbols centered just beyond
+the antimeridian can overlap the edge. The check allows that overlap only
+at positions predicted by the fixture.
+
+At each vector zoom the clients share a repeating city sequence of New
+York, Paris, Tokyo, São Paulo and Sydney. Replay checks the counts for
+every location, including a partial final cycle. It validates the layer,
+IDs, all source fields and projected coordinates at extent 4096. The
+108-unit encoder buffer extends beyond the visible tile. At the outer
+edges of GeoWebCache’s four-by-four metatiles the effective buffer is
+96 units. Replay uses unrounded source coordinates for exact membership
+at all four edges and permits rounding the encoded positions by half a
+coordinate unit. Every visible source point must be present.
+
+#### Historical probes at Honua `801c51b`
+
 GeoWebCache is enabled for the tiles group, including the vector tile
 MIME type on the published layer. The WMTS workload repeatedly requests
-three fixed tiles. The harness label `warm_tile_cache` describes the
-request pattern. GeoWebCache can serve cached responses. Honua's Classic
-WMTS handler renders the points on every tile request. The three probe
+three fixed tiles. The earlier harness label `warm_tile_cache` described
+the request pattern. GeoWebCache could serve cached responses. Honua's
+Classic WMTS handler rendered the points on every tile request. The three probe
 pairs were 256 by 256 PNGs with the same dominant symbol color and
 nontransparent pixel counts within 2.3%.
 
@@ -238,7 +365,11 @@ below the 1,000-record default. This workload does not test pagination
 or field selection.
 
 The GeoServices query probe returned the same 35 IDs, in different order.
-The identify probe returned the same single ID. Before comparing the
+The identify probe returned the same single ID. It asked for the exact
+position of a feature, so it does not show that either server honours the
+search tolerance. The runner checks that before the load and lists the track as
+[unsupported](../METHODOLOGY.md#error-threshold) for a server that ignores it.
+Before comparing the
 source attributes, check that duplicate ID fields and any synthetic
 GeoServer ID agree with the source ID. The export probe returned two
 256 by 256 PNGs with the same dominant marker color and 152 versus 171
@@ -324,9 +455,13 @@ at 0 seconds and measurements start at 90, 240 and 390 seconds. After the
 last window, k6 waits only for in-flight work, up to the same 30-second limit.
 The same scheduling rule applies to smoke tests and both calibration quotas.
 
-Each scenario's throughput is the count of its tagged requests divided by
-the scheduled measurement duration. Warm-up requests and the time reserved
+Each scenario's throughput is the count of its successful requests divided by
+the scheduled measurement duration. Explicit errors do not count. Warm-up requests and the time reserved
 for draining are excluded from that calculation. Requests started in the
-measurement window can finish during the drain. Earlier pilot attempts
+measurement window can finish during the drain and still count. Each request
+times out after 25 seconds, before the drain ends, and then counts as an explicit
+error for whichever server it happens to. The writers of `mixed-read-write` send up to
+three requests in sequence and get a drain of 80 seconds. Counting responses that end in
+the drain favors the slower server by about its latency divided by the window. Earlier pilot attempts
 allowed overlapping windows. Their artifacts are retained separately and
 excluded from the comparison.

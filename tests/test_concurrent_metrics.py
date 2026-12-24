@@ -22,8 +22,10 @@ const helpers = fs.readFileSync("src/tests/duration-helpers.js", "utf8").replace
 let source = fs.readFileSync("src/tests/concurrent.js", "utf8")
   .replace(/^import[\s\S]*?;\s*/gm, "")
   .replace(/export (var|function) /g, "$1 ");
+source = ["explicit-errors", "response-outcome"].map(name => fs.readFileSync("src/tests/" + name + ".js", "utf8")
+  .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")).join("\n") + source;
 const workloads = ["bbox", "equality", "range", "like"];
-const samples = { errors: [], ogc_response_time: [], requests: [] };
+const samples = { requests_started: [], request_timeout_ms: [], errors: [], explicit_errors: [], wrong_answers: [], successful_duration: [], ogc_response_time: [], requests: [] };
 let scenarioTags;
 let response;
 function Metric(name) {
@@ -32,10 +34,10 @@ function Metric(name) {
 for (const workload of workloads) {
   const context = {
     __ENV: { CONCURRENT_WORKLOADS: workload, CONCURRENT_LEVELS: "1,10" },
-    Rate: Metric, Trend: Metric,
+    Counter: Metric, Gauge: Metric, Rate: Metric, Trend: Metric,
     deterministicInt: () => 0, deterministicRange: () => 1,
     deterministicChoice: () => "A", deterministicUnit: () => 0,
-    CATEGORIES: ["A"], randomBbox: () => [0, 0, 1, 1],
+    CATEGORIES: ["A"], randomPointBbox: () => [0, 0, 1, 1],
     buildItemsUrl: () => ({ url: "http://fixture/items", name: "items" }),
     ogcChecks: () => ({ status: res => res.status === 200, body: res => res.valid }),
     check: (res, checks) => Object.values(checks).map(fn => fn(res)).every(Boolean),
@@ -69,6 +71,9 @@ for (const level of ["1", "10"]) {
     assert.equal(errors.length, samples.requests.filter(select).length);
     assert.equal(errors.length, 3);
     assert.equal(errors.filter(s => s.value).length, 2);
+    assert.deepEqual(samples.explicit_errors.filter(select).map(s => s.value), [false, true, false]);
+    assert.deepEqual(samples.wrong_answers.filter(select).map(s => s.value), [false, false, true]);
+    assert.deepEqual(samples.successful_duration.filter(select).map(s => s.value), [5]);
     assert.equal(samples.ogc_response_time.filter(select).length, 3);
     workloadCount += errors.length;
   }

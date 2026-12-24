@@ -14,15 +14,21 @@ Point coordinate tolerance is 1e-7 degrees, tighter than dataset precision.
 The source SQL pass creates full expected ID sequences, values and geometries.
 No oracle SQL runs during timed traffic. The same pure JavaScript validator
 runs on **100% of corpus and reverse-order probes** during preflight, and on a
-sampled subset of timed requests (default 1-in-100 via `--validation-sample-rate`,
-distributed evenly across every mixed query slot; set `--validation-sample-rate 1`
-to validate every timed response). Every non-sampled timed response is still
+sample of timed requests. At the default rate of 100, one request per full
+block of 100 starts gets a full check. A partial final block contributes
+one if it reaches the selected slot. Use `--validation-sample-rate 1` to
+check every response. Every non-sampled timed response is still
 checked for HTTP 200, identity `Content-Encoding`, JSON/GeoJSON `Content-Type`,
-and non-empty / non-truncated byte length against its preflight baseline while
+and a size, start and closing brace like those of its preflight answer. Values after the
+first member are not checked on these responses, as listed under
+[Error Threshold](../METHODOLOGY.md#error-threshold). The client does this while
 reading the full response body in binary mode so k6's Goja JS VM does not cap
-high-throughput runs. Reports record both end-to-end `feature_latency` and pure
-server `http_req_duration` (`feature_http_req_duration`) in `report.json` and
-`report.md`.
+high-throughput runs. Reports use end-to-end `feature_latency` for comparisons.
+OGC v2 also reports k6 HTTP request duration (`feature_http_req_duration`)
+when its valid samples match the latency counts for every request type in the
+same phase. This timing includes sending and receiving data. Missing or
+mismatched HTTP samples suppress the optional HTTP percentiles for that window.
+An older v2 report that included partial timings can therefore fail exact replay.
 Missing/malformed payloads, ignored filters, duplicates, wrong order, incomplete
 pages and wrong geometries fail. The OGC profile requires exact `numberMatched`; returned counts must agree with
 the oracle. Count-metadata presence is also compared across products.
@@ -94,7 +100,7 @@ the temporary environment file.
 For **separate community GSR evidence**, build with a compatible community
 GeoServer base digest and `--build-arg COMMUNITY=gsr`, then run with
 `--protocol gsr`. Both extension versions must match the core and pass the
-independent full-corpus preflight. An unsupported GSR request leaves a coverage
+independent full-corpus preflight. An [unsupported GSR request](full-suite.md#checking-a-server-that-ignores-page-limits) leaves a coverage
 gap. Exclude the row from performance ratios and keep each protocol separate.
 Community modules are [distributed separately from official releases](https://docs.geoserver.org/main/en/user/community/).
 
@@ -111,6 +117,15 @@ In the retained diagnostics the GeoServer `3.0.3-SNAPSHOT` community extension
 returned 100,000 records for each of the three 100-record point pages and
 the descending probe. Recheck a compatible build with `orderByFields`,
 `resultRecordCount` and `resultOffset` before attempting a timed comparison.
+
+GeoServer 3.0.3 ignores those three parameters on layer queries and returns
+every matching row with HTTP 200. `report.json` lists each affected request
+in `unsupported_requests`, with the parameters it showed were ignored, when
+Honua passed the same request and its attempt in that pair has no failure.
+The campaign itself stays failed and no timing starts. For a different
+order within one page, the preflight records the returned IDs and repeats
+the attribute and geometry checks with the order removed. A captured v2 page
+is classified later by the full-suite verifier.
 
 ## Run
 
@@ -186,7 +201,15 @@ Use `--scenarios equality,bbox-small,mixed:vus:10` to select rows. Closed-loop
 mixed tests use 1/10/50/100 VUs; arrival diagnostics use 10/30/60/120/240 req/s.
 Arrival tests allocate at most 100 VUs and disclose dropped iterations. They do
 not claim all offered load was achieved. `--smoke` is always diagnostic and uses
-one pair, two-second warmup and three-second measurement.
+one repetition. OGC v2 uses 60 seconds each for warmup and measurement. Other
+profiles use two seconds of warmup and three seconds of measurement.
+
+At the default 1-in-100 validation rate, OGC v2 `mixed:vus:N` smoke runs check
+the weighted request starts and scheduled full checks in both phases, including
+responses that finish during drain. Each phase in `report.json` records successful
+in-phase checks by request in `full_validation_counts`. The `missing_full_validation`
+list names requests without such a check. A short smoke can have gaps even when
+sampling follows the schedule. Comparison runs retain their separate coverage rules.
 
 Diagnostic defaults are three repetitions, 30-second warmup and 30-second
 measurement per scenario. Comparison defaults are five paired repetitions,
@@ -209,6 +232,15 @@ through a throwaway helper container that joins its PID namespace as the same us
 Production startup needs operation key-ring protection; the compose file supplies a
 disposable secret (`HONUA_KEYRING_SECRET` overrides it; the effective compose,
 including this value, is recorded in `campaign.json`, so never use a real secret).
+The feature, standard and cold-start runners generate a disposable Honua audit
+chain key per fresh database. The key is passed to Compose when creating the
+server container and stays out of campaign manifests and runtime receipts.
+Diagnostic fixture reuse keeps the original container. Cold starts reuse the
+same key for all cycles and remove their isolated Compose project on exit.
+The first request must return HTTP 200 and a nonempty collection list from
+`/ogc/features/collections?f=json`. Failed requests invalidate the measurement.
+For manual Compose runs, supply
+`GEOBENCH_AUDIT_CHAIN_KEY` (32 random bytes encoded as Base64) for that database.
 Images older than the shipped healthcheck probe are no longer supported. On hosts where CI hooks kill
 processes by UID (for example UID 1001), set `HONUA_CONTAINER_USER` to another
 `uid:gid`; the default is the image's own `1001:1001`.
@@ -246,6 +278,13 @@ prove unlimited generator capacity or replace isolated-generator and observer
 calibration for publication. Compare the same server image/workload under each
 generator budget and retain every repetition. Do not change a running campaign's
 budget or combine rows across generator configurations.
+
+Every profile sets `Database__ReuseTableTotals=false`, so Honua never answers an
+unfiltered exact total from a value remembered on the database session. The
+exceptions are `remembered-totals` and `automatic-bounded-remembered-totals`,
+which set it to `true` and otherwise match `baseline` and `automatic-bounded`.
+Their reports carry `cache_tier: cache_assisted` and a reason on every row. Never
+list those rows as baseline results or wins.
 
 The default `--honua-profile baseline` explicitly disables Honua's serial-read
 and serial-count options. Each explicitly tuned profile disables any serial
@@ -328,14 +367,23 @@ Each scenario runs warmup and measurement in separate k6 processes, with a
 35-second graceful drain after each. The HTTP timeout is 30 seconds. No process
 starts until its predecessor exits. Only successful, semantically valid
 completions before the measurement deadline count toward throughput and latency.
-The custom latency includes receipt and validation of the response. Measurement
+The custom latency ends when the response has arrived. The client checks the response after that, outside the
+latency. In a closed loop, the checks still delay the client's next request. The same checks run for every server, and their cost depends on
+the size of the response. Measurement
 boundaries and latency use monotonic executor progress; progress is capped at
 the deadline, so late requests contribute counts, never truncated latencies.
 [k6 executor progress](https://github.com/grafana/k6/blob/v0.54.0/lib/executor/constant_vus.go)
 uses monotonic elapsed time. Negative wall-clock timings in k6's auxiliary HTTP metrics are disclosed as clock
 anomalies and block publication. Warmup,
 late completions, invalid responses, cancellations and dropped iterations are
-retained separately. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
+retained separately. Explicit errors such as an HTTP 503, a timeout or an exception report may reach 0.1% of the
+requests that each server started in the measurement of each repetition, including errors that end in the drain. Above
+that, the server's cell in `scenarios` is `failed` and the pair is listed in `invalid_rows` with the `responsible`
+server. The other server keeps its measurement, and the attempt continues with its other scenarios.
+`leads_within_error_bound` lists the metrics in which the leading server's own errors could explain its lead beyond a 2% near-tie. A response outside the full sample must
+have about the size, and the start and end, of its request's validated preflight answer. A
+cancelled request rejects the attempt. A wrong answer in any phase still stops the
+attempt. See [Error Threshold](../METHODOLOGY.md#error-threshold) for the rule. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
 
 
 ## Evidence and resumption
@@ -358,8 +406,11 @@ queries when a long projection placed the table name beyond the first 1 KiB.
 
 `source-query.json` summarizes executed geometry-encoding SELECTs and source
 counts from the SQL trace. Feature projections must read only the corpus's
-qualified source tables, including inside pagination subqueries. For v1 this
-is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
+qualified source tables, including inside pagination subqueries. The trace
+must include an executed single-source feature projection for every layer
+requested in preflight. A count in a subquery cannot prove a second layer.
+A diagnostic subset only needs coverage of its selected layers.
+For v1 this is `public.bench_points`. Honua GSR can return native `pg_catalog.point`
 coordinates. The verifier checks the guarded conversion, filter, ordering
 and pagination SQL, including the deep-page seek. GSR page requests omit
 `returnCountOnly`. For the automatic point profile, the trace must still
@@ -378,6 +429,41 @@ node. `report.md` lists both per attempt. They are diagnostic: a bounded page or
 count planned with parallel workers can spend more on worker startup than on the
 scan, so explain it before you compare latency. Neither is a validity gate.
 Receipts from traces without plans omit both keys.
+
+Newer Honua versions can reuse an unfiltered table total remembered on the database
+session (see the cache tier rules in `METHODOLOGY.md`). Every profile that keeps reuse off
+rejects a statement that can read or store such a total. In the two `remembered-totals`
+profiles, the validator accepts only the pinned lookup together with its `COUNT(*)` fallback on the same source table.
+`count_capable_queries` counts those statements, which may each reuse a remembered total.
+`source_count_queries` excludes them and counts only plain counts. `remembered_total_stores`
+counts the commands that store a total after a scan. The harness logs the
+OID of each source table, and each store must follow its own unfiltered count of that table on the same
+database session. A second store in the same database snapshot is rejected, because the lookup before
+it could have reused the first total. With reuse on, the server sends that count only as the lookup's
+fallback, so the pinned lookup counts here. When exact counts are required, the trace needs at least one
+plain count or one such store. It also needs a whole-table count for each request without a filter, and
+for each unfiltered page in the log. Any statement that uses a custom setting, reads the settings
+catalog or reads a relation with "total" in its name is rejected. The SQL is the same whether the total was remembered or scanned, and preflight
+plans carry no execution counts, so the receipt cannot say how many statements scanned.
+`source_plans` can likewise include a planned count that never ran. Traces without
+these statements omit the keys.
+
+Newer Honua versions may also compute an unfiltered exact total with a scan that skips the
+aggregate work for most rows, using the previous total only as a starting hint for how many. Every
+row is still scanned in the same statement and the total never comes from stored state, so this is
+not a result cache. The validator accepts only the pinned statement, with one table throughout and a
+column that has its own btree index in the generated dataset. `aggregate_skipping_count_queries`
+counts these scans apart from the plain counts in `source_count_queries`, and either satisfies the
+exact-count requirement. A scan that is only the fallback of a remembered total stays in
+`count_capable_queries`, and `count_capable_aggregate_skipping_queries` says how many of those there
+are. Before such a scan, Honua asks the planner how it would count the table. `count_plan_probes`
+counts those `EXPLAIN` statements and `count_index_lookups` the catalog lookups that name the index
+column. Neither reads features or counts rows. Any other `EXPLAIN` in a Honua trace is rejected.
+Traces without these statements omit the keys.
+
+For every Honua point page that returns a total, the validator pins the complete list of returned
+columns. WMS lookups are the exception: it checks where their total comes from, not each column. No
+Honua statement that reads a source may call a function from a schema other than `pg_catalog`.
 
 The manifest fingerprints both the controller and Docker engine (engine ID,
 kernel, CPU/memory capacity, version and cgroup settings). Engine identity and
@@ -433,7 +519,19 @@ comparison runs using `run-feature-campaign.py` with the larger allowance
 also require that flag. A campaign cannot change settings on resume.
 For review, follow the [suite index instructions](full-suite.md#complex-ogc-database-settings).
 
-This job uses the `within-fixture-rotation-v1` design. The two earlier controls
+New OGC v2 comparisons with `--record-invalid-windows` use
+`paired-slot-rotation-v1` for mixed measurements. The ten weighted slots
+contain eight distinct requests. Both servers check the same starting slot
+in each pair (0, 2, 4, 6, 8 across five pairs), advancing one slot per
+block of 100 starts and wrapping at ten. Request order, controls, warmups
+and fixed scenarios stay the same. Replay checks the schedule for every
+start, including requests that finish during drain. For each client level
+and server, every distinct request must pass a full check during measurement
+at least once across the five pairs. Otherwise the report names the missing
+checks and excludes that client level from comparison. Older receipts
+retain their original sampling schedule and replay rules.
+
+Calibration uses the `within-fixture-rotation-v1` design. The two earlier controls
 ran local traffic first, then isolated traffic on fresh fixtures. That left
 changes over time and fixture differences mixed in with the generator effect.
 For each product, start three fresh fixtures and run all three treatments on
@@ -563,7 +661,8 @@ Beyond the 100K-point uncompressed `v1` baseline, GeoBench includes:
   used in both the request and the independent PostGIS check.
 - **Oracle-validated WMS raster campaigns** (`--protocol wms` with `config/raster-corpus-v1.json`):
   Brings `wms-getmap`, `wms-reprojection`, and `wms-getfeatureinfo` into the paired
-  campaign runner with strict PNG IHDR dimension and JSON FeatureCollection preflight checks.
+  campaign runner. Every map must equal its validated preflight image, and every lookup must return
+  the features that the fixture allows.
 - **Honua viewport count policy** (`--number-matched-policy OmitWhenExpensive`):
   Measures Honua's default viewport mode in a separately fingerprinted `-omit-count`
   profile alongside strict `--number-matched-policy Exact` cross-product parity.

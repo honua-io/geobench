@@ -322,11 +322,13 @@ assert.equal(gc.get('FORMAT'), 'image/tiff');
 
 // 2. wcs.js and wmts.js accept SERVER=honua without throwing
 class FakeMetric { add() {} }
-const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {Counter: FakeMetric});
-const rasterHelpers = evalModule("src/tests/raster-helpers.js");
 const timing = evalModule('src/tests/duration-helpers.js');
+const classifier = evalModule("src/tests/explicit-errors.js");
+const outcome = evalModule("src/tests/response-outcome.js", {}, {isExplicitError: classifier.isExplicitError, durationToSeconds: timing.durationToSeconds, Counter: FakeMetric, Gauge: FakeMetric, Rate: FakeMetric, Trend: FakeMetric});
+const telemetry = evalModule("src/tests/raster-telemetry.js", {}, {outcomeThresholds: outcome.outcomeThresholds, Counter: FakeMetric, Rate: FakeMetric});
+const rasterHelpers = evalModule("src/tests/raster-helpers.js");
 const schedule = evalModule("src/tests/raster-schedule.js", {}, {durationToSeconds: () => 10});
-const stub = {rasterTimeoutSeconds: schedule.rasterTimeoutSeconds, rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: timing.durationToSeconds, isolatedSchedule: timing.isolatedSchedule, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
+const stub = {isExplicitError: classifier.isExplicitError, outcomeThresholds: outcome.outcomeThresholds, recordOutcome: outcome.recordOutcome, startRequest: outcome.startRequest, rasterTimeoutSeconds: schedule.rasterTimeoutSeconds, rasterSchedule: schedule.rasterSchedule, NATIVE256_BBOX: rasterHelpers.NATIVE256_BBOX, rasterThresholds: telemetry.rasterThresholds, Rate: FakeMetric, Trend: FakeMetric, durationToSeconds: timing.durationToSeconds, isolatedSchedule: timing.isolatedSchedule, check: () => true, http: {get: () => ({status: 200, headers: {}, timings: {duration: 1}})}};
 evalModule('src/tests/wcs.js', {SERVER: 'honua'}, {...stub, buildBbox: () => '0,0,1,1', toBytes: () => new Uint8Array(0), buildWcsGetCoverageRequest: wmsCtx.buildWcsGetCoverageRequest});
 const wmts = evalModule('src/tests/wmts.js', {SERVER: 'honua'}, {...stub, validateImageResponse: () => ({ok: true, details: {contentType: 'image/png'}}), buildWmtsGetTileRequest: wmsCtx.buildWmtsGetTileRequest});
 assert.deepEqual(Object.values(wmts.options.scenarios).map(s => s.startTime), ['0s', '90s', '240s', '390s']);
@@ -339,6 +341,32 @@ assert.equal(tile.z, 12);
 assert.ok(tile.x > 0 && tile.y > 0);
 assert.ok(mvtCtx.buildMvtRequest('honua', tile).url.includes('/VectorTileServer/tile/12/'));
 assert.ok(mvtCtx.buildMvtRequest('geoserver', tile).url.includes('/geoserver/gwc/service/tms/1.0.0/'));
+const layer = new Uint8Array([0x1a, 127, 0x78, 2, 0x12, 123, ...Array(123).fill(1)]);
+assert.equal(mvtCtx.hasMvtFeature(layer.buffer), true);
+assert.equal(mvtCtx.hasMvtFeature(layer.slice(0, -1).buffer), false);
+layer[4] = 0x22;
+assert.equal(mvtCtx.hasMvtFeature(layer.buffer), false);
+layer[4] = 0x12;
+const scenario = {name: 'z4_mvt', iterationInTest: 0};
+const calls = [];
+const scheduleMvt = evalModule('src/tests/mvt-tiles.js', {SERVER: 'geoserver', MVT_SCENARIOS: 'z4'}, {
+  ...stub, exec: {scenario}, sampleTile: () => {},
+  http: {get(url, options) {
+    assert.equal(options.redirects, 0);
+    assert.equal(options.headers['Accept-Encoding'], 'gzip, br');
+    calls.push(options.tags.tile_case);
+    return {status: 200, headers: {'Content-Type': 'application/vnd.mapbox-vector-tile'},
+            body: layer.buffer, timings: {duration: 1}};
+  }},
+});
+for (let i = 0; i < 12; i++) {
+  scenario.iterationInTest = i;
+  scheduleMvt.z4Tile();
+}
+scenario.name = 'warmup';
+scheduleMvt.warmupMvt();
+const cycle = ['z4_nyc', 'z4_paris', 'z4_tokyo', 'z4_saopaulo', 'z4_sydney'];
+assert.deepEqual(calls, [...cycle, ...cycle, ...cycle.slice(0, 2), undefined]);
 
 // 4. GeoServices PBF URL
 const pbfCtx = evalModule('src/tests/geoservices-pbf.js', {SERVER: 'honua'}, {...stub, GEOSERVICES_QUERY_SIZES: {small: 0.25, medium: 0.5, large: 1.0}, randomGeoservicesBbox: () => '0,0,1,1'});
