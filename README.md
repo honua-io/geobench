@@ -355,9 +355,9 @@ This is a single-server regression gate, not a cross-server comparison.
 
 ## Published Comparison Snapshots
 
-**September 2026 audit:** the July `v2026.1-rc.0` release archive and stored
-baseline contain approximately 99.5% failed requests and are invalid performance
-evidence. The corrected report excludes those rows. A fresh reproduction
+**September 2026 audit:** the July `v2026.1-rc.0` release archive and the
+baseline taken from it (since replaced) contain approximately 99.5% failed
+requests and are invalid performance evidence. The corrected report excludes those rows. A fresh reproduction
 confirmed HTTP 429 throttling from Honua's loaded security configuration. The
 isolated benchmark profile runs with the server's general request limiting off,
 validates every run, and records actual image identities and resource limits.
