@@ -8,9 +8,8 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -271,46 +270,60 @@ def audit_status(audit_index: dict[tuple[str, str, str], dict[str, Any]], server
     return int(status) if isinstance(status, int) else None
 
 
-def support_status_row(
-    report_path: Path,
-    report: dict[str, Any],
-    baseline: str,
-    competitor: str,
-    test: str,
-    scenario: str,
-    baseline_status: int | None,
-    competitor_status: int | None,
-    status: str,
-) -> dict[str, Any]:
-    runs = int(report.get("runs") or report.get("run_metadata", {}).get("runs") or 1)
-    winner = {"unsupported": competitor, "competitor-unsupported": baseline}.get(status)
-    reasons = [gap["reason"] for gap in report.get("unsupported_cells", [])
-               if gap["test"] == test and gap["server"] in (baseline, competitor)]
+@dataclass(frozen=True)
+class Pairing:
+    """One comparison of a competitor with the baseline in one report."""
+
+    path: Path
+    report: dict[str, Any]
+    baseline: str
+    competitor: str
+
+    @property
+    def servers(self) -> tuple[str, str]:
+        return self.baseline, self.competitor
+
+    def scores(self, test: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        return tuple(self.report["results"][server].get(test, {}) for server in self.servers)
+
+    def row(self, test: str, scenario: str) -> dict[str, Any]:
+        """Return the fields that every ledger row of this comparison has."""
+        runs = int(self.report.get("runs") or self.report.get("run_metadata", {}).get("runs") or 1)
+        return {
+            "group": GROUPS.get(test, "Unknown"),
+            "test": test,
+            "test_label": label_test(test),
+            "scenario": scenario,
+            "baseline_server": self.baseline,
+            "baseline_label": label_server(self.baseline),
+            "competitor_server": self.competitor,
+            "competitor_label": label_server(self.competitor),
+            "confidence": confidence_for_runs(runs),
+            "runs": runs,
+            "report": str(self.path),
+            "report_id": self.path.parent.name,
+            "timestamp": self.report.get("timestamp"),
+            "dataset": self.report.get("dataset"),
+        }
+
+
+def support_status_row(pairing: Pairing, cell: tuple[str, str], statuses: tuple[int | None, int | None], status: str) -> dict[str, Any]:
+    """Describe whether each server supports a row. A server that does not support it leaves it to the other one."""
+    (test, scenario), (baseline, competitor) = cell, pairing.servers
+    reasons = [gap["reason"] for gap in pairing.report.get("unsupported_cells", [])
+               if gap["test"] == test and gap["server"] in pairing.servers]
     row = {
+        **pairing.row(test, scenario),
         "status": status,
-        "group": GROUPS.get(test, "Unknown"),
-        "test": test,
-        "test_label": label_test(test),
-        "scenario": scenario,
         "metric": "support",
-        "baseline_server": baseline,
-        "baseline_label": label_server(baseline),
-        "baseline_value": baseline_status,
-        "competitor_server": competitor,
-        "competitor_label": label_server(competitor),
-        "competitor_value": competitor_status,
-        "winner": winner,
+        "baseline_value": statuses[0],
+        "competitor_value": statuses[1],
+        "winner": {"unsupported": competitor, "competitor-unsupported": baseline}.get(status),
         "metric_direction": "2xx status",
         "competitor_advantage_ratio": None,
         "competitor_advantage_pct": None,
         "bottleneck_class": "feature-gap" if status in {"unsupported", "competitor-unsupported"} else "none",
-        "confidence": confidence_for_runs(runs),
-        "runs": runs,
-        "report": str(report_path),
-        "report_id": report_path.parent.name,
-        "timestamp": report.get("timestamp"),
-        "dataset": report.get("dataset"),
-        "notes": "; ".join([f"{baseline} audit status {baseline_status}", f"{competitor} audit status {competitor_status}", *reasons]),
+        "notes": "; ".join([f"{baseline} audit status {statuses[0]}", f"{competitor} audit status {statuses[1]}", *reasons]),
     }
     row["priority_score"] = priority_score(row)
     return row
@@ -355,9 +368,9 @@ def superseded_invalid_rows(rows: list[dict[str, Any]], kept: list[dict[str, Any
     return [row for row in invalid_only(rows) if (row["report"], *comparison(row)) not in retained]
 
 
-def invalid_row(status_row: Callable[..., dict[str, Any]], verdict: dict[str, Any]) -> dict[str, Any]:
+def invalid_row(pairing: Pairing, verdict: dict[str, Any]) -> dict[str, Any]:
     """Report a comparison in which a server exceeded the error budget. It has no winner."""
-    row = status_row(verdict["test"], verdict["scenario"], None, None, "invalid")
+    row = support_status_row(pairing, (verdict["test"], verdict["scenario"]), (None, None), "invalid")
     row.update(metric="all", winner=None, metric_direction=None, responsible=verdict["responsible"],
                explicit_errors=verdict["explicit_errors"], notes="; ".join(verdict["reasons"]))
     return row
@@ -381,6 +394,127 @@ def error_disclosure(scenarios: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return counts if any(value["errors"] for value in counts.values()) else {}
 
 
+def unsupported_row(pairing: Pairing, cell: tuple[str, str], statuses: tuple[int | None, int | None]) -> dict[str, Any]:
+    """Report a row that only one server scored. The configuration must name the other one as unsupported."""
+    test, scenario = cell
+    scored = [scenario in rows for rows in pairing.scores(test)]
+    missing = pairing.servers[scored.index(False)]
+    if (missing, test) not in {(gap["server"], gap["test"]) for gap in pairing.report.get("unsupported_cells", [])}:
+        raise ValueError(f"{pairing.path}: no score and no unsupported cell for {missing}/{test}/{scenario}")
+    shown = tuple(200 if has_score and status is None else status for has_score, status in zip(scored, statuses, strict=True))
+    return support_status_row(pairing, cell, shown, "competitor-unsupported" if scored[0] else "unsupported")
+
+
+@dataclass(frozen=True)
+class LeadLimits:
+    """The settings of a track that can explain a lead without a faster server."""
+
+    # Only tiers confirmed by sampled headers can exclude a row. Otherwise the
+    # tier is unknown and every loss stands, whatever the plan declares.
+    mismatch: str | None
+    # Without a header that confirms both tiers, a cache may explain a
+    # Honua lead or a tie. It never excuses a Honua loss.
+    unconfirmed: bool
+    # Only Honua has these settings. They can explain a lead, never excuse a loss.
+    assisted: tuple[str, str] | None
+
+    @classmethod
+    def of(cls, pairing: Pairing, test: str) -> LeadLimits:
+        metadata = pairing.report.get("run_metadata", {})
+        tiers = metadata.get("confirmed_tile_cache_tiers", {}).get(test, {})
+        confirmed = {server for server, tier in tiers.items() if tier in CONFIRMED_TILE_TIERS}
+        return cls(
+            mismatch=cache_tier_mismatch({server: tiers[server] for server in pairing.servers if server in tiers}),
+            unconfirmed=test in TILE_TRACKS and not set(pairing.servers) <= confirmed,
+            assisted=honua_lead_limit(metadata, test) if "honua" in pairing.servers else None)
+
+    def diagnostic(self, metric: str, leader: str, near_tie: bool) -> str | None:
+        """Return why a setting excludes a metric from wins and losses, or None."""
+        honua_may_gain = leader == "honua" or near_tie
+        if self.assisted and honua_may_gain:
+            return self.assisted[1]
+        # A cache explains speed, never a failed request.
+        if metric == "error_rate_pct":
+            return None
+        if self.unconfirmed and honua_may_gain:
+            return "cache tier unconfirmed: response headers do not confirm the tile cache tier of both servers"
+        return self.mismatch
+
+
+def metric_row(pairing: Pairing, cell: tuple[str, str, str], limits: LeadLimits, near_tie_threshold: float) -> dict[str, Any] | None:
+    """Compare one metric that both servers scored. Return None if either value is missing."""
+    test, scenario, metric = cell
+    scored = dict(zip(pairing.servers, (rows[scenario] for rows in pairing.scores(test)), strict=True))
+    values = [row.get(metric) for row in scored.values()]
+    if not all(map(is_number, values)):
+        return None
+    advantage = competitor_advantage(metric, *map(float, values))
+    near_tie = (abs(advantage) if is_number(advantage) else math.inf) <= near_tie_threshold
+    baseline, competitor = pairing.servers
+    leader, other = (competitor, baseline) if better_server(metric, *map(float, values)) == "competitor" else (baseline, competitor)
+    note = limits.diagnostic(metric, leader, near_tie)
+    if note:
+        status, winner, advantage = "diagnostic", None, None
+    elif near_tie:
+        status, winner = "near-tie", "tie"
+    elif note := bounded_lead(metric, near_tie_threshold, (scored[leader], scored[other])):
+        status, winner = "within-error-bound", None
+    else:
+        status, winner = "loss" if leader == competitor else "win", leader
+    tier, reason = limits.assisted or (None, None)
+    row = {
+        **pairing.row(test, scenario),
+        "status": status,
+        "metric": metric,
+        "baseline_value": values[0],
+        "competitor_value": values[1],
+        "winner": winner,
+        "metric_direction": metric_direction(metric),
+        "competitor_advantage_ratio": round(advantage, 6) if is_number(advantage) else None,
+        "competitor_advantage_pct": round(advantage * 100, 2) if is_number(advantage) else None,
+        "bottleneck_class": classify_bottleneck(test, scenario, metric, status, tier),
+        "cache_tier": tier,
+        "explicit_errors": error_disclosure(scored),
+        "notes": note or reason,
+    }
+    row["priority_score"] = priority_score(row)
+    return row
+
+
+def scored_rows(pairing: Pairing, cell: tuple[str, str], near_tie_threshold: float) -> list[dict[str, Any]]:
+    """Compare every metric of a row that both servers scored. Errors within the budget are disclosed, not scored."""
+    test, scenario = cell
+    limits = LeadLimits.of(pairing, test)
+    classified = "explicit_errors" in pairing.scores(test)[0][scenario]
+    rows = (metric_row(pairing, (test, scenario, metric), limits, near_tie_threshold) for metric in METRICS
+            if not (classified and metric == "error_rate_pct"))
+    return [row for row in rows if row]
+
+
+def compare_servers(pairing: Pairing, near_tie_threshold: float) -> list[dict[str, Any]]:
+    """Return the rows of one comparison. A row that both servers scored always appears, whatever its shape audit says."""
+    verdicts = [row for row in pairing.report["invalid_rows"] if set(row["servers"]) == set(pairing.servers)]
+    invalid = {(row["test"], row["scenario"]) for row in verdicts}
+    rows = [invalid_row(pairing, row) for row in verdicts]
+    audits = build_audit_index(pairing.report.get("response_shape_audits", {}))
+    tests = sorted({test for server in pairing.servers for test in pairing.report["results"][server]})
+    for test in tests:
+        limits, scores = LeadLimits.of(pairing, test), pairing.scores(test)
+        for scenario in sorted({*scores[0], *scores[1]}):
+            cell = test, scenario
+            if cell in invalid:
+                continue
+            statuses = tuple(audit_status(audits, server, test, scenario) for server in pairing.servers)
+            if not all(scenario in rows_of_server for rows_of_server in scores):
+                rows.append(unsupported_row(pairing, cell, statuses))
+                continue
+            if all(status is not None and 200 <= status < 300 for status in statuses) and not (
+                    limits.mismatch or limits.assisted or limits.unconfirmed):
+                rows.append(support_status_row(pairing, cell, statuses, "supported"))
+            rows.extend(scored_rows(pairing, cell, near_tie_threshold))
+    return rows
+
+
 def compare_report(
     report_path: Path,
     report: dict[str, Any],
@@ -390,227 +524,9 @@ def compare_report(
     include_wins: bool,
 ) -> list[dict[str, Any]]:
     results = report["results"]
-    baseline_results = results.get(baseline, {})
-    if not baseline_results:
-        return []
-
-    runs = int(report.get("runs") or report.get("run_metadata", {}).get("runs") or 1)
-    confidence = confidence_for_runs(runs)
-    audit_index = build_audit_index(report.get("response_shape_audits", {}))
-    competitor_ids = competitors or [server for server in sorted(results) if server != baseline]
-    rows: list[dict[str, Any]] = []
-    support_gaps_seen: set[tuple[str, str, str]] = set()
-
-    for competitor in competitor_ids:
-        competitor_results = results.get(competitor)
-        if not competitor_results:
-            continue
-
-        status_row = partial(support_status_row, report_path, report, baseline, competitor)
-        verdicts = [row for row in report["invalid_rows"] if set(row["servers"]) == {baseline, competitor}]
-        invalid_scenarios = {(row["test"], row["scenario"]) for row in verdicts}
-        rows.extend(invalid_row(status_row, row) for row in verdicts)
-        tests = sorted(set(baseline_results) | set(competitor_results))
-        for test in tests:
-            baseline_test = baseline_results.get(test, {})
-            competitor_test = competitor_results.get(test, {})
-            # Only tiers confirmed by sampled headers can exclude a row. Otherwise the
-            # tier is unknown and every loss stands, whatever the plan declares.
-            tiers = report.get("run_metadata", {}).get("confirmed_tile_cache_tiers", {}).get(test, {})
-            mismatch = cache_tier_mismatch({s: tiers[s] for s in (baseline, competitor) if s in tiers})
-            # Without a header that confirms both tiers, a cache may explain a
-            # Honua lead or a tie. It never excuses a Honua loss.
-            unconfirmed = test in TILE_TRACKS and not {baseline, competitor} <= {
-                server for server, tier in tiers.items() if tier in CONFIRMED_TILE_TIERS}
-            # Only Honua has these settings. They can explain a lead, never excuse a loss.
-            assisted = honua_lead_limit(report.get("run_metadata", {}), test) if "honua" in (baseline, competitor) else None
-            scenarios = sorted(set(baseline_test) | set(competitor_test))
-            for scenario in scenarios:
-                if (test, scenario) in invalid_scenarios:
-                    continue
-                baseline_status = audit_status(audit_index, baseline, test, scenario)
-                competitor_status = audit_status(audit_index, competitor, test, scenario)
-                support_gap_key = (competitor, test, scenario)
-                if baseline_status is not None and support_gap_key not in support_gaps_seen:
-                    if (
-                        competitor_status is not None
-                        and baseline_status >= 400
-                        and 200 <= competitor_status < 300
-                    ):
-                        rows.append(
-                            support_status_row(
-                                report_path,
-                                report,
-                                baseline,
-                                competitor,
-                                test,
-                                scenario,
-                                baseline_status,
-                                competitor_status,
-                                "unsupported",
-                            )
-                        )
-                        support_gaps_seen.add(support_gap_key)
-                        continue
-
-                    if (
-                        competitor_status is not None
-                        and 200 <= baseline_status < 300
-                        and not (200 <= competitor_status < 300)
-                    ):
-                        rows.append(
-                            support_status_row(
-                                report_path,
-                                report,
-                                baseline,
-                                competitor,
-                                test,
-                                scenario,
-                                baseline_status,
-                                competitor_status,
-                                "competitor-unsupported",
-                            )
-                        )
-                        support_gaps_seen.add(support_gap_key)
-                        continue
-
-                    if (
-                        competitor_status is not None
-                        and 200 <= baseline_status < 300
-                        and 200 <= competitor_status < 300
-                        and not mismatch and not assisted and not unconfirmed
-                    ):
-                        rows.append(
-                            support_status_row(
-                                report_path,
-                                report,
-                                baseline,
-                                competitor,
-                                test,
-                                scenario,
-                                baseline_status,
-                                competitor_status,
-                                "supported",
-                            )
-                        )
-                        support_gaps_seen.add(support_gap_key)
-
-                baseline_scenario = baseline_test.get(scenario)
-                competitor_scenario = competitor_test.get(scenario)
-                if isinstance(baseline_scenario, dict) and not isinstance(competitor_scenario, dict):
-                    if support_gap_key not in support_gaps_seen:
-                        rows.append(
-                            support_status_row(
-                                report_path,
-                                report,
-                                baseline,
-                                competitor,
-                                test,
-                                scenario,
-                                baseline_status if baseline_status is not None else 200,
-                                competitor_status,
-                                "competitor-unsupported",
-                            )
-                        )
-                        support_gaps_seen.add(support_gap_key)
-                    continue
-
-                if not isinstance(baseline_scenario, dict) and isinstance(competitor_scenario, dict):
-                    if support_gap_key not in support_gaps_seen:
-                        rows.append(
-                            support_status_row(
-                                report_path,
-                                report,
-                                baseline,
-                                competitor,
-                                test,
-                                scenario,
-                                baseline_status,
-                                competitor_status if competitor_status is not None else 200,
-                                "unsupported",
-                            )
-                        )
-                        support_gaps_seen.add(support_gap_key)
-                    continue
-
-                if not isinstance(baseline_scenario, dict) or not isinstance(competitor_scenario, dict):
-                    continue
-
-                errors = error_disclosure({baseline: baseline_scenario, competitor: competitor_scenario})
-                for metric in METRICS:
-                    # Errors within the budget are disclosed, not scored.
-                    if metric == "error_rate_pct" and "explicit_errors" in baseline_scenario:
-                        continue
-                    baseline_value = baseline_scenario.get(metric)
-                    competitor_value = competitor_scenario.get(metric)
-                    if not is_number(baseline_value) or not is_number(competitor_value):
-                        continue
-
-                    baseline_float = float(baseline_value)
-                    competitor_float = float(competitor_value)
-                    winner_kind = better_server(metric, baseline_float, competitor_float)
-                    advantage = competitor_advantage(metric, baseline_float, competitor_float)
-                    abs_advantage = abs(advantage) if is_number(advantage) else math.inf
-
-                    # A cache explains speed, never a failed request.
-                    diagnostic = mismatch if metric != "error_rate_pct" else None
-                    leader = competitor if winner_kind == "competitor" else baseline
-                    near_tie = abs_advantage <= near_tie_threshold
-                    if assisted and (leader == "honua" or near_tie):
-                        diagnostic = assisted[1]
-                    elif metric != "error_rate_pct" and unconfirmed and (leader == "honua" or near_tie):
-                        diagnostic = "cache tier unconfirmed: response headers do not confirm the tile cache tier of both servers"
-                    if diagnostic:
-                        status = "diagnostic"
-                        winner = advantage = None
-                    elif near_tie:
-                        status = "near-tie"
-                        winner = "tie"
-                    elif within_bound := bounded_lead(metric, near_tie_threshold, (
-                            (competitor_scenario, baseline_scenario) if winner_kind == "competitor"
-                            else (baseline_scenario, competitor_scenario))):
-                        diagnostic = within_bound
-                        status = "within-error-bound"
-                        winner = None
-                    elif winner_kind == "competitor":
-                        status = "loss"
-                        winner = competitor
-                    else:
-                        status = "win"
-                        winner = baseline
-
-                    row = {
-                        "status": status,
-                        "group": GROUPS.get(test, "Unknown"),
-                        "test": test,
-                        "test_label": label_test(test),
-                        "scenario": scenario,
-                        "metric": metric,
-                        "baseline_server": baseline,
-                        "baseline_label": label_server(baseline),
-                        "baseline_value": baseline_value,
-                        "competitor_server": competitor,
-                        "competitor_label": label_server(competitor),
-                        "competitor_value": competitor_value,
-                        "winner": winner,
-                        "metric_direction": metric_direction(metric),
-                        "competitor_advantage_ratio": round(advantage, 6) if is_number(advantage) else None,
-                        "competitor_advantage_pct": round(advantage * 100, 2) if is_number(advantage) else None,
-                        "bottleneck_class": classify_bottleneck(test, scenario, metric, status, assisted[0] if assisted else None),
-                        "confidence": confidence,
-                        "runs": runs,
-                        "report": str(report_path),
-                        "report_id": report_path.parent.name,
-                        "timestamp": report.get("timestamp"),
-                        "dataset": report.get("dataset"),
-                        "cache_tier": assisted[0] if assisted else None,
-                        "explicit_errors": errors,
-                        "notes": diagnostic or (assisted[1] if assisted else None),
-                    }
-                    row["priority_score"] = priority_score(row)
-                    rows.append(row)
-
-    return rows
+    others = competitors or [server for server in sorted(results) if server != baseline]
+    return [row for competitor in others if results.get(baseline) and results.get(competitor)
+            for row in compare_servers(Pairing(report_path, report, baseline, competitor), near_tie_threshold)]
 
 
 def format_value(value: Any) -> str:
@@ -734,8 +650,8 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         "## Notes",
         "",
         "- Positive gap means the competitor is better for that metric.",
-        "- `unsupported` rows come from response-shape audits where Honua returned a non-2xx status and a competitor returned 2xx.",
-        "- `competitor-unsupported` rows mean Honua produced a result but the competitor had no comparable result or returned a non-2xx status.",
+        "- `unsupported` rows mean the harness has no request for Honua in this configuration, so only the competitor has a result.",
+        "- `competitor-unsupported` rows mean the harness has no request for the competitor in this configuration, so only Honua has a result. A row that both servers scored is always compared.",
         ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
          "one and an explicit cache miss for every sample on the other. They have no winner or gap. Explicit errors are always listed. "
          "If headers confirm no tier for either server, contradict its declaration or are missing, Honua's losses are listed and its "

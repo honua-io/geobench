@@ -377,7 +377,7 @@ requests that each server started in the measurement of each repetition, includi
 that, the server's cell in `scenarios` is `failed` and the pair is listed in `invalid_rows` with the `responsible`
 server. The other server keeps its measurement, and the attempt continues with its other scenarios.
 `leads_within_error_bound` lists the metrics in which the leading server's own errors could explain its lead beyond a 2% near-tie. A response outside the full sample must
-have the size, start and end of its request's validated preflight answer. A
+have about the size, and the start and end, of its request's validated preflight answer. A
 cancelled request rejects the attempt. A wrong answer in any phase still stops the
 attempt. See [Error Threshold](../METHODOLOGY.md#error-threshold) for the rule. See [k6 graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/).
 

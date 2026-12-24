@@ -310,7 +310,8 @@ An exception report sent with a 2xx status is recognized by its complete shape:
 | OGC API | `code` and `description` |
 | HTTP problem document (RFC 7807, RFC 9457) | `type`, `title`, `status`, `detail` and `instance`, with at least a `title` or `detail` |
 
-A JSON report has no other member. An XML report is the root element and ends the document. A body
+A JSON report has no other member. An XML report is the root element and ends the document. Its size does not
+matter, so a long stack trace stays an explicit error. A body
 that also carries features, IDs, a count or any other member claims success, so it is a wrong answer.
 When the class is unclear, the response is a wrong answer. Standard tracks check every response in full.
 
@@ -320,11 +321,13 @@ first member, with the value if that member is `type`. Every other response is c
 its own request:
 
 - Checked on every response: status, content encoding, content type, `Content-Crs` if present, at least 90% of
-  the recorded size less 64 bytes and never under half of it, a byte-for-byte equal start, and a closing brace
-  at the end.
+  the recorded size less 64 bytes and never under half of it, at most 110% of the recorded size plus 64 bytes,
+  a byte-for-byte equal start, and a closing brace at the end.
 - Not checked on these responses: whether the JSON parses, and every value after the first member, such as
-  features, IDs, order, geometry and counts. An answer of the right size and form with wrong contents is
-  found only by the full sample.
+  features, IDs, order, geometry and counts. Within the size limits, these faults are therefore not detected:
+  a few missing, extra or wrong features, a body that ends early at an inner brace, and an error object
+  appended after the answer. Only the full sample finds them. The size need not be equal, because an answer
+  can carry a timestamp or another value of varying length. The limits are the same for both servers.
 
 A response that fails one of these checks is classified in full by the rules above: an explicit error if it is
 a complete exception report, otherwise a wrong answer. WMS campaigns compare every map with the digest of its
@@ -350,8 +353,12 @@ server, track and client count, with no override.
   servers keep their measurements. Each comparison with the failed cell is `invalid` and names the
   `responsible` server, or both. It never counts as a lead. A third server has no effect on the
   comparison between the other two.
-- A report accounts for every scheduled row of every server as scored, failed or unsupported with a reason. The
-  ledger and publication recompute the failures from the counts of each run and refuse a report with a gap.
+- A report accounts for every scheduled row of every server as scored, failed or unsupported with a reason, and
+  covers exactly the scheduled number of runs. The ledger and publication refuse any other report. Each row lists
+  its `score_by_run`: requests, duration, rate, percentiles, mean and longest latency. From these and the counts
+  they recompute the failures, the medians, the error rate and the bound, and refuse a report that differs.
+  They do not read the raw k6 files again. A feature report must show the rows and medians of its attempts.
+- A row that both servers scored is always compared. A failed request of the shape audit cannot replace it.
 - A rerun does not erase a failure. `--dedupe latest` scores the newest report and lists the older failures
   under `superseded_invalid_rows`, counted by responsible server.
 - Every summary shows the number of invalid rows by responsible server beside the wins and losses, so
@@ -391,12 +398,14 @@ and publication refuse a result without it.
 
 A wrong answer invalidates the whole run or campaign attempt. Missing or inconsistent error
 counts do the same. Some paths are stricter. A feature campaign window rejects a request that
-never completed. Paired GeoTIFF campaigns and the full-suite tile replay withhold the product or reject the
-evidence for any failed request. The full suite keeps a standard-track run with a failed cell. One failed run
+never completed. Paired GeoTIFF campaigns withhold the product for any failed request. The full suite keeps a standard-track run with a failed cell. One failed run
 of the five withholds that comparison, names the `responsible` server and keeps the median of the other server.
-The paired map and tile checks need every sampled response, and the tile replay needs every response. If
-explicit errors leave a hole there, the suite records all rows of the track as `invalid` with the server that
-had the errors. A calibration trial over the budget is recorded with its server and withholds the tracks that
+The paired map and tile checks need every sampled response. Explicit errors are subtracted from the expected
+totals of a tile track, so an error elsewhere has no effect on them. If an explicit error took the place of a sample,
+the suite records that scenario as `invalid` with the server that had the error. The other scenarios of the
+track stand. An absent sample is excused only up to the number of explicit errors in the same scenario, or in the warmup
+for a warmup sample. Any other absent sample, wrong pixels, a changed tile, a cache tier contradiction or a malformed record
+rejects the evidence. A calibration trial over the budget is recorded with its server and withholds the tracks that
 depend on it. Evidence from before this rule has no error classes and keeps its zero tolerance on replay. It cannot
 be published, and neither can evidence that was scored under another budget.
 

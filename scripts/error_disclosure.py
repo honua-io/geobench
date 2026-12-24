@@ -25,13 +25,14 @@ def _over_budget(tests):
                 reasons[test, scenario] = found
     # A failed concurrency level leaves none of its workloads comparable.
     for scenario in tests.get("concurrent", {}):
-        level = "concurrent", scenario.removeprefix(WORKLOAD_PREFIX).split(":")[0]
-        if scenario.startswith(WORKLOAD_PREFIX) and level in reasons:
-            reasons["concurrent", scenario] = reasons[level]
+        level = scenario.removeprefix(WORKLOAD_PREFIX).split(":")[0]
+        if scenario.startswith(WORKLOAD_PREFIX) and ("concurrent", level) in reasons:
+            reasons["concurrent", scenario] = [*reasons.get(("concurrent", scenario), []), *(
+                f"level {level}, {reason}" for reason in reasons["concurrent", level])]
     return reasons
 
 
-def counts_by_run(runs, key="explicit_errors"):
+def values_by_run(runs, key="explicit_errors"):
     return {run: metrics[key] for run, metrics in sorted(runs.items()) if key in metrics}
 
 
@@ -40,7 +41,7 @@ def take_failed_cells(runs_by_server):
     failed = []
     for server, tests in runs_by_server.items():
         for (test, scenario), reasons in sorted(_over_budget(tests).items()):
-            counts = counts_by_run(tests[test].pop(scenario))
+            counts = values_by_run(tests[test].pop(scenario))
             failed.append({"test": test, "scenario": scenario, "server": server, "status": "failed", "reasons": reasons,
                            "explicit_errors": combine_counts(counts.values()), "explicit_errors_by_run": counts})
     return failed

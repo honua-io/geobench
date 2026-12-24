@@ -42,6 +42,7 @@ from feature_error_budget import (
     over_budget,
     report_lines,
     server_errors,
+    summary_of_repetitions,
     tolerate_explicit_errors,
 )
 from feature_managed_kms import require_managed_source
@@ -836,18 +837,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
                 continue
             rows = [{"repetition": a["repetition"], **a["rows"][scenario]} for a in attempts
                     if completed_attempt(a, manifest) and a["server"] == server and scenario in a.get("rows", {})]
-            summary = {}
-            if rows:
-                for metric in ("throughput", "p50", "p95", "p99"):
-                    values = [r[metric] if metric == "throughput" else r["latency_ms"][metric] for r in rows]
-                    summary[metric] = {"median": statistics.median(values), "min": min(values), "max": max(values)}
-                if all(r.get("http_req_duration_ms") for r in rows):
-                    for metric in ("p50", "p95", "p99"):
-                        values = [r["http_req_duration_ms"][metric] for r in rows]
-                        summary[f"http_req_duration_{metric}"] = {
-                            "median": statistics.median(values), "min": min(values), "max": max(values)
-                        }
-            by_scenario[scenario][server] = {"repetitions": rows, "summary_of_repetitions": summary}
+            by_scenario[scenario][server] = {"repetitions": rows, "summary_of_repetitions": summary_of_repetitions(rows)}
             if budgeted(manifest):
                 by_scenario[scenario][server]["explicit_errors"] = server_errors(
                     ({"server": server}, row) for row in rows).get(server)

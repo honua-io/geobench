@@ -26,19 +26,30 @@ SPEC.loader.exec_module(publisher)
 EVIDENCE = {"benchmark-metadata.json", "report.json", "campaign.json"}
 
 
+def scheduled(value):
+    """Add the error budget, and the number of runs and the duration if the value lists tracks."""
+    value = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value}
+    if "tests" not in value:
+        return value
+    return {"runs": 1, **value, "tests": {test: {"scenario_duration_seconds": 100, **entry} for test, entry in value["tests"].items()}}
+
+
 def scored_under_budget(name, value):
     """State the current error budget, so that each test reaches the check it names."""
-    value = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value}
+    value = scheduled(value)
     bound = {"throughput": 99, "p50": 1, "p95": 2, "p99": 3}
     if name == "campaign.json":
         return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, **value}
     if name == "report.json" and "run_metadata" in value:
-        value["run_metadata"] = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value["run_metadata"]}
+        value["run_metadata"] = scheduled(value["run_metadata"])
         return with_scored_rows(value)
     if name == "report.json":
-        row = {"explicit_errors": error_counts(6, 180_564), "error_bound": bound, "throughput": 99, "latency_ms": bound}
+        row = {"explicit_errors": error_counts(6, 180_564), "error_bound": bound, "throughput": 99,
+               "latency_ms": {name: bound[name] for name in ("p50", "p95", "p99")}}
+        summary = {name: dict.fromkeys(("median", "min", "max"), value) for name, value in bound.items()}
         servers = ("honua", "geoserver")
-        return {"scenarios": {"equality": {server: {**row, "repetitions": [row]} for server in servers}}, "invalid_rows": [],
+        return {"scenarios": {"equality": {server: {
+            **row, "repetitions": [{"repetition": 1, **row}], "summary_of_repetitions": summary} for server in servers}}, "invalid_rows": [],
                 "attempts": [{"server": server, "repetition": 1, "rows": {"equality": row}} for server in servers], **value}
     return value
 
@@ -48,7 +59,9 @@ def with_scored_rows(report):
     metadata = report["run_metadata"]
     runs, tests = [f"run{number + 1}" for number in range(metadata.get("runs", 1))], metadata.get("tests", {})
     counts = error_counts(0, 1000 * len(runs))
-    row = {"explicit_errors": counts, "explicit_errors_by_run": {run: error_counts(0, 1000) for run in runs}}
+    score = {"rps": 10.0, "p50": 1.0, "p95": 2.0, "p99": 3.0, "scored_requests": 1000, "measured_seconds": 100, "mean_ms": 1.0, "longest_ms": 4.0}
+    row = {"explicit_errors": counts, "explicit_errors_by_run": {run: error_counts(0, 1000) for run in runs}, "error_rate_pct": 0.0,
+           "score_by_run": dict.fromkeys(runs, score), **{name: score[name] for name in ("rps", "p50", "p95", "p99")}}
     rows = {test: {name: row for name in entry.get("selected_scenarios", ["default"])} for test, entry in tests.items()}
     return {"failed_cells": [], "invalid_rows": [], "unsupported_cells": [], "runs": len(runs),
             "k6_exit_status": {f"{server}-{test}-{run}.json": 0 for server in report["results"] for test in tests for run in runs},
@@ -110,7 +123,7 @@ class PublicationTests(unittest.TestCase):
     def add_probe(self, log=None, **receipt):
         run = RunEvidence()
         run.root = self.raw
-        metadata = {**METADATA, "servers": ["honua"], "runs": 5, BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE}
+        metadata = scheduled({**METADATA, "servers": ["honua"], "runs": 5})
         run.write(metadata=metadata, log=redact_probe_log(probe_log(["pagination/shallow", "pagination/deep"])) if log is None else log, **receipt)
         self.write("report.json", self.probe_report(metadata))
         return [*self.names, "honua-table-total-probe.log", "honua-table-total-probe.json", "honua-runtime.json"]

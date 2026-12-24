@@ -776,6 +776,9 @@ TEST_PROFILES = {
     "rbac-rls": ("RBAC_RLS_DURATION", "120s", "RBAC_RLS_WARMUP", "30s", "RBAC_RLS_VUS", "10", None, None),
 }
 
+# These tracks always run every scenario.
+FIXED_SCENARIOS = {"mixed-read-write": ["read", "write"], "rbac-rls": ["rbac_rls"]}
+
 tests = os.environ.get("GEOBENCH_TESTS", "").split()
 test_metadata = {}
 for test in tests:
@@ -794,6 +797,8 @@ for test in tests:
             entry["vus"] = int(os.environ.get(vus_env, vus_default))
         if scenarios_env:
             entry["selected_scenarios"] = csv_values(scenarios_env, scenarios_default)
+        elif test in FIXED_SCENARIOS:
+            entry["selected_scenarios"] = FIXED_SCENARIOS[test]
     if test == "pagination":
         entry["page_offsets"] = page_offsets(entry["selected_scenarios"], os.environ)
     if test in ("wcs", "cog-export"):

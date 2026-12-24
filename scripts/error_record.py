@@ -1,9 +1,6 @@
 """Refuse a report whose cells and verdicts do not follow from its own counts, exit codes and schedule."""
 
-import math
-
-from benchmark_config import KNOWN_TRACKS, unsupported_reason
-from error_bound import BOUNDED_METRICS
+from benchmark_config import KNOWN_TRACKS, RASTER_TRACKS, unsupported_reason
 from error_budget import combine_counts, is_error_counts
 from error_disclosure import (
     WORKLOAD_PREFIX,
@@ -11,6 +8,7 @@ from error_disclosure import (
     scored_cells,
     take_failed_cells,
 )
+from run_scores import median_bound, median_scores, run_bound, score_problem
 
 
 def _cell_key(cell):
@@ -28,24 +26,55 @@ def _count_problem(cell, runs, name="explicit_errors"):
     return None
 
 
-def has_bound(row, metrics=BOUNDED_METRICS):
-    """Return whether a row holds a finite bounded value for each metric."""
-    bound = row.get("error_bound")
-    return isinstance(bound, dict) and all(
-        isinstance(bound.get(name), (int, float)) and math.isfinite(bound[name]) for name in metrics)
+def _expected_runs(report):
+    return {f"run{number}" for number in range(1, report["runs"] + 1)}
 
 
-def _score_problem(row, level, runs):
-    """Return why a scored row does not account for the errors of all clients behind it, or None.
-
-    level is the scored row of the concurrency level that a workload belongs to.
-    """
-    if level is not None and (problem := _count_problem(row, runs, "level_errors")):
+def _level_problem(row, level, runs):
+    """Return why a workload does not account for the errors of all clients of its concurrency level, or None."""
+    if problem := _count_problem(row, runs, "level_errors"):
         return f"{problem} of its whole level"
-    if level is not None and row["level_errors_by_run"] != level.get("explicit_errors_by_run"):
+    if row["level_errors_by_run"] != level.get("explicit_errors_by_run"):
         return "level error counts that differ from its level"
-    charged = row["level_errors"] if level is not None else row["explicit_errors"]
-    return "explicit errors but no error bound" if charged["errors"] and not has_bound(row) else None
+    longest = [{run: score.get("longest_ms") for run, score in cell.get("score_by_run", {}).items()} for cell in (row, level)]
+    return "a longest latency that differs from its level" if longest[0] != longest[1] else None
+
+
+def _run_score_problem(row, test, seconds):
+    """Return why the score of any run does not follow from its counts and the schedule, or None."""
+    counts, scores = row["explicit_errors_by_run"], row.get("score_by_run")
+    if not isinstance(scores, dict) or scores.keys() != counts.keys():
+        return "no score for every run"
+    for run, score in scores.items():
+        successes = counts[run]["requests"] - counts[run]["errors"]
+        if problem := score_problem(score, successes, seconds):
+            return problem
+        # Only raster rates leave out responses that ended after the window.
+        if test not in RASTER_TRACKS and score["scored_requests"] != successes:
+            return "fewer scored requests than successes"
+    return None
+
+
+def _headline_problem(row):
+    """Derive the medians, the error rate and the bound again from the runs, and name the first that differs."""
+    runs = sorted(row["score_by_run"])
+    scores, counts = ([row[name][run] for run in runs] for name in ("score_by_run", "explicit_errors_by_run"))
+    charged = row.get("level_errors_by_run", row["explicit_errors_by_run"])
+    bound = median_bound(scores, [run_bound(score, own, charged[run]) for run, score, own in zip(runs, scores, counts, strict=True)])
+    if any(row.get(name) != value for name, value in median_scores(scores).items()):
+        return "medians that differ from its runs"
+    if row.get("error_rate_pct") != round(100 * row["explicit_errors"]["rate"], 4):
+        return "an error rate that differs from its counts"
+    return "an error bound that differs from its runs" if row.get("error_bound") != bound else None
+
+
+def _score_problem(report, key, row):
+    """Return why a scored row does not follow from its runs and the errors of all clients behind it, or None."""
+    level = _level_of(report["results"], key)
+    seconds = report["run_metadata"].get("tests", {}).get(key[1], {}).get("scenario_duration_seconds")
+    return (_run_score_problem(row, key[1], seconds)
+            or (_level_problem(row, level, _expected_runs(report)) if level is not None else None)
+            or _headline_problem(row))
 
 
 def _level_of(results, key):
@@ -98,7 +127,7 @@ def _coverage_problems(report, accounted):
 
 
 def _cell_problems(report, scored, failed):
-    runs = {f"run{number}" for number in range(1, (report.get("runs") or 0) + 1)}
+    runs = _expected_runs(report)
     exits, problems = report["k6_exit_status"], []
     for server, test, scenario, cell in [*scored, *failed]:
         problem = _count_problem(cell, runs)
@@ -110,9 +139,7 @@ def _cell_problems(report, scored, failed):
 
 
 def _score_problems(report, scored):
-    runs = {f"run{number}" for number in range(1, report["runs"] + 1)}
-    return [f"{problem} for {server}/{test}/{scenario}" for server, test, scenario, cell in scored
-            if (problem := _score_problem(cell, _level_of(report["results"], (server, test, scenario)), runs))]
+    return [f"{problem} for {'/'.join(key)}" for *key, row in scored if (problem := _score_problem(report, key, row))]
 
 
 def _verdict_problems(report, cells):
@@ -135,6 +162,8 @@ def require_error_record(report, source):
     lists = [report.get(key) for key in ("failed_cells", "invalid_rows", "unsupported_cells")]
     if not all(isinstance(value, list) for value in lists) or not isinstance(report.get("k6_exit_status"), dict):
         raise ValueError(f"{source} does not list its failed, invalid and unsupported cells and its k6 exit codes")
+    if type(report.get("runs")) is not int or report["runs"] < 1 or report["runs"] != report["run_metadata"].get("runs"):
+        raise ValueError(f"{source} covers {report.get('runs')!r} runs, but {report['run_metadata'].get('runs')!r} were scheduled")
     scored = list(scored_cells(report["results"]))
     failed = [(*_cell_key(cell), cell) for cell in report["failed_cells"]]
     accounted = {key[:3] for key in (*scored, *failed)}

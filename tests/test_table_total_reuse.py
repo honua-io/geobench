@@ -94,7 +94,7 @@ EXACT = {"OgcFeatures__NumberMatchedPolicy": "Exact", "Wfs20__NumberMatchedPolic
 OMITTED = {"OgcFeatures__NumberMatchedPolicy": "OmitWhenExpensive", "Wfs20__NumberMatchedPolicy": "UnknownWhenExpensive"}
 BASELINE = {"tier": "baseline", "reason": None, "count_policies": EXACT}
 ASSISTED = {"tier": CACHE_ASSISTED, "reason": REMEMBERED_TOTALS_REASON, "count_policies": EXACT}
-METADATA = {"run_nonce": NONCE, "servers": ["honua", "geoserver"],
+METADATA = {"run_nonce": NONCE, "servers": ["honua", "geoserver"], "runs": 1,
             "tests": {"pagination": {"cache_tier": "baseline", "selected_scenarios": ["shallow", "deep"],
                                      "page_offsets": {"shallow": 100, "deep": 90000}}},
             "server_tuning": {"honua": {"reuse_table_totals": False, "max_connection_pool_size": 2,

@@ -1,13 +1,16 @@
 """One explicit-error budget for standard tracks, the loss ledger and publication."""
 
+import ast
 import contextlib
 import copy
 import io
 import json
+import re
 import runpy
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,12 +24,14 @@ from error_budget import (
     budget_failure,
     error_counts,
 )
+from error_record import require_error_record
 from k6_results import (
     budget_failures,
     integrity_failures,
     record_exit_status,
     validation_failures,
 )
+from run_scores import median_bound, median_scores
 
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
 REGRESSION = runpy.run_path(str(ROOT / "scripts/check-regression.py"))
@@ -309,8 +314,10 @@ class ReportTests(unittest.TestCase):
             ("invalid rows that differ", lambda r: r.update(invalid_rows=[])),
             ("no successful k6 exit", lambda r: r["k6_exit_status"].update({name: 105})),
             ("no successful k6 exit", lambda r: r["k6_exit_status"].pop(name)),
-            ("for every run", lambda r: r.update(runs=2)),
-            ("no error bound", lambda r: r["results"]["geoserver"][TRACK]["range"].pop("error_bound")),
+            ("covers 2 runs, but 1 were scheduled", lambda r: r.update(runs=2)),
+            ("covers 1 runs, but 5 were scheduled", lambda r: r["run_metadata"].update(runs=5)),
+            ("for every run", lambda r: (r.update(runs=2), r["run_metadata"].update(runs=2))),
+            ("error bound that differs", lambda r: r["results"]["geoserver"][TRACK]["range"].pop("error_bound")),
             ("do not follow", lambda r: r["failed_cells"][0].update(reasons=["run1: slow"])),
             ("no score, failure or recorded reason for honua", lambda r: r.update(failed_cells=[], invalid_rows=[])),
             ("no score, failure or recorded reason for geoserver", lambda r: r["results"]["geoserver"][TRACK].pop("equality")),
@@ -327,6 +334,59 @@ class ReportTests(unittest.TestCase):
                     self.ledger(changed, folder)
                 with self.assertRaisesRegex(ValueError, message):
                     PUBLISHER["check_reported_errors"](metadata, changed)
+
+    def test_a_headline_value_must_follow_from_its_runs_and_the_schedule(self):
+        report, _, _ = self.report(honua={"range": 10})
+        for message, field, value in (
+            ("medians that differ", "rps", 200.0), ("medians that differ", "rps", None), ("medians that differ", "p95", None),
+            ("error rate that differs", "error_rate_pct", 0.0), ("no score for every run", "score_by_run", {}),
+            ("error bound that differs", "error_bound", {"rps": 99.9, "p50": 1.0, "p95": 2.0, "p99": 3.0}),
+            ("error bound that differs", "error_bound", {"rps": 500, "p50": 0.1, "p95": 0.1, "p99": 0.1}),
+            ("no finite score", "p95", {"p95": None}), ("rate that differs from its successes", "rps", {"rps": 200.0}),
+            ("measured duration that differs", "rps", {"measured_seconds": 50, "rps": 199.8}),
+            ("more scored requests", "rps", {"scored_requests": 20_000, "rps": 200.0}),
+            ("fewer scored requests", "rps", {"scored_requests": 9000, "rps": 90.0}),
+            ("percentiles out of order", "p50", {"p50": 2.5}),
+        ):
+            changed = copy.deepcopy(report)
+            row = changed["results"]["honua"][TRACK]["range"]
+            if isinstance(value, dict) and field in ("rps", "p50", "p95"):
+                row["score_by_run"]["run1"].update(value)
+                row[field] = value[field]
+            else:
+                row[field] = value
+            with self.subTest(message=message, value=value), self.assertRaisesRegex(ValueError, message):
+                require_error_record(changed, "report")
+
+    def test_a_bounded_median_is_never_better_than_the_plain_median(self):
+        clean, charged = ({name: value for name in ("rps", "p50", "p95", "p99")} for value in (1.2, 1.3))
+        bound = median_bound([clean, charged], [None, charged])
+        plain = median_scores([clean, charged])
+        self.assertFalse([name for name in plain if leads(name, (bound[name], plain[name]))])
+
+    def test_a_failed_shape_audit_never_hides_a_scored_comparison(self):
+        report, _, folder = self.report()
+        for statuses in ((200, 503), (503, 200), (503, 503)):
+            report["response_shape_audits"] = {server: [{"suite": TRACK, "request": "range", "status": status}]
+                                               for server, status in zip(("honua", "geoserver"), statuses, strict=True)}
+            metrics = [row["metric"] for row in self.ledger(report, folder) if row["scenario"] == "range"]
+            self.assertEqual(["rps", "p50", "p95", "p99"], metrics)
+
+    def test_only_an_unsupported_track_leaves_a_row_to_one_server(self):
+        report = {"runs": 1, "run_metadata": {}, "invalid_rows": [], "results": {
+            "honua": {"rbac-rls": {"rbac_rls": {"rps": 9.0}}}, "geoserver": {TRACK: {}}}}
+        compare = partial(LEDGER["compare_report"], Path("run/report.json"), report, "honua", None, 0.02, True)
+        with self.assertRaisesRegex(ValueError, "no unsupported cell for geoserver/rbac-rls/rbac_rls"):
+            compare()
+        report["unsupported_cells"] = [{"server": "geoserver", "test": "rbac-rls", "reason": "no request"}]
+        row, = compare()
+        self.assertEqual(("competitor-unsupported", "honua"), (row["status"], row["winner"]))
+
+    def test_the_fixed_scenarios_of_a_track_are_scheduled(self):
+        script = (ROOT / "scripts/run-benchmark.sh").read_text()
+        fixed = ast.literal_eval(re.search(r"FIXED_SCENARIOS = (\{.*\})", script)[1])
+        self.assertEqual({track: [scenario["id"] for scenario in REPORT["TEST_DEFINITIONS"][track]["scenarios"]]
+                          for track in ("mixed-read-write", "rbac-rls")}, fixed)
 
     def test_a_failure_without_errors_cannot_relabel_a_loss(self):
         report, _, folder = self.report()

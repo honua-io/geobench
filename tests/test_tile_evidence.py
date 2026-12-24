@@ -189,6 +189,38 @@ class TileReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbalanced"):
             tiles.expected_samples("mvt-tiles", ["z14"], counts)
 
+    def with_errors(self, counts, level, errors, unfinished=0):
+        """Turn requests of one level into explicit errors that failed one check each."""
+        tag = "{tile_level:" + level + "}"
+        for suffix in ("", tag):
+            total = counts["http_reqs" + suffix]["count"]
+            failed = {"passes": errors, "fails": total - errors, "value": errors / total}
+            counts.update({f"{name}{suffix}": dict(failed) for name in ("errors", "explicit_errors", "http_req_failed")})
+            counts["requests_started" + suffix] = {"count": total + unfinished}
+        checks = 3 * counts["http_reqs"]["count"]
+        counts["checks"] = {"passes": checks - errors, "fails": errors, "value": (checks - errors) / checks}
+        return counts
+
+    def test_explicit_errors_are_subtracted_from_the_expected_totals(self):
+        counts = self.with_errors(metrics("z2", 17), "z2", 2)
+        self.assertEqual(["z2"], list(tiles.expected_samples("wmts", ["z2"], counts)))
+        for key, bad in (("errors", {"passes": 1, "fails": 21, "value": 1 / 22}), ("checks", {"passes": 66, "fails": 0, "value": 1}),
+                         ("checks", {"passes": 59, "fails": 7, "value": 59 / 66}),
+                         ("http_req_failed{tile_level:z2}", {"passes": 3, "fails": 14, "value": 3 / 17})):
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "incomplete or failed"):
+                tiles.expected_samples("wmts", ["z2"], {**counts, key: bad})
+
+    def test_a_request_that_never_completed_leaves_one_gap_in_the_cycle(self):
+        def cycle(*found):
+            counts = self.with_errors(metrics("z14", sum(found)), "z14", 0, unfinished=1)
+            counts.update({"http_reqs{tile_case:z14_" + city + "}": {"count": n} for city, n in zip(tiles.CITIES, found, strict=True)})
+            return tiles.expected_samples("mvt-tiles", ["z14"], counts)
+
+        self.assertEqual(5, len(cycle(3, 2, 3, 3, 3)))
+        for found in ((3, 1, 3, 3, 3), (4, 2, 3, 3, 2)):
+            with self.subTest(found=found), self.assertRaisesRegex(ValueError, "unbalanced"):
+                cycle(*found)
+
     def test_container_settings_and_native_routes(self):
         entries = ["Limits__Tiles__MaxTileSize=8388608", "TileOptions:TileBuffer=108", "OTHER=ignored"]
         self.assertEqual(tiles.tile_settings(entries), tiles.TILE_SETTINGS)
@@ -239,8 +271,15 @@ class TileReplayTests(unittest.TestCase):
 
             replay(sample(True) + sample())
             verify.assert_called_once_with(body, (2, 0, 1))
-            with self.assertRaisesRegex(ValueError, "missing"):
-                replay(sample())
+            for lines, gaps in ((sample(), ({}, {"z2": 1})), (sample(True), ({"z2": 1}, {}))):
+                with self.assertRaises(tiles.MissingSamples) as missing:
+                    replay(lines, "no_hit_observed")
+                self.assertEqual(gaps, (missing.exception.measured, missing.exception.warmup))
+            with self.assertRaisesRegex(ValueError, "declared no_hit_observed"):
+                replay(sample(gwc="HIT"), "no_hit_observed")
+            other = sample().replace(hashlib.sha256(body).hexdigest(), "0" * 64)
+            with self.assertRaisesRegex(ValueError, "changed measured tile sample"):
+                replay(sample(True) + other)
             hit = {"gwc": "HIT"}
             replay(sample(True, gwc="MISS") + sample(**hit), "warm_tile_cache")
             replay(sample(True) + sample(), "no_hit_observed")

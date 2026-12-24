@@ -66,7 +66,7 @@ import table_total_evidence
 import tile_evidence
 from benchmark_findings import (
     BenchmarkFindings,
-    has_explicit_errors,
+    errors_explain,
     series_verdicts,
 )
 from error_budget import MAX_EXPLICIT_ERROR_RATE
@@ -88,6 +88,7 @@ from feature_contract import (
 from feature_runtime import validate_ogc_work_mem
 from geoserver_logging import require_geoserver_logging, verified_geoserver_logging
 from geoserver_plugins import plugin_inventory
+from point_map_evidence import MissingSamples
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
 
 HERE = Path(__file__).resolve().parent
@@ -578,29 +579,41 @@ class TrackRun:
         return self.directory / f"{self.server}-{self.track}-run1.log"
 
 
+def scenario_suffixes(run):
+    """Return the metric tag of each planned scenario of a run."""
+    return {definition["id"]: f"{{{definition['tag_key']}:{definition['tag_value']}}}"
+            for definition in REPORT["TEST_DEFINITIONS"][run.track]["scenarios"] if definition["id"] in run.job["scenarios"]}
+
+
 def sampled_map_counts(run):
-    counts = {}
-    for definition in REPORT["TEST_DEFINITIONS"][run.track]["scenarios"]:
-        if definition["id"] in run.job["scenarios"]:
-            tags = {definition["tag_key"]: definition["tag_value"]}
-            observed = REPORT["metric_for_tags"](run.summary["metrics"], "http_reqs", tags)
-            require(observed, f"missing {run.track} request count for {tags}")
-            counts[definition["id"]] = observed["count"]
+    """Count the requests of each scenario that could have been sampled, including those that never completed."""
+    metrics, counts = run.summary["metrics"], {}
+    for scenario, suffix in scenario_suffixes(run).items():
+        observed = metrics.get("requests_started" + suffix) or metrics.get("http_reqs" + suffix)
+        require(observed, f"missing {run.track} request count for {scenario}")
+        counts[scenario] = observed["count"]
     return counts
 
 
+def verify_samples(run, tier, findings):
+    """Check every sampled map or tile and keep the map evidence for the comparison between servers."""
+    if run.track in point_map_evidence.TRACKS:
+        findings.map_samples[run.job["id"]][run.server] = point_map_evidence.standard(
+            run.log, run.track, sampled_map_counts(run), run.server)
+    if run.track in tile_evidence.TRACKS:
+        tile_evidence.verify(run.log, run.server, run.track, run.job, run.receipt, run.summary, tier=tier)
+
+
 def record_samples(run, tier, findings):
-    """Check every sampled map or tile. Only explicit errors of the same run can explain a rejected sample."""
+    """Check the samples of a run. Only a sample that an explicit error replaced may be absent, and it fails its scenario."""
     try:
-        if run.track in point_map_evidence.TRACKS:
-            findings.map_samples[run.job["id"]][run.server] = point_map_evidence.standard(
-                run.log, run.track, sampled_map_counts(run), run.server)
-        if run.track in tile_evidence.TRACKS:
-            tile_evidence.verify(run.log, run.server, run.track, run.job, run.receipt, run.summary, tier=tier)
-    except ValueError as exc:
-        if not has_explicit_errors(run.summary):
+        verify_samples(run, tier, findings)
+    except MissingSamples as missing:
+        if not errors_explain(missing, run.summary["metrics"], scenario_suffixes(run)):
             raise
-        findings.add_rejected_samples(run, exc)
+        if run.track in point_map_evidence.TRACKS:
+            findings.map_samples[run.job["id"]][run.server] = missing.samples
+        findings.add_missing_samples(run, missing)
 
 
 def benchmark(directory, jobs, cpus=None, *, findings=None):
@@ -1079,7 +1092,9 @@ def benchmark_series(directories, jobs):
         for job_id, samples in findings.map_samples.items():
             if samples.keys() < set(SERVERS):
                 continue
-            failures = point_map_evidence.edge_mismatches(samples["honua"], samples["geoserver"])
+            complete = samples["honua"].keys() & samples["geoserver"].keys()
+            failures = point_map_evidence.edge_mismatches(
+                *({name: samples[server][name] for name in complete} for server in ("honua", "geoserver")))
             for name, reason in failures.items():
                 withheld.setdefault(f"{job_id}/{name}", []).append(f"pair {len(runs[job_id])}: {reason}")
     for job_id, sequence in runs.items():

@@ -14,6 +14,7 @@ import full_suite as suite
 import full_suite_report
 from benchmark_findings import BenchmarkFindings, series_verdicts
 from error_budget import error_counts
+from point_map_evidence import MissingSamples
 
 CALIBRATION = runpy.run_path(str(ROOT / "scripts/compare-benchmark-calibration.py"))
 TRACK = "wms-filtered"
@@ -35,9 +36,12 @@ def findings(failed_server=None):
     return found
 
 
-def track_run(errors):
-    """Return a run whose summary holds only its outcome totals."""
-    metrics = {"explicit_errors": {"passes": errors, "fails": 10_000 - errors}, "requests_started": {"count": 10_000}}
+def track_run(measured=0, warmup=0):
+    """Return a run with explicit errors in the timed range scenario and in the warmup."""
+    metrics = {}
+    for suffix, errors, requests in (("", measured + warmup, 10_000), ("{query_type:range}", measured, 4000), ("{query_type:like}", 0, 4000)):
+        metrics["explicit_errors" + suffix] = {"passes": errors, "fails": requests - errors}
+        metrics["requests_started" + suffix] = {"count": requests}
     return suite.TrackRun(Path("run"), "geoserver", TRACK, {"id": f"benchmark-{TRACK}", "scenarios": {"range": 10, "like": 10}},
                           {}, {"metrics": metrics})
 
@@ -70,18 +74,32 @@ class BenchmarkFindingsTests(unittest.TestCase):
         self.assertEqual({CELL: ["pair 2: honua run1: over"]}, withheld)
         self.assertEqual(["honua"], verdicts[CELL]["responsible"])
 
-    def test_errors_that_leave_a_sample_hole_reject_the_track_of_that_server(self):
-        problem = ValueError("run/geoserver-wms-filtered-run1.log: missing timed point map samples")
-        with (patch.object(suite, "sampled_map_counts", return_value={}),
-              patch.object(suite.point_map_evidence, "standard", side_effect=problem)):
-            found = BenchmarkFindings()
-            suite.record_samples(track_run(errors=3), None, found)
-            with self.assertRaisesRegex(ValueError, "missing timed"):
-                suite.record_samples(track_run(errors=0), None, BenchmarkFindings())
+    def record(self, run, problem):
+        found = BenchmarkFindings()
+        with patch.object(suite.point_map_evidence, "standard", side_effect=problem):
+            suite.record_samples(run, None, found)
+        return found
+
+    def test_an_error_in_place_of_a_sample_fails_only_its_scenario(self):
+        found = self.record(track_run(measured=3), MissingSamples("run.log", {"range": 2}, samples={"like": {}}))
         reason, = found.failed_servers(CELL)["geoserver"]
-        self.assertIn("3 of 10,000 (0.03%) explicit errors: missing timed point map samples", reason)
-        self.assertNotIn(".log", reason)
-        self.assertEqual({"geoserver"}, set(found.failed_servers(f"benchmark-{TRACK}/like")))
+        self.assertIn("replaced 2 timed and 0 warmup samples (the run had 3 of 10,000 (0.03%))", reason)
+        self.assertEqual({}, found.failed_servers(f"benchmark-{TRACK}/like"))
+        self.assertEqual({"like": {}}, found.map_samples[f"benchmark-{TRACK}"]["geoserver"])
+
+    def test_errors_explain_no_more_samples_than_they_replaced(self):
+        for run, missing in ((track_run(), {"range": 1}), (track_run(measured=3), {"range": 4}),
+                             (track_run(measured=3), {"like": 1}), (track_run(warmup=3), {"range": 1})):
+            with self.subTest(missing=missing), self.assertRaises(MissingSamples):
+                self.record(run, MissingSamples("run.log", missing))
+        with self.assertRaises(MissingSamples):
+            self.record(track_run(measured=3), MissingSamples("run.log", {}, warmup={"range": 1}))
+        self.assertTrue(self.record(track_run(warmup=1), MissingSamples("run.log", {}, warmup={"range": 1})).failures)
+
+    def test_an_error_never_explains_a_wrong_sample_or_a_harness_fault(self):
+        for problem in ("wrong pixels", "generator flags differ from plan", "declared warm_tile_cache", "malformed tile sample"):
+            with self.subTest(problem=problem), self.assertRaisesRegex(ValueError, problem):
+                self.record(track_run(measured=3, warmup=3), ValueError(problem))
 
     def test_a_failed_calibration_trial_is_recorded_with_its_server(self):
         steady = {"rps": 10, "p95": 5}

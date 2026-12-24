@@ -27,21 +27,30 @@ class BenchmarkFindings:
                 self.counts[name][server].append(cell["explicit_errors"])
             self.failures[name][server].extend(cell.get("reasons", []))
 
-    def add_rejected_samples(self, run, problem):
-        """Fail every scenario of a run whose explicit errors left a hole in the evidence that needs all samples."""
+    def add_missing_samples(self, run, missing):
+        """Fail each scenario of a run in which an explicit error took the place of a sampled answer."""
         errors = describe_counts(measured_error_counts(run.summary["metrics"], ""))
-        reason = (f"its {run.track} sample check needs a valid answer for every sampled request, "
-                  f"but the run had {errors} explicit errors: {str(problem).replace(f'{run.log}: ', '')}")
-        for scenario in run.job["scenarios"]:
-            self.failures[f"{run.job['id']}/{scenario}"][run.server].append(reason)
+        for scenario in missing.scenarios:
+            self.failures[f"{run.job['id']}/{scenario}"][run.server].append(
+                f"its {run.track} sample check needs every sampled answer, but explicit errors replaced "
+                f"{missing.measured.get(scenario, 0)} timed and {missing.warmup.get(scenario, 0)} warmup samples "
+                f"(the run had {errors})")
 
     def failed_servers(self, name):
         return {server: reasons for server, reasons in self.failures.get(name, {}).items() if reasons}
 
 
-def has_explicit_errors(summary):
-    """Return whether any request of a run failed openly, in warmup or measurement."""
-    return classifies_errors(summary["metrics"]) and measured_error_counts(summary["metrics"], "")["errors"] > 0
+def errors_explain(missing, metrics, suffixes):
+    """Return whether every absent sample can be an explicit error of its own scenario and phase.
+
+    suffixes maps each scenario of the run to the tag of its k6 metrics.
+    """
+    if not classifies_errors(metrics):
+        return False
+    measured = {scenario: measured_error_counts(metrics, suffix)["errors"] for scenario, suffix in suffixes.items()}
+    in_warmup = measured_error_counts(metrics, "")["errors"] - sum(measured.values())
+    return (sum(missing.warmup.values()) <= in_warmup
+            and all(absent <= measured[scenario] for scenario, absent in missing.measured.items()))
 
 
 def series_verdicts(runs):

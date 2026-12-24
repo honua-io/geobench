@@ -82,6 +82,11 @@ class SampleTests(unittest.TestCase):
             path = Path(tmp) / "run.log"
             path.write_text(record(header))
             maps.standard(path, "wms-getmap", {"small": 1}, "honua")
+            with self.assertRaises(maps.MissingSamples) as missing:
+                maps.standard(path, "wms-getmap", {"small": 1, "medium": 300}, "honua")
+            self.assertEqual({"medium": 4}, missing.exception.measured)
+            self.assertEqual(["small"], list(missing.exception.samples))
+            check.reset_mock()
             for bad, reason in [
                 (record(header).replace('"msg":', '"msg": "other", "msg":'), "duplicate k6 log"),
                 (record(header.replace('"BBOX":', '"BBOX": "other", "BBOX":')), "duplicate point map header"),
@@ -90,7 +95,7 @@ class SampleTests(unittest.TestCase):
                 with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                     path.write_text(bad)
                     maps.standard(path, "wms-getmap", {"small": 1}, "honua")
-            check.assert_called_once()
+            check.assert_not_called()
 
     @patch.object(maps, "verify_png", return_value=maps.PixelEvidence(True, 0, 0))
     def test_strict_renderer_and_preflight_receipts(self, verify):

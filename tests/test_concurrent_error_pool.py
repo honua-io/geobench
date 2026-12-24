@@ -40,7 +40,7 @@ def summary(errors):
 
 def report(**errors):
     entry = {"scenario_duration_seconds": 100, "concurrent_levels": ["10"], "concurrent_workloads": list(REQUESTS)}
-    metadata = {"servers": list(errors), "verified_table_total_reuse": {"tier": "baseline", "count_policies": EXACT}, "tests": {"concurrent": entry}}
+    metadata = {"servers": list(errors), "runs": 1, "verified_table_total_reuse": {"tier": "baseline", "count_policies": EXACT}, "tests": {"concurrent": entry}}
     raw = {server: {"concurrent": {scenario: {"run1": row} for scenario, row in
                                    REPORT["parse_k6_summary"](summary(found), "concurrent", metadata)[0].items()}}
            for server, found in errors.items()}
@@ -80,12 +80,13 @@ class ErrorPoolTests(unittest.TestCase):
         for message, field, value in (
             ("differ from its level", "level_errors_by_run", {"run1": error_counts(0, 100_000)}),
             ("no explicit error counts of its whole level", "level_errors", None),
-            ("no error bound", "error_bound", {"rps": 1}),
+            ("error bound that differs", "error_bound", {"rps": 1}),
+            ("longest latency that differs from its level", "score_by_run", None),
         ):
             changed = copy.deepcopy(found)
             server, test, scenario = workload
             row = changed["results"][server][test][scenario]
-            row[field] = value
+            row[field] = value or {"run1": {**row["score_by_run"]["run1"], "longest_ms": 500.0}} if field == "score_by_run" else value
             if field == "level_errors_by_run":
                 row["level_errors"] = value["run1"]
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
@@ -96,6 +97,10 @@ class ErrorPoolTests(unittest.TestCase):
         require_error_record(found, "report")
         cells = {cell["scenario"]: cell for cell in found["failed_cells"]}
         self.assertEqual({"10", "workload:10:bbox", "workload:10:equality"}, set(cells))
+        self.assertEqual(["level 10, run1: 270 of 100,000 (0.27%) explicit errors, over the budget of 0.1%"],
+                         cells["workload:10:bbox"]["reasons"])
+        own, shared = cells["workload:10:equality"]["reasons"]
+        self.assertTrue(own.startswith("run1: 270 of 60,000") and shared.startswith("level 10, run1: 270 of 100,000"))
         self.assertEqual(["failed with its level", None], metric_cells({"honua": cells["workload:10:bbox"], "geoserver": {}}, "rps"))
 
     def test_a_workload_without_its_level_is_refused(self):

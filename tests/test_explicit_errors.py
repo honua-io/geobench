@@ -112,8 +112,16 @@ for (const [expected, group] of [[true, cases.reports], [false, cases.answers]])
     }
   }
 }
-const long = '<ExceptionReport>' + 'x'.repeat(70000) + '</ExceptionReport>';
-assert.equal(context.isExplicitError({status: 200, body: long}), false);
+const trace = 'at a.b.C(D.java:1)\n'.repeat(10000);
+for (const [text, expected] of [
+  ['<ExceptionReport><Exception>' + trace + '</Exception></ExceptionReport>', true],
+  [JSON.stringify({error: {code: 500, message: trace}}), true],
+  ['<ExceptionReport><Exception>' + trace, false],
+  ['<ExceptionReport><Exception>' + trace + '</Exception></ExceptionReport><Map/>', false],
+  [JSON.stringify({error: {code: 500, message: trace}, features: []}), false],
+  [JSON.stringify({type: 'FeatureCollection', features: [trace]}), false],
+  [trace, false],
+]) for (const body of bodies(text)) assert.equal(context.isExplicitError({status: 200, body}), expected, text.slice(0, 40));
 """, {"transport": TRANSPORT, "reports": REPORTS, "answers": ANSWERS})
 
     def test_a_body_that_cannot_be_decompressed_is_a_wrong_answer(self):
@@ -129,6 +137,9 @@ const valid = [[0], undefined], explicit = [[1], undefined], wrong = [[0], [1]];
 for (const [answer, text, expected] of [
   [small, small, valid], [collection, collection, valid], [page, page, valid],
   [page, page.replace('"id"', '"objectid"'), valid],
+  [collection, collection.replace('{}]}', '{},'.repeat(10) + '{}]}'), valid],
+  [collection, collection.replace('{}]}', '{},'.repeat(60) + '{}]}'), wrong],
+  [collection, collection + JSON.stringify({error: {code: 500, message: 'x'.repeat(200)}}), wrong],
   ...[small, collection, page].flatMap(answer => [
     [answer, padded('{"code":"NoApplicableCode","description":"busy"}'), explicit],
     [answer, padded('{"error":{"code":500,"message":"busy"}}'), explicit],

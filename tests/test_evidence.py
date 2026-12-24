@@ -241,12 +241,15 @@ class EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             (directory / "benchmark-metadata.json").write_text(json.dumps({
-                "servers": ["honua"], "tests": {"attribute-filter": {}},
+                "servers": ["honua"], "runs": 3, "tests": {"attribute-filter": {}},
             }))
             report.generate_report(temp, str(directory / "report.md"), 3, ["honua"])
             data = json.loads((directory / "report.json").read_text())
             self.assertFalse(data["valid"])
             self.assertEqual(3, len(data["invalid_runs"]))
+            report.generate_report(temp, str(directory / "report.md"), 2, ["honua"])
+            data = json.loads((directory / "report.json").read_text())
+            self.assertEqual(["the report covers 2 runs, but 3 were scheduled"], data["invalid_runs"]["campaign-runs"])
 
     def test_report_requires_wholly_missing_optional_tracks(self):
         report = load_script("generate-report")
@@ -261,7 +264,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(servers=servers, track=track, gsr=gsr), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 (directory / "benchmark-metadata.json").write_text(json.dumps({
-                    "servers": servers, "tests": {track: {}},
+                    "servers": servers, "runs": 3, "tests": {track: {}},
                     "server_tuning": {"geoserver": {"gsr_enabled": gsr}},
                 }))
                 report.generate_report(temp, str(directory / "report.md"), 3, servers)

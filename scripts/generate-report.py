@@ -20,19 +20,20 @@ from benchmark_config import (
     NO_HIT_OBSERVED,
     OMITTED_TOTALS,
     PAGE_TRACKS,
+    RASTER_TRACKS,
     cache_tier_mismatch,
     honua_lead_limit,
     omitted_totals,
     supports_test,
 )
-from error_bound import BOUNDED_METRICS, error_bound
-from error_budget import combine_counts, error_counts
+from error_bound import BOUNDED_METRICS
+from error_budget import combine_counts
 from error_disclosure import (
-    counts_by_run,
     disclosure_lines,
     invalid_rows,
     metric_cells,
     take_failed_cells,
+    values_by_run,
 )
 from error_record import unsupported_cells
 from k6_results import (
@@ -48,6 +49,7 @@ from k6_results import (
 )
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
+from run_scores import median_bound, round_metric, run_bound
 from tile_evidence import log_supports_tier
 
 SERVERS = ("honua", "geoserver", "qgis")
@@ -350,12 +352,6 @@ def parse_result_filename(filename):
     return None
 
 
-def round_metric(value):
-    if value is None:
-        return None
-    return round(float(value), 1)
-
-
 def duration_seconds(value, default=None):
     if value is None:
         return default
@@ -442,19 +438,18 @@ def successful_metrics(metrics, tags, seconds):
     latency = metric_for_tags(metrics, "successful_duration", tags)
     parsed = metrics_from_summary(latency, {"count": succeeded, "rate": rate}, seconds) or {}
     row = {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
-    return {**row, **charged_errors(row, metrics, tags)} if parsed else row
+    if not parsed:
+        return row
+    score = {**{name: parsed[name] for name in BOUNDED_METRICS}, "scored_requests": succeeded, "measured_seconds": seconds,
+             "mean_ms": latency.get("avg"), "longest_ms": longest_request(metrics, client_pool_suffix(metrics, tags))}
+    return {**row, "score": score, **charged_errors(row, score, metrics, tags)}
 
 
-def charged_errors(row, metrics, tags):
+def charged_errors(row, score, metrics, tags):
     """Bound a row by every error of its clients. A cheap error in one workload of a level leaves time for the others."""
-    pool = client_pool_suffix(metrics, tags)
-    pool_counts = measured_error_counts(metrics, pool)
-    disclosed = {"level_errors": pool_counts} if "workload" in tags else {}
-    if not pool_counts["errors"]:
-        return disclosed
-    successes, errors = row["explicit_errors"]["requests"] - row["explicit_errors"]["errors"], pool_counts["errors"]
-    observed = {"mean": metric_for_tags(metrics, "successful_duration", tags)["avg"], "longest": longest_request(metrics, pool)}
-    return {**disclosed, "error_bound": error_bound(row, error_counts(errors, successes + errors), observed)}
+    pool_counts = measured_error_counts(metrics, client_pool_suffix(metrics, tags))
+    bound = run_bound(score, row["explicit_errors"], pool_counts)
+    return {**({"level_errors": pool_counts} if "workload" in tags else {}), **({"error_bound": bound} if bound else {})}
 
 
 def parse_metric_name(metric_name):
@@ -480,7 +475,6 @@ def metric_for_tags(metrics, metric_name, expected_tags):
     return None
 
 
-RASTER_TRACKS = {"wcs", "cog-export"}
 RASTER_METRICS = {
     "waiting_p95_ms": "waiting / TTFB p95 ms",
     "receiving_p95_ms": "receiving p95 ms",
@@ -779,14 +773,16 @@ def parse_result_file(filepath, test, run_metadata=None):
 def aggregate_errors(runs):
     """Total the explicit errors of a row over its runs and take the median of its bounded scores."""
     found = {}
-    if counts := counts_by_run(runs):
+    if counts := values_by_run(runs):
         found.update(explicit_errors=combine_counts(counts.values()), explicit_errors_by_run=counts)
         found["error_rate_pct"] = round(100 * found["explicit_errors"]["rate"], 4)
-    if level := counts_by_run(runs, "level_errors"):
+    if level := values_by_run(runs, "level_errors"):
         found.update(level_errors=combine_counts(level.values()), level_errors_by_run=level)
-    if any("error_bound" in metrics for metrics in runs.values()):
-        found["error_bound"] = {key: round(statistics.median(m.get("error_bound", m)[key] for m in runs.values()), 4)
-                                for key in BOUNDED_METRICS}
+    if scores := values_by_run(runs, "score"):
+        found["score_by_run"] = scores
+        bounds = [runs[run].get("error_bound") for run in scores]
+        if bound := median_bound(list(scores.values()), bounds):
+            found["error_bound"] = bound
     return found
 
 
@@ -1307,12 +1303,95 @@ def add_benchmark_semantics_section(lines, run_metadata):
     lines.append("")
 
 
+def missing_runs(results_dir, run_metadata, servers, runs):
+    """Return the reason for each scheduled run without a result, and for each unknown track."""
+    missing = {}
+    # Old receipts did not record this flag. Require GSR evidence when unknown;
+    # only an explicitly disabled profile may skip the GeoServer GSR tracks.
+    geoserver_gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
+    for server in servers:
+        for test in run_metadata.get("tests", {}):
+            try:
+                supported = supports_test(server, test, geoserver_gsr)
+            except ValueError as exc:
+                missing[f"{server}-{test}"] = [str(exc)]
+                continue
+            if not supported:
+                continue
+            for run in range(1, runs + 1):
+                name = f"{server}-{test}-run{run}.json"
+                if not (Path(results_dir) / name).exists():
+                    missing[name] = ["missing expected run"]
+    return missing
+
+
+def add_measurement_tables(lines, shown, overall, report_metadata):
+    """Add the tables of every group. shown holds the scored rows with each failed cell in its place."""
+    servers = report_metadata["servers"]
+    for group_name, tests in REPORT_GROUPS:
+        rendered_group = False
+        for test in tests:
+            has_scenario_data = any(
+                shown.get(server, {}).get(test) for server in servers
+            )
+            has_overall_data = any(
+                overall.get(server, {}).get(test) for server in servers
+            )
+
+            if not has_scenario_data and not has_overall_data:
+                continue
+
+            if not rendered_group:
+                lines.append(f"## {group_name}")
+                lines.append("")
+                rendered_group = True
+
+            heading = TEST_DEFINITIONS[test]["heading"]
+            first_column = TEST_DEFINITIONS[test]["first_column"]
+            if has_scenario_data:
+                add_scenario_section(lines, shown, servers, test, heading, first_column)
+                if test == "concurrent":
+                    add_concurrent_workload_section(lines, shown, servers, report_metadata)
+            else:
+                add_overall_section(lines, overall, servers, test, heading)
+
+
+def add_raster_delivery_section(lines, raster_delivery):
+    if not raster_delivery:
+        return
+    lines.extend(["## Raster delivery by run", ""])
+    lines.append(
+        "Measured requests only. Errors count failed raster checks, including HTTP failures. "
+        "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
+        "The payload audit separately checks the source and decoded samples."
+    )
+    lines.append("")
+    lines.append(format_table(
+        ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
+        [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
+                               "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
+    ))
+    lines.append("")
+    drained = [row for row in raster_delivery if "drained_requests" in row]
+    if drained:
+        lines.append("Delivery totals, latency and checks include responses completed at or after the cutoff. "
+                     "Rates exclude the drain counts shown below.")
+        lines.append("")
+        lines.append(format_table(
+            ["Run", "Scenario", "Drain requests", "Drain errors", "Drain bytes", "Drain pixels"],
+            [[row[key] for key in ("run", "scenario", *DRAIN_COUNTS)] for row in drained],
+        ))
+        lines.append("")
+
+
 def generate_report(results_dir, output_path, runs, selected_servers=None):
     run_metadata = load_run_metadata(results_dir)
     aggregated, aggregated_overall, failed_cells = collect_results(results_dir, run_metadata)
     shape_audits = collect_shape_audits(results_dir)
     discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
     invalid_runs = {}
+    if (Path(results_dir) / "benchmark-metadata.json").exists() and run_metadata.get("runs") != runs:
+        invalid_runs["campaign-runs"] = [f"the report covers {runs} runs, but {run_metadata.get('runs')!r} were scheduled"]
     k6_exit_status = {}
     raster_delivery = []
     for path in sorted(Path(results_dir).glob("*-run*.json")):
@@ -1330,22 +1409,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         discovered_servers.add(path.name.split("-", 1)[0])
     expected_servers = selected_servers or run_metadata.get("servers", [])
     discovered_servers.update(expected_servers)
-    # Old receipts did not record this flag. Require GSR evidence when unknown;
-    # only an explicitly disabled profile may skip the GeoServer GSR tracks.
-    geoserver_gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
-    for server in expected_servers:
-        for test in run_metadata.get("tests", {}):
-            try:
-                supported = supports_test(server, test, geoserver_gsr)
-            except ValueError as exc:
-                invalid_runs[f"{server}-{test}"] = [str(exc)]
-                continue
-            if not supported:
-                continue
-            for run in range(1, runs + 1):
-                name = f"{server}-{test}-run{run}.json"
-                if not (Path(results_dir) / name).exists():
-                    invalid_runs[name] = ["missing expected run"]
+    invalid_runs.update(missing_runs(results_dir, run_metadata, expected_servers, runs))
     scored = any(scenarios for tests in aggregated.values() for scenarios in tests.values())
     if not invalid_runs and not scored and not aggregated_overall:
         invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
@@ -1395,58 +1459,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
     lines.extend(disclosure_lines(aggregated, failed_cells))
     add_benchmark_semantics_section(lines, report_metadata)
 
-    for group_name, tests in REPORT_GROUPS:
-        rendered_group = False
-        for test in tests:
-            has_scenario_data = any(
-                shown.get(server, {}).get(test) for server in servers
-            )
-            has_overall_data = any(
-                aggregated_overall.get(server, {}).get(test) for server in servers
-            )
-
-            if not has_scenario_data and not has_overall_data:
-                continue
-
-            if not rendered_group:
-                lines.append(f"## {group_name}")
-                lines.append("")
-                rendered_group = True
-
-            heading = TEST_DEFINITIONS[test]["heading"]
-            first_column = TEST_DEFINITIONS[test]["first_column"]
-            if has_scenario_data:
-                add_scenario_section(lines, shown, servers, test, heading, first_column)
-                if test == "concurrent":
-                    add_concurrent_workload_section(lines, shown, servers, report_metadata)
-            else:
-                add_overall_section(lines, aggregated_overall, servers, test, heading)
-
-    if raster_delivery:
-        lines.extend(["## Raster delivery by run", ""])
-        lines.append(
-            "Measured requests only. Errors count failed raster checks, including HTTP failures. "
-            "Delivered bytes and pixels count responses that passed the in-load format and dimension checks. "
-            "The payload audit separately checks the source and decoded samples."
-        )
-        lines.append("")
-        lines.append(format_table(
-            ["Run", "Scenario", "Requests", "Errors", "HTTP failures", "Delivered bytes", "Delivered pixels"],
-            [[row[key] for key in ("run", "scenario", "requests", "errors", "http_failures",
-                                   "delivered_body_bytes", "delivered_pixels")] for row in raster_delivery],
-        ))
-        lines.append("")
-        drained = [row for row in raster_delivery if "drained_requests" in row]
-        if drained:
-            lines.append("Delivery totals, latency and checks include responses completed at or after the cutoff. "
-                         "Rates exclude the drain counts shown below.")
-            lines.append("")
-            lines.append(format_table(
-                ["Run", "Scenario", "Drain requests", "Drain errors", "Drain bytes", "Drain pixels"],
-                [[row[key] for key in ("run", "scenario", *DRAIN_COUNTS)] for row in drained],
-            ))
-            lines.append("")
-
+    add_measurement_tables(lines, shown, aggregated_overall, report_metadata)
+    add_raster_delivery_section(lines, raster_delivery)
     add_cache_tier_section(lines, report_metadata)
     add_server_images_section(lines, report_metadata, servers)
     add_server_tuning_section(lines, report_metadata, servers)

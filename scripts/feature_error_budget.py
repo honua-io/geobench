@@ -1,5 +1,6 @@
 """Apply the explicit-error budget to feature campaign windows and scenarios."""
 
+import math
 from collections import defaultdict
 from statistics import median
 
@@ -17,7 +18,6 @@ from error_disclosure import (
     describe_servers,
     pair_verdicts,
 )
-from error_record import has_bound
 
 INVALID_RESPONSES = "invalid responses or cancelled requests"
 LATENCY_MISMATCH = "completion/latency evidence mismatch"
@@ -156,6 +156,34 @@ def _score(row):
     return {"throughput": row["throughput"], **row["latency_ms"]}
 
 
+def _spread(values):
+    return {"median": median(values), "min": min(values), "max": max(values)}
+
+
+def summary_of_repetitions(rows):
+    """Return the median and range of each metric over the repetitions of one server."""
+    summary = {metric: _spread([_score(row)[metric] for row in rows]) for metric in SCORED_METRICS if rows}
+    if rows and all(row.get("http_req_duration_ms") for row in rows):
+        summary.update({f"http_req_duration_{metric}": _spread([row["http_req_duration_ms"][metric] for row in rows])
+                        for metric in QUANTILES})
+    return summary
+
+
+def _has_worse_bound(row):
+    """Return whether a row with errors has a finite bound that is nowhere better than its plain score."""
+    bound, plain = row.get("error_bound"), _score(row)
+    return isinstance(bound, dict) and all(
+        isinstance(bound.get(name), (int, float)) and math.isfinite(bound[name])
+        and not leads(name, (bound[name], plain[name])) for name in SCORED_METRICS)
+
+
+def _has_finite_score(row):
+    latencies = row.get("latency_ms")
+    return isinstance(latencies, dict) and all(
+        isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+        for value in (row.get("throughput"), *map(latencies.get, QUANTILES)))
+
+
 def _cell_problem(cell, repetitions):
     """Return why a server's counts cannot support the status of its cell, or None."""
     if not is_error_counts(cell.get("explicit_errors")):
@@ -167,9 +195,21 @@ def _cell_problem(cell, repetitions):
         return "no matching explicit error counts for every repetition"
     if any(map(budget_failure, counts)):
         return "a score over the explicit error budget"
-    if any(row["explicit_errors"]["errors"] and not has_bound(row, SCORED_METRICS) for row in cell["repetitions"]):
-        return "explicit errors but no error bound"
+    if not all(map(_has_finite_score, cell["repetitions"])):
+        return "no finite score for every repetition"
+    if any(row["explicit_errors"]["errors"] and not _has_worse_bound(row) for row in cell["repetitions"]):
+        return "explicit errors but no error bound at or below its score"
+    if cell.get("summary_of_repetitions") != summary_of_repetitions(cell["repetitions"]):
+        return "a summary that differs from its repetitions"
     return None
+
+
+def _displayed_problems(report):
+    """Name every scored cell whose repetitions are not the measured rows of the attempts."""
+    return [f"{server}/{name}" for name, servers in report["scenarios"].items() for server, cell in servers.items()
+            if cell.get("status") != "failed" and cell["repetitions"] != [
+                {"repetition": attempt["repetition"], **attempt["rows"][name]} for attempt in report["attempts"]
+                if attempt["server"] == server and name in attempt.get("rows", {})]]
 
 
 def require_feature_error_record(campaign, report):
@@ -179,6 +219,8 @@ def require_feature_error_record(campaign, report):
                 if (problem := _cell_problem(servers.get(server, {}), campaign["repetitions"]))]
     if problems:
         raise ValueError(f"report.json has {', '.join(problems)}")
+    if differing := _displayed_problems(report):
+        raise ValueError(f"report.json shows repetitions that differ from its attempts for {', '.join(differing)}")
     failed = failed_cells_by_scenario(campaign, report["attempts"])
     listed = {name: cells for name, servers in report["scenarios"].items()
               if (cells := {server: cell for server, cell in servers.items() if cell.get("status") == "failed"})}

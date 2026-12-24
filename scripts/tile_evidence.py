@@ -3,12 +3,14 @@ import base64
 import hashlib
 import math
 import re
+from collections import Counter
 from urllib.parse import urlencode
 
 import point_map_evidence as points
 from benchmark_config import TILE_CACHE_TIERS
 from evidence_json import unique_json
-from point_map_evidence import require
+from k6_results import classifies_errors, measured_error_counts, unfinished_requests
+from point_map_evidence import MissingSamples, require
 
 REQUEST_ENV = {
     "wmts": {
@@ -112,39 +114,58 @@ def count(metrics, key):
     return int(value)
 
 
-def exact_samples(metrics, key, passes, fails):
+def require_true_samples(metrics, key, total, limits):
+    """Require a k6 rate over all samples whose true samples lie within the limits."""
     metric = metrics.get(key, {})
+    true, false = metric.get("passes"), metric.get("fails")
     rates = [metric[k] for k in ("value", "rate") if k in metric]
-    require(all(type(metric.get(field)) in (int, float) and metric[field] == expected
-                for field, expected in (("passes", passes), ("fails", fails))) and rates and
-            all(type(r) in (int, float) and r == passes / (passes + fails) for r in rates),
+    require(type(true) in (int, float) and type(false) in (int, float) and limits[0] <= true <= limits[1]
+            and true + false == total and rates and all(type(r) in (int, float) and r == true / total for r in rates),
             f"incomplete or failed tile samples for {key}")
+
+
+def request_outcomes(metrics, tag=""):
+    """Return the completed requests, the explicit errors among them and the requests that never completed.
+
+    An explicit error raises the error rate once. It fails one to three checks, and
+    HTTP itself did not fail when an exception report came with status 200.
+    """
+    completed, errors, unfinished = count(metrics, "http_reqs" + tag), 0, 0
+    if classifies_errors(metrics):
+        unfinished = unfinished_requests(metrics, tag)
+        errors = measured_error_counts(metrics, tag)["errors"] - unfinished
+    require_true_samples(metrics, "errors" + tag, completed, (errors, errors))
+    require_true_samples(metrics, "http_req_failed" + tag, completed, (0, errors))
+    return completed, errors, unfinished
+
+
+def check_request_cycle(metrics, cycle, completed, unfinished):
+    """Require each location of a level to have its share of the requests that started, less those that never completed."""
+    runs, partial = divmod(completed + unfinished, len(cycle))
+    found = {product: count(metrics, "http_reqs{tile_case:" + product + "}") for product in cycle}
+    for index, product in enumerate(cycle):
+        require(0 <= runs + (index < partial) - found[product] <= unfinished, f"unbalanced MVT request cycle for {product}")
+    require(sum(found.values()) == completed, "MVT request cycle differs from its level")
 
 
 def expected_samples(track, levels, metrics):
     """Account for every measured request, the warmup and every sampled location."""
     expected = {}
-    total = count(metrics, "http_reqs")
-    accounted = count(metrics, "http_reqs{phase:warmup}")
-    require(levels and accounted % len(levels) == 0 and
-            accounted >= len(levels) * (len(CITIES) if track == "mvt-tiles" else 1),
-            "incomplete tile warmup cycle")
-    exact_samples(metrics, "checks", total * 3, 0)
-    for metric in ("errors", "http_req_failed"):
-        exact_samples(metrics, metric, 0, total)
+    total, errors, unfinished = request_outcomes(metrics)
+    require_true_samples(metrics, "checks", total * 3, (3 * (total - errors), 3 * total - errors))
+    accounted = warmup = count(metrics, "http_reqs{phase:warmup}")
     for level in levels:
-        tag = "{tile_level:" + level + "}"
-        completed = count(metrics, "http_reqs" + tag)
+        completed, _, interrupted = request_outcomes(metrics, "{tile_level:" + level + "}")
         accounted += completed
-        for metric in ("errors", "http_req_failed"):
-            exact_samples(metrics, metric + tag, 0, completed)
+        unfinished -= interrupted
         cycle = products(track, level)
-        for index, (product, tile) in enumerate(cycle.items()):
-            if track == "mvt-tiles":
-                runs, partial = divmod(completed, len(cycle))
-                require(count(metrics, "http_reqs{tile_case:" + product + "}") == runs + (index < partial),
-                        f"unbalanced MVT request cycle for {product}")
-            expected[product] = (level, index, tile)
+        if track == "mvt-tiles":
+            check_request_cycle(metrics, cycle, completed, interrupted)
+        expected.update({product: (level, index, tile) for index, (product, tile) in enumerate(cycle.items())})
+    # An interrupted warmup iteration never reaches its later levels.
+    require(levels and (warmup % len(levels) == 0 or unfinished > 0) and
+            warmup >= len(levels) * (len(CITIES) if track == "mvt-tiles" else 1),
+            "incomplete tile warmup cycle")
     require(expected and accounted == total, "tile request totals differ from the measured levels and warmup")
     require({k for k in metrics if k.startswith("http_reqs{tile_case:")} ==
             ({"http_reqs{tile_case:" + p + "}" for p in expected} if track == "mvt-tiles" else set()),
@@ -273,8 +294,13 @@ def verify(log, server, track, job, receipt, summary, *, tier=None):
             _verified.clear()
         _verified.add(key)
     for product in expected:
-        require((product, True) in observed and observed[product, True] == observed.get((product, False)),
-                f"{log}: missing or changed measured tile sample {product}")
+        require(len({observed[key] for key in ((product, True), (product, False)) if key in observed}) < 2,
+                f"{log}: changed measured tile sample {product}")
+    absent = {warmup: Counter(level for product, (level, _, _) in expected.items() if (product, warmup) not in observed)
+              for warmup in (True, False)}
     if tier is not None:
-        problem = cache_tier_problem(tier, headers, job["scenarios"])
+        sampled = {expected[product][0] for product, warmup in observed if not warmup}
+        problem = cache_tier_problem(tier, headers, [level for level in job["scenarios"] if level in sampled])
         require(problem is None, f"{log}: {problem}")
+    if any(absent.values()):
+        raise MissingSamples(log, absent[False], warmup=absent[True])

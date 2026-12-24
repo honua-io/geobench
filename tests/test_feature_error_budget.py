@@ -154,8 +154,13 @@ class FeatureErrorBudgetTests(unittest.TestCase):
             if expected:
                 with self.assertRaisesRegex(ValueError, "leads within the error bound that differ"):
                     PUBLISHER["check_feature_errors"](self.plan, {**result, "leads_within_error_bound": {}})
+                bound = result["scenarios"]["equality"]["honua"]["repetitions"][0].pop("error_bound")
+                better = {**bound, "throughput": 10 * bound["throughput"]}
+                result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"] = better
+                with self.assertRaisesRegex(ValueError, "no error bound at or below its score"):
+                    PUBLISHER["check_feature_errors"](self.plan, result)
                 del result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"]
-                with self.assertRaisesRegex(ValueError, "explicit errors but no error bound for honua/equality"):
+                with self.assertRaisesRegex(ValueError, "explicit errors but no error bound at or below its score for honua/equality"):
                     PUBLISHER["check_feature_errors"](self.plan, result)
             self.assertEqual(bool(errors), "no lead in `equality` for throughput" in markdown)
 
@@ -191,6 +196,18 @@ class FeatureErrorBudgetTests(unittest.TestCase):
         del missing["scenarios"]["equality"]
         with self.assertRaisesRegex(ValueError, "account for every scenario"):
             check(self.plan, missing)
+
+    def test_the_displayed_repetitions_must_be_the_measured_ones(self):
+        result, _ = self.campaign()
+        cell = result["scenarios"]["equality"]["honua"]
+        summary = cell["summary_of_repetitions"]
+        cell["summary_of_repetitions"] = {**summary, "throughput": {**summary["throughput"], "median": 99}}
+        with self.assertRaisesRegex(ValueError, "summary that differs from its repetitions for honua/equality"):
+            PUBLISHER["check_feature_errors"](self.plan, result)
+        cell["repetitions"][0]["throughput"] = 99
+        cell["summary_of_repetitions"]["throughput"] = {"median": 99, "min": 99, "max": 99}
+        with self.assertRaisesRegex(ValueError, "repetitions that differ from its attempts for honua/equality"):
+            PUBLISHER["check_feature_errors"](self.plan, json.loads(json.dumps(result)))
 
     def test_publication_refuses_a_score_over_the_budget(self):
         result, _ = self.campaign(honua={"equality-measurement": stream("measurement", valid=998, explicit=1)})

@@ -2,7 +2,9 @@
 // Only the first kind has an error budget. A successful status with the wrong
 // content is a wrong answer, and no wrong answer is ever tolerated.
 
-var MAX_REPORT_CHARACTERS = 65536;
+// Enough to pass an XML prolog. The start of a body decides whether it can be a report.
+var REPORT_START_CHARACTERS = 65536;
+var DECODED_BYTES = 8192;
 var DECOMPRESSION_FAILED = 1701;
 var XML_PROLOG = /^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/;
 var XML_REPORT_ROOT = /^<((?:[\w.-]+:)?(?:ServiceExceptionReport|ExceptionReport))[\s>]/;
@@ -48,11 +50,12 @@ var JSON_REPORTS = [
 export function bodyText(body, limit) {
   if (typeof body === "string") return body.slice(0, limit);
   if (!body || !(body.byteLength > 0)) return "";
-  var characters = [];
-  new Uint8Array(body, 0, Math.min(body.byteLength, limit)).forEach(function (byte) {
-    characters.push(String.fromCharCode(byte));
-  });
-  return characters.join("");
+  var bytes = new Uint8Array(body, 0, Math.min(body.byteLength, limit));
+  var parts = [];
+  for (var start = 0; start < bytes.length; start += DECODED_BYTES) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(start, start + DECODED_BYTES)));
+  }
+  return parts.join("");
 }
 
 function withoutByteOrderMark(text) {
@@ -80,10 +83,14 @@ function isXmlReport(text) {
   return closing > 0 && /^<\/[^<>]*>\s*$/.test(document.slice(closing));
 }
 
+// A report can carry a long stack trace, so its size does not matter. Only a body
+// that starts like a report is read in full.
 export function isExceptionReport(body) {
-  if (!body || (body.length || body.byteLength) > MAX_REPORT_CHARACTERS) return false;
-  var text = withoutByteOrderMark(bodyText(body, MAX_REPORT_CHARACTERS));
-  return text[0] === "{" ? isJsonReport(text) : isXmlReport(text);
+  var start = withoutByteOrderMark(bodyText(body, REPORT_START_CHARACTERS));
+  var isJson = start[0] === "{";
+  if (!isJson && !XML_REPORT_ROOT.test(start.replace(XML_PROLOG, ""))) return false;
+  var text = withoutByteOrderMark(bodyText(body, Infinity));
+  return isJson ? isJsonReport(text) : isXmlReport(text);
 }
 
 // k6 sets error_code when a transfer fails, also after a 200 status line. A body

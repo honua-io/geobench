@@ -28,6 +28,23 @@ def require(condition, message):
         raise ValueError(message)
 
 
+class MissingSamples(ValueError):
+    """Report scheduled samples that a log does not have. Every sample that it does have passed its checks.
+
+    measured and warmup count the absent samples of each scenario. samples holds the evidence of the complete scenarios.
+    """
+
+    def __init__(self, log, measured, *, warmup=None, samples=None):
+        self.measured = {name: count for name, count in measured.items() if count}
+        self.warmup = {name: count for name, count in (warmup or {}).items() if count}
+        self.samples = samples or {}
+        super().__init__(f"{log}: missing timed samples {self.measured} and warmup samples {self.warmup}")
+
+    @property
+    def scenarios(self):
+        return sorted(self.measured.keys() | self.warmup.keys())
+
+
 def fixture_rows():
     """Read the exact COPY rows, shared by the PNG and vector tile oracles."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -306,7 +323,9 @@ def standard(log, track, counts, server):
                     params.get("CQL_FILTER", ""), cache)
             except ValueError as exc:
                 raise ValueError(f"{log}: {scenario} sample {iteration}: {exc}") from exc
-    require(not any(expected.values()), f"{log}: missing timed point map samples")
+    absent = {name: len(expected[f"{name}_{suffix}"]) for name in counts}
+    if any(absent.values()):
+        raise MissingSamples(log, absent, samples={name: found for name, found in samples.items() if not absent[name]})
     return samples
 
 

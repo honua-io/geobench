@@ -86,11 +86,12 @@ function answerStart(body) {
   return start ? start[0] : null;
 }
 
-// Only a sample of the responses is parsed. Every other response must have the size, the
+// Only a sample of the responses is parsed. Every other response must have about the size, the
 // first member and the closing brace of the answer that the preflight validated in full.
 function unsampledFailure(body, bytes, validated) {
   if (bytes <= 0) return 'empty response body';
   if (bytes < Math.max(validated.bytes * 0.9 - 64, validated.bytes * 0.5)) return 'truncated response body';
+  if (bytes > validated.bytes * 1.1 + 64) return 'oversized response body';
   if (bodyText(body, validated.start.length) !== validated.start) return 'unexpected start of the response body';
   return endsWithBrace(body) ? null : 'unfinished response body';
 }
