@@ -1,37 +1,41 @@
 {
+  "valid": true,
+  "max_explicit_error_rate": 0.001,
   "server": "honua",
-  "release_tag": "v2026.1-rc.0",
-  "measured_at": "2026-07-03T05:31:29.589249+00:00",
+  "release_tag": "candidate-45d2e6e",
+  "image": "ghcr.io/honua-io/honua-server@sha256:834d2eda858b78b4130bb3a7ffef2dba056093ac35040ff69cf755106633c1db",
+  "harness_commit": "33173f5b8f7217735e2177f77f97bd1e026a920f",
+  "workflow_run": "51660117543",
+  "measured_at": "2026-12-24T21:09:16.276671+00:00",
+  "purpose": "Regression detection on GitHub-hosted runners only. Not a published comparison result.",
   "metrics": {
     "attribute-filter": {
-      "http_req_duration.med": 1.621195,
-      "http_req_duration.p(95)": 3.555176,
-      "http_req_duration.p(99)": 5.146954,
-      "http_reqs.rate": 4358.230234,
-      "errors.rate": 0.99563,
-      "http_req_failed.rate": 0.99563
+      "http_req_duration.med": 29.798057,
+      "http_req_duration.p(95)": 49.918379,
+      "http_req_duration.p(99)": 62.384789,
+      "http_reqs.rate": 169.058228,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
     },
     "spatial-bbox": {
-      "http_req_duration.med": 1.548055,
-      "http_req_duration.p(95)": 3.586431,
-      "http_req_duration.p(99)": 5.647638,
-      "http_reqs.rate": 4150.738749,
-      "errors.rate": 0.996558,
-      "http_req_failed.rate": 0.996558
+      "http_req_duration.med": 23.907804,
+      "http_req_duration.p(95)": 130.376902,
+      "http_req_duration.p(99)": 163.282968,
+      "http_reqs.rate": 140.890638,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
     },
     "concurrent": {
-      "http_req_duration.med": 6.599954,
-      "http_req_duration.p(95)": 25.304553,
-      "http_req_duration.p(99)": 36.98331,
-      "http_reqs.rate": 3698.385836,
-      "errors.rate": 0.995034,
-      "http_req_failed.rate": 0.995034
+      "http_req_duration.med": 115.161821,
+      "http_req_duration.p(95)": 718.150105,
+      "http_req_duration.p(99)": 950.555913,
+      "http_reqs.rate": 97.541052,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
     }
   },
   "cold_start": {
-    "cold_start_healthy.median_ms": 1092.0,
-    "cold_start_first_request.median_ms": 14.0
-  },
-  "valid": false,
-  "invalid_reason": "Archived July campaign has approximately 99.5% failed requests; retain as diagnostic evidence only. Replace with a validated, pinned campaign."
+    "cold_start_healthy.median_ms": 1139.0,
+    "cold_start_first_request.median_ms": 46.0
+  }
 }
