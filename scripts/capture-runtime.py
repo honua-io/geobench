@@ -20,6 +20,14 @@ def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def cpu_model(cpuinfo=Path("/proc/cpuinfo")):
+    """Hosted runners differ in CPU model. Without it, a slow machine looks like a slow server."""
+    if not cpuinfo.exists():
+        return None
+    return next((line.partition(":")[2].strip() for line in cpuinfo.read_text().splitlines()
+                 if line.startswith("model name")), None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True)
@@ -71,7 +79,7 @@ def main():
         "geobench_commit": command("git", "rev-parse", "HEAD"),
         "geobench_dirty": bool(command("git", "status", "--porcelain", "--untracked-files=no")),
         "dataset_sha256": command("sha256sum", "data/small/init.sql").split()[0],
-        "host": {"platform": platform.platform(), "logical_cpus": os.cpu_count(),
+        "host": {"platform": platform.platform(), "cpu_model": cpu_model(), "logical_cpus": os.cpu_count(),
                  "load_average": os.getloadavg(), "shared_host": True},
         "load_generator_local": not (os.environ.get("GEOBENCH_GENERATOR_HOST")
                                      or os.environ.get("GEOBENCH_RASTER_GENERATOR_HOST")),

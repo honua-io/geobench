@@ -146,6 +146,13 @@ esac
             self.assertEqual(services[service]["oci_labels"], OCI)
             self.assertNotIn("coreclr_mapped", services[service])
 
+    def test_cpu_model_is_recorded_when_the_platform_names_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cpuinfo = Path(directory) / "cpuinfo"
+            self.assertIsNone(capture.cpu_model(cpuinfo))
+            cpuinfo.write_text("processor\t: 0\nmodel name\t: Example CPU 1\nprocessor\t: 1\nmodel name\t: Example CPU 1\n")
+            self.assertEqual("Example CPU 1", capture.cpu_model(cpuinfo))
+
     def test_wms_resource_snapshot(self):
         records = json.dumps([container("app"), container("db")])
         with (patch.object(subprocess, "check_output", side_effect=[records, IMAGE]) as command,
