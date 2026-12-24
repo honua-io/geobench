@@ -25,7 +25,7 @@ let source = fs.readFileSync("src/tests/concurrent.js", "utf8")
 source = ["explicit-errors", "response-outcome"].map(name => fs.readFileSync("src/tests/" + name + ".js", "utf8")
   .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")).join("\n") + source;
 const workloads = ["bbox", "equality", "range", "like"];
-const samples = { requests_started: [], errors: [], explicit_errors: [], wrong_answers: [], successful_duration: [], ogc_response_time: [], requests: [] };
+const samples = { requests_started: [], request_timeout_ms: [], errors: [], explicit_errors: [], wrong_answers: [], successful_duration: [], ogc_response_time: [], requests: [] };
 let scenarioTags;
 let response;
 function Metric(name) {
@@ -34,7 +34,7 @@ function Metric(name) {
 for (const workload of workloads) {
   const context = {
     __ENV: { CONCURRENT_WORKLOADS: workload, CONCURRENT_LEVELS: "1,10" },
-    Counter: Metric, Rate: Metric, Trend: Metric,
+    Counter: Metric, Gauge: Metric, Rate: Metric, Trend: Metric,
     deterministicInt: () => 0, deterministicRange: () => 1,
     deterministicChoice: () => "A", deterministicUnit: () => 0,
     CATEGORIES: ["A"], randomPointBbox: () => [0, 0, 1, 1],

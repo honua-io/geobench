@@ -3,7 +3,7 @@
 from collections import defaultdict
 from statistics import median
 
-from error_bound import lead_survives
+from error_bound import NEAR_TIE_THRESHOLD, QUANTILES, lead_survives, leads
 from error_budget import (
     BUDGET_KEY,
     budget_failure,
@@ -17,11 +17,13 @@ from error_disclosure import (
     describe_servers,
     pair_verdicts,
 )
+from error_record import has_bound
 
 INVALID_RESPONSES = "invalid responses or cancelled requests"
 LATENCY_MISMATCH = "completion/latency evidence mismatch"
 NO_VALID_COMPLETIONS = "no valid completions within the measurement window"
 UNCLASSIFIED = "missing explicit error classification"
+SCORED_METRICS = ("throughput", *QUANTILES)
 
 
 def budgeted(manifest):
@@ -134,18 +136,20 @@ def leads_within_error_bound(rows):
 
     rows holds the measurements of one or more repetitions for each of two servers.
     """
-    if not any("error_bound" in row for values in rows.values() for row in values):
-        return []
     found = []
-    for metric in ("throughput", "p50", "p95", "p99"):
+    for metric in SCORED_METRICS if any(map(_charged, rows.values())) else ():
         plain = {server: median(_score(row)[metric] for row in values) for server, values in rows.items()}
-        bounded = {server: median(row.get("error_bound", _score(row))[metric] for row in values)
-                   for server, values in rows.items()}
         first, second = plain
-        leader, other = (first, second) if lead_survives(metric, plain[first], plain[second]) else (second, first)
-        if plain[leader] != plain[other] and not lead_survives(metric, bounded[leader], plain[other]):
+        leader, other = (first, second) if leads(metric, (plain[first], plain[second])) else (second, first)
+        bounded = median(row.get("error_bound", _score(row))[metric] for row in rows[leader])
+        if (_charged(rows[leader]) and leads(metric, (plain[leader], plain[other]), NEAR_TIE_THRESHOLD)
+                and not lead_survives(metric, (bounded, plain[other]))):
             found.append(metric)
     return found
+
+
+def _charged(repetitions):
+    return any("error_bound" in row for row in repetitions)
 
 
 def _score(row):
@@ -161,7 +165,11 @@ def _cell_problem(cell, repetitions):
     counts = [row.get("explicit_errors") for row in cell.get("repetitions", [])]
     if len(counts) != repetitions or not all(map(is_error_counts, counts)) or combine_counts(counts) != cell["explicit_errors"]:
         return "no matching explicit error counts for every repetition"
-    return "a score over the explicit error budget" if any(map(budget_failure, counts)) else None
+    if any(map(budget_failure, counts)):
+        return "a score over the explicit error budget"
+    if any(row["explicit_errors"]["errors"] and not has_bound(row, SCORED_METRICS) for row in cell["repetitions"]):
+        return "explicit errors but no error bound"
+    return None
 
 
 def require_feature_error_record(campaign, report):
@@ -176,6 +184,14 @@ def require_feature_error_record(campaign, report):
               if (cells := {server: cell for server, cell in servers.items() if cell.get("status") == "failed"})}
     if listed != failed or report["invalid_rows"] != invalid_rows(failed, report["attempts"]):
         raise ValueError("report.json lists failed cells or invalid rows that differ from its attempts")
+    if report.get("leads_within_error_bound", {}) != _all_leads_within_error_bound(report["scenarios"]):
+        raise ValueError("report.json lists leads within the error bound that differ from its rows")
+
+
+def _all_leads_within_error_bound(scenarios):
+    scored = {name: {server: cell["repetitions"] for server, cell in servers.items()} for name, servers in scenarios.items()
+              if len(servers) == 2 and all("repetitions" in cell for cell in servers.values())}
+    return {name: metrics for name, rows in scored.items() if (metrics := leads_within_error_bound(rows))}
 
 
 def report_lines(scenarios, failed, rows):

@@ -8,6 +8,8 @@ longest latency observed in the row. A lead that does not survive it is no lead.
 from itertools import pairwise
 
 QUANTILES = {"p50": 0.50, "p95": 0.95, "p99": 0.99}
+BOUNDED_METRICS = ("rps", *QUANTILES)
+NEAR_TIE_THRESHOLD = 0.02
 
 
 def bounded_rate(rate, successful_time, charged_time):
@@ -27,7 +29,8 @@ def error_bound(score, counts, observed):
     """Return the rate and percentiles of a row after charging its errors.
 
     score holds rps, p50, p95 and p99 of the successes. observed holds the mean
-    latency of the successes and the longest latency of any request.
+    latency of the successes and the longest latency of any request. counts covers
+    the successes of the row and every error of the clients behind it.
     """
     successes, longest = counts["requests"] - counts["errors"], observed["longest"]
     points = [*((quantile, score[name]) for name, quantile in QUANTILES.items()), (1.0, max(longest, score["p99"]))]
@@ -36,6 +39,12 @@ def error_bound(score, counts, observed):
             **{name: _interpolate(points, quantile * stretch) for name, quantile in QUANTILES.items()}}
 
 
-def lead_survives(metric, leader, other):
-    """Compare a leading server's bounded value with the plain value of the other server."""
-    return leader > other if metric in ("rps", "throughput") else leader < other
+def leads(metric, values, margin=0.0):
+    """Return whether the first value beats the second by more than the relative margin."""
+    high, low = values if metric in ("rps", "throughput") else reversed(values)
+    return high > low * (1 + margin)
+
+
+def lead_survives(metric, values, near_tie=NEAR_TIE_THRESHOLD):
+    """Compare a leading server's bounded value with the plain value of the other server. A near-tie is no lead."""
+    return leads(metric, values, near_tie)

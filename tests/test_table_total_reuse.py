@@ -588,7 +588,7 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
             rows = self.rows({"rps": 100, "p95": 1}, tier=tier, found=found, errors=(0, 4))
             self.assertEqual({("diagnostic", None, CACHE_ASSISTED, REMEMBERED_TOTALS_REASON)},
                              {(r["status"], r["winner"], r["cache_tier"], r["notes"]) for r in rows})
-        self.assertEqual({"win", "near-tie"}, {r["status"] for r in self.rows({"rps": 100, "p95": 1}, found=BASELINE)})
+        self.assertEqual({"win", "near-tie", "supported"}, {r["status"] for r in self.rows({"rps": 100, "p95": 1}, found=BASELINE)})
 
     def test_omitted_totals_are_a_diagnostic_configuration(self):
         omitted = {**BASELINE, "count_policies": {**EXACT, "OgcFeatures__NumberMatchedPolicy": "OmitWhenExpensive"}}

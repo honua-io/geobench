@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 import table_total_evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
 from error_budget import require_current_budget
-from error_disclosure import require_error_record, responsibility
+from error_disclosure import responsibility
+from error_record import require_error_record
 from feature_error_budget import require_feature_error_record
 from feature_sql_evidence import redact_probe_log
 from point_query_evidence import POLICIES
@@ -213,7 +214,7 @@ def collect(root, run_id, names):
     if sum(r["bytes"] for r in records) > MAX_PACKAGE_BYTES:
         raise ValueError("curated package exceeds 16 MiB; raw recordings belong outside Git")
     validate_evidence(directory, contents)
-    check_packaged_ledger(contents)
+    check_packaged_ledger(contents, run_id)
     return records, contents
 
 
@@ -253,9 +254,9 @@ def validate_evidence(directory, contents):
         report = parse_json(contents["report.json"])
         if not isinstance(report, dict) or report.get("valid") is False or report.get("publishable") is False:
             raise ValueError("report contains a failed publication gate")
-        check_reported_errors(metadata, report)
         check_reported_totals(metadata, report, probed)
         check_same_run(metadata, report)
+        check_reported_errors(metadata, report)
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
 
@@ -279,13 +280,36 @@ def check_feature_errors(campaign, report):
     require_feature_error_record(campaign, report)
 
 
-def check_packaged_ledger(contents):
-    if "loss-ledger.json" in contents:
-        ledger = parse_json(contents["loss-ledger.json"])
-        require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
-        invalid = [row for row in ledger.get("rows", []) if row.get("status") == "invalid"]
-        if ledger.get("invalid_by_responsible_server") != responsibility(invalid):
-            raise ValueError("loss-ledger.json does not count its invalid rows by responsible server")
+def check_packaged_ledger(contents, run_id):
+    """Require a ledger to count its invalid rows by server and to hold every invalid row of this run's report."""
+    if "loss-ledger.json" not in contents:
+        return
+    ledger = parse_json(contents["loss-ledger.json"])
+    require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
+    invalid = [row for row in ledger.get("rows", []) if row.get("status") == "invalid"]
+    superseded = ledger.get("superseded_invalid_rows")
+    if (not isinstance(superseded, list) or ledger.get("invalid_by_responsible_server") != responsibility(invalid)
+            or ledger.get("superseded_invalid_by_responsible_server") != responsibility(superseded)):
+        raise ValueError("loss-ledger.json does not count its invalid and superseded rows by responsible server")
+    report = parse_json(contents["report.json"])
+    if "results" not in report:
+        return
+    listed = {invalid_identity(row, {row["baseline_server"], row["competitor_server"]})
+              for row in [*invalid, *superseded] if row["report_id"] == run_id}
+    if listed != ledger_scope(ledger["metadata"], report["invalid_rows"]):
+        raise ValueError("loss-ledger.json lists invalid rows that differ from report.json")
+
+
+def ledger_scope(metadata, rows):
+    """Return the identity of the invalid rows between the baseline of a ledger and its competitors."""
+    baseline, competitors = metadata["baseline"], metadata["competitors"]
+    return {invalid_identity(row, row["servers"]) for row in rows if baseline in row["servers"]
+            and (competitors is None or set(row["servers"]) - {baseline} <= set(competitors))}
+
+
+def invalid_identity(row, servers):
+    return (row["test"], row["scenario"], frozenset(servers), tuple(row["responsible"]),
+            json.dumps(row["explicit_errors"], sort_keys=True))
 
 
 def check_packaged_probe(contents, servers):
@@ -539,6 +563,7 @@ def verify_package(directory, run_id):
     if actual != expected:
         raise ValueError("unexpected or missing publication files")
     validate_evidence(directory, contents)
+    check_packaged_ledger(contents, run_id)
     require_reviewed_warnings(approval, contents)
     require_replayable_totals(approval, contents)
     return {"mode": "verified", "run_id": run_id, "artifacts": len(contents)}

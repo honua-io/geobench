@@ -169,8 +169,10 @@ Any wrong answer excludes the entire scenario across both servers and all
 repetitions. A rate of explicit errors above the
 [error budget](../METHODOLOGY.md#error-threshold) withholds the comparison but
 keeps the measurement of the other server. The review shows the failed cell and
-counts these rows by responsible server. For a standard track the suite
-rejects the run instead, because its plan requires every row of the track. For a wrong answer, the reasons remain in `invalid_scenarios` and the
+counts these rows by responsible server. Standard tracks
+follow the same rule: one failed run of the five withholds the row. The coverage index lists
+these verdicts in `over_budget_benchmarks`, including single workloads of the `concurrent`
+track. Explicit errors that remove a required map or tile sample withhold every row of that track. For a wrong answer, the reasons remain in `invalid_scenarios` and the
 coverage index. The campaign can be accounted for with failed scenarios,
 but is still invalid and ineligible for publication.
 

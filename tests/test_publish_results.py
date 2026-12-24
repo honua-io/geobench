@@ -29,17 +29,30 @@ EVIDENCE = {"benchmark-metadata.json", "report.json", "campaign.json"}
 def scored_under_budget(name, value):
     """State the current error budget, so that each test reaches the check it names."""
     value = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value}
+    bound = {"throughput": 99, "p50": 1, "p95": 2, "p99": 3}
     if name == "campaign.json":
         return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, **value}
     if name == "report.json" and "run_metadata" in value:
         value["run_metadata"] = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, **value["run_metadata"]}
-        return {"failed_cells": [], "invalid_rows": [], "k6_exit_status": {}, **value}
+        return with_scored_rows(value)
     if name == "report.json":
-        row = {"explicit_errors": error_counts(6, 180_564)}
+        row = {"explicit_errors": error_counts(6, 180_564), "error_bound": bound, "throughput": 99, "latency_ms": bound}
         servers = ("honua", "geoserver")
         return {"scenarios": {"equality": {server: {**row, "repetitions": [row]} for server in servers}}, "invalid_rows": [],
                 "attempts": [{"server": server, "repetition": 1, "rows": {"equality": row}} for server in servers], **value}
     return value
+
+
+def with_scored_rows(report):
+    """Score one clean row of every track on each server that the report has results for."""
+    metadata = report["run_metadata"]
+    runs, tests = [f"run{number + 1}" for number in range(metadata.get("runs", 1))], metadata.get("tests", {})
+    counts = error_counts(0, 1000 * len(runs))
+    row = {"explicit_errors": counts, "explicit_errors_by_run": {run: error_counts(0, 1000) for run in runs}}
+    rows = {test: {name: row for name in entry.get("selected_scenarios", ["default"])} for test, entry in tests.items()}
+    return {"failed_cells": [], "invalid_rows": [], "unsupported_cells": [], "runs": len(runs),
+            "k6_exit_status": {f"{server}-{test}-{run}.json": 0 for server in report["results"] for test in tests for run in runs},
+            **report, "results": {server: {**rows, **given} for server, given in report["results"].items()}}
 
 
 class PublicationTests(unittest.TestCase):

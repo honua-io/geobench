@@ -19,14 +19,14 @@ from benchmark_config import (
     cache_tier_mismatch,
     honua_lead_limit,
 )
-from error_bound import lead_survives
+from error_bound import NEAR_TIE_THRESHOLD, lead_survives
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, require_current_budget
 from error_disclosure import (
     describe_responsibility,
     describe_servers,
-    require_error_record,
     responsibility,
 )
+from error_record import require_error_record
 
 BASELINE_SERVER = "honua"
 TILE_TRACKS = {"wmts", "mvt-tiles"}
@@ -34,7 +34,7 @@ CONFIRMED_TILE_TIERS = {"warm_tile_cache", "render_per_request"}
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
 LATENCY_METRICS = {"p50", "p95", "p99"}
 TAIL_METRICS = {"p95", "p99"}
-DEFAULT_NEAR_TIE_THRESHOLD = 0.02
+NOT_LISTED_BY_DEFAULT = {"win", "supported"}
 
 SERVER_LABELS = {
     "honua": "Honua Server",
@@ -109,13 +109,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--near-tie-threshold",
         type=float,
-        default=DEFAULT_NEAR_TIE_THRESHOLD,
+        default=NEAR_TIE_THRESHOLD,
         help="Relative delta at or below this value is marked near-tie. Defaults to 0.02.",
     )
     parser.add_argument(
         "--include-wins",
         action="store_true",
-        help="Include rows where the baseline wins. By default only losses, near-ties, and support gaps are written.",
+        help="Include rows where the baseline wins or both servers support the request. By default only losses, near-ties, and support gaps are written.",
     )
     parser.add_argument(
         "--dedupe",
@@ -283,7 +283,9 @@ def support_status_row(
     status: str,
 ) -> dict[str, Any]:
     runs = int(report.get("runs") or report.get("run_metadata", {}).get("runs") or 1)
-    winner = competitor if status == "unsupported" else baseline
+    winner = {"unsupported": competitor, "competitor-unsupported": baseline}.get(status)
+    reasons = [gap["reason"] for gap in report.get("unsupported_cells", [])
+               if gap["test"] == test and gap["server"] in (baseline, competitor)]
     row = {
         "status": status,
         "group": GROUPS.get(test, "Unknown"),
@@ -308,7 +310,7 @@ def support_status_row(
         "report_id": report_path.parent.name,
         "timestamp": report.get("timestamp"),
         "dataset": report.get("dataset"),
-        "notes": f"{baseline} audit status {baseline_status}; {competitor} audit status {competitor_status}",
+        "notes": "; ".join([f"{baseline} audit status {baseline_status}", f"{competitor} audit status {competitor_status}", *reasons]),
     }
     row["priority_score"] = priority_score(row)
     return row
@@ -333,18 +335,24 @@ def parse_row_time(row: dict[str, Any]) -> datetime:
     return datetime.min.replace(tzinfo=UTC)
 
 
+def comparison(row: dict[str, Any]) -> tuple[str, str, str, str]:
+    return row["baseline_server"], row["competitor_server"], row["test"], row["scenario"]
+
+
 def dedupe_latest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep each comparison from its latest report only, so an invalid row and older scores never mix."""
-
-    def comparison(row: dict[str, Any]) -> tuple[str, str, str, str]:
-        return row["baseline_server"], row["competitor_server"], row["test"], row["scenario"]
-
     latest: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for row in rows:
         existing = latest.get(comparison(row))
         if existing is None or parse_row_time(row) >= parse_row_time(existing):
             latest[comparison(row)] = row
     return [row for row in rows if row["report"] == latest[comparison(row)]["report"]]
+
+
+def superseded_invalid_rows(rows: list[dict[str, Any]], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the failures that a newer report replaced. A rerun that passes must not hide them."""
+    retained = {(row["report"], *comparison(row)) for row in kept}
+    return [row for row in invalid_only(rows) if (row["report"], *comparison(row)) not in retained]
 
 
 def invalid_row(status_row: Callable[..., dict[str, Any]], verdict: dict[str, Any]) -> dict[str, Any]:
@@ -355,17 +363,21 @@ def invalid_row(status_row: Callable[..., dict[str, Any]], verdict: dict[str, An
     return row
 
 
-def bounded_lead(metric: str, leader: dict[str, Any], other: dict[str, Any]) -> str | None:
-    """Return why the leader's own explicit errors could explain its lead, or None."""
-    if "error_bound" not in leader or lead_survives(metric, leader["error_bound"][metric], float(other[metric])):
+def bounded_lead(metric: str, near_tie_threshold: float, rows: tuple[dict[str, Any], dict[str, Any]]) -> str | None:
+    """Return why explicit errors could explain the lead of the first row over the second, or None."""
+    leader, other = rows
+    if "error_bound" not in leader or lead_survives(
+            metric, (leader["error_bound"][metric], float(other[metric])), near_tie_threshold):
         return None
+    level = " on its concurrency level" if leader.get("level_errors") else ""
     return (f"the lead is within the error bound: {format_value(leader[metric])} could be "
-            f"{format_value(leader['error_bound'][metric])} without the leader's explicit errors")
+            f"{format_value(leader['error_bound'][metric])} without the leader's explicit errors{level}")
 
 
 def error_disclosure(scenarios: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Return the explicit errors of both servers if either had any."""
-    counts = {server: row["explicit_errors"] for server, row in scenarios.items() if "explicit_errors" in row}
+    """Return the explicit errors of both servers, those of a whole level for its workloads, if either had any."""
+    counts = {server: row.get("level_errors", row["explicit_errors"]) for server, row in scenarios.items()
+              if "explicit_errors" in row}
     return counts if any(value["errors"] for value in counts.values()) else {}
 
 
@@ -478,7 +490,7 @@ def compare_report(
                                 scenario,
                                 baseline_status,
                                 competitor_status,
-                                "win",
+                                "supported",
                             )
                         )
                         support_gaps_seen.add(support_gap_key)
@@ -554,7 +566,7 @@ def compare_report(
                     elif near_tie:
                         status = "near-tie"
                         winner = "tie"
-                    elif within_bound := bounded_lead(metric, *(
+                    elif within_bound := bounded_lead(metric, near_tie_threshold, (
                             (competitor_scenario, baseline_scenario) if winner_kind == "competitor"
                             else (baseline_scenario, competitor_scenario))):
                         diagnostic = within_bound
@@ -626,11 +638,13 @@ def invalid_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for row in rows if row["status"] == "invalid"]
 
 
-def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]]) -> None:
     payload = {
         "metadata": metadata,
         "summary": dict(Counter(row["status"] for row in rows)),
         "invalid_by_responsible_server": responsibility(invalid_only(rows)),
+        "superseded_invalid_by_responsible_server": responsibility(superseded),
+        "superseded_invalid_rows": superseded,
         "rows": rows,
     }
     with (output_dir / "loss-ledger.json").open("w", encoding="utf-8") as handle:
@@ -638,7 +652,16 @@ def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, 
         handle.write("\n")
 
 
-def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], max_rows: int) -> None:
+def superseded_lines(rows: list[dict[str, Any]]) -> list[str]:
+    if not rows:
+        return []
+    return ["", "## Superseded Invalid Rows", "",
+            "A newer report replaced these failures. They count apart from the invalid rows above.", "",
+            describe_responsibility(rows), "",
+            *(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in rows)]
+
+
+def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]]) -> None:
     lines = [
         "# GeoBench Loss Ledger",
         "",
@@ -656,13 +679,13 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
     counts = Counter(row["status"] for row in rows)
     lines.extend(["", "## Summary", ""])
     summary_rows = [["Status", "Count"]]
-    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "within-error-bound", "diagnostic", "invalid"):
+    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "supported", "within-error-bound", "diagnostic", "invalid"):
         if counts.get(status):
             summary_rows.append([status, str(counts[status])])
     lines.extend(markdown_table(summary_rows))
     lines.extend(["", describe_responsibility(invalid_only(rows))])
 
-    top_rows = rows[:max_rows]
+    top_rows = rows[:metadata["max_markdown_rows"]]
     lines.extend(["", "## Ranked Rows", ""])
     if not top_rows:
         lines.append("No losses, near-ties, or support gaps found.")
@@ -704,6 +727,7 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
     if invalid := invalid_only(rows):
         lines.extend(["", "## Invalid Rows", ""])
         lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in invalid)
+    lines.extend(superseded_lines(superseded))
 
     lines.extend([
         "",
@@ -724,8 +748,11 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         ("- `invalid` rows had a server over the explicit error budget. They have no winner, and the summary counts them "
          "for each responsible server. The other server's measurement stays in the report. "
          "Errors within the budget are listed for each server and are not scored."),
-        ("- `within-error-bound` rows have a leader with explicit errors. Its lead disappears when each error is charged "
-         "the longest latency in the row, so the row has no winner."),
+        ("- `within-error-bound` rows have a leader with explicit errors. Its lead shrinks to a near-tie or less when each "
+         "error of its clients is charged the longest latency, so the row has no winner. The workloads of a concurrency "
+         "level share its clients, so their rows list and charge the errors of the whole level."),
+        "- `supported` rows record that both servers answered the audit request. They have no winner.",
+        ("- `Superseded Invalid Rows` appear with `--dedupe latest`. They are failures whose comparison has a newer report."),
         "- JSON output contains all retained rows, even when Markdown is truncated.",
         "",
     ])
@@ -759,11 +786,9 @@ def main() -> int:
             )
         )
 
-    if args.dedupe == "latest":
-        rows = dedupe_latest_rows(rows)
-
-    if not args.include_wins:
-        rows = [row for row in rows if row["status"] != "win"]
+    kept = dedupe_latest_rows(rows) if args.dedupe == "latest" else rows
+    superseded = superseded_invalid_rows(rows, kept)
+    rows = kept if args.include_wins else [row for row in kept if row["status"] not in NOT_LISTED_BY_DEFAULT]
 
     rows.sort(
         key=lambda row: (
@@ -784,10 +809,11 @@ def main() -> int:
         "near_tie_threshold": args.near_tie_threshold,
         "include_wins": args.include_wins,
         "dedupe": args.dedupe,
+        "max_markdown_rows": args.max_markdown_rows,
         "reports": report_paths,
     }
-    write_json(output_dir, metadata, rows)
-    write_markdown(output_dir, metadata, rows, args.max_markdown_rows)
+    write_json(output_dir, metadata, rows, superseded)
+    write_markdown(output_dir, metadata, rows, superseded)
 
     print(f"Wrote {output_dir / 'loss-ledger.json'}")
     print(f"Wrote {output_dir / 'loss-ledger.md'}")

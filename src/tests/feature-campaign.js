@@ -3,7 +3,7 @@ import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
 import { validContentCrs, validateFeatureResponse } from './feature-validation.js';
-import { isExplicitError, startsLikeExceptionReport } from './explicit-errors.js';
+import { bodyText, isExplicitError } from './explicit-errors.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
 // The v2 oracle can contain hundreds of thousands of vertices. Only materialize
@@ -31,6 +31,8 @@ const allowedEncodings = new Set(
     ? ['identity', '']
     : ['identity', '', ...compressionPolicy.split(',').map(s => s.trim()).filter(Boolean)]
 );
+// The first member of an answer. A GeoJSON answer names its type there, and the type must match too.
+const ANSWER_START = /^\{\s*(?:"type"\s*:\s*"[^"\\]*"|"(?!type")[^"\\]+"\s*:)/;
 const requireExactCount = config.require_exact_count !== false;
 const scenario = config.rate ? {
   executor: 'constant-arrival-rate', rate: config.rate, timeUnit: '1s',
@@ -79,14 +81,34 @@ function shouldFullValidate(iteration) {
   return (cycle + slot) % validationSampleRate === 0;
 }
 
-function query(request, fullValidate, expectedBytes) {
+function answerStart(body) {
+  const start = bodyText(body, 256).match(ANSWER_START);
+  return start ? start[0] : null;
+}
+
+// Only a sample of the responses is parsed. Every other response must have the size, the
+// first member and the closing brace of the answer that the preflight validated in full.
+function unsampledFailure(body, bytes, validated) {
+  if (bytes <= 0) return 'empty response body';
+  if (bytes < Math.max(validated.bytes * 0.9 - 64, validated.bytes * 0.5)) return 'truncated response body';
+  if (bodyText(body, validated.start.length) !== validated.start) return 'unexpected start of the response body';
+  return endsWithBrace(body) ? null : 'unfinished response body';
+}
+
+function endsWithBrace(body) {
+  const tail = typeof body === 'string' ? body.slice(-16) : bodyText(body.slice(-16), 16);
+  return /\}\s*$/.test(tail);
+}
+
+// validated describes the preflight answer. Without it, the response is validated in full.
+function query(request, validated) {
   const response = http.get(request.url, {headers: {'Accept': 'application/geo+json, application/json',
-    'Accept-Encoding': compressionPolicy}, timeout: '30s', responseType: fullValidate ? 'text' : 'binary', redirects: 0});
+    'Accept-Encoding': compressionPolicy}, timeout: '30s', responseType: validated ? 'binary' : 'text', redirects: 0});
   let failure = response.status !== 200 ? 'HTTP ' + response.status : null;
   const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
   if (!allowedEncodings.has(encoding)) failure = failure || 'unexpected compression';
   const contentType = headerValue(response.headers, 'Content-Type');
-  if ((config.protocol === 'ogc' || !fullValidate || contentType) && !isJsonContentType(contentType)) {
+  if ((config.protocol === 'ogc' || validated || contentType) && !isJsonContentType(contentType)) {
     failure = failure || 'unexpected content-type';
   }
   if (!failure && config.protocol === 'ogc') {
@@ -96,15 +118,13 @@ function query(request, fullValidate, expectedBytes) {
   }
   let payload;
   const bytes = responseByteLength(response);
-  if (!failure && fullValidate) {
+  if (!failure && !validated) {
     try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
     const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
     failure = failure || validateFeatureResponse(payload, expected, config.protocol, request.fields || config.fields,
       {outputCrs: request.output_crs, requireExactCount});
   } else if (!failure) {
-    if (bytes <= 0) failure = 'empty response body';
-    else if (expectedBytes > 0 && bytes < Math.max(2, Math.floor(expectedBytes * 0.9) - 64)) failure = 'truncated response body';
-    else if (startsLikeExceptionReport(response.body)) failure = 'exception report';
+    failure = unsampledFailure(response.body, bytes, validated);
   }
   return {response, failure, payload, bytes};
 }
@@ -119,10 +139,11 @@ function orderEvidence(request, payload) {
 }
 
 export function setup() {
-  const bytes = {};
+  const validated = {};
   const results = [...config.requests, ...(config.preflight_requests || [])].map(request => {
-    const result = query(request, true, 0);
-    bytes[request.id] = result.bytes;
+    const result = query(request);
+    validated[request.id] = {bytes: result.bytes, start: answerStart(result.response.body)};
+    if (!validated[request.id].start) result.failure = result.failure || 'no leading member to recognize later answers by';
     return {id: request.id, failure: result.failure,
       returned: result.payload && Array.isArray(result.payload.features) ? result.payload.features.length : undefined,
       expected: sharedExpected ? request.expected_count : request.expected && request.expected.features.length,
@@ -138,19 +159,17 @@ export function setup() {
   });
   console.log('PREFLIGHT ' + JSON.stringify(results));
   if (results.some(r => r.failure)) throw new Error('Corpus validation failed');
-  return {bytes};
+  return {validated};
 }
 
-export default function () {
-  const data = arguments[0];
+export default function (data) {
   const iteration = exec.scenario.iterationInTest;
   const request = requests[selected[iteration % selected.length]];
   const fullValidate = shouldFullValidate(iteration);
-  const expectedBytes = data && data.bytes ? (data.bytes[request.id] || 0) : 0;
   // Executor progress uses Go time.Since (monotonic), unlike JS wall time.
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate, expectedBytes);
+  const result = query(request, fullValidate ? null : data.validated[request.id]);
   const finish = exec.scenario.progress;
   const phase = finish < 1 ? config.phase : 'drain';
   const tags = {phase, request: request.id, valid: String(!result.failure)};

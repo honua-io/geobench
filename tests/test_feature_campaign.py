@@ -419,8 +419,9 @@ import assert from 'node:assert/strict';
 const validator = fs.readFileSync('src/tests/feature-validation.js');
 const validation = await import('data:text/javascript;base64,' + validator.toString('base64'));
 const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
- .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
- .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+ .replace(/^import .*;$/gm, '').replace('export default function (data)', 'function iterate(data)')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
+ + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const rows = [1,2,3].map(id=>({id,status:'s'+id,geometry:{type:'Point',coordinates:[id,id]}}));
 const request = {id:'bbox-small', url:'http://test', expected:{features:rows,matched:3}};
 const config = {scenario:request.id, requests:[request], fields:['status'], protocol:'gsr', duration:1,
@@ -429,7 +430,7 @@ let features, status = 200, preflight;
 class Metric {add() {}}
 const context = {...validation,exec:{},__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),
  Counter:Metric,Trend:Metric,console:{log(line){preflight=JSON.parse(line.slice('PREFLIGHT '.length))[0];},error(){}},
- http:{get:()=>({status,headers:{'Content-Type':'application/json'},body:'{}',json:()=>({features})})}};
+ http:{get:()=>({status,headers:{'Content-Type':'application/json'},body:'{"features":[]}',json:()=>({features})})}};
 vm.runInNewContext(source, context);
 const page = (...ids) => ids.map(id=>({attributes:{id,status:'s'+id},geometry:{x:id,y:id}}));
 features = page(1,2,3); context.setup();
@@ -489,7 +490,7 @@ import assert from 'node:assert/strict';
 const validator = fs.readFileSync('src/tests/feature-validation.js');
 const validation = await import('data:text/javascript;base64,' + validator.toString('base64'));
 const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
- .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
+ .replace(/^import .*;$/gm, '').replace('export default function (data)', 'function iterate(data)')
  .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
  + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const request = {id:'reproject-3857', url:'http://test', output_crs:'EPSG:3857', expected:{features:[],matched:0}};
@@ -509,7 +510,7 @@ class Metric {
 const exec = {scenario:{progress:0.5,iterationInTest:0}};
 const context = {...validation,exec,__ENV:{CAMPAIGN_INPUT:'input'},open:()=>JSON.stringify(config),
  Counter:Metric,Trend:Metric,console:{log(line){preflight=JSON.parse(line.slice('PREFLIGHT '.length))[0];},error(){}},
- http:{get:(_,opts)=>({status:200,headers,body:opts.responseType==='text'?body:new ArrayBuffer(body.length),
+ http:{get:(_,opts)=>({status:200,headers,body:opts.responseType==='text'?body:Uint8Array.from(Buffer.from(body)).buffer,
  json:()=>{assert.equal(opts.responseType,'text');return payload;}})}};
 vm.runInNewContext(source, context);
 const data = context.setup();
@@ -536,9 +537,9 @@ for (const [valid, cases] of [
 }
 headers = {...json,'Content-Crs':geographic};
 const defaultRequest = {...request,output_crs:undefined,bbox_crs:'EPSG:3857'};
-assert.equal(context.query(defaultRequest,true,0).failure, null);
+assert.equal(context.query(defaultRequest).failure, null);
 headers = {...json,'Content-Crs':mercator};
-assert.ok(context.query(defaultRequest,false,0).failure);
+assert.ok(context.query(defaultRequest,data.validated[request.id]).failure);
 '''], cwd=ROOT, check=True)
 
     def test_k6_completion_boundary_uses_executor_progress_not_wall_clock(self):
@@ -547,7 +548,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 let source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
- .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
+ .replace(/^import .*;$/gm, '').replace('export default function (data)', 'function iterate(data)')
  .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
 const records = [];
 const config = {scenario:'equality', requests:[{id:'equality',url:'http://test',expected:{features:[],matched:0}}],fields:[], protocol:'ogc', duration:1, phase:'measurement',vus:1};

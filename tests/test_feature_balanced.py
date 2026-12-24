@@ -370,11 +370,14 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
- .replace(/^import .*;$/gm, '').replace('export default function ()', 'function iterate()')
- .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+ .replace(/^import .*;$/gm, '').replace('export default function (data)', 'function iterate(data)')
+ .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
+ + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
 const config = JSON.parse(fs.readFileSync(0, 'utf8'));
 const exec = {scenario: {progress: 0, iterationInTest: 0}};
 const selected = [];
+const answer = '{"type":"FeatureCollection","features":[]}';
+const validated = Object.fromEntries(config.requests.map(r=>[r.id,{bytes:answer.length,start:'{"type":"FeatureCollection"'}]));
 class Metric {
   constructor(name) {this.name = name;}
   add(value, tags) {
@@ -382,16 +385,16 @@ class Metric {
   }
 }
 const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config),
-  Counter:Metric, Trend:Metric, validateFeatureResponse:()=>null, startsLikeExceptionReport:()=>false, console,
+  Counter:Metric, Trend:Metric, validateFeatureResponse:()=>null, Uint8Array, console,
   http:{get:(_url, opts)=>{
     if (opts.responseType === 'text') selected.push(exec.scenario.iterationInTest);
     exec.scenario.progress += 0.0001;
-    return {status:200,headers:{'Content-Type':'application/json'},body:'{}',json:()=>({})};
+    return {status:200,headers:{'Content-Type':'application/json'},body:answer,json:()=>({})};
   }}};
 vm.runInNewContext(source + ';this.iterate=iterate;', context);
 for (let i = 0; i < 1102; i++) {
   exec.scenario.iterationInTest = i;
-  context.iterate();
+  context.iterate({validated});
 }
 const mixed = config.scenario === 'mixed';
 const offset = config.mixed_validation_offset || 0;

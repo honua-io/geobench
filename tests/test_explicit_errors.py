@@ -12,12 +12,39 @@ HARNESS = r"""
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
-const source = ['explicit-errors', 'response-outcome'].map(name => fs.readFileSync('src/tests/' + name + '.js', 'utf8')
+const source = ['duration-helpers', 'explicit-errors', 'response-outcome'].map(name => fs.readFileSync('src/tests/' + name + '.js', 'utf8')
   .replace(/^import .*;$/gm, '').replaceAll('export function ', 'function ')).join('\n');
 const samples = {};
 function Metric(name) { this.add = value => { (samples[name] ??= []).push(value); }; }
-const context = {Counter: Metric, Rate: Metric, Trend: Metric, Uint8Array};
+const context = {Counter: Metric, Gauge: Metric, Rate: Metric, Trend: Metric, Uint8Array};
 vm.runInNewContext(source, context);
+"""
+
+CAMPAIGN = r"""
+const sources = ['explicit-errors', 'feature-campaign'].map(name => fs.readFileSync('src/tests/' + name + '.js', 'utf8').replace(/^import .*;$/gm, '')
+  .replace('export default function (data)', 'function iterate(data)').replaceAll(/export (function|const) /g, '$1 '));
+const config = {scenario: 'equality', requests: [{id: 'equality', url: 'http://test', expected: {features: []}}],
+  fields: [], protocol: 'ogc', duration: 1, phase: 'measurement', vus: 1};
+const reply = {status: 200, headers: {'Content-Type': 'application/json'}, timings: {duration: 1}, json: () => ({})};
+const loop = {Counter: Metric, Trend: Metric, Uint8Array, open: () => JSON.stringify(config), __ENV: {CAMPAIGN_INPUT: 'input'},
+  console: {error() {}, log() {}}, validateFeatureResponse: () => null,
+  exec: {scenario: {progress: 0.5, iterationInTest: 1}}, http: {get: () => reply}};
+vm.runInNewContext(sources.join('\n'), loop);
+const validate = answer => {
+  reply.body = answer;
+  return loop.setup();
+};
+// Returns the explicit error and wrong answer samples of one unsampled response.
+const outcome = (answer, text) => {
+  const {status} = reply;
+  reply.status = 200;
+  const data = validate(answer);
+  Object.keys(samples).forEach(name => delete samples[name]);
+  Object.assign(reply, {status, body: Uint8Array.from(Buffer.from(text)).buffer});
+  loop.iterate(data);
+  assert.equal(samples.feature_validated_full, undefined);
+  return [samples.feature_explicit_error, samples.feature_wrong_answer];
+};
 """
 
 TRANSPORT = {
@@ -82,7 +109,6 @@ for (const [expected, group] of [[true, cases.reports], [false, cases.answers]])
   for (const [name, text] of Object.entries(group)) {
     for (const body of bodies(text)) {
       assert.equal(context.isExplicitError({status: 200, error_code: 0, body}), expected, name);
-      if (expected) assert.equal(context.startsLikeExceptionReport(body), true, name);
     }
   }
 }
@@ -93,42 +119,47 @@ assert.equal(context.isExplicitError({status: 200, body: long}), false);
     def test_a_body_that_cannot_be_decompressed_is_a_wrong_answer(self):
         run_node("assert.equal(context.isExplicitError({status: 0, error_code: 1701, body: null}), false);", {})
 
-    def test_the_start_of_a_normal_answer_is_not_mistaken_for_a_report(self):
-        run_node(r"""
-for (const text of ['{"type":"FeatureCollection","features":[]}', '{ "type" : "FeatureCollection"}',
-    '{"displayFieldName":"","features":[]}', '{"objectIdFieldName":"id"}']) {
-  assert.equal(context.startsLikeExceptionReport(text), false, text);
+    def test_an_unsampled_response_must_start_and_end_like_the_validated_answer(self):
+        run_node(CAMPAIGN + r"""
+const collection = '{"type":"FeatureCollection","features":[' + '{},'.repeat(100) + '{}]}';
+const page = '{"objectIdFieldName":"id","features":[' + '{},'.repeat(100) + '{}]}';
+const small = '{"type":"FeatureCollection","features":[]}';
+const padded = text => text + ' '.repeat(300);
+const valid = [[0], undefined], explicit = [[1], undefined], wrong = [[0], [1]];
+for (const [answer, text, expected] of [
+  [small, small, valid], [collection, collection, valid], [page, page, valid],
+  [page, page.replace('"id"', '"objectid"'), valid],
+  ...[small, collection, page].flatMap(answer => [
+    [answer, padded('{"code":"NoApplicableCode","description":"busy"}'), explicit],
+    [answer, padded('{"error":{"code":500,"message":"busy"}}'), explicit],
+    [answer, padded('{"\\u0065rror":{"code":500,"message":"busy"}}'), explicit],
+    [answer, padded('<ExceptionReport><Exception/></ExceptionReport>'), explicit],
+    ...['Internal Server Error', '{}', '{"traceId":"a","title":"Busy","status":500}', '{"timestamp":1,"error":{"code":500}}',
+      '{"message":"busy","code":500}', '[{"code":500}]', '{"success":false,"error":"busy"}', '{"type":"Feature"}',
+      '{"error":{"code":500,"message":"busy"},"count":17}'].map(text => [answer, padded(text), wrong]),
+    [answer, ' '.repeat(300) + answer, wrong], [answer, '\ufeff' + answer, wrong],
+    [answer, answer.slice(0, -1), wrong], [answer, answer.slice(0, 28), wrong],
+  ]),
+]) {
+  assert.deepEqual(outcome(answer, text), expected, JSON.stringify([answer.slice(0, 40), text.slice(0, 60)]));
 }
+reply.status = 500;
+assert.deepEqual(outcome(small, small), explicit);
 """, {})
 
-    def test_an_unsampled_exception_document_is_an_explicit_error(self):
-        run_node(r"""
-const sources = ['explicit-errors', 'feature-campaign'].map(name => fs.readFileSync('src/tests/' + name + '.js', 'utf8').replace(/^import .*;$/gm, '')
-  .replace('export default function ()', 'function iterate()').replaceAll(/export (function|const) /g, '$1 '));
-const config = {scenario: 'equality', requests: [{id: 'equality', url: 'http://test', expected: {features: []}}],
-  fields: [], protocol: 'ogc', duration: 1, phase: 'measurement', vus: 1};
-const page = {status: 200, headers: {'Content-Type': 'application/json'}, timings: {duration: 1}};
-const loop = {Counter: Metric, Trend: Metric, Uint8Array, open: () => JSON.stringify(config), __ENV: {CAMPAIGN_INPUT: 'input'}, console: {error() {}},
-  exec: {scenario: {progress: 0.5, iterationInTest: 1}}, http: {get: () => page}};
-vm.runInNewContext(sources.join('\n'), loop);
-for (const [text, explicit, wrong] of [
-  ['{"type":"FeatureCollection","features":[]}', [0], undefined],
-  ['{"code":"NoApplicableCode","description":"busy"}', [1], undefined],
-  ['{"error":{"code":500,"message":"busy"}}', [1], undefined],
-  ['{"error":{"code":500,"message":"busy"},"count":17}', [0], [1]],
-]) {
-  Object.keys(samples).forEach(name => delete samples[name]);
-  page.body = Uint8Array.from(Buffer.from(text)).buffer;
-  loop.iterate({bytes: {equality: 10}});
-  assert.equal(samples.feature_validated_full, undefined);
-  assert.deepEqual([samples.feature_explicit_error, samples.feature_wrong_answer], [explicit, wrong], text);
-}
+    def test_a_preflight_answer_without_a_leading_member_stops_the_campaign(self):
+        run_node(CAMPAIGN + r"""
+for (const text of ['[]', ' ', '{}', '<a/>']) assert.throws(() => validate(text), /Corpus validation failed/);
 """, {})
+
+    def test_a_request_never_follows_a_redirect(self):
+        run_node("assert.equal(context.startRequest({}).redirects, 0);", {})
 
     def test_a_request_is_counted_when_it_starts_and_times_out_before_the_drain_ends(self):
         run_node(r"""
 const plain = value => JSON.parse(JSON.stringify(value));
 assert.deepEqual(plain(context.startRequest({redirects: 0})), {timeout: '25s', redirects: 0});
+assert.deepEqual(samples.request_timeout_ms, [25000]);
 assert.equal(context.startRequest({timeout: '50s'}).timeout, '50s');
 assert.deepEqual(samples.requests_started, [1, 1]);
 const drain = fs.readFileSync('src/tests/duration-helpers.js', 'utf8').match(/drainSeconds = (\d+)/);

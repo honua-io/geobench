@@ -87,6 +87,8 @@ export function buildApplyEditsPayload(seq, objectId) {
   };
 }
 
+// A write cycle sends up to three requests, and each can take the whole 25-second timeout.
+var WRITE_CYCLE_DRAIN = "80s";
 var warmupSeconds = durationToSeconds(warmupDuration);
 
 export var options = {
@@ -111,6 +113,7 @@ export var options = {
       executor: "constant-vus",
       vus: writerVus,
       duration: scenarioDuration,
+      gracefulStop: WRITE_CYCLE_DRAIN,
       exec: "runWriter",
       tags: { workload: "write", query_type: "write", write_protocol: writeProtocol },
       startTime: String(warmupSeconds) + "s",

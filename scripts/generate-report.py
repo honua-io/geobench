@@ -25,18 +25,22 @@ from benchmark_config import (
     omitted_totals,
     supports_test,
 )
-from error_bound import QUANTILES, error_bound
-from error_budget import combine_counts
+from error_bound import BOUNDED_METRICS, error_bound
+from error_budget import combine_counts, error_counts
 from error_disclosure import (
     counts_by_run,
     disclosure_lines,
     invalid_rows,
+    metric_cells,
     take_failed_cells,
 )
+from error_record import unsupported_cells
 from k6_results import (
     classifies_errors,
+    client_pool_suffix,
     exit_status,
     integrity_failures,
+    longest_request,
     measured_error_counts,
     rate_value,
     scored_successes,
@@ -437,10 +441,20 @@ def successful_metrics(metrics, tags, seconds):
     rate = requests["rate"] * succeeded / requests["count"] if requests.get("rate") is not None else None
     latency = metric_for_tags(metrics, "successful_duration", tags)
     parsed = metrics_from_summary(latency, {"count": succeeded, "rate": rate}, seconds) or {}
-    if counts["errors"] and parsed:
-        longest = metric_for_tags(metrics, "http_req_duration", tags)["max"]
-        parsed["error_bound"] = error_bound(parsed, counts, {"mean": latency["avg"], "longest": longest})
-    return {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
+    row = {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
+    return {**row, **charged_errors(row, metrics, tags)} if parsed else row
+
+
+def charged_errors(row, metrics, tags):
+    """Bound a row by every error of its clients. A cheap error in one workload of a level leaves time for the others."""
+    pool = client_pool_suffix(metrics, tags)
+    pool_counts = measured_error_counts(metrics, pool)
+    disclosed = {"level_errors": pool_counts} if "workload" in tags else {}
+    if not pool_counts["errors"]:
+        return disclosed
+    successes, errors = row["explicit_errors"]["requests"] - row["explicit_errors"]["errors"], pool_counts["errors"]
+    observed = {"mean": metric_for_tags(metrics, "successful_duration", tags)["avg"], "longest": longest_request(metrics, pool)}
+    return {**disclosed, "error_bound": error_bound(row, error_counts(errors, successes + errors), observed)}
 
 
 def parse_metric_name(metric_name):
@@ -762,6 +776,20 @@ def parse_result_file(filepath, test, run_metadata=None):
     return {}, None
 
 
+def aggregate_errors(runs):
+    """Total the explicit errors of a row over its runs and take the median of its bounded scores."""
+    found = {}
+    if counts := counts_by_run(runs):
+        found.update(explicit_errors=combine_counts(counts.values()), explicit_errors_by_run=counts)
+        found["error_rate_pct"] = round(100 * found["explicit_errors"]["rate"], 4)
+    if level := counts_by_run(runs, "level_errors"):
+        found.update(level_errors=combine_counts(level.values()), level_errors_by_run=level)
+    if any("error_bound" in metrics for metrics in runs.values()):
+        found["error_bound"] = {key: round(statistics.median(m.get("error_bound", m)[key] for m in runs.values()), 4)
+                                for key in BOUNDED_METRICS}
+    return found
+
+
 def aggregate_runs(raw):
     aggregated = {}
 
@@ -778,13 +806,7 @@ def aggregate_runs(raw):
                     values = [m[key] for m in run_metrics if m.get(key) is not None]
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
-                if counts := counts_by_run(runs):
-                    scenario_metrics.update(explicit_errors=combine_counts(counts.values()), explicit_errors_by_run=counts)
-                    scenario_metrics["error_rate_pct"] = round(100 * scenario_metrics["explicit_errors"]["rate"], 4)
-                if any("error_bound" in m for m in run_metrics):
-                    scenario_metrics["error_bound"] = {
-                        key: round(statistics.median(m.get("error_bound", m)[key] for m in run_metrics), 4)
-                        for key in ("rps", *QUANTILES)}
+                scenario_metrics.update(aggregate_errors(runs))
 
                 if test in RASTER_TRACKS:
                     for key in RASTER_METRICS:
@@ -881,18 +903,19 @@ def add_scenario_section(lines, aggregated, servers, test, heading, first_column
             labels.extend((key, label) for key, label in RASTER_METRICS.items()
                           if any(key in aggregated.get(s, {}).get(test, {}).get(scenario, {}) for s in servers))
         for metric, metric_label in labels:
-            row = [definition["label"] if metric == "rps" else "", metric_label]
-            for server in servers:
-                row.append(
-                    aggregated.get(server, {})
-                    .get(test, {})
-                    .get(scenario, {})
-                    .get(metric)
-                )
-            rows.append(row)
+            cells = {server: aggregated.get(server, {}).get(test, {}).get(scenario, {}) for server in servers}
+            rows.append([definition["label"] if metric == "rps" else "", metric_label, *metric_cells(cells, metric)])
 
     lines.append(format_table(headers, rows))
     lines.append("")
+
+
+def with_failed_cells(aggregated, failed_cells):
+    """Return the scored rows with each failed cell in its place, for display only."""
+    shown = {server: {test: dict(rows) for test, rows in tests.items()} for server, tests in aggregated.items()}
+    for cell in failed_cells:
+        shown.setdefault(cell["server"], {}).setdefault(cell["test"], {})[cell["scenario"]] = cell
+    return shown
 
 
 def has_concurrent_workload_data(aggregated, servers):
@@ -969,14 +992,8 @@ def add_concurrent_workload_section(lines, aggregated, servers, run_metadata):
                     workload_weight if metric == "rps" else "",
                     metric_label,
                 ]
-                for server in servers:
-                    row.append(
-                        aggregated.get(server, {})
-                        .get("concurrent", {})
-                        .get(scenario, {})
-                        .get(metric)
-                    )
-                rows.append(row)
+                cells = {server: aggregated.get(server, {}).get("concurrent", {}).get(scenario, {}) for server in servers}
+                rows.append([*row, *metric_cells(cells, metric)])
 
     if rows:
         lines.append(format_table(headers, rows))
@@ -1353,6 +1370,9 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         if problem:
             invalid_runs["honua-table-total-reuse"] = [problem]
 
+    unsupported = unsupported_cells(report_metadata)
+    shown = with_failed_cells(aggregated, failed_cells)
+
     lines = []
     lines.append("# GeoBench Results")
     lines.append("")
@@ -1379,7 +1399,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         rendered_group = False
         for test in tests:
             has_scenario_data = any(
-                aggregated.get(server, {}).get(test) for server in servers
+                shown.get(server, {}).get(test) for server in servers
             )
             has_overall_data = any(
                 aggregated_overall.get(server, {}).get(test) for server in servers
@@ -1396,9 +1416,9 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             heading = TEST_DEFINITIONS[test]["heading"]
             first_column = TEST_DEFINITIONS[test]["first_column"]
             if has_scenario_data:
-                add_scenario_section(lines, aggregated, servers, test, heading, first_column)
+                add_scenario_section(lines, shown, servers, test, heading, first_column)
                 if test == "concurrent":
-                    add_concurrent_workload_section(lines, aggregated, servers, report_metadata)
+                    add_concurrent_workload_section(lines, shown, servers, report_metadata)
             else:
                 add_overall_section(lines, aggregated_overall, servers, test, heading)
 
@@ -1452,6 +1472,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "k6_exit_status": k6_exit_status,
                 "failed_cells": failed_cells,
                 "invalid_rows": invalid_rows(aggregated, failed_cells),
+                "unsupported_cells": unsupported,
                 "raster_delivery": raster_delivery,
                 "run_metadata": report_metadata,
                 "cache_tiers": {

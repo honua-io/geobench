@@ -422,7 +422,7 @@ class MatrixTest(unittest.TestCase):
         name = "benchmark-concurrent"
         runs = [(order, {name: [f"{i}a", f"{i}b"]}) for i, order in enumerate(self.jobs[name]["orders"])]
         with patch.object(suite, "benchmark", side_effect=runs):
-            self.assertEqual(suite.benchmark_series(range(5), self.jobs), ({name}, {}))
+            self.assertEqual(suite.benchmark_series(range(5), self.jobs), ({name}, {}, {}))
         for invalid in (runs[:4], [runs[1], runs[0], *runs[2:]], [*runs[:4], runs[0]]):
             with patch.object(suite, "benchmark", side_effect=invalid), self.assertRaises(ValueError):
                 suite.benchmark_series(range(len(invalid)), self.jobs)
@@ -432,15 +432,15 @@ class MatrixTest(unittest.TestCase):
         blank = suite.point_map_evidence.PixelEvidence(True, 0, 0)
         drawn = suite.point_map_evidence.PixelEvidence(True, 1, 1)
 
-        def replay(i, jobs, *, map_samples):
-            map_samples[job] = {
+        def replay(i, jobs, *, findings):
+            findings.map_samples[job] = {
                 "honua": {"like": {0: blank}, "range": {0: drawn}},
                 "geoserver": {"like": {0: drawn if i in (1, 4) else blank}, "range": {0: drawn}},
             }
             return jobs[job]["orders"][i], {job: [f"{i}a", f"{i}b"]}
 
         with patch.object(suite, "benchmark", side_effect=replay):
-            measured, withheld = suite.benchmark_series(range(5), self.jobs)
+            measured, withheld, _ = suite.benchmark_series(range(5), self.jobs)
         self.assertEqual(measured, {job})
         self.assertEqual(list(withheld), [f"{job}/like"])
         self.assertEqual([reason.split(":")[0] for reason in withheld[f"{job}/like"]], ["pair 2", "pair 5"])
@@ -1101,7 +1101,7 @@ class MatrixTest(unittest.TestCase):
                                             side_effect=lambda p, jobs, *, measurements: (p.name, {})))
             map_failures = {}
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
-                                             ({p.name for p in dirs}, map_failures)))
+                                             ({p.name for p in dirs}, map_failures, {})))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             stack.enter_context(patch.object(suite, "recorded_tile_tiers", return_value={"wmts": {"honua": "x"}}))

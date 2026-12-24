@@ -8,12 +8,8 @@ the failed cell are invalid.
 from collections import Counter, defaultdict
 from itertools import combinations
 
-from error_budget import (
-    budget_failure,
-    combine_counts,
-    describe_counts,
-    is_error_counts,
-)
+from error_bound import BOUNDED_METRICS, NEAR_TIE_THRESHOLD, lead_survives, leads
+from error_budget import budget_failure, combine_counts, describe_counts, percent
 
 WORKLOAD_PREFIX = "workload:"
 
@@ -35,8 +31,8 @@ def _over_budget(tests):
     return reasons
 
 
-def counts_by_run(runs):
-    return {run: metrics["explicit_errors"] for run, metrics in sorted(runs.items()) if "explicit_errors" in metrics}
+def counts_by_run(runs, key="explicit_errors"):
+    return {run: metrics[key] for run, metrics in sorted(runs.items()) if key in metrics}
 
 
 def take_failed_cells(runs_by_server):
@@ -93,7 +89,36 @@ def describe_servers(counts):
     return "; ".join(f"{server} {describe_counts(value)}" for server, value in counts.items() if value["errors"])
 
 
-def _scored_cells(results):
+def failed_with_level(cell):
+    """Return whether a workload failed only because its concurrency level did."""
+    return not any(map(budget_failure, cell["explicit_errors_by_run"].values()))
+
+
+def metric_cells(rows, metric):
+    """Return the text of one metric for each server. rows holds the scored, failed or empty cell of each server."""
+    return [_metric_cell(rows, server, metric) for server in rows]
+
+
+def _metric_cell(rows, server, metric):
+    row = rows[server]
+    if row.get("status") == "failed":
+        counts = row["explicit_errors"]
+        return "failed with its level" if failed_with_level(row) else (
+            f"failed ({counts['errors']:,} of {counts['requests']:,}, {percent(counts['rate'])})")
+    withheld = [other for other in rows if other != server and lead_within_error_bound(metric, row, rows[other])]
+    if not withheld:
+        return row.get(metric)
+    return f"{row[metric]} (bounded {row['error_bound'][metric]:.1f}, no lead over {', '.join(withheld)})"
+
+
+def lead_within_error_bound(metric, row, other):
+    """Return whether a row leads the other one only until its clients' explicit errors are charged."""
+    values = row.get(metric), other.get(metric)
+    return (metric in row.get("error_bound", {}) and None not in values and leads(metric, values, NEAR_TIE_THRESHOLD)
+            and not lead_survives(metric, (row["error_bound"][metric], other[metric])))
+
+
+def scored_cells(results):
     for server, tests in results.items():
         for test, scenarios in tests.items():
             for scenario, metrics in scenarios.items():
@@ -101,11 +126,22 @@ def _scored_cells(results):
 
 
 def _errors_of_scored_rows(results):
-    rows = defaultdict(dict)
-    for server, test, scenario, metrics in _scored_cells(results):
-        if metrics.get("explicit_errors", {}).get("errors"):
-            rows[f"{test}/{scenario}"][server] = metrics["explicit_errors"]
-    return [f"- `{name}`: {describe_servers(counts)}" for name, counts in sorted(rows.items())]
+    """List the errors of each scored row, those of its whole level, and the scores that remain after charging them."""
+    rows = defaultdict(list)
+    for server, test, scenario, metrics in scored_cells(results):
+        level = metrics.get("level_errors", {})
+        if metrics.get("explicit_errors", {}).get("errors") or level.get("errors"):
+            rows[f"{test}/{scenario}"].append(
+                f"{server} {describe_counts(metrics['explicit_errors'])}"
+                + (f", its whole level {describe_counts(level)}" if level else "") + _describe_bound(metrics))
+    return [f"- `{name}`: {'; '.join(servers)}" for name, servers in sorted(rows.items())]
+
+
+def _describe_bound(metrics):
+    if "error_bound" not in metrics:
+        return ""
+    return " (bounded to " + ", ".join(
+        f"{metrics['error_bound'][name]:.1f} {'req/s' if name == 'rps' else name + ' ms'}" for name in BOUNDED_METRICS) + ")"
 
 
 def disclosure_lines(results, failed_cells):
@@ -119,41 +155,7 @@ def disclosure_lines(results, failed_cells):
                   for cell in failed_cells] + [""]
     if disclosed := _errors_of_scored_rows(results):
         lines += ["## Explicit Errors in Scored Rows", "",
-                  "Throughput and latency count successful requests only. Counts are totals over all runs.", "", *disclosed, ""]
+                  ("Throughput and latency count successful requests only. Counts are totals over all runs. The bounded values "
+                  "charge each error the longest latency of the clients behind the row. A lead that does not survive "
+                  "them is marked in the tables and has no winner."), "", *disclosed, ""]
     return lines
-
-
-def _cell_problem(cell, runs):
-    """Return why the counts of a cell cannot support its status, or None."""
-    counts, by_run = cell.get("explicit_errors"), cell.get("explicit_errors_by_run")
-    if not is_error_counts(counts):
-        return "no explicit error counts"
-    if not isinstance(by_run, dict) or set(by_run) != runs or not all(map(is_error_counts, by_run.values())):
-        return "no explicit error counts for every run"
-    if combine_counts(by_run.values()) != counts:
-        return "explicit error counts that differ from its runs"
-    return None
-
-
-def require_error_record(report, source):
-    """Refuse a report whose scored rows, failed cells and verdicts do not follow from its counts and exit codes."""
-    results, failed, exits = (report.get(key) for key in ("results", "failed_cells", "k6_exit_status"))
-    if not isinstance(failed, list) or not isinstance(exits, dict) or "invalid_rows" not in report:
-        raise ValueError(f"{source} does not list its failed cells, invalid rows and k6 exit codes")
-    runs = {f"run{number}" for number in range(1, (report.get("runs") or 0) + 1)}
-    scored = list(_scored_cells(results))
-    problems = []
-    for server, test, scenario, cell in [*scored, *((c["server"], c["test"], c["scenario"], c) for c in failed)]:
-        problem = _cell_problem(cell, runs)
-        if not problem and any(exits.get(f"{server}-{test}-{run}.json") != 0 for run in runs):
-            problem = "no successful k6 exit for every run"
-        if problem:
-            problems.append(f"{problem} for {server}/{test}/{scenario}")
-    if problems:
-        raise ValueError(f"{source} has {', '.join(problems)}")
-    over = [f"{server}/{test}/{scenario}" for server, test, scenario, cell in scored
-            if any(map(budget_failure, cell["explicit_errors_by_run"].values()))]
-    if over:
-        raise ValueError(f"{source} scores rows over the explicit error budget: {', '.join(over)}")
-    if report["invalid_rows"] != invalid_rows(results, failed):
-        raise ValueError(f"{source} lists invalid rows that differ from its failed cells")

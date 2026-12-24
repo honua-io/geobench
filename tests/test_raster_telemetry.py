@@ -98,7 +98,7 @@ for (const [track, format] of [["wcs", "tiff"], ["cog-export", "geotiff"], ["cog
     const ctx = vm.createContext({
       __ENV: {SERVER: server, WCS_SCENARIOS: "small,large", COG_EXPORT_SCENARIOS: "small,large", COG_EXPORT_FORMAT: format,
               WCS_WARMUP: "8s", COG_EXPORT_WARMUP: "8s", WCS_DURATION: "15s", COG_EXPORT_DURATION: "15s"},
-      ArrayBuffer, Uint8Array, DataView, Counter: Metric, Rate: Metric, Trend: Metric,
+      ArrayBuffer, Uint8Array, DataView, Counter: Metric, Gauge: Metric, Rate: Metric, Trend: Metric,
       crypto: {sha256: (body, encoding) => createHash("sha256").update(Buffer.from(body)).digest(encoding)},
       sleep: seconds => yields.push([seconds, samples.errors.length, samples.raster_drain.length]),
       execution, console: {warn: text => warnings.push(JSON.parse(text))},

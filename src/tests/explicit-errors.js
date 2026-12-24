@@ -6,7 +6,6 @@ var MAX_REPORT_CHARACTERS = 65536;
 var DECOMPRESSION_FAILED = 1701;
 var XML_PROLOG = /^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/;
 var XML_REPORT_ROOT = /^<((?:[\w.-]+:)?(?:ServiceExceptionReport|ExceptionReport))[\s>]/;
-var FIRST_MEMBER = /^\{\s*"([^"]*)"\s*:\s*(?:"([^"]*)")?/;
 
 function isText(value) {
   return typeof value === "string" && value.length > 0;
@@ -45,9 +44,8 @@ var JSON_REPORTS = [
     },
   },
 ];
-var REPORT_MEMBERS = [].concat.apply([], JSON_REPORTS.map(function (shape) { return shape.members; }));
 
-function decode(body, limit) {
+export function bodyText(body, limit) {
   if (typeof body === "string") return body.slice(0, limit);
   if (!body || !(body.byteLength > 0)) return "";
   var characters = [];
@@ -84,17 +82,8 @@ function isXmlReport(text) {
 
 export function isExceptionReport(body) {
   if (!body || (body.length || body.byteLength) > MAX_REPORT_CHARACTERS) return false;
-  var text = withoutByteOrderMark(decode(body, MAX_REPORT_CHARACTERS));
+  var text = withoutByteOrderMark(bodyText(body, MAX_REPORT_CHARACTERS));
   return text[0] === "{" ? isJsonReport(text) : isXmlReport(text);
-}
-
-// Reads only the start of a body, so every response can be checked under load.
-// Any exception report starts with one of the report members or with markup.
-export function startsLikeExceptionReport(body) {
-  var text = withoutByteOrderMark(decode(body, 256));
-  var first = text.match(FIRST_MEMBER);
-  if (!first) return text[0] === "<";
-  return REPORT_MEMBERS.indexOf(first[1]) >= 0 && !(first[1] === "type" && first[2] === "FeatureCollection");
 }
 
 // k6 sets error_code when a transfer fails, also after a 200 status line. A body

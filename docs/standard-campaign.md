@@ -445,6 +445,9 @@ Each scenario's throughput is the count of its tagged requests divided by
 the scheduled measurement duration. Warm-up requests and the time reserved
 for draining are excluded from that calculation. Requests started in the
 measurement window can finish during the drain and still count. Each request
-times out after 25 seconds, before the drain ends. Earlier pilot attempts
+times out after 25 seconds, before the drain ends, and then counts as an explicit
+error for whichever server it happens to. The writers of `mixed-read-write` send up to
+three requests in sequence and get a drain of 80 seconds. Counting responses that end in
+the drain favors the slower server by about its latency divided by the window. Earlier pilot attempts
 allowed overlapping windows. Their artifacts are retained separately and
 excluded from the comparison.

@@ -44,6 +44,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE
 from k6_results import classifies_errors, file_failures, rate_value
 
 # Metrics extracted per test (result file).  Keys match k6 summary JSON fields.
@@ -170,6 +171,7 @@ def save_baseline(
 
     baseline = {
         "valid": True,
+        BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE,
         "server": server,
         "release_tag": release_tag,
         "measured_at": datetime.now(UTC).isoformat(),
@@ -181,6 +183,14 @@ def save_baseline(
     with output.open("w") as f:
         json.dump(baseline, f, indent=2)
     print(f"Baseline saved to {output}")
+
+
+def usable_baseline(baseline: dict) -> bool:
+    """A baseline saved under the current budget has had each row checked against it. An older one must have no failed request."""
+    budgeted = baseline.get(BUDGET_KEY) == MAX_EXPLICIT_ERROR_RATE
+    rates = [values.get(key) for values in baseline.get("metrics", {}).values() for key in ("errors.rate", "http_req_failed.rate")]
+    return baseline.get("valid") is not False and all(
+        rate is not None and (rate == 0 or budgeted) for rate in rates)
 
 
 def validate_results_complete(
@@ -268,12 +278,12 @@ def check_regression(
                 continue
 
             if direction == "lower_is_better":
-                # Regression: current is too much higher than baseline.
-                if base_val > 1e-9:
+                # Regression: current is too much higher than baseline. The error budget
+                # already limits each row, so a change of a tiny error rate is absolute.
+                if base_val > 1e-9 and baseline_key not in ERROR_METRICS:
                     ratio = (current - base_val) / base_val
                 else:
-                    # baseline is zero; any current value > 0 is a regression.
-                    ratio = current
+                    ratio = current - base_val
                 if ratio > threshold:
                     pct = round(ratio * 100, 1)
                     regressions.append(
@@ -419,16 +429,12 @@ def main() -> int:
 
     print(f"Loading baseline from {args.baseline}")
     baseline = load_baseline(args.baseline)
-    if baseline.get("valid") is False or any(
-        values.get(key, 1) != 0
-        for values in baseline.get("metrics", {}).values()
-        for key in ("errors.rate", "http_req_failed.rate")
-    ):
+    if not usable_baseline(baseline):
         if args.allow_invalid_baseline:
             print("NOTICE: stored baseline is invalid; new evidence passed validation. "
                   "Explicit baseline replacement requested, so no relative comparison was made.")
             return 0
-        print("FAILED — stored baseline contains failed requests; establish a valid baseline.")
+        print("FAILED — stored baseline is invalid or contains failed requests outside the current error budget; establish a valid baseline.")
         return 1
 
     print(f"Checking {args.server} results in {results_dir} (threshold={args.threshold*100:.0f}%)...")

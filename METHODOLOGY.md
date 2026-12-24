@@ -312,8 +312,28 @@ An exception report sent with a 2xx status is recognized by its complete shape:
 
 A JSON report has no other member. An XML report is the root element and ends the document. A body
 that also carries features, IDs, a count or any other member claims success, so it is a wrong answer.
-When the class is unclear, the response is a wrong answer. Feature campaigns validate one response in
-100 in full. They check every other response for the start of an exception report as well.
+When the class is unclear, the response is a wrong answer. Standard tracks check every response in full.
+
+**Feature campaigns validate one response in 100 in full.** Before each phase, the preflight validates the
+answer to every request in full and records its size and its start: the opening brace and the name of the
+first member, with the value if that member is `type`. Every other response is compared with the record of
+its own request:
+
+- Checked on every response: status, content encoding, content type, `Content-Crs` if present, at least 90% of
+  the recorded size less 64 bytes and never under half of it, a byte-for-byte equal start, and a closing brace
+  at the end.
+- Not checked on these responses: whether the JSON parses, and every value after the first member, such as
+  features, IDs, order, geometry and counts. An answer of the right size and form with wrong contents is
+  found only by the full sample.
+
+A response that fails one of these checks is classified in full by the rules above: an explicit error if it is
+a complete exception report, otherwise a wrong answer. WMS campaigns compare every map with the digest of its
+validated preflight image and check every feature lookup in full.
+
+A redirect is an explicit error, because no client follows one. A request to a standard track other than
+raster that takes more than 25 seconds is an explicit error for whichever server it happens to. The timeout ends
+every request before the 30-second drain does. Raster tracks use their configured timeout, and feature
+campaigns use 30 seconds with a 35-second drain.
 
 The budget is `MAX_EXPLICIT_ERROR_RATE` in `scripts/error_budget.py`. It is the same number for every
 server, track and client count, with no override.
@@ -324,11 +344,16 @@ server, track and client count, with no override.
   counts toward the budget if its request started in the measurement. Explicit errors during warmup do not.
   The later requests of a write sequence belong to the window of its first request.
 - A row within the budget is scored on its successes. Reports, the loss ledger and publications show the
-  count, the requests and the rate for each server when any server had an explicit error.
+  count, the requests and the rate for each server when any server had an explicit error. The report also
+  lists the bounded values described below.
 - A server over the budget fails its own cell, which keeps its error count, requests and rate. The other
   servers keep their measurements. Each comparison with the failed cell is `invalid` and names the
   `responsible` server, or both. It never counts as a lead. A third server has no effect on the
   comparison between the other two.
+- A report accounts for every scheduled row of every server as scored, failed or unsupported with a reason. The
+  ledger and publication recompute the failures from the counts of each run and refuse a report with a gap.
+- A rerun does not erase a failure. `--dedupe latest` scores the newest report and lists the older failures
+  under `superseded_invalid_rows`, counted by responsible server.
 - Every summary shows the number of invalid rows by responsible server beside the wins and losses, so
   a server cannot hide a loss by failing.
 - The semantic checks before the load tolerate no failure of any kind.
@@ -339,18 +364,26 @@ successes arrive at about `(1 - f) / (1 - f + f × r)` of the rate without error
 long as a success costs its full share, and an instant refusal costs almost nothing. If the refused
 requests would have been the slowest ones, or if refusing them relieves the server, the rate and the
 percentiles of the successes even improve. Every row with explicit errors therefore has an `error_bound`
-(`scripts/error_bound.py`), which charges each error the longest latency observed in the row:
+(`scripts/error_bound.py`), which charges each error the longest latency observed in the row. A request that
+never completed counts as long as its timeout. The workloads of one `concurrent` level share a pool of clients,
+so an error in one leaves time for the others. Each workload row is therefore charged with all errors of its
+level and the longest latency of the level, and lists them as `level_errors`. The requests of a `mixed`
+feature scenario form a single row, and the readers and writers of `mixed-read-write` have separate clients.
 
 - Rate: multiplied by `successful time / (successful time + errors × longest latency)`.
 - Percentiles: recomputed with each error as a response of the longest latency. Feature campaigns use
   the samples. Standard tracks interpolate between the exported percentiles, which is an estimate.
 
-If the leading server had errors and its bounded value no longer beats the plain value of the other
-server, the lead is withheld as `within-error-bound`. The rule is the same for every server.
+If the clients of the leading server had errors and its bounded value no longer beats the plain value of the
+other server by more than the 2% near-tie threshold, the lead is withheld as `within-error-bound`. The rule is
+the same for every server. The tables of `report.md` mark such a value, and print `failed` with the count and
+rate in a failed cell.
 
 Throughput is a count divided by the scheduled window. Standard tracks other than raster count each
 success that started in the window. Raster tracks and feature campaigns count successes that also ended
-in it. Both servers always follow the same rule in a row.
+in it. Both servers always follow the same rule in a row. Counting successes that end in the drain favors the
+slower server: each client can add one response after the window, which raises the rate by up to about its
+latency divided by the window. At 1 second per response and a 120-second window that is about 0.8%.
 
 k6 must exit with code 0. Code 99 means a wrong answer or a data leak, and any other code means that the
 run was cut short. The runner stores the code beside each summary in `k6-status/`. Resume, the report
@@ -359,9 +392,12 @@ and publication refuse a result without it.
 A wrong answer invalidates the whole run or campaign attempt. Missing or inconsistent error
 counts do the same. Some paths are stricter. A feature campaign window rejects a request that
 never completed. Paired GeoTIFF campaigns and the full-suite tile replay withhold the product or reject the
-evidence for any failed request. The full suite also rejects a standard-track run with any failed cell,
-because its plan requires every row of a track. In a single run of `run-benchmark.sh` the other rows
-stand. Evidence from before this rule has no error classes and keeps its zero tolerance on replay. It cannot
+evidence for any failed request. The full suite keeps a standard-track run with a failed cell. One failed run
+of the five withholds that comparison, names the `responsible` server and keeps the median of the other server.
+The paired map and tile checks need every sampled response, and the tile replay needs every response. If
+explicit errors leave a hole there, the suite records all rows of the track as `invalid` with the server that
+had the errors. A calibration trial over the budget is recorded with its server and withholds the tracks that
+depend on it. Evidence from before this rule has no error classes and keeps its zero tolerance on replay. It cannot
 be published, and neither can evidence that was scored under another budget.
 
 Honua application rate limiting is disabled in the isolated capacity benchmark. It is disclosed

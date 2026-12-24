@@ -14,9 +14,19 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import table_total_evidence
-from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, budget_failure, error_counts
-from error_bound import error_bound, lead_survives
-from k6_results import budget_failures, integrity_failures, record_exit_status, validation_failures
+from error_bound import error_bound, lead_survives, leads
+from error_budget import (
+    BUDGET_KEY,
+    MAX_EXPLICIT_ERROR_RATE,
+    budget_failure,
+    error_counts,
+)
+from k6_results import (
+    budget_failures,
+    integrity_failures,
+    record_exit_status,
+    validation_failures,
+)
 
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
 REGRESSION = runpy.run_path(str(ROOT / "scripts/check-regression.py"))
@@ -47,7 +57,7 @@ def summary(errors=None, *, warmup_errors=0, wrong=0, requests=10_000):
         "http_reqs": {"count": total, "rate": 1}, "requests_started": {"count": total}, "http_req_duration": trend,
         "successful_duration": trend, "http_req_failed": rate(explicit, total),
         "errors": rate(explicit + wrong, total), "explicit_errors": rate(explicit, total),
-        "wrong_answers": rate(wrong, total),
+        "wrong_answers": rate(wrong, total), "request_timeout_ms": {"value": 25_000, "min": 25_000, "max": 25_000},
         "checks": {"passes": total - explicit - wrong, "fails": explicit + wrong, "value": 1 - (explicit + wrong) / total}})
     return {"metrics": metrics}
 
@@ -95,8 +105,13 @@ class BudgetTests(unittest.TestCase):
         for tag in ("", "{query_type:range}"):
             data["metrics"]["requests_started" + tag]["count"] += 2
         self.assertEqual([], validation_failures(data))
+        scored = REPORT["parse_k6_summary"](data, TRACK, {})[0]["range"]
+        self.assertAlmostEqual(1000 / (1000 + 2 * 25_000), scored["error_bound"]["rps"] / scored["rps"])
         self.assertEqual(["2 of 1,002 (0.1996%) explicit errors, over the budget of 0.1%: {'query_type': 'range'}"],
                          budget_failures(data))
+
+        del data["metrics"]["request_timeout_ms"]
+        self.assertEqual(["missing timeout of an unfinished request: {'query_type': 'range'}"], validation_failures(data))
 
     def test_an_error_that_ended_in_the_drain_counts(self):
         data = summary({"range": 11})
@@ -134,8 +149,13 @@ class ErrorBoundTests(unittest.TestCase):
         self.assertEqual([1000] * 3, [slow[name] for name in ("p50", "p95", "p99")])
 
     def test_direction(self):
-        self.assertTrue(lead_survives("rps", 95, 90) and lead_survives("p95", 8, 9))
-        self.assertFalse(lead_survives("rps", 90, 90) or lead_survives("p95", 9.1, 9))
+        self.assertTrue(lead_survives("rps", (95, 90)) and lead_survives("p95", (8, 9)))
+        self.assertFalse(lead_survives("rps", (90, 90)) or lead_survives("p95", (9.1, 9)))
+
+    def test_a_bounded_lead_must_exceed_a_near_tie(self):
+        self.assertTrue(leads("rps", (101.9, 100)) and leads("p95", (100, 101.9)))
+        self.assertFalse(lead_survives("rps", (101.9, 100)) or lead_survives("p95", (100, 101.9)))
+        self.assertTrue(lead_survives("rps", (102.1, 100)) and lead_survives("p95", (100, 102.1)))
 
 
 class ReportTests(unittest.TestCase):
@@ -221,17 +241,40 @@ class ReportTests(unittest.TestCase):
         ledger, markdown = self.ledger_file(report)
         self.assertEqual({"geoserver": 1, "honua": 2}, ledger["invalid_by_responsible_server"])
         self.assertIn("Invalid rows by responsible server: geoserver 1, honua 2.", markdown)
-        package = {"loss-ledger.json": json.dumps(ledger).encode()}
-        PUBLISHER["check_packaged_ledger"](package)
-        del ledger["invalid_by_responsible_server"]
-        with self.assertRaisesRegex(ValueError, "by responsible server"):
-            PUBLISHER["check_packaged_ledger"]({"loss-ledger.json": json.dumps(ledger).encode()})
+        run_id = ledger["rows"][0]["report_id"]
+
+        def check(changed, source=report):
+            PUBLISHER["check_packaged_ledger"](
+                {"loss-ledger.json": json.dumps(changed).encode(), "report.json": json.dumps(source).encode()}, run_id)
+
+        check(ledger)
+        for field in ("invalid_by_responsible_server", "superseded_invalid_by_responsible_server"):
+            with self.assertRaisesRegex(ValueError, "by responsible server"):
+                check({key: value for key, value in ledger.items() if key != field})
+        for source in (self.report()[0], self.report(geoserver={"range": 100, "like": 100}, honua={"like": 100})[0]):
+            with self.assertRaisesRegex(ValueError, "differ from report.json"):
+                check(ledger, source)
 
     def test_the_latest_report_replaces_every_older_row_of_a_comparison(self):
         clean, failed = self.report()[0], self.report(honua={"range": 100})[0]
         for reports, expected in (((clean, failed), {"all"}), ((failed, clean), {"rps", "p50", "p95", "p99"})):
-            ledger, _ = self.ledger_file(*reports, dedupe="latest")
+            ledger, markdown = self.ledger_file(*reports, dedupe="latest")
             self.assertEqual(expected, {row["metric"] for row in ledger["rows"] if row["scenario"] == "range"})
+            superseded = expected != {"all"}
+            self.assertEqual({"honua": 1} if superseded else {}, ledger["superseded_invalid_by_responsible_server"])
+            self.assertEqual(["range"] * superseded, [row["scenario"] for row in ledger["superseded_invalid_rows"]])
+            self.assertEqual({} if superseded else {"honua": 1}, ledger["invalid_by_responsible_server"])
+            self.assertEqual(superseded, "## Superseded Invalid Rows" in markdown)
+
+    def test_a_request_that_both_servers_support_has_no_winner(self):
+        report, _, folder = self.report()
+        report["response_shape_audits"] = {server: [{"suite": TRACK, "request": "range", "status": 200}]
+                                           for server in ("honua", "geoserver")}
+        row, = (row for row in self.ledger(report, folder) if row["metric"] == "support")
+        self.assertEqual(("supported", None), (row["status"], row["winner"]))
+        with_wins, _ = self.ledger_file(report)
+        self.assertNotIn("win", with_wins["summary"])
+        self.assertEqual(1, with_wins["summary"]["supported"])
 
     def test_a_lead_within_the_error_bound_has_no_winner(self):
         for server, slower, expected in (("honua", 0.95, "within-error-bound"), ("honua", 0.5, "win"),
@@ -256,7 +299,7 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(self.report(honua=failed, geoserver=failed)[0]["valid"])
 
     def test_ledger_and_publisher_refuse_a_record_that_contradicts_itself(self):
-        report, _, folder = self.report(honua={"like": 100})
+        report, _, folder = self.report(honua={"like": 100}, geoserver={"range": 5})
         metadata = json.loads((folder / "benchmark-metadata.json").read_text())
         name = f"honua-{TRACK}-run1.json"
         over = error_counts(20, 10_000)
@@ -267,6 +310,12 @@ class ReportTests(unittest.TestCase):
             ("no successful k6 exit", lambda r: r["k6_exit_status"].update({name: 105})),
             ("no successful k6 exit", lambda r: r["k6_exit_status"].pop(name)),
             ("for every run", lambda r: r.update(runs=2)),
+            ("no error bound", lambda r: r["results"]["geoserver"][TRACK]["range"].pop("error_bound")),
+            ("do not follow", lambda r: r["failed_cells"][0].update(reasons=["run1: slow"])),
+            ("no score, failure or recorded reason for honua", lambda r: r.update(failed_cells=[], invalid_rows=[])),
+            ("no score, failure or recorded reason for geoserver", lambda r: r["results"]["geoserver"][TRACK].pop("equality")),
+            ("unsupported cells that differ", lambda r: r["unsupported_cells"].append(
+                {"server": "geoserver", "test": TRACK, "reason": "not run"})),
             ("differ from its runs", lambda r: r["results"]["honua"][TRACK]["range"]["explicit_errors_by_run"].update(run1=over)),
             ("scores rows over", lambda r: r["results"]["honua"][TRACK]["range"].update(
                 explicit_errors=over, explicit_errors_by_run={"run1": over})),
@@ -278,6 +327,33 @@ class ReportTests(unittest.TestCase):
                     self.ledger(changed, folder)
                 with self.assertRaisesRegex(ValueError, message):
                     PUBLISHER["check_reported_errors"](metadata, changed)
+
+    def test_a_failure_without_errors_cannot_relabel_a_loss(self):
+        report, _, folder = self.report()
+        row = report["results"]["geoserver"][TRACK].pop("range")
+        cell = {"test": TRACK, "scenario": "range", "server": "geoserver", "status": "failed", "reasons": ["run1: refused"],
+                **{key: row[key] for key in ("explicit_errors", "explicit_errors_by_run")}}
+        report.update(failed_cells=[cell], invalid_rows=REPORT["invalid_rows"](report["results"], [cell]))
+        with self.assertRaisesRegex(ValueError, "do not follow from their explicit error counts"):
+            self.ledger(report, folder)
+
+    def test_the_tables_print_failures_and_bounded_values(self):
+        cheap = summary({"range": 10})
+        cheap["metrics"]["http_req_duration{query_type:range}"]["max"] = 200.0
+        slow = summary(requests=9500)
+        _, markdown, _ = self.report(honua=cheap, geoserver=slow)
+        self.assertIn("99.9 (bounded 83.2, no lead over geoserver)", markdown)
+        self.assertIn("honua 10 of 10,000 (0.1%) (bounded to 83.2 req/s", markdown)
+        for failed in ({"honua": {"range": 2730}}, {"honua": dict.fromkeys(SCENARIOS, 2730), "geoserver": dict.fromkeys(SCENARIOS, 11)}):
+            _, markdown, _ = self.report(**failed)
+            self.assertIn("failed (2,730 of 10,000, 27.3%)", markdown)
+
+    def test_a_regression_baseline_keeps_its_errors_within_the_budget(self):
+        rates = {"errors.rate": 0.0005, "http_req_failed.rate": 0.0005}
+        for extra, usable in (({BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE}, True), ({}, False), ({BUDGET_KEY: 0.01}, False),
+                              ({BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, "valid": False}, False)):
+            self.assertEqual(usable, REGRESSION["usable_baseline"]({"metrics": {TRACK: rates}, **extra}))
+        self.assertFalse(REGRESSION["usable_baseline"]({BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, "metrics": {TRACK: {}}}))
 
     def test_the_regression_gate_scores_successes(self):
         data = summary({"range": 10})["metrics"]

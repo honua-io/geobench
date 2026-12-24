@@ -1,0 +1,146 @@
+"""Refuse a report whose cells and verdicts do not follow from its own counts, exit codes and schedule."""
+
+import math
+
+from benchmark_config import KNOWN_TRACKS, unsupported_reason
+from error_bound import BOUNDED_METRICS
+from error_budget import combine_counts, is_error_counts
+from error_disclosure import (
+    WORKLOAD_PREFIX,
+    invalid_rows,
+    scored_cells,
+    take_failed_cells,
+)
+
+
+def _cell_key(cell):
+    return cell["server"], cell["test"], cell["scenario"]
+
+
+def _count_problem(cell, runs, name="explicit_errors"):
+    counts, by_run = cell.get(name), cell.get(f"{name}_by_run")
+    if not is_error_counts(counts):
+        return "no explicit error counts"
+    if not isinstance(by_run, dict) or set(by_run) != runs or not all(map(is_error_counts, by_run.values())):
+        return "no explicit error counts for every run"
+    if combine_counts(by_run.values()) != counts:
+        return "explicit error counts that differ from its runs"
+    return None
+
+
+def has_bound(row, metrics=BOUNDED_METRICS):
+    """Return whether a row holds a finite bounded value for each metric."""
+    bound = row.get("error_bound")
+    return isinstance(bound, dict) and all(
+        isinstance(bound.get(name), (int, float)) and math.isfinite(bound[name]) for name in metrics)
+
+
+def _score_problem(row, level, runs):
+    """Return why a scored row does not account for the errors of all clients behind it, or None.
+
+    level is the scored row of the concurrency level that a workload belongs to.
+    """
+    if level is not None and (problem := _count_problem(row, runs, "level_errors")):
+        return f"{problem} of its whole level"
+    if level is not None and row["level_errors_by_run"] != level.get("explicit_errors_by_run"):
+        return "level error counts that differ from its level"
+    charged = row["level_errors"] if level is not None else row["explicit_errors"]
+    return "explicit errors but no error bound" if charged["errors"] and not has_bound(row) else None
+
+
+def _level_of(results, key):
+    server, test, scenario = key
+    if test != "concurrent" or not scenario.startswith(WORKLOAD_PREFIX):
+        return None
+    return results[server][test].get(scenario.split(":")[1], {})
+
+
+def _failed_from_counts(cells):
+    """Apply the budget again to the counts of every scored and failed cell."""
+    runs = {}
+    for server, test, scenario, cell in cells:
+        runs.setdefault(server, {}).setdefault(test, {})[scenario] = {
+            run: {"explicit_errors": counts} for run, counts in cell["explicit_errors_by_run"].items()}
+    return take_failed_cells(runs)
+
+
+def _scheduled_scenarios(test, entry, observed):
+    """Return the scenarios that every server had to run. A track without a list must match across servers."""
+    if test == "concurrent" and entry.get("concurrent_levels"):
+        levels = list(map(str, entry["concurrent_levels"]))
+        return {*levels, *(f"{WORKLOAD_PREFIX}{level}:{workload}" for level in levels
+                           for workload in entry.get("concurrent_workloads", []))}
+    return set(map(str, entry.get("selected_scenarios") or observed))
+
+
+def unsupported_cells(run_metadata):
+    """Return every track that the harness does not run on a server of this configuration, with the reason."""
+    # An unknown setting counts as enabled, so only an explicit profile can skip the tracks behind it.
+    gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
+    return [{"server": server, "test": test, "reason": reason} for server in run_metadata.get("servers", [])
+            for test in run_metadata.get("tests", {}) if test in KNOWN_TRACKS and (reason := unsupported_reason(server, test, gsr))]
+
+
+def _coverage_problems(report, accounted):
+    """Name every scheduled cell without a score, a failure or a verified reason."""
+    metadata = report["run_metadata"]
+    unsupported = {(gap["server"], gap["test"]) for gap in report["unsupported_cells"]}
+    problems = []
+    for test, entry in metadata.get("tests", {}).items():
+        scheduled = _scheduled_scenarios(test, entry, {scenario for _, name, scenario in accounted if name == test})
+        for server in metadata.get("servers", []):
+            missing = [] if (server, test) in unsupported else sorted(
+                scenario for scenario in scheduled if (server, test, scenario) not in accounted)
+            problems += [f"no score, failure or recorded reason for {server}/{test}/{scenario}" for scenario in missing]
+            if not scheduled:
+                problems.append(f"no rows for {server}/{test}")
+    return problems
+
+
+def _cell_problems(report, scored, failed):
+    runs = {f"run{number}" for number in range(1, (report.get("runs") or 0) + 1)}
+    exits, problems = report["k6_exit_status"], []
+    for server, test, scenario, cell in [*scored, *failed]:
+        problem = _count_problem(cell, runs)
+        if not problem and any(exits.get(f"{server}-{test}-{run}.json") != 0 for run in runs):
+            problem = "no successful k6 exit for every run"
+        if problem:
+            problems.append(f"{problem} for {server}/{test}/{scenario}")
+    return problems
+
+
+def _score_problems(report, scored):
+    runs = {f"run{number}" for number in range(1, report["runs"] + 1)}
+    return [f"{problem} for {server}/{test}/{scenario}" for server, test, scenario, cell in scored
+            if (problem := _score_problem(cell, _level_of(report["results"], (server, test, scenario)), runs))]
+
+
+def _verdict_problems(report, cells):
+    """Compare the listed failures and invalid rows with those that follow from the counts."""
+    expected, listed = (sorted(rows, key=_cell_key) for rows in (_failed_from_counts(cells), report["failed_cells"]))
+    unlisted = sorted({_cell_key(cell) for cell in expected} - {_cell_key(cell) for cell in listed})
+    if unlisted:
+        return ["scores rows over the explicit error budget: " + ", ".join(map("/".join, unlisted))]
+    if expected != listed:
+        return ["lists failed cells that do not follow from their explicit error counts"]
+    if report["invalid_rows"] != invalid_rows(report["results"], report["failed_cells"]):
+        return ["lists invalid rows that differ from its failed cells"]
+    if report["unsupported_cells"] != unsupported_cells(report["run_metadata"]):
+        return ["lists unsupported cells that differ from its configuration"]
+    return []
+
+
+def require_error_record(report, source):
+    """Require a score, a failure or a verified reason for every scheduled cell, each backed by the recorded counts."""
+    lists = [report.get(key) for key in ("failed_cells", "invalid_rows", "unsupported_cells")]
+    if not all(isinstance(value, list) for value in lists) or not isinstance(report.get("k6_exit_status"), dict):
+        raise ValueError(f"{source} does not list its failed, invalid and unsupported cells and its k6 exit codes")
+    scored = list(scored_cells(report["results"]))
+    failed = [(*_cell_key(cell), cell) for cell in report["failed_cells"]]
+    accounted = {key[:3] for key in (*scored, *failed)}
+    for problems in (lambda: _cell_problems(report, scored, failed),
+                     lambda: _verdict_problems(report, [*scored, *failed]),
+                     lambda: _score_problems(report, scored),
+                     lambda: _coverage_problems(report, accounted)):
+        if found := problems():
+            raise ValueError(f"{source}: {'; '.join(found)}")

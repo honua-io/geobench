@@ -28,6 +28,15 @@ def supports_test(server, test, geoserver_gsr=False):
     return server == "honua"  # HONUA_ONLY_TRACKS
 
 
+def unsupported_reason(server, test, geoserver_gsr=False):
+    """Return why the harness does not run a track on a server, or None if it does."""
+    if supports_test(server, test, geoserver_gsr):
+        return None
+    if server == "geoserver" and test in GSR_TRACKS:
+        return "GeoServer runs without its GSR extension in this configuration"
+    return f"the harness has no {test} request for {server}"
+
+
 # Display order for a mismatch. Each tile track declares one tier per server.
 # A server that sends no cache header can only be declared no_hit_observed.
 NO_HIT_OBSERVED = "no_hit_observed"

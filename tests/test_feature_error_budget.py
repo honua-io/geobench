@@ -150,6 +150,13 @@ class FeatureErrorBudgetTests(unittest.TestCase):
                 honua={"equality-measurement": stream("measurement", valid=1999, explicit=errors)},
                 geoserver={"equality-measurement": slower})
             self.assertEqual(expected, result["leads_within_error_bound"])
+            PUBLISHER["check_feature_errors"](self.plan, result)
+            if expected:
+                with self.assertRaisesRegex(ValueError, "leads within the error bound that differ"):
+                    PUBLISHER["check_feature_errors"](self.plan, {**result, "leads_within_error_bound": {}})
+                del result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"]
+                with self.assertRaisesRegex(ValueError, "explicit errors but no error bound for honua/equality"):
+                    PUBLISHER["check_feature_errors"](self.plan, result)
             self.assertEqual(bool(errors), "no lead in `equality` for throughput" in markdown)
 
     def test_a_wrong_answer_still_stops_the_attempt(self):

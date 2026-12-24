@@ -17,7 +17,12 @@ from benchmark_config import (
     cache_tier_mismatch,
 )
 from error_budget import combine_counts
-from error_disclosure import describe_responsibility, describe_servers, responsibility
+from error_disclosure import (
+    WORKLOAD_PREFIX,
+    describe_responsibility,
+    describe_servers,
+    responsibility,
+)
 from feature_contract import CACHE_ASSISTED_PROFILES
 from feature_error_budget import leads_within_error_bound
 
@@ -58,8 +63,25 @@ def feature_shape(metrics):
     return {**result, "error_bound": shaped(metrics["error_bound"])} if "error_bound" in metrics else result
 
 
+def over_budget_benchmarks(verdicts, index, root):
+    """Add the medians of the other server to the verdict on each planned standard cell."""
+    rows = {}
+    for name, verdict in verdicts.items():
+        track, scenario = name.removeprefix("benchmark-").split("/", 1)
+        directories = [root / directory for directory in index["benchmark"]
+                       if track in suite.load(root / directory / "benchmark-metadata.json")["tests"]]
+        # A workload is part of a planned cell, not a cell of its own.
+        others = [] if scenario.startswith(WORKLOAD_PREFIX) else [s for s in suite.SERVERS if s not in verdict["responsible"]]
+        measured = {server: [suite.benchmark_metrics(directory, track, scenario, server) for directory in directories]
+                    for server in others}
+        rows[name] = {**verdict, "measured": {server: {key: median(run[key] for run in runs) for key in ("rps", "p95")}
+                                              for server, runs in measured.items()}}
+        del rows[name]["reasons"]
+    return rows
+
+
 def over_budget_rows(index, root):
-    """Return each comparison that a server's explicit errors made invalid, with the measurement of the other server."""
+    """Return each feature comparison that a server's explicit errors made invalid, with the measurement of the other server."""
     rows = {}
     for directory in index["feature"]:
         manifest, report = (suite.load(root / directory / name) for name in ("campaign.json", "report.json"))
@@ -302,7 +324,9 @@ def review(path, *, replay_workers=1):
                   "inconsistent supplemental coverage")
     index = suite.load(path)
     rows = measurements(index, path.parent, eligible | qualified)
-    over_budget = over_budget_rows(index, path.parent)
+    benchmark_verdicts = coverage.get("over_budget_benchmarks", {})
+    over_budget = {**over_budget_rows(index, path.parent),
+                   **over_budget_benchmarks(benchmark_verdicts, index, path.parent)}
 
     def table(passed, excluded, *, supplemental=False):
         results = {}
@@ -327,6 +351,7 @@ def review(path, *, replay_workers=1):
               "planned": len(cells), "compared": len(eligible),
               "diagnostic": sum("diagnostic_reason" in row for row in primary.values()), "cells": primary,
               "invalid_by_responsible_server": responsibility(over_budget.values()),
+              "over_budget_workloads": {name: verdict for name, verdict in benchmark_verdicts.items() if name not in cells},
               "supplemental": additional, "shared_raster_requests": shared,
               "feature_control": coverage.get("feature_control")}
     if "v2_ogc_work_mem_mib" in coverage:
@@ -438,6 +463,10 @@ def markdown(report):
     if invalid := [row for row in report["cells"].values() if row.get("verdict") == "invalid"]:
         lines.extend([(f"{describe_responsibility(invalid)} These servers exceeded the explicit error budget. "
                        "Such a row has no winner, and the table keeps the measurement of the other server."), ""])
+    if workloads := report.get("over_budget_workloads"):
+        lines.extend([(f"{describe_responsibility(workloads.values())} These counts cover single workloads of the mixed point "
+                       "searches. A workload over the budget has no winner, also when its client count as a whole is within it."), "",
+                      *(f"- `{name}`: {'; '.join(row['reasons'])}" for name, row in workloads.items()), ""])
     cautions = sum(bool(row.get("cautions")) for row in report["cells"].values())
     if report.get("shared_raster_requests"):
         lines.extend([("The primary raster and imagery tables require a successful generator test at "

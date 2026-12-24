@@ -126,6 +126,11 @@ def _row_outcome_failures(metrics, suffix, tags):
         started = outcomes + unfinished_requests(metrics, suffix)
     except (KeyError, TypeError, ValueError):
         return [f"missing outcome counts: {label}"]
+    timeout = metrics.get("request_timeout_ms", {}).get("max")
+    if started > outcomes and not (isinstance(timeout, (int, float)) and math.isfinite(timeout) and timeout > 0):
+        return [f"missing timeout of an unfinished request: {label}"]
+    if client_pool_suffix(metrics, tags) is None:
+        return [f"missing outcome counts of all clients: {label}"]
     if (not outcomes <= completed <= started or {explicit[1], wrong[1]} != {outcomes}
             or failed != explicit[0] + wrong[0]):
         return [f"incomplete outcome counts: {label}"]
@@ -142,6 +147,19 @@ def measured_error_counts(metrics, suffix):
     errors, outcomes = _samples(metrics.get("explicit_errors" + suffix))
     unfinished = unfinished_requests(metrics, suffix)
     return error_counts(errors + unfinished, outcomes + unfinished)
+
+
+def longest_request(metrics, suffix):
+    """Return the longest latency of a row. A request that never completed can have held its client until its timeout."""
+    longest = metrics["http_req_duration" + suffix]["max"]
+    return max(longest, metrics["request_timeout_ms"]["max"]) if unfinished_requests(metrics, suffix) else longest
+
+
+def client_pool_suffix(metrics, tags):
+    """Return the suffix of the row that covers all clients of this one. The workloads of a level share its clients."""
+    pool = {key: str(value) for key, value in tags.items() if key != "workload"}
+    return next((name.removeprefix("explicit_errors") for name in metrics
+                 if split_metric(name) == ("explicit_errors", pool)), None)
 
 
 def scored_successes(metrics, suffix):

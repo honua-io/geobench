@@ -47,6 +47,7 @@ import subprocess
 import sys
 import zlib
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from statistics import median
@@ -63,7 +64,13 @@ import raster_identity
 import release_evidence
 import table_total_evidence
 import tile_evidence
+from benchmark_findings import (
+    BenchmarkFindings,
+    has_explicit_errors,
+    series_verdicts,
+)
 from error_budget import MAX_EXPLICIT_ERROR_RATE
+from error_disclosure import invalid_rows
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -408,6 +415,8 @@ def check_scenarios(track, entry, rows, scenarios):
         check_fields(entry, {"vus": spec["vus"], "selected_scenarios": list(scenarios)})
     require(rows.keys() == keys, f"{track} scenario set mismatch")
     for key, metrics in rows.items():
+        if metrics.get("status") == "failed":
+            continue
         limit = 100 * MAX_EXPLICIT_ERROR_RATE if "explicit_errors" in metrics else 0
         require(all(math.isfinite(metrics[m]) and metrics[m] > 0 for m in ("rps", "p95"))
                 and metrics.get("error_rate_pct", 0) <= limit, f"invalid metrics for {track}/{key}")
@@ -452,6 +461,7 @@ def check_raw(directory, metadata, *, raster_failures=None):
     require(report["run_metadata"]["tests"] == metadata["tests"], "metadata differs from report")
     results, overall, failed_cells = REPORT["collect_results"](directory, metadata)
     require(failed_cells == report.get("failed_cells", []), "failed cells differ from raw k6 evidence")
+    require(invalid_rows(results, failed_cells) == report.get("invalid_rows", []), "invalid rows differ from raw k6 evidence")
     require(results.keys() <= set(SERVERS) and {s: results.get(s, {}) for s in SERVERS} == report["results"],
             "results differ from raw k6 evidence")
     require({s: overall.get(s, {}) for s in SERVERS} == report["overall_results"], "overall results differ")
@@ -459,8 +469,8 @@ def check_raw(directory, metadata, *, raster_failures=None):
     require(names == {p.name for p in directory.glob("*-run[0-9]*.json")}, "missing or extra k6 results")
     if raster_failures is None:
         for name in names:
-            require(not k6_results.file_failures(directory / name), f"k6 failures in {name}")
-    return results
+            require(not k6_results.integrity_failures(directory / name), f"k6 failures in {name}")
+    return results, failed_cells
 
 
 WMS_CQL = {
@@ -552,7 +562,49 @@ def recorded_tile_tiers(directories):
     return {track: tiers[0] for track, tiers in recorded.items() if tiers[0] and all(t == tiers[0] for t in tiers)}
 
 
-def benchmark(directory, jobs, cpus=None, *, map_samples=None):
+@dataclass
+class TrackRun:
+    """One server's k6 run of a standard track."""
+
+    directory: Path
+    server: str
+    track: str
+    job: dict
+    receipt: dict
+    summary: dict
+
+    @property
+    def log(self):
+        return self.directory / f"{self.server}-{self.track}-run1.log"
+
+
+def sampled_map_counts(run):
+    counts = {}
+    for definition in REPORT["TEST_DEFINITIONS"][run.track]["scenarios"]:
+        if definition["id"] in run.job["scenarios"]:
+            tags = {definition["tag_key"]: definition["tag_value"]}
+            observed = REPORT["metric_for_tags"](run.summary["metrics"], "http_reqs", tags)
+            require(observed, f"missing {run.track} request count for {tags}")
+            counts[definition["id"]] = observed["count"]
+    return counts
+
+
+def record_samples(run, tier, findings):
+    """Check every sampled map or tile. Only explicit errors of the same run can explain a rejected sample."""
+    try:
+        if run.track in point_map_evidence.TRACKS:
+            findings.map_samples[run.job["id"]][run.server] = point_map_evidence.standard(
+                run.log, run.track, sampled_map_counts(run), run.server)
+        if run.track in tile_evidence.TRACKS:
+            tile_evidence.verify(run.log, run.server, run.track, run.job, run.receipt, run.summary, tier=tier)
+    except ValueError as exc:
+        if not has_explicit_errors(run.summary):
+            raise
+        findings.add_rejected_samples(run, exc)
+
+
+def benchmark(directory, jobs, cpus=None, *, findings=None):
+    findings = BenchmarkFindings() if findings is None else findings
     metadata = load(directory / "benchmark-metadata.json")
     check_fields(metadata, {"runs": 1, "audit_shapes": 1})
     require(metadata["servers"] in (SERVERS, SERVERS[::-1]) and metadata["tests"], "invalid servers or tracks")
@@ -568,7 +620,8 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
     check_isolation(generator)
     for kind in ("boot_id", "docker_id"):
         require(generator[f"sut_{kind}"] != generator[f"generator_{kind}"], f"shared {kind}")
-    results = check_raw(directory, metadata)
+    results, failed_cells = check_raw(directory, metadata)
+    findings.add_report(results, failed_cells)
     honua = load(directory / "honua-runtime.json")["services"]["honua"]
     require(honua.get("reuse_table_totals") is False, "Honua container was not told to turn remembered table totals off")
     reuse = table_total_evidence.verify(directory, metadata)
@@ -587,23 +640,11 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
                 require(tuning["geoserver"]["gsr_enabled"] is True, "GeoServer GSR plugin disabled")
             if track == "wms-filtered":
                 check_filtered_wms(directory, server, entry)
-            check_scenarios(track, entry, results[server][track], job["scenarios"])
+            failed = {cell["scenario"]: cell for cell in failed_cells if (cell["server"], cell["test"]) == (server, track)}
+            check_scenarios(track, entry, {**results[server][track], **failed}, job["scenarios"])
             name = f"{server}-{track}-run1.json"
             summary = load(directory / name)
             elapsed = check_schedule(summary, job["scenarios"])
-            if track in point_map_evidence.TRACKS:
-                counts = {}
-                for definition in REPORT["TEST_DEFINITIONS"][track]["scenarios"]:
-                    if definition["id"] in job["scenarios"]:
-                        tags = {definition["tag_key"]: definition["tag_value"]}
-                        observed = REPORT["metric_for_tags"](summary["metrics"], "http_reqs", tags)
-                        require(observed, f"missing {track} request count for {tags}")
-                        counts[definition["id"]] = observed["count"]
-                samples = point_map_evidence.standard((directory / name).with_suffix(".log"), track, counts, server)
-                # Generator calibration compares each server to itself at two CPU budgets.
-                # Only the measured series compares the renderers against each other.
-                if map_samples is not None:
-                    map_samples.setdefault(job["id"], {})[server] = samples
             digest = sha256(directory / name)
             receipt = load(directory / "generators" / name)
             port = 8081 if server == "honua" else 8082
@@ -612,9 +653,8 @@ def benchmark(directory, jobs, cpus=None, *, map_samples=None):
                                    "k6_status": 0, "summary_sha256": digest})
             point_query_evidence.verify_generator(track, receipt)
             check_benchmark_log(directory, server, track, name, receipt)
-            if track in tile_evidence.TRACKS:
-                tile_evidence.verify((directory / name).with_suffix(".log"), server, track, job, receipt, summary,
-                                     tier=entry.get("server_cache_tiers", {}).get(server))
+            record_samples(TrackRun(directory, server, track, job, receipt, summary),
+                           entry.get("server_cache_tiers", {}).get(server), findings)
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),
@@ -1020,24 +1060,34 @@ def wms_replay(directory, jobs, *, measurements=None):
 
 
 def benchmark_series(directories, jobs):
-    """Each campaign may split the standard tracks into distinct deployment groups."""
+    """Check every pair of a series. Each campaign may split the standard tracks into distinct deployment groups.
+
+    Return the measured jobs, the reasons for each withheld cell and the verdict on each cell over the error budget.
+    """
     runs = {}
+    found = []
     withheld = {}
     seen = set()
     for directory in directories:
-        map_samples = {}
-        servers, digests = benchmark(directory, jobs, map_samples=map_samples)
+        findings = BenchmarkFindings()
+        servers, digests = benchmark(directory, jobs, findings=findings)
+        found.append(findings)
         for job_id, hashes in digests.items():
             require(len(set(hashes)) == len(SERVERS) and seen.isdisjoint(hashes), f"reused k6 evidence in {job_id}")
             seen.update(hashes)
             runs.setdefault(job_id, []).append(servers)
-        for job_id, samples in map_samples.items():
+        for job_id, samples in findings.map_samples.items():
+            if samples.keys() < set(SERVERS):
+                continue
             failures = point_map_evidence.edge_mismatches(samples["honua"], samples["geoserver"])
             for name, reason in failures.items():
                 withheld.setdefault(f"{job_id}/{name}", []).append(f"pair {len(runs[job_id])}: {reason}")
     for job_id, sequence in runs.items():
         require(sequence == jobs[job_id]["orders"], f"{job_id} repetition count or server order mismatch")
-    return set(runs), withheld
+    verdicts = series_verdicts(found)
+    for name, verdict in verdicts.items():
+        withheld.setdefault(name, []).extend(verdict["reasons"])
+    return set(runs), withheld, verdicts
 
 
 def preflight_hashes(directory, attempt, names):
@@ -1953,6 +2003,7 @@ def verify(index_path, *, replay_workers=1, require_release=False):
     untimed = {}
     invalid_cells = set()
     failed_measurements = {}
+    over_budget_benchmarks = {}
     failed_calibrations = []
 
     def add(job_id):
@@ -1968,10 +2019,11 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             issues.append(f"{label}: {exc}")
 
     def series():
-        measured, withheld = benchmark_series(benchmark_dirs, jobs)
+        measured, withheld, verdicts = benchmark_series(benchmark_dirs, jobs)
         for job_id in measured:
             add(job_id)
-        failed_measurements.update(withheld)
+        failed_measurements.update({name: reasons for name, reasons in withheld.items() if name in planned})
+        over_budget_benchmarks.update(verdicts)
         tile_tiers.update(recorded_tile_tiers(benchmark_dirs))
 
     tile_tiers = {}
@@ -2134,6 +2186,7 @@ def verify(index_path, *, replay_workers=1, require_release=False):
             "unaccounted": sorted(unaccounted), "unsupported": gaps, "unsupported_cells": sorted(unsupported_cells),
             "untimed": dict(sorted(untimed.items())), "tile_cache_tiers": tile_tiers,
             **profile, **invalid, "invalid_cells": sorted(invalid_cells), "invalid_measurements": failed_measurements,
+            "over_budget_benchmarks": over_budget_benchmarks,
             "shared_raster_requests": shared_raster_requests(measured_requests),
             "invalid_calibrations": failed_calibrations, **supplemental, "issues": issues}
 

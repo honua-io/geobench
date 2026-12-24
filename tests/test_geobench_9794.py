@@ -107,7 +107,7 @@ import assert from 'node:assert/strict';
 
 let source = fs.readFileSync('src/tests/feature-campaign.js', 'utf8')
   .replace(/^import .*;$/gm, '')
-  .replace('export default function ()', 'function iterate()')
+  .replace('export default function (data)', 'function iterate(data)')
   .replaceAll('export function ', 'function ')
   .replaceAll('export const ', 'const ')
   + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
@@ -175,7 +175,8 @@ vm.runInNewContext(source + ';this.setup=setup;this.iterate=iterate;', context);
 const setupData = context.setup();
 assert.equal(validateCalls, 4);
 assert.equal(jsonCalls, 4);
-assert.ok(setupData.bytes['bbox-medium'] === bodyText.length);
+assert.deepEqual(JSON.parse(JSON.stringify(setupData.validated['bbox-medium'])),
+  {bytes: bodyText.length, start: '{"type":"FeatureCollection"'});
 
 // Run 1000 timed iterations (= 100 cycles x 10 slots).
 validateCalls = 0;

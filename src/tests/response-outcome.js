@@ -1,6 +1,7 @@
 // Every request has one outcome: a valid answer, an explicit error or a wrong answer.
 // The error budget is applied to the exported counts by scripts/error_budget.py.
-import { Counter, Rate, Trend } from "k6/metrics";
+import { Counter, Gauge, Rate, Trend } from "k6/metrics";
+import { durationToSeconds } from "./duration-helpers.js";
 import { isExplicitError } from "./explicit-errors.js";
 
 // A request sent at the end of a window must time out before the 30-second drain
@@ -8,16 +9,21 @@ import { isExplicitError } from "./explicit-errors.js";
 var REQUEST_TIMEOUT = "25s";
 
 var started = new Counter("requests_started");
+var requestTimeout = new Gauge("request_timeout_ms");
 var errors = new Rate("errors");
 var explicitErrors = new Rate("explicit_errors");
 var wrongAnswers = new Rate("wrong_answers");
 var successfulDuration = new Trend("successful_duration", true);
 
 // Returns the k6 parameters of a request that is about to be sent. A request that
-// starts and never reaches recordOutcome is an explicit error.
+// starts and never reaches recordOutcome is an explicit error, and the recorded
+// timeout is the longest that it can have held its client. A redirect is an answer
+// of its own, so one started request never completes as two.
 export function startRequest(params, tags) {
   started.add(1, tags);
-  return Object.assign({ timeout: REQUEST_TIMEOUT }, params);
+  var request = Object.assign({ timeout: REQUEST_TIMEOUT, redirects: 0 }, params);
+  requestTimeout.add(durationToSeconds(request.timeout) * 1000);
+  return request;
 }
 
 export function recordOutcome(response, ok, tags) {
