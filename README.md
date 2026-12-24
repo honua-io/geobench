@@ -92,6 +92,13 @@ ATTRIBUTE_FILTER_DURATION=10s \
 ./scripts/run-benchmark.sh
 ```
 
+Current Honua servers do not start in production mode without a managed key
+provider. If your configuration does not select one, the runner adds a local,
+disposable KMS emulator (`config/docker-compose.test-kms.yml`). It protects the
+saved connection and signs operations, but serves no benchmark request.
+`benchmark-metadata.json` records it as `key_provider: test-kms`. If a server
+stops or does not become ready, the runner prints the last lines of its log.
+
 Honua counts the matches for every page by default, as GeoServer does. Setting
 `HONUA_NUMBER_MATCHED_POLICY=OmitWhenExpensive` or
 `HONUA_WFS_NUMBER_MATCHED_POLICY=UnknownWhenExpensive` selects a diagnostic

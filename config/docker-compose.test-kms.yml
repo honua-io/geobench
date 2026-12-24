@@ -1,0 +1,48 @@
+# Honua refuses to start in Production without a managed key provider. This
+# overlay adds a disposable KMS emulator that only Honua can reach.
+# scripts/honua_key_provider.py selects it when no other provider is configured.
+services:
+  test-kms:
+    image: ${TEST_KMS_IMAGE:-localstack/localstack:3.6.0@sha256:231148e6d60d040441ee0b418ab181eaedf30d18bca23ce5b44dfb863c40fb7c}
+    profiles: ["honua"]
+    environment:
+      SERVICES: kms
+      SKIP_SSL_CERT_DOWNLOAD: "1"
+      AWS_DEFAULT_REGION: us-east-1
+      KEYRING_KEY_ID: 6e0b5d0c-5a51-4d0b-9f5e-0c1d2e3f4a01
+      CONNECTION_KEY_ID: 6e0b5d0c-5a51-4d0b-9f5e-0c1d2e3f4a02
+    volumes:
+      - ./adapters/honua/create-test-kms-keys.sh:/etc/localstack/init/ready.d/create-keys.sh:ro
+    healthcheck:
+      # Repeats during the measurement, so it must not start the AWS CLI.
+      test: ["CMD", "test", "-f", "/tmp/test-kms-keys-created"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    networks: [test-kms]
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+
+  honua:
+    depends_on:
+      test-kms:
+        condition: service_healthy
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL_KMS: http://test-kms:4566
+      Operations__SecretChannel__KeyRingProvider: AwsKms
+      Operations__SecretChannel__AwsKmsKeyArn: arn:aws:kms:us-east-1:000000000000:key/6e0b5d0c-5a51-4d0b-9f5e-0c1d2e3f4a01
+      Operations__SecretChannel__AwsKmsConnectionKeyArn: arn:aws:kms:us-east-1:000000000000:key/6e0b5d0c-5a51-4d0b-9f5e-0c1d2e3f4a02
+    # The root filesystem is read-only, and the server keeps its key ring here.
+    tmpfs:
+      - /var/lib/honua/storage:mode=1777
+    networks: [default, test-kms]
+
+networks:
+  test-kms:
+    internal: true

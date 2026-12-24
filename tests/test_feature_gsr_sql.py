@@ -5,12 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import request_url
-from feature_sql_evidence import (
-    GUARDED_SEEK_PAGE,
-    HONUA_SEEK_PAGE,
-    source_trace_options,
-    validate_source_trace,
-)
+from feature_sql_evidence import source_trace_options, validate_source_trace
+from honua_page_sql import GUARDED_SEEK_PAGE, HONUA_SEEK_PAGE
 
 SETTING = "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)"
 POINT = '''"id"::bigint AS objectid, NULL::text AS public_id, NULL::text AS attributes,

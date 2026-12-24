@@ -9,16 +9,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from feature_contract import fingerprint, immutable_image, oracle, request_url, requires_exact_count, validate_plugin_jars
-from feature_evidence import artifact_matches, calibration_failures, calibration_sample_failures, distribution, report, summarize
+from feature_contract import (
+    fingerprint,
+    immutable_image,
+    oracle,
+    request_url,
+    requires_exact_count,
+    validate_plugin_jars,
+)
+from feature_evidence import calibration_failures, calibration_sample_failures, report
 from feature_runtime import LABEL, cleanup, owned_ids
+from feature_samples import artifact_matches, distribution, summarize
 from geoserver_logging import expected_logging
 
 
@@ -266,6 +274,7 @@ for (const [recorded, timed, valid] of [[[7],[7],true], [[7],[7,9],false], [[7,9
     def test_wms_response_contract_retains_semantics_across_png_encoders(self):
         import base64
         from io import BytesIO
+
         from PIL import Image
         runner = load('run-feature-campaign')
         image = Image.new('RGBA', (16, 16), (29, 60, 255, 255))

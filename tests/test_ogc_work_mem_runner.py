@@ -12,7 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import paired_features as paired
-from full_suite import feature_job
+from full_suite_plan import feature_job
 
 FLAG = "--v2-ogc-work-mem-mib"
 REVISION = "a" * 40

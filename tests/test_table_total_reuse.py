@@ -22,9 +22,20 @@ import full_suite_readiness
 import full_suite_report
 import table_total_evidence as evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, REMEMBERED_TOTALS_REASON
-from feature_contract import CACHE_ASSISTED_PROFILES, HONUA_PROFILES, honua_planner_settings
-from feature_sql_evidence import SERVED_ROWS, SERVED_WINDOW, binds, executed_statements, redact_probe_log, validate_total_probe
+from feature_contract import (
+    CACHE_ASSISTED_PROFILES,
+    HONUA_PROFILES,
+    honua_planner_settings,
+)
+from honua_table_totals import binds
 from point_query_evidence import POLICIES, count_policies
+from postgres_statement_log import executed_statements
+from table_total_probe import (
+    SERVED_ROWS,
+    SERVED_WINDOW,
+    redact_probe_log,
+    validate_total_probe,
+)
 
 SETTING = "Database__ReuseTableTotals"
 LEDGER = runpy.run_path(str(ROOT / "scripts/generate-loss-ledger.py"))
@@ -553,7 +564,7 @@ class ReceiptTests(RunEvidence, unittest.TestCase):
                  "docker": 'case "$*" in *" k6 k6 run "*) echo load >> events; exit 1 ;; *" port "*) echo 0.0.0.0:39127 ;; esac',
                  "python3": """case "$*" in
                      *table_total_evidence.py*"$FAIL"*) echo "$FAIL" >> events; exit 1 ;;
-                     *write_run_metadata*|"- "*) echo metadata >> events ;;
+                     *run_metadata.py*) echo metadata >> events ;;
                  esac"""}
         for failing, expected in (("check-resume", ["check-resume"]), ("probe", ["metadata", "probe"]), ("nothing", ["metadata", "load"])):
             with self.subTest(failing=failing), tempfile.TemporaryDirectory() as temp:

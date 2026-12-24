@@ -11,15 +11,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from feature_sql_evidence import (
-    HEADER,
-    SOURCE_SCAN,
-    executed_records,
-    explained_plans,
-    query_tokens,
-    relations,
-    validate_source_trace,
-)
+from feature_sql_evidence import SOURCE_SCAN, explained_plans, validate_source_trace
+from postgres_statement_log import HEADER, executed_records, query_tokens, relations
 
 SPATIAL = re.compile(r'\b(?:Index Cond|Filter|Recheck Cond):.*(?:\bgeom\b|st_intersects)', re.IGNORECASE)
 PARAM = re.compile(r'\$[0-9]+\b')

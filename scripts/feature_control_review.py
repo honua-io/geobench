@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 import feature_evidence as evidence
+import feature_samples
 import paired_features as paired
 from feature_calibration import (
     GROUPS,
@@ -26,6 +27,7 @@ SCENARIO = "mixed:vus:10"
 
 def _preflight(directory, plan, attempt):
     import full_suite as suite
+    import full_suite_preflight
 
     prefix = attempt["id"]
     folder = directory / prefix
@@ -33,7 +35,7 @@ def _preflight(directory, plan, attempt):
     for name, digest in hashes.items():
         path = (directory / name).resolve()
         require(path.parent == folder and path.relative_to(directory).as_posix() == name
-                and evidence.artifact_matches(path, digest), f"Missing or altered control artifact: {name}")
+                and feature_samples.artifact_matches(path, digest), f"Missing or altered control artifact: {name}")
     v1 = plan["corpus_key"] == "v1"
     required = ("database.json", "oracle.json", "preflight-input.json", "preflight-preflight.json",
                 "preflight.log" if v1 else "oracle-values.json")
@@ -60,9 +62,9 @@ def _preflight(directory, plan, attempt):
     inputs = base["requests"] + base["preflight_requests"]
     specs = fixed + [{"id": "ordering-desc", "order": "desc"}]
     if v1:
-        suite.check_ogc_preflight_input(plan, attempt, base)
-        suite.check_inline_oracle(plan, attempt, base, oracle)
-        suite.logged_preflight(folder, attempt["server"], "preflight")
+        full_suite_preflight.check_ogc_preflight_input(plan, attempt, base)
+        full_suite_preflight.check_inline_oracle(plan, attempt, base, oracle)
+        full_suite_preflight.logged_preflight(folder, attempt["server"], "preflight")
         values = None
     else:
         values = read(folder / "oracle-values.json")
@@ -76,7 +78,7 @@ def _preflight(directory, plan, attempt):
     for idx, (request, query, spec) in enumerate(zip(inputs, queries, specs, strict=True)):
         count = len(query["expected"]["features"])
         if v1 or evidence.balanced_calibration(plan):
-            suite.preflight_query(plan["corpus"], attempt["server"], "ogc", request, spec, values, idx)
+            full_suite_preflight.preflight_query(plan["corpus"], attempt["server"], "ogc", request, spec, values, idx)
         if v1:
             require(count <= spec.get("limit", plan["corpus"]["limit"]), "Oversized control page")
         else:
@@ -92,7 +94,7 @@ def _preflight(directory, plan, attempt):
 
 
 def _sample(directory, plan, attempt, setup, group, row, used):
-    import full_suite as suite
+    import full_suite_preflight
 
     prefix = attempt["id"]
     treatment = "isolated" if group == ISOLATED else group
@@ -109,7 +111,7 @@ def _sample(directory, plan, attempt, setup, group, row, used):
                 and read(directory / (name + "-preflight.json")) == checks, "Control input or preflight changed")
         if plan["corpus_key"] == "v1":
             require(name + ".log" in hashes, "Missing control preflight log")
-            suite.logged_preflight(directory / prefix, attempt["server"], Path(name).name)
+            full_suite_preflight.logged_preflight(directory / prefix, attempt["server"], Path(name).name)
         digest = hashes[points]
         if group == ISOLATED and evidence.balanced_calibration(plan):
             status = name + "-status.json"
@@ -118,7 +120,7 @@ def _sample(directory, plan, attempt, setup, group, row, used):
         require(digest not in used, "Reused calibration stream")
         used.add(digest)
         slots = plan["corpus"]["mixed"] if evidence.balanced_calibration(plan) else None
-        raw = evidence.summarize(directory / points, plan[phase], phase, window_requests=selected, validation_slots=slots)
+        raw = feature_samples.summarize(directory / points, plan[phase], phase, window_requests=selected, validation_slots=slots)
         require(not raw["failures"] and not raw["counts"].get("clock_anomalies")
                 and not raw["counts"].get("dropped") and set(raw["requests"]) == selected,
                 "Incomplete or invalid control window")
@@ -133,7 +135,7 @@ def _sample(directory, plan, attempt, setup, group, row, used):
 
 
 def _ledger(directory, plan, path, report, server, used):
-    import full_suite as suite
+    import full_suite_preflight
 
     name = path.name.removesuffix("-report.json")
     require(report["binding"] == plan["binding"] and report["attempts"] == read(directory / (name + "-attempts.json")),
@@ -151,7 +153,7 @@ def _ledger(directory, plan, path, report, server, used):
         require(attempt["id"] == f"{name}-{suffix}{rep}-{arm}", "Unbound control attempt")
         setup = _preflight(directory, plan, attempt)
         if plan["corpus_key"] == "v1":
-            oracles.add(suite.query_oracle_fingerprint(setup[0]))
+            oracles.add(full_suite_preflight.query_oracle_fingerprint(setup[0]))
             require(len(oracles) == 1, "Control database oracles disagree across fixtures")
         if server:
             require(set(attempt["isolated_rows"]) == {SCENARIO}, "Unexpected isolated scenarios")
@@ -284,8 +286,9 @@ def _independent(directory, plan, probe, used):
 
 def _attempt(directory, used, corpus="v2"):
     import full_suite as suite
+    import full_suite_plan
 
-    job = suite.feature_job("ogc", corpus)
+    job = full_suite_plan.feature_job("ogc", corpus)
     plan = suite.feature_plan(directory, {job["id"]: job})
     require(corpus in {"v1", "v2"} and evidence.record_invalid_windows(plan) == (corpus == "v2")
             and plan["scenarios"][0] == SCENARIO, "Wrong control workload")

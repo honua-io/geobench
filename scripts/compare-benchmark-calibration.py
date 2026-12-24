@@ -9,17 +9,10 @@ from pathlib import Path
 from statistics import median
 
 from benchmark_findings import BenchmarkFindings
-from full_suite import (
-    PLAN,
-    SERVERS,
-    benchmark,
-    benchmark_identity,
-    benchmark_job,
-    load,
-    order,
-    require,
-)
+from full_suite import benchmark
 from full_suite import benchmark_metrics as metrics
+from full_suite_deployment import benchmark_identity
+from full_suite_plan import PLAN, SERVERS, benchmark_job, load, order, require
 
 
 def rejected_row(cell, failures):

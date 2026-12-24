@@ -23,7 +23,6 @@ from error_budget import require_current_budget
 from error_record import require_error_record
 from feature_error_budget import require_feature_error_record
 from feature_markdown import render_feature_report
-from feature_sql_evidence import redact_probe_log
 from ledger_record import render_markdown, require_ledger_record
 from lookup_rows import require_checked_lookups
 from point_query_evidence import POLICIES
@@ -40,6 +39,7 @@ from table_total_evidence import (
     requests_name,
     runtime_name,
 )
+from table_total_probe import redact_probe_log
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))

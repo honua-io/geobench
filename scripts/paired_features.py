@@ -19,12 +19,12 @@ from feature_calibration import GROUPS
 from feature_contract import MODES
 from feature_evidence import (
     MIXED_VALIDATION_DESIGN,
-    artifact_matches,
     balanced_calibration,
     calibration_failures,
     geoserver_logging_failures,
 )
 from feature_runtime import validate_ogc_work_mem
+from feature_samples import artifact_matches
 from geoserver_plugins import plugin_inventory
 
 SERVERS = ["honua", "geoserver"]
@@ -389,7 +389,7 @@ def interrupt(*_):
 
 
 def main():
-    from full_suite import inventory
+    from full_suite_plan import inventory
     jobs = {j["id"]: j for j in inventory()["jobs"] if j["runner"] == "feature"}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("job", choices=sorted(jobs))

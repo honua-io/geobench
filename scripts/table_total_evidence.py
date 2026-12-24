@@ -31,14 +31,14 @@ from benchmark_config import (
     UNVERIFIED,
 )
 from evidence_json import unique_json
-from feature_sql_evidence import (
+from point_query_evidence import POLICIES
+from postgres_statement_log import raise_log
+from sql_tracing import psql, traced_statements
+from table_total_probe import (
     PROBE_END,
-    raise_log,
     redact_probe_log,
     validate_total_probe,
 )
-from point_query_evidence import POLICIES
-from sql_tracing import psql, traced_statements
 
 RUNTIME = "honua-runtime.json"
 PROBE_LOG = "honua-table-total-probe.log"

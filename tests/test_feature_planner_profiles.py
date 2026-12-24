@@ -7,7 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from feature_contract import HONUA_PROFILES
 from feature_evidence import report
-from feature_sql_evidence import executed_statements, validate_honua_planner_profile, validate_source_trace
+from feature_sql_evidence import validate_honua_planner_profile, validate_source_trace
+from postgres_statement_log import executed_statements
 
 
 def execution(sql, pid=42, phase='execute <unnamed>'):

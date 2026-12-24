@@ -44,6 +44,8 @@ echo "  Output:     ${COLD_START_OUTPUT}"
 echo ""
 
 cd "${PROJECT_DIR}"
+COMPOSE_FILE="$(python3 "${SCRIPT_DIR}/honua_key_provider.py")"
+export COMPOSE_FILE
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
@@ -83,6 +85,12 @@ wait_honua_running() {
   return 1
 }
 
+print_honua_failure() {
+  docker compose --profile honua ps --all honua >&2 || true
+  echo "  Last log lines of honua:" >&2
+  docker compose --profile honua logs --no-color --no-log-prefix --tail 60 honua >&2 || true
+}
+
 # ── Phase 1: start PostGIS and run the adapter to seed data ──────────
 
 # Each invocation owns its database and the key for that database's audit rows.
@@ -109,7 +117,7 @@ if [ "${elapsed}" -ge 120 ]; then
 fi
 echo "  PostGIS ready (${elapsed}s)"
 
-# Start the Honua server once to run the adapter (seed data into feature store).
+# Start the Honua server once to run the adapter (publish the benchmark tables).
 echo "  Starting Honua to run adapter (data seeding)..."
 # All cold starts in this invocation use the same seeded PostGIS database.
 audit_key=$(head -c 32 /dev/urandom | base64)
@@ -125,6 +133,7 @@ while [ "${adapter_wait}" -lt 180 ]; do
 done
 if [ "${adapter_wait}" -ge 180 ]; then
   echo "ERROR: Honua did not become ready for adapter run" >&2
+  print_honua_failure
   exit 1
 fi
 
@@ -162,6 +171,7 @@ for run in $(seq 1 "${COLD_START_RUNS}"); do
 
   if ! wait_honua_running "${COLD_START_MAX_WAIT}"; then
     echo "    ERROR: server container did not reach running state within ${COLD_START_MAX_WAIT}s" >&2
+    print_honua_failure
     exit 1
   fi
 
@@ -184,6 +194,7 @@ for run in $(seq 1 "${COLD_START_RUNS}"); do
 
   if [ "${healthy}" = "false" ]; then
     echo "    ERROR: server did not become healthy within ${COLD_START_MAX_WAIT}s" >&2
+    print_honua_failure
     exit 1
   fi
 

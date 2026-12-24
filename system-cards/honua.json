@@ -35,7 +35,7 @@
     "adaptiveAdmissionEnabled": false
   },
   "spatialIndex": "GiST (PostGIS)",
-  "notes": "Read-only container with tmpfs. No Redis, response caching or remembered table totals in the baseline benchmark config. The adapter imports bench_points into Honua's generic feature store and creates benchmark-field expression indexes on that serving table. Exact image tag and any run-time admission overrides are recorded in benchmark-metadata.json. App rate limiting is explicitly disabled so rejected HTTP 429 requests cannot masquerade as query throughput.",
+  "notes": "Read-only container with tmpfs. No Redis, response caching or remembered table totals in the baseline benchmark config. The adapter publishes public.bench_points in place: Honua reads the same table as every other server, with no copy and no extra indexes. Unless the run configures its own key provider, a local KMS emulator holds the keys for the saved connection, and the server keeps its key ring on a tmpfs. Exact image tag and any run-time admission overrides are recorded in benchmark-metadata.json. App rate limiting is explicitly disabled so rejected HTTP 429 requests cannot masquerade as query throughput.",
   "rateLimitingEnabled": false,
   "tableTotalReuseEnabled": false
 }

@@ -17,12 +17,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, error_counts
 from feature_error_budget import summary_of_repetitions
-from feature_scores import bounded_throughput
 from feature_markdown import render_feature_report
-from feature_sql_evidence import redact_probe_log
+from feature_scores import bounded_throughput
 from k6_results import record_exit_status
+from table_total_probe import redact_probe_log
 from test_error_budget import summary
-from test_table_total_reuse import EXACT, METADATA, RunEvidence, executed, line, probe_log
+from test_table_total_reuse import (
+    EXACT,
+    METADATA,
+    RunEvidence,
+    executed,
+    line,
+    probe_log,
+)
 
 SPEC = importlib.util.spec_from_file_location("publish_results", ROOT / "scripts/publish-results.py")
 publisher = importlib.util.module_from_spec(SPEC)

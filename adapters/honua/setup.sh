@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# GeoBench: Honua Server adapter (source and imported storage profiles).
-# Creates a managed PostGIS connection, publishes the benchmark layer,
-# imports source rows into Honua's feature store, adds benchmark-aligned indexes,
+# GeoBench: Honua Server adapter.
+# Creates a managed PostGIS connection, publishes the benchmark tables in place,
 # and enables anonymous OGC access.
 set -euo pipefail
 
@@ -14,11 +13,10 @@ SERVICE_NAME="${HONUA_SERVICE_NAME:-default}"
 COLLECTION_ID="${HONUA_COLLECTION_ID:-1}"
 POINT_STYLE_COLOR="${HONUA_POINT_STYLE_COLOR:-#2D69A5}"
 POINT_STYLE_RADIUS="${HONUA_POINT_STYLE_RADIUS:-3}"
-case "${HONUA_STORAGE_PROFILE:-imported}" in
-  source) storage_option='"storageMode": "source",' ;;
-  imported) storage_option='' ;;
-  *) echo "ERROR: unknown HONUA_STORAGE_PROFILE" >&2; exit 1 ;;
-esac
+if [ "${HONUA_STORAGE_PROFILE:-source}" != source ]; then
+  echo "ERROR: HONUA_STORAGE_PROFILE must be source: every server reads the same PostGIS tables" >&2
+  exit 1
+fi
 
 require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -149,7 +147,7 @@ echo "Server: ${HONUA_URL}"
 wait_for_admin
 
 # Step 1: Create database connection
-echo "[1/7] Creating PostGIS connection..."
+echo "[1/6] Creating PostGIS connection..."
 CONNECTION_ID="$(find_connection_id || true)"
 if [ -z "${CONNECTION_ID}" ]; then
   CONNECTION_ID="$(
@@ -175,12 +173,12 @@ fi
 echo "  Connection ID: ${CONNECTION_ID}"
 
 # Step 2: Discover tables
-echo "[2/7] Discovering tables..."
+echo "[2/6] Discovering tables..."
 api GET "/api/v1/admin/connections/${CONNECTION_ID}/tables" \
   | jq -r '.tables[]? | select(.schema == "public" and .table == "bench_points") | "\(.schema).\(.table) (\(.estimatedRows) rows est.)"'
 
 # Step 3: Publish bench_points layer
-echo "[3/7] Publishing bench_points layer..."
+echo "[3/6] Publishing bench_points layer..."
 LAYER_ID="$(find_layer_id "${CONNECTION_ID}" || true)"
 if [ -z "${LAYER_ID}" ]; then
   PUBLISH_RESPONSE="$(
@@ -188,7 +186,7 @@ if [ -z "${LAYER_ID}" ]; then
       "schema": "public",
       "table": "bench_points",
       "layerName": "bench_points",
-      '"${storage_option}"'
+      "storageMode": "source",
       "description": "GeoBench 100K point dataset",
       "geometryColumn": "geom",
       "geometryType": "Point",
@@ -222,7 +220,7 @@ fi
 echo "  Layer ID: ${LAYER_ID}"
 
 # Step 4: Apply explicit benchmark style
-echo "[4/8] Applying benchmark point style..."
+echo "[4/6] Applying benchmark point style..."
 STYLE_PAYLOAD="$(
   jq -n \
     --argjson layerId "${LAYER_ID}" \
@@ -259,70 +257,8 @@ STYLE_PAYLOAD="$(
 api PUT "/api/v1/admin/metadata/layers/${LAYER_ID}/style" "${STYLE_PAYLOAD}" >/dev/null
 echo "  Applied explicit default style: color=${POINT_STYLE_COLOR}, radius=${POINT_STYLE_RADIUS}"
 
-# Only the imported profile runs this extra copy. Honua can also build a
-# publication snapshot during setup, even for a source-backed layer.
-if [ "${HONUA_STORAGE_PROFILE:-imported}" = "imported" ]; then
-# Step 5: Populate features table
-echo "[5/8] Populating features table from bench_points..."
-psql "${PGURL}" -v ON_ERROR_STOP=1 -c "
-  DELETE FROM public.features WHERE layer_id = ${LAYER_ID};
-  INSERT INTO public.features (layer_id, geometry, attributes)
-  SELECT
-    ${LAYER_ID},
-    geom,
-    jsonb_build_object(
-      'id', id,
-      'feature_name', feature_name,
-      'category', category,
-      'status', status,
-      'priority', priority,
-      'temperature', temperature,
-      'population', population,
-      'created_at', created_at,
-      'updated_at', updated_at,
-      'country_code', country_code,
-      'description', description
-    )
-  FROM public.bench_points;
-" >/dev/null
-
-IMPORT_COUNT="$(psql "${PGURL}" -t -A -c "SELECT count(*) FROM public.features WHERE layer_id = ${LAYER_ID};")"
-echo "  Imported ${IMPORT_COUNT} features"
-
-# Step 6: Add benchmark-aligned expression indexes
-echo "[6/8] Creating benchmark expression indexes..."
-psql "${PGURL}" -v ON_ERROR_STOP=1 -c "
-  DROP INDEX IF EXISTS public.idx_features_layer_category_expr;
-  DROP INDEX IF EXISTS public.idx_features_layer_temperature_expr;
-  DROP INDEX IF EXISTS public.idx_features_layer_feature_name_expr;
-  DROP INDEX IF EXISTS public.idx_features_layer_sort_id_expr;
-  DROP INDEX IF EXISTS public.idx_features_geometry_ogc_items_expr;
-
-  CREATE INDEX IF NOT EXISTS idx_features_layer_category_objectid_expr
-    ON public.features (layer_id, (attributes->>'category'), objectid);
-  CREATE INDEX IF NOT EXISTS idx_features_layer_temperature_objectid_expr
-    ON public.features (
-      layer_id,
-      ((NULLIF(attributes->>'temperature', ''))::double precision),
-      objectid
-    );
-  CREATE INDEX IF NOT EXISTS idx_features_layer_feature_name_objectid_expr
-    ON public.features (
-      layer_id,
-      ((attributes->>'feature_name')) text_pattern_ops,
-      objectid
-    );
-  CREATE INDEX IF NOT EXISTS idx_features_geometry_ogc_items_expr
-    ON public.features
-    USING gist ((ST_SetSRID(ST_GeomFromEWKB((geometry)::bytea), 4326)));
-  ANALYZE public.features;
-" >/dev/null
-echo "  Indexed hot filter and spatial fields to match Honua's real OGC query shape"
-
-fi
-
-# Step 7: Enable anonymous access
-echo "[7/8] Enabling anonymous access..."
+# Step 5: Enable anonymous access
+echo "[5/6] Enabling anonymous access..."
 api PUT "/api/v1/admin/services/${SERVICE_NAME}/access-policy" '{"allowAnonymous":true,"allowAnonymousWrite":false}' \
   | jq -r '.success // "failed"' 2>/dev/null || echo "  failed"
 api POST "/api/v1/admin/cache/invalidate" '{"scope":"all"}' >/dev/null 2>&1 || true
@@ -345,7 +281,7 @@ if [ "${GEOBENCH_CORPUS:-v1}" = "v2" ]; then
       "schema": "public",
       "table": "'"${tbl}"'",
       "layerName": "'"${tbl}"'",
-      '"${storage_option}"'
+      "storageMode": "source",
       "description": "GeoBench complex geometry layer ('"${tbl}"')",
       "geometryColumn": "geom",
       "geometryType": "'"${gtype}"'",
@@ -421,8 +357,8 @@ SQL
     ;;
 esac
 
-# Step 8: Verify benchmark path
-echo "[8/8] Verifying anonymous OGC items query..."
+# Step 6: Verify benchmark path
+echo "[6/6] Verifying anonymous OGC items query..."
 VERIFY="$(wait_for_public_items 5 2 || true)"
 
 if [ "${VERIFY}" = "FAILED" ] && [ "${HONUA_RESTART_ON_VERIFY_FAIL:-1}" = "1" ] && command -v docker >/dev/null 2>&1; then
