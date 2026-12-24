@@ -1,5 +1,7 @@
 // GeoBench: shared helpers for GeoServices REST benchmarks.
 
+import { lookupFailure, returnedIds } from "./feature-lookup.js";
+import { fixtureOracle, hasLookupOracle } from "./fixture-lookup.js";
 import { randomBbox } from "./helpers.js";
 
 var SERVERS = {
@@ -141,8 +143,12 @@ export function geoservicesChecks(request) {
   };
 }
 
-function identifyPayloadHasResults(response) {
-  var payload = parsePayload(response);
+function identifiesExpectedFeatures(results, lookup) {
+  var ids = returnedIds(results.map(function (result) { return result.attributes; }));
+  return lookupFailure(ids, fixtureOracle(lookup)) === null;
+}
+
+function identifyPayloadHasResults(payload) {
   return !!payload && !payload.error && Array.isArray(payload.results) &&
     payload.results.every(function (result) {
       return result !== null && typeof result === "object" && !Array.isArray(result);
@@ -184,7 +190,11 @@ export function buildGeoservicesIdentifyRequest(params) {
   return {
     url: url,
     name: server.name + ":identify",
-    validate: identifyPayloadHasResults,
+    validate: function (response) {
+      var payload = parsePayload(response);
+      return identifyPayloadHasResults(payload) &&
+        (!hasLookupOracle() || identifiesExpectedFeatures(payload.results, params.lookup));
+    },
   };
 }
 

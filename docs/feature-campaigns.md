@@ -19,7 +19,9 @@ block of 100 starts gets a full check. A partial final block contributes
 one if it reaches the selected slot. Use `--validation-sample-rate 1` to
 check every response. Every non-sampled timed response is still
 checked for HTTP 200, identity `Content-Encoding`, JSON/GeoJSON `Content-Type`,
-and non-empty / non-truncated byte length against its preflight baseline while
+and a size, start and closing brace like those of its preflight answer. Values after the
+first member are not checked on these responses, as listed under
+[Error Threshold](../METHODOLOGY.md#error-threshold). The client does this while
 reading the full response body in binary mode so k6's Goja JS VM does not cap
 high-throughput runs. Reports use end-to-end `feature_latency` for comparisons.
 OGC v2 also reports k6 HTTP request duration (`feature_http_req_duration`)
@@ -657,7 +659,8 @@ Beyond the 100K-point uncompressed `v1` baseline, GeoBench includes:
   used in both the request and the independent PostGIS check.
 - **Oracle-validated WMS raster campaigns** (`--protocol wms` with `config/raster-corpus-v1.json`):
   Brings `wms-getmap`, `wms-reprojection`, and `wms-getfeatureinfo` into the paired
-  campaign runner with strict PNG IHDR dimension and JSON FeatureCollection preflight checks.
+  campaign runner. Every map must equal its validated preflight image, and every lookup must return
+  the features that the fixture allows.
 - **Honua viewport count policy** (`--number-matched-policy OmitWhenExpensive`):
   Measures Honua's default viewport mode in a separately fingerprinted `-omit-count`
   profile alongside strict `--number-matched-policy Exact` cross-product parity.

@@ -26,6 +26,7 @@ from error_disclosure import (
     responsibility,
 )
 from error_record import require_error_record
+from superseded_runs import describe
 
 BASELINE_SERVER = "honua"
 TILE_TRACKS = {"wmts", "mvt-tiles"}
@@ -554,13 +555,15 @@ def invalid_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for row in rows if row["status"] == "invalid"]
 
 
-def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]]) -> None:
+def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]],
+               superseded_runs: list[dict[str, Any]]) -> None:
     payload = {
         "metadata": metadata,
         "summary": dict(Counter(row["status"] for row in rows)),
         "invalid_by_responsible_server": responsibility(invalid_only(rows)),
         "superseded_invalid_by_responsible_server": responsibility(superseded),
         "superseded_invalid_rows": superseded,
+        "superseded_runs": superseded_runs,
         "rows": rows,
     }
     with (output_dir / "loss-ledger.json").open("w", encoding="utf-8") as handle:
@@ -577,7 +580,8 @@ def superseded_lines(rows: list[dict[str, Any]]) -> list[str]:
             *(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in rows)]
 
 
-def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]]) -> None:
+def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]],
+                   superseded_runs: list[dict[str, Any]]) -> None:
     lines = [
         "# GeoBench Loss Ledger",
         "",
@@ -644,6 +648,9 @@ def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[s
         lines.extend(["", "## Invalid Rows", ""])
         lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in invalid)
     lines.extend(superseded_lines(superseded))
+    if superseded_runs:
+        lines.extend(["", "## Superseded Runs", "", "These runs were cut short and measured again.", "",
+                      *(f"- `{run['report_id']}` {describe(run)}" for run in superseded_runs)])
 
     lines.extend([
         "",
@@ -686,11 +693,13 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     rows: list[dict[str, Any]] = []
+    superseded_runs: list[dict[str, Any]] = []
     report_paths: list[str] = []
     for report_path in args.reports:
         report_path = report_path.resolve()
         report_paths.append(str(report_path))
         report = load_report(report_path)
+        superseded_runs.extend({"report_id": report_path.parent.name, **run} for run in report.get("superseded_runs", []))
         rows.extend(
             compare_report(
                 report_path,
@@ -728,8 +737,8 @@ def main() -> int:
         "max_markdown_rows": args.max_markdown_rows,
         "reports": report_paths,
     }
-    write_json(output_dir, metadata, rows, superseded)
-    write_markdown(output_dir, metadata, rows, superseded)
+    write_json(output_dir, metadata, rows, superseded, superseded_runs)
+    write_markdown(output_dir, metadata, rows, superseded, superseded_runs)
 
     print(f"Wrote {output_dir / 'loss-ledger.json'}")
     print(f"Wrote {output_dir / 'loss-ledger.md'}")

@@ -61,9 +61,22 @@ function isJsonContentType(contentType) {
   return mediaType === 'application/geo+json' || mediaType === 'application/json';
 }
 
+// The preflight reads text and the timed windows read bytes. Both sizes must be UTF-8 bytes.
+function utf8Length(text) {
+  let bytes = text.length;
+  for (const run of text.match(/[^\x00-\x7f]+/g) || []) {
+    for (let i = 0; i < run.length; i++) {
+      const unit = run.charCodeAt(i);
+      const surrogate = unit >= 0xd800 && unit <= 0xdfff;
+      bytes += unit < 0x800 || surrogate ? 1 : 2;
+    }
+  }
+  return bytes;
+}
+
 function responseByteLength(response) {
   if (response.body && typeof response.body.byteLength === 'number') return response.body.byteLength;
-  if (typeof response.body === 'string') return response.body.length;
+  if (typeof response.body === 'string') return utf8Length(response.body);
   const contentLength = Number(headerValue(response.headers, 'Content-Length'));
   return Number.isFinite(contentLength) && contentLength > 0 ? contentLength : 0;
 }
@@ -118,16 +131,15 @@ function query(request, validated) {
     if (crs !== null && !validContentCrs(crs, request.output_crs)) failure = 'wrong Content-Crs';
   }
   let payload;
-  const bytes = responseByteLength(response);
   if (!failure && !validated) {
     try { payload = response.json(); } catch (_) { failure = 'malformed JSON'; }
     const expected = sharedExpected ? sharedExpected[request.expected_index] : request.expected;
     failure = failure || validateFeatureResponse(payload, expected, config.protocol, request.fields || config.fields,
       {outputCrs: request.output_crs, requireExactCount});
   } else if (!failure) {
-    failure = unsampledFailure(response.body, bytes, validated);
+    failure = unsampledFailure(response.body, responseByteLength(response), validated);
   }
-  return {response, failure, payload, bytes};
+  return {response, failure, payload};
 }
 
 function orderEvidence(request, payload) {
@@ -143,7 +155,7 @@ export function setup() {
   const validated = {};
   const results = [...config.requests, ...(config.preflight_requests || [])].map(request => {
     const result = query(request);
-    validated[request.id] = {bytes: result.bytes, start: answerStart(result.response.body)};
+    validated[request.id] = {bytes: responseByteLength(result.response), start: answerStart(result.response.body)};
     if (!validated[request.id].start) result.failure = result.failure || 'no leading member to recognize later answers by';
     return {id: request.id, failure: result.failure,
       returned: result.payload && Array.isArray(result.payload.features) ? result.payload.features.length : undefined,

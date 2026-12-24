@@ -54,7 +54,14 @@ def score_problem(score, successes, seconds):
         return "more scored requests than successes"
     if score["rps"] != round_metric(score["scored_requests"] / seconds):
         return "a request rate that differs from its successes and duration"
+    if score["mean_ms"] > score["longest_ms"]:
+        return "a mean latency over its longest latency"
     latencies = [score[name] for name in QUANTILES]
     if latencies != sorted(latencies) or latencies[-1] > round_metric(score["longest_ms"]):
         return "latency percentiles out of order"
     return None
+
+
+def client_time_problem(score, successes, limit_ms):
+    """A client waits for one request at a time, so its successes cannot take longer than its window and drain."""
+    return "more successful time than its clients had" if successes * score["mean_ms"] > limit_ms else None

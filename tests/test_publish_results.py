@@ -15,7 +15,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, error_counts
+from feature_error_budget import summary_of_repetitions
+from feature_scores import bounded_throughput
 from feature_sql_evidence import redact_probe_log
+from k6_results import record_exit_status
+from test_error_budget import summary
 from test_table_total_reuse import EXACT, METADATA, RunEvidence, executed, line, probe_log
 
 SPEC = importlib.util.spec_from_file_location("publish_results", ROOT / "scripts/publish-results.py")
@@ -24,6 +28,7 @@ SPEC.loader.exec_module(publisher)
 
 
 EVIDENCE = {"benchmark-metadata.json", "report.json", "campaign.json"}
+SCENARIOS = {test: definition["scenarios"] for test, definition in publisher.REPORT["TEST_DEFINITIONS"].items()}
 
 
 def scheduled(value):
@@ -37,19 +42,21 @@ def scheduled(value):
 def scored_under_budget(name, value):
     """State the current error budget, so that each test reaches the check it names."""
     value = scheduled(value)
-    bound = {"throughput": 99, "p50": 1, "p95": 2, "p99": 3}
     if name == "campaign.json":
-        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, **value}
+        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, "measurement": 100, **value}
     if name == "report.json" and "run_metadata" in value:
         value["run_metadata"] = scheduled(value["run_metadata"])
         return with_scored_rows(value)
     if name == "report.json":
-        row = {"explicit_errors": error_counts(6, 180_564), "error_bound": bound, "throughput": 99,
-               "latency_ms": {name: bound[name] for name in ("p50", "p95", "p99")}}
-        summary = {name: dict.fromkeys(("median", "min", "max"), value) for name, value in bound.items()}
+        row = {"requests": {"equality": 9994}, "counts": {"measurement": 10_000}, "errors_before_drain": 6, "failures": [],
+               "wrong_answers": 0, "explicit_errors": error_counts(6, 10_000), "throughput": 99.94, "latency_sum_ms": 9994,
+               "longest_ms": 4, "latency_ms": {"p50": 1, "p95": 2, "p99": 3}}
+        row["error_bound"] = {**row["latency_ms"], "throughput": bounded_throughput(row, 100)}
+        ratios = {f"honua_over_geoserver_{name}": 1.0 for name in ("throughput", "p50", "p95", "p99")}
         servers = ("honua", "geoserver")
         return {"scenarios": {"equality": {server: {
-            **row, "repetitions": [{"repetition": 1, **row}], "summary_of_repetitions": summary} for server in servers}}, "invalid_rows": [],
+            **row, "repetitions": [{"repetition": 1, **row}], "summary_of_repetitions": summary_of_repetitions([row])} for server in servers}}, "invalid_rows": [],
+                "paired_ratios": [{"scenario": "equality", "repetition": 1, **ratios}],
                 "attempts": [{"server": server, "repetition": 1, "rows": {"equality": row}} for server in servers], **value}
     return value
 
@@ -62,9 +69,10 @@ def with_scored_rows(report):
     score = {"rps": 10.0, "p50": 1.0, "p95": 2.0, "p99": 3.0, "scored_requests": 1000, "measured_seconds": 100, "mean_ms": 1.0, "longest_ms": 4.0}
     row = {"explicit_errors": counts, "explicit_errors_by_run": {run: error_counts(0, 1000) for run in runs}, "error_rate_pct": 0.0,
            "score_by_run": dict.fromkeys(runs, score), **{name: score[name] for name in ("rps", "p50", "p95", "p99")}}
-    rows = {test: {name: row for name in entry.get("selected_scenarios", ["default"])} for test, entry in tests.items()}
+    rows = {test: {name: row for name in entry.get("selected_scenarios", [definition["id"] for definition in SCENARIOS[test]])} for test, entry in tests.items()}
     return {"failed_cells": [], "invalid_rows": [], "unsupported_cells": [], "runs": len(runs),
             "k6_exit_status": {f"{server}-{test}-{run}.json": 0 for server in report["results"] for test in tests for run in runs},
+            "superseded_runs": [], "overall_results": {server: {} for server in report["results"]},
             **report, "results": {server: {**rows, **given} for server, given in report["results"].items()}}
 
 
@@ -78,7 +86,7 @@ class PublicationTests(unittest.TestCase):
         self.raw.mkdir(parents=True)
         self.names = [
             "report.md", "report.json", "benchmark-metadata.json",
-            "fairness-audit.txt", "system-cards/honua.json",
+            "fairness-audit.txt", "system-cards/honua.json", "k6-summaries.json",
         ]
         self.write("report.md", "Reviewed benchmark report\n")
         metadata = {"servers": ["honua"], "runs": 5, "tests": {"wmts": {}}}
@@ -95,7 +103,20 @@ class PublicationTests(unittest.TestCase):
         path = self.raw / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value) if isinstance(value, (dict, list)) else value)
+        if name == "report.json" and isinstance(value, dict) and "run_metadata" in value:
+            self.write_summaries(value)
         return path
+
+    def write_summaries(self, report):
+        """Write the raw k6 summaries behind the clean rows of the report, and package them."""
+        for name in report["k6_exit_status"]:
+            server, test, _ = publisher.REPORT["parse_result_filename"](name)
+            definitions = [row for row in SCENARIOS[test] if row["id"] in report["results"][server][test]]
+            raw = summary(requests=1000, scenarios=[row["tag_value"] for row in definitions], tag_key=definitions[0]["tag_key"])
+            (self.raw / name).write_text(json.dumps(raw))
+            record_exit_status(self.raw / name, 0)
+        packaged = publisher.archive(self.raw, report["k6_exit_status"])
+        (self.raw / "k6-summaries.json").write_text(json.dumps(packaged))
 
     def approve(self, names=None):
         review = publisher.review_plan(self.root, self.run_id, names or self.names)
@@ -131,6 +152,27 @@ class PublicationTests(unittest.TestCase):
     def probe_report(self, metadata, **found):
         verified = {"tier": "baseline", "reason": None, "count_policies": EXACT, **found}
         return {"valid": True, "results": {name: {} for name in metadata["servers"]}, "run_metadata": {**metadata, "verified_table_total_reuse": verified}}
+
+    def test_every_row_must_follow_from_the_packaged_k6_summaries(self):
+        report = json.loads((self.raw / "report.json").read_text())
+        row = report["results"]["honua"]["wmts"]["z0"]
+        row["p50"] = 0.5
+        for score in row["score_by_run"].values():
+            score["p50"] = 0.5
+        (self.raw / "report.json").write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "differs from the packaged k6 summaries in results"):
+            self.approve()
+
+    def test_the_packaged_summaries_and_superseded_runs_must_match_the_raw_run(self):
+        raw = self.raw / "honua-wmts-run1.json"
+        original = raw.read_text()
+        raw.write_text(json.dumps(summary(requests=999, scenarios=["z0"], tag_key="tile_level")))
+        with self.assertRaisesRegex(ValueError, "differs from the raw k6 summaries"):
+            self.approve()
+        raw.write_text(original)
+        self.write("superseded-runs.json", [{"server": "honua", "test": "wmts", "run": "run1", "reasons": ["cut short"]}])
+        with self.assertRaisesRegex(ValueError, "does not list the superseded runs"):
+            self.approve()
 
     def test_a_run_without_probe_evidence_is_refused(self):
         """An archive from before the probe: omitted totals, declared as baseline, no nonce and no receipts."""

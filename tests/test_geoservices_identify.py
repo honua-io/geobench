@@ -1,14 +1,16 @@
 """Require a GeoServices Identify response even for a diagnostic timing."""
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
 
 
 class IdentifyChecksTests(unittest.TestCase):
-    def test_requires_results_array_on_both_servers(self):
+    def test_a_run_without_the_fixture_requires_a_results_array(self):
         helpers = Path(__file__).resolve().parents[1] / "src/tests/geoservices-helpers.js"
-        script = helpers.read_text().replace('import { randomBbox } from "./helpers.js";', "const __ENV = {};")
+        script = re.sub(r"^import .*;$", "", helpers.read_text(), flags=re.MULTILINE)
+        script = "const __ENV = {}; const hasLookupOracle = () => false;\n" + script
         script += """
 import assert from "node:assert/strict";
 for (const server of ["honua", "geoserver"]) {

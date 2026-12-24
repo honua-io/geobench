@@ -1,4 +1,4 @@
-"""Required settings for the standard 100K-point OGC and WFS workloads."""
+"""Required settings for the standard workloads checked against the 100K-point fixture."""
 
 SMALL = "152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276"
 POLICIES = {"HONUA_NUMBER_MATCHED_POLICY": "OgcFeatures__NumberMatchedPolicy",
@@ -6,6 +6,8 @@ POLICIES = {"HONUA_NUMBER_MATCHED_POLICY": "OgcFeatures__NumberMatchedPolicy",
 
 
 def query_env(track):
+    if track in ("wms-getfeatureinfo", "geoservices-identify"):
+        return {"GEOBENCH_POINT_FIXTURE_SHA256": SMALL}
     if track in ("wfs-getfeature", "wfs-filtered"):
         policy = "HONUA_WFS_NUMBER_MATCHED_POLICY"
     elif track in ("attribute-filter", "spatial-bbox", "concurrent", "pagination"):

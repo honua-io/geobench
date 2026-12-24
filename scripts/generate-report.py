@@ -15,6 +15,8 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+import summary_archive
+import superseded_runs
 import table_total_evidence
 from benchmark_config import (
     NO_HIT_OBSERVED,
@@ -1457,6 +1459,8 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
         lines.append(f"**DIAGNOSTIC CONFIGURATION `{OMITTED_TOTALS}`** — {gap}. Honua leads and ties on page tracks are not wins.")
         lines.append("")
     lines.extend(disclosure_lines(aggregated, failed_cells))
+    superseded = superseded_runs.read_record(results_dir)
+    lines.extend(superseded_runs.report_lines(superseded))
     add_benchmark_semantics_section(lines, report_metadata)
 
     add_measurement_tables(lines, shown, aggregated_overall, report_metadata)
@@ -1484,6 +1488,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
                 "valid": not invalid_runs,
                 "invalid_runs": invalid_runs,
                 "k6_exit_status": k6_exit_status,
+                "superseded_runs": superseded,
                 "failed_cells": failed_cells,
                 "invalid_rows": invalid_rows(aggregated, failed_cells),
                 "unsupported_cells": unsupported,
@@ -1502,6 +1507,7 @@ def generate_report(results_dir, output_path, runs, selected_servers=None):
             indent=2,
         )
     print(f"JSON written to {json_path}", file=sys.stderr)
+    summary_archive.write_archive(results_dir, k6_exit_status)
 
 
 def ordered_tests(test_entries):

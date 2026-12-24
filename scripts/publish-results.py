@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import runpy
 import shutil
 import stat
 import sys
@@ -18,11 +19,14 @@ from urllib.parse import urlsplit
 import table_total_evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
 from error_budget import require_current_budget
-from error_disclosure import responsibility
 from error_record import require_error_record
 from feature_error_budget import require_feature_error_record
 from feature_sql_evidence import redact_probe_log
+from ledger_record import require_ledger_record
 from point_query_evidence import POLICIES
+from summary_archive import ARCHIVE as SUMMARIES
+from summary_archive import archive, restore
+from superseded_runs import read_record as read_superseded
 from table_total_evidence import (
     OGC_POLICY,
     PROBE_LOG,
@@ -35,6 +39,7 @@ from table_total_evidence import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGE_BYTES = 16 * 1024 * 1024
 MAX_ARTIFACTS = 64
@@ -43,7 +48,7 @@ TOP_LEVEL = {
     "attempts.json", "fairness-audit.txt", "fairness-audit.json",
     "loss-ledger.md", "loss-ledger.json", "calibration.json",
     "honua-baseline.json", "honua-cold-start.json",
-    PROBE_LOG, PROBE_RECEIPT, requests_name("geoserver"), requests_name("qgis"),
+    PROBE_LOG, PROBE_RECEIPT, requests_name("geoserver"), requests_name("qgis"), SUMMARIES,
 }
 RESERVED = {"baselines", "releases", "con", "prn", "aux", "nul"}
 SECRET_KEYS = {
@@ -214,6 +219,7 @@ def collect(root, run_id, names):
     if sum(r["bytes"] for r in records) > MAX_PACKAGE_BYTES:
         raise ValueError("curated package exceeds 16 MiB; raw recordings belong outside Git")
     validate_evidence(directory, contents)
+    check_raw_sources(directory, contents)
     check_packaged_ledger(contents, run_id)
     return records, contents
 
@@ -235,9 +241,9 @@ def validate_evidence(directory, contents):
         if "v2_ogc_work_mem_mib" in campaign:
             raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
     else:
-        required |= {"benchmark-metadata.json", "fairness-audit.txt"}
+        required |= {"benchmark-metadata.json", "fairness-audit.txt", SUMMARIES}
         if not required <= contents.keys():
-            raise ValueError("legacy publication requires reports, benchmark metadata and fairness-audit.txt")
+            raise ValueError("legacy publication requires reports, benchmark metadata, fairness-audit.txt and k6-summaries.json")
         metadata = parse_json(contents["benchmark-metadata.json"])
         servers = metadata.get("servers") if isinstance(metadata, dict) else None
         if (not isinstance(servers, list) or not servers
@@ -257,6 +263,7 @@ def validate_evidence(directory, contents):
         check_reported_totals(metadata, report, probed)
         check_same_run(metadata, report)
         check_reported_errors(metadata, report)
+        check_packaged_summaries(contents, report)
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
 
@@ -281,35 +288,36 @@ def check_feature_errors(campaign, report):
 
 
 def check_packaged_ledger(contents, run_id):
-    """Require a ledger to count its invalid rows by server and to hold every invalid row of this run's report."""
+    """Require the rows and totals of a packaged ledger to follow from this run's report."""
     if "loss-ledger.json" not in contents:
         return
     ledger = parse_json(contents["loss-ledger.json"])
     require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
-    invalid = [row for row in ledger.get("rows", []) if row.get("status") == "invalid"]
-    superseded = ledger.get("superseded_invalid_rows")
-    if (not isinstance(superseded, list) or ledger.get("invalid_by_responsible_server") != responsibility(invalid)
-            or ledger.get("superseded_invalid_by_responsible_server") != responsibility(superseded)):
-        raise ValueError("loss-ledger.json does not count its invalid and superseded rows by responsible server")
-    report = parse_json(contents["report.json"])
-    if "results" not in report:
+    require_ledger_record(ledger, parse_json(contents["report.json"]), run_id)
+
+
+def check_packaged_summaries(contents, report):
+    """Derive every row of a report again from the packaged k6 summaries."""
+    with tempfile.TemporaryDirectory() as temp:
+        (Path(temp) / "benchmark-metadata.json").write_bytes(contents["benchmark-metadata.json"])
+        restore(parse_json(contents[SUMMARIES]), temp)
+        scored, overall, failed = REPORT["collect_results"](temp, REPORT["load_run_metadata"](temp))
+    derived = {"results": {server: scored.get(server, {}) for server in report["results"]},
+               "overall_results": {server: overall.get(server, {}) for server in report["results"]},
+               "failed_cells": failed}
+    if differing := [name for name, value in derived.items() if json.loads(json.dumps(value)) != report.get(name)]:
+        raise ValueError(f"report.json differs from the packaged k6 summaries in {', '.join(differing)}")
+
+
+def check_raw_sources(directory, contents):
+    """Compare the packaged k6 summaries and the listed superseded runs with the files of the raw run."""
+    if SUMMARIES not in contents:
         return
-    listed = {invalid_identity(row, {row["baseline_server"], row["competitor_server"]})
-              for row in [*invalid, *superseded] if row["report_id"] == run_id}
-    if listed != ledger_scope(ledger["metadata"], report["invalid_rows"]):
-        raise ValueError("loss-ledger.json lists invalid rows that differ from report.json")
-
-
-def ledger_scope(metadata, rows):
-    """Return the identity of the invalid rows between the baseline of a ledger and its competitors."""
-    baseline, competitors = metadata["baseline"], metadata["competitors"]
-    return {invalid_identity(row, row["servers"]) for row in rows if baseline in row["servers"]
-            and (competitors is None or set(row["servers"]) - {baseline} <= set(competitors))}
-
-
-def invalid_identity(row, servers):
-    return (row["test"], row["scenario"], frozenset(servers), tuple(row["responsible"]),
-            json.dumps(row["explicit_errors"], sort_keys=True))
+    packaged, report = parse_json(contents[SUMMARIES]), parse_json(contents["report.json"])
+    if archive(directory, packaged) != packaged:
+        raise ValueError(f"{SUMMARIES} differs from the raw k6 summaries")
+    if read_superseded(directory) != report.get("superseded_runs"):
+        raise ValueError("report.json does not list the superseded runs of the raw run")
 
 
 def check_packaged_probe(contents, servers):

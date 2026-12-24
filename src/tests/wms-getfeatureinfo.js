@@ -10,6 +10,8 @@ import http from "k6/http";
 import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
+import { lookupFailure, returnedIds } from "./feature-lookup.js";
+import { fixtureOracle, hasLookupOracle } from "./fixture-lookup.js";
 import { buildBbox, buildGetFeatureInfoRequest, RASTER_SIZES } from "./raster-helpers.js";
 import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
 
@@ -82,9 +84,19 @@ export var options = {
   thresholds: scenarioThresholds,
 };
 
+// Both servers search three pixels around the centre of pixel (128, 128).
+function selectsExpectedFeatures(features, bbox) {
+  var oracle = fixtureOracle({
+    bbox: bbox, imageSize: 256, column: 128.5, row: 128.5, tolerance: 3, limit: 10,
+  });
+  var ids = returnedIds(features.map(function (feature) { return feature.properties; }));
+  return lookupFailure(ids, oracle) === null;
+}
+
 function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
+  var bbox = buildBbox(sizeDeg, salt);
   var req = buildGetFeatureInfoRequest(SERVER_NAME, {
-    bbox: buildBbox(sizeDeg, salt),
+    bbox: bbox,
     width: 256,
     height: 256,
     crs: "CRS:84",
@@ -103,13 +115,14 @@ function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
     "content-type is json": function () {
       return contentType.indexOf("json") !== -1;
     },
-    "body is valid feature info json": function () {
+    "body holds the expected features": function () {
       if (!res.body || res.body.length === 0) {
         return false;
       }
       try {
         var parsed = res.json();
-        return parsed !== null && typeof parsed === "object" && Array.isArray(parsed.features);
+        return parsed !== null && typeof parsed === "object" && Array.isArray(parsed.features) &&
+          (!hasLookupOracle() || selectsExpectedFeatures(parsed.features, bbox));
       } catch (_) {
         return false;
       }

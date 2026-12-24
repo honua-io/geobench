@@ -397,7 +397,8 @@ def response_contract(protocol, checks):
     """Compare semantics across renderers, keeping the actual images in each preflight receipt."""
     result = []
     for row in checks:
-        excluded = {"failure"}
+        # Each server may pick its own features at the limit of a lookup. The oracle judges them.
+        excluded = {"failure", "feature_ids"}
         if protocol == "wms" and row.get("operation") == "GetMap":
             excluded.update({"png", "sha256"})
         result.append({key: value for key, value in row.items() if key not in excluded})
@@ -418,7 +419,7 @@ def preflight_results(log):
 
 def k6_script_files(protocol):
     if protocol == "wms":
-        return ["raster-campaign.js", "explicit-errors.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
+        return ["raster-campaign.js", "feature-lookup.js", "explicit-errors.js", "raster-helpers.js", "helpers.js", "point-counts.js", "deterministic.js"]
     return ["feature-campaign.js", "feature-validation.js", "explicit-errors.js"]
 
 

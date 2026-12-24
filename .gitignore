@@ -40,3 +40,4 @@ Thumbs.db
 
 # Generated locally on the benchmark host from the pinned SQL
 /src/tests/point-counts.bin
+/src/tests/point-positions.bin

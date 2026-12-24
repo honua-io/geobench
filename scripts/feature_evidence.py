@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 
 import gsr_page_gap
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON
-from error_bound import bounded_rate
 from error_budget import BUDGET_KEY, describe_counts
 from evidence_json import unique_json
 from feature_contract import (
@@ -47,8 +46,10 @@ from feature_error_budget import (
 )
 from feature_managed_kms import require_managed_source
 from feature_runtime import validate_ogc_work_mem
+from feature_scores import bounded_throughput, paired_ratios
 from feature_sql_evidence import source_trace_options, validate_source_trace
 from geoserver_logging import require_geoserver_logging
+from lookup_oracle import lookup_problem
 
 HOST_MEASUREMENT_LOCK = f"/tmp/geobench-feature-campaign-{os.getuid()}.lock"
 
@@ -88,10 +89,10 @@ def point_records(path):
                 yield unique_json(line, "k6 point")
 
 
-def charged_errors(latencies, charges, duration):
-    """Return the throughput and percentiles if each explicit error had taken its charged latency."""
-    return {"throughput": bounded_rate(len(latencies) / duration, sum(latencies), sum(charges)),
-            **distribution([*latencies, *charges])}
+def charged_errors(row, latencies, duration):
+    """Return the throughput and percentiles if each explicit error had taken the longest latency of the row."""
+    charges = [row["longest_ms"]] * row["explicit_errors"]["errors"]
+    return {"throughput": bounded_throughput(row, duration), **distribution([*latencies, *charges])}
 
 
 def summarize(path, duration, phase="measurement", *, window_requests=None, validation_slots=None,
@@ -232,9 +233,10 @@ def summarize(path, duration, phase="measurement", *, window_requests=None, vali
     summary = {"counts": dict(counts), "requests": dict(requests), "throughput": len(latencies) / duration,
                "latency_ms": distribution(latencies), "failures": failures,
                **error_classes.summary(counts, phase)}
-    errors = summary.get("explicit_errors", {}).get("errors")
-    if errors and latencies:
-        summary["error_bound"] = charged_errors(latencies, [longest] * errors, duration)
+    if "explicit_errors" in summary:
+        summary.update(latency_sum_ms=sum(latencies), longest_ms=longest)
+        if summary["explicit_errors"]["errors"] and latencies:
+            summary["error_bound"] = charged_errors(summary, latencies, duration)
     if validation_offset is not None:
         summary["full_validation_counts"] = {
             request: count for (request, when, valid), count in validations.items()
@@ -399,6 +401,15 @@ def summarize_window(path, manifest, contract, scenario, phase, *, repetition=No
     return row
 
 
+def require_lookup_features(name, corpus, checks):
+    """Take the returned features out of each lookup receipt and check them against the corpus."""
+    requests = {request["id"]: request for request in corpus["requests"]}
+    for check in checks:
+        if check["operation"] == "GetFeatureInfo" and (
+                problem := lookup_problem(check.pop("feature_ids", None), requests[check["id"]])):
+            raise ValueError(f"{name}: {check['id']} {problem}")
+
+
 def replay_wms_attempt(directory, manifest, attempt):
     """Check each isolated WMS invocation against the plan and its generator receipt."""
     prefix = attempt["id"]
@@ -447,6 +458,7 @@ def replay_wms_attempt(directory, manifest, attempt):
                 png = base64.b64decode(check.pop("png"), validate=True)
                 if not png or hashlib.sha256(png).hexdigest() != check.pop("sha256"):
                     raise ValueError(f"{name}: invalid WMS map digest")
+        require_lookup_features(name, corpus, checks)
         if checks != [{**row, "failure": None} for row in contract]:
             raise ValueError(f"{name}: invalid WMS preflight")
 
@@ -716,7 +728,7 @@ def _check_attempt(directory, manifest, replay_windows, attempt):
                     path = Path(directory) / attempt["id"]
                     raw = summarize_phase(path / f"{scenario}-measurement.jsonl", manifest, scenario, "measurement")
                     keys = ("counts", "requests", "throughput", "latency_ms", "http_req_duration_ms",
-                            "explicit_errors", "errors_before_drain", "error_bound", "wrong_answers")
+                            "explicit_errors", "errors_before_drain", "error_bound", "wrong_answers", "latency_sum_ms", "longest_ms")
                     if "full_validation_counts" in raw:
                         warm = summarize_phase(path / f"{scenario}-warmup.jsonl", manifest, scenario, "warmup")
                         if warm["failures"] or warm != row.get("warmup"):
@@ -847,22 +859,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
         if set(measured) == {"honua", "geoserver"} and all(measured.values()) and (
                 metrics := leads_within_error_bound(measured)):
             within_error_bound[scenario] = metrics
-        for rep in range(1, manifest["repetitions"] + 1):
-            rows = {a["server"]: a["rows"][scenario] for a in attempts if completed_attempt(a, manifest)
-                    and a["repetition"] == rep and scenario in a.get("rows", {})}
-            if set(rows) == {"honua", "geoserver"}:
-                h, g = rows["honua"], rows["geoserver"]
-                pair = {"scenario": scenario, "repetition": rep,
-                        "honua_over_geoserver_throughput": h["throughput"] / g["throughput"],
-                        **{f"honua_over_geoserver_{p}": h["latency_ms"][p] / g["latency_ms"][p] if g["latency_ms"][p] else None
-                           for p in ("p50", "p95", "p99")}}
-                if h.get("http_req_duration_ms") and g.get("http_req_duration_ms"):
-                    for p in ("p50", "p95", "p99"):
-                        pair[f"honua_over_geoserver_http_req_duration_{p}"] = (
-                            h["http_req_duration_ms"][p] / g["http_req_duration_ms"][p]
-                            if g["http_req_duration_ms"][p] else None
-                        )
-                pairs.append(pair)
+        pairs.extend(paired_ratios(scenario, measured))
     # Require matching DB content/index/settings fingerprints and count contracts across products.
     evidence = [a for a in attempts if completed_attempt(a, manifest)]
     for key in ("database_fingerprint", "response_contract"):

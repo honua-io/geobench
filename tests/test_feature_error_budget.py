@@ -157,10 +157,10 @@ class FeatureErrorBudgetTests(unittest.TestCase):
                 bound = result["scenarios"]["equality"]["honua"]["repetitions"][0].pop("error_bound")
                 better = {**bound, "throughput": 10 * bound["throughput"]}
                 result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"] = better
-                with self.assertRaisesRegex(ValueError, "no error bound at or below its score"):
+                with self.assertRaisesRegex(ValueError, "error bound that differs from its errors and latencies"):
                     PUBLISHER["check_feature_errors"](self.plan, result)
                 del result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"]
-                with self.assertRaisesRegex(ValueError, "explicit errors but no error bound at or below its score for honua/equality"):
+                with self.assertRaisesRegex(ValueError, "error bound that differs from its errors and latencies for honua/equality"):
                     PUBLISHER["check_feature_errors"](self.plan, result)
             self.assertEqual(bool(errors), "no lead in `equality` for throughput" in markdown)
 
@@ -204,10 +204,36 @@ class FeatureErrorBudgetTests(unittest.TestCase):
         cell["summary_of_repetitions"] = {**summary, "throughput": {**summary["throughput"], "median": 99}}
         with self.assertRaisesRegex(ValueError, "summary that differs from its repetitions for honua/equality"):
             PUBLISHER["check_feature_errors"](self.plan, result)
-        cell["repetitions"][0]["throughput"] = 99
-        cell["summary_of_repetitions"]["throughput"] = {"median": 99, "min": 99, "max": 99}
+        cell["repetitions"][0]["repetition"] = 2
+        cell["summary_of_repetitions"] = summary
         with self.assertRaisesRegex(ValueError, "repetitions that differ from its attempts for honua/equality"):
             PUBLISHER["check_feature_errors"](self.plan, json.loads(json.dumps(result)))
+
+    def test_publication_derives_every_score_from_the_values_of_its_repetition(self):
+        result, _ = self.campaign(honua={"equality-measurement": stream("measurement", valid=1999, explicit=1)})
+        plain = self.campaign()[0]
+        bound = result["scenarios"]["equality"]["honua"]["repetitions"][0]["error_bound"]
+        latency = {"p50": 5, "p95": 5, "p99": 5}
+        for reason, report, changes in (
+                ("error bound that differs", result, {"error_bound": {"throughput": 199.9, **latency}}),
+                ("error bound that differs", result, {"error_bound": {**bound, "p99": 6}}),
+                ("latency sum or longest latency", result, {"latency_sum_ms": 5e6}),
+                ("latency sum or longest latency", result, {"longest_ms": 4}),
+                ("error bound without explicit errors", plain, {"error_bound": bound}),
+                ("throughput that differs", plain, {"throughput": 50}),
+                ("wrong answers or failures", plain, {"wrong_answers": 50}),
+                ("wrong answers or failures", plain, {"failures": ["invalid"]}),
+                ("differ from its outcome counts", plain, {"counts": {"measurement": 99}}),
+                ("no successes", plain, {"requests": {}}),
+                ("percentiles out of order", plain, {"latency_ms": {**latency, "p95": 4}})):
+            changed = json.loads(json.dumps(report))
+            for row in (changed["scenarios"]["equality"]["honua"]["repetitions"][0], changed["attempts"][0]["rows"]["equality"]):
+                row.update(changes)
+            with self.subTest(reason=reason, changes=changes), self.assertRaisesRegex(ValueError, f"{reason}.* for honua/equality"):
+                PUBLISHER["check_feature_errors"](self.plan, changed)
+        plain["paired_ratios"][0]["honua_over_geoserver_throughput"] *= 50
+        with self.assertRaisesRegex(ValueError, "paired ratios that differ"):
+            PUBLISHER["check_feature_errors"](self.plan, plain)
 
     def test_publication_refuses_a_score_over_the_budget(self):
         result, _ = self.campaign(honua={"equality-measurement": stream("measurement", valid=998, explicit=1)})

@@ -8,7 +8,15 @@ from error_disclosure import (
     scored_cells,
     take_failed_cells,
 )
-from run_scores import median_bound, median_scores, run_bound, score_problem
+from run_scores import (
+    client_time_problem,
+    median_bound,
+    median_scores,
+    run_bound,
+    score_problem,
+)
+
+STANDARD_DRAIN_SECONDS = 30
 
 
 def _cell_key(cell):
@@ -40,18 +48,30 @@ def _level_problem(row, level, runs):
     return "a longest latency that differs from its level" if longest[0] != longest[1] else None
 
 
-def _run_score_problem(row, test, seconds):
+def _client_milliseconds(entry, test, scenario):
+    """Return the time that all clients of a row had, or None for a track that does not record its clients."""
+    level = scenario.removeprefix(WORKLOAD_PREFIX).split(":")[0]
+    clients = int(level) if test == "concurrent" and level.isdigit() else entry.get("vus")
+    drain = entry.get("timeout_seconds", STANDARD_DRAIN_SECONDS)
+    return None if clients is None else clients * (entry["scenario_duration_seconds"] + drain) * 1000
+
+
+def _run_score_problem(row, key, entry):
     """Return why the score of any run does not follow from its counts and the schedule, or None."""
+    _, test, scenario = key
     counts, scores = row["explicit_errors_by_run"], row.get("score_by_run")
     if not isinstance(scores, dict) or scores.keys() != counts.keys():
         return "no score for every run"
     for run, score in scores.items():
         successes = counts[run]["requests"] - counts[run]["errors"]
-        if problem := score_problem(score, successes, seconds):
+        if problem := score_problem(score, successes, entry.get("scenario_duration_seconds")):
             return problem
         # Only raster rates leave out responses that ended after the window.
         if test not in RASTER_TRACKS and score["scored_requests"] != successes:
             return "fewer scored requests than successes"
+        limit = _client_milliseconds(entry, test, scenario)
+        if limit is not None and (problem := client_time_problem(score, successes, limit)):
+            return problem
     return None
 
 
@@ -71,8 +91,8 @@ def _headline_problem(row):
 def _score_problem(report, key, row):
     """Return why a scored row does not follow from its runs and the errors of all clients behind it, or None."""
     level = _level_of(report["results"], key)
-    seconds = report["run_metadata"].get("tests", {}).get(key[1], {}).get("scenario_duration_seconds")
-    return (_run_score_problem(row, key[1], seconds)
+    entry = report["run_metadata"].get("tests", {}).get(key[1], {})
+    return (_run_score_problem(row, key, entry)
             or (_level_problem(row, level, _expected_runs(report)) if level is not None else None)
             or _headline_problem(row))
 

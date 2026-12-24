@@ -313,11 +313,38 @@ An exception report sent with a 2xx status is recognized by its complete shape:
 A JSON report has no other member. An XML report is the root element and ends the document. Its size does not
 matter, so a long stack trace stays an explicit error. A body
 that also carries features, IDs, a count or any other member claims success, so it is a wrong answer.
-When the class is unclear, the response is a wrong answer. Standard tracks check every response in full.
+When the class is unclear, the response is a wrong answer.
+
+**What a standard track checks.** The checks on every response are the ones that can count wrong answers. The
+checks on samples run after the measurement or reject the evidence.
+
+| Tracks | Every response | Samples |
+|--------|----------------|---------|
+| OGC API Features and WFS searches | Count, totals, distinct IDs, bounds or filter, and complete attributes | None |
+| `wms-getfeatureinfo`, `geoservices-identify` | The returned features against the fixture, as described below | None |
+| `geoservices-query` | JSON, and at least one feature with a point inside the requested bounds, or at least one feature if no geometry was requested | None |
+| Maps (`wms-getmap`, `wms-reprojection`, `wms-filtered`, `geoservices-export`) | Status, content type, image signature, minimum size and image dimensions | The pixels of the first three responses and of every 256th, checked by the full suite |
+| Tiles (`wmts`, `mvt-tiles`) | Status, content type, signature and size | The content of the sampled tiles, checked by the full suite |
+
+The scripts of the other tracks in `src/tests/` state their own checks.
+
+**Map lookups must return the right features.** Both servers search three pixels around the requested position.
+Each rounds the position and the edge of that search its own way. The pinned fixture therefore gives one oracle for
+both: features within two pixels are required, and features more than four pixels away are wrong. Every response
+of `wms-getfeatureinfo` and of the WMS campaigns must hold distinct features from the allowed set, at most ten, and
+every required feature unless it reached that limit. An empty answer is correct only where no feature is required.
+`geoservices-identify` follows the same rule with its own tolerance of two, three or five pixels and no limit.
+The source of GeoServer 3.0 does not read the `tolerance` parameter of this operation. If it returns no feature where one
+is required, that is a wrong answer. The servers are not compared with each other: no order is requested, so at the limit both can be right with different features.
+WMS campaigns also record the features of each preflight lookup. Each timed response must return the same set, or ten
+allowed features if the preflight reached the limit. The small lookup of the WMS corpus has no feature within four
+pixels, so its correct answer is empty and its timing covers an empty search. The oracle needs the pinned fixture
+and covers Honua and GeoServer. Without the fixture, and for QGIS, a lookup only has to be a well-formed collection.
+The runner refuses the pinned lookup track if GeoServer lacks the two options for its three-pixel search.
 
 **Feature campaigns validate one response in 100 in full.** Before each phase, the preflight validates the
 answer to every request in full and records its size and its start: the opening brace and the name of the
-first member, with the value if that member is `type`. Every other response is compared with the record of
+first member, with the value if that member is `type`. Sizes are UTF-8 bytes. Every other response is compared with the record of
 its own request:
 
 - Checked on every response: status, content encoding, content type, `Content-Crs` if present, at least 90% of
@@ -331,7 +358,7 @@ its own request:
 
 A response that fails one of these checks is classified in full by the rules above: an explicit error if it is
 a complete exception report, otherwise a wrong answer. WMS campaigns compare every map with the digest of its
-validated preflight image and check every feature lookup in full.
+validated preflight image, and check the features of every lookup against the fixture.
 
 A redirect is an explicit error, because no client follows one. A request to a standard track other than
 raster that takes more than 25 seconds is an explicit error for whichever server it happens to. The timeout ends
@@ -356,9 +383,23 @@ server, track and client count, with no override.
 - A report accounts for every scheduled row of every server as scored, failed or unsupported with a reason, and
   covers exactly the scheduled number of runs. The ledger and publication refuse any other report. Each row lists
   its `score_by_run`: requests, duration, rate, percentiles, mean and longest latency. From these and the counts
-  they recompute the failures, the medians, the error rate and the bound, and refuse a report that differs.
-  They do not read the raw k6 files again. A feature report must show the rows and medians of its attempts.
+  both recompute the failures, the medians, the error rate and the bound, and refuse a report that differs. They
+  also refuse a mean above the longest latency, and more successful time than the clients had in the window and
+  its drain. The time limit applies to tracks that record their client count.
+- A publication of standard tracks packages the k6 summaries of every run in `k6-summaries.json`. The publisher
+  compares them with the raw files and derives every row, percentile and failed cell of the report from them again.
+  It cannot check a percentile against single requests, because k6 does not keep them.
+- A feature report must show the rows and medians of its attempts. For each scored repetition the publisher
+  requires no wrong answer or failure, ordered percentiles, and a throughput equal to the successes divided by the
+  window. It recomputes the paired ratios. It recomputes the bounded throughput from the stored latency sum and
+  longest latency. A bounded percentile can only be limited by its rank there. Replaying the samples recomputes it exactly.
+- A packaged loss ledger must contain the published run. The publisher compares the servers of its report again,
+  requires identical rows, and counts the summary totals again. It cannot check the rows of other reports.
 - A row that both servers scored is always compared. A failed request of the shape audit cannot replace it.
+- A run that may hold a wrong answer is never measured again. `RESUME_EXISTING=1` keeps its files, and the campaign stays
+  invalid and names the run and its server. A run that was cut short without a wrong answer is measured again. Its
+  files move to `superseded/`, and the report, the ledger and the publication list it with its server and reasons
+  under `superseded_runs`. Without `RESUME_EXISTING=1`, the runner refuses a directory that already holds measurements.
 - A rerun does not erase a failure. `--dedupe latest` scores the newest report and lists the older failures
   under `superseded_invalid_rows`, counted by responsible server.
 - Every summary shows the number of invalid rows by responsible server beside the wins and losses, so

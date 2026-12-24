@@ -90,8 +90,10 @@ def _zero_error_failures(metrics):
     return failures
 
 
-def _classified_error_failures(metrics):
-    """Require zero wrong answers in every phase and one class for every error."""
+def answer_failures(metrics):
+    """Return why a summary does not show zero wrong answers in every phase and one class for every error."""
+    if not classifies_errors(metrics):
+        return _zero_error_failures(metrics)
     try:
         failed, outcomes = _samples(metrics.get("errors"))
         explicit = _samples(metrics.get("explicit_errors"))
@@ -109,7 +111,12 @@ def _classified_error_failures(metrics):
         failures.append("unclassified errors")
     if not checks_failed[1] or (checks_failed[0] != checks_failed[1]) != bool(failed):
         failures.append("missing or failed response checks")
-    for name in metrics:
+    return failures
+
+
+def _incomplete_rows(metrics):
+    failures = []
+    for name in metrics if classifies_errors(metrics) else ():
         base, tags = split_metric(name)
         if base == "http_reqs" and measured_tags(tags):
             failures.extend(_row_outcome_failures(metrics, name.removeprefix("http_reqs"), tags))
@@ -201,8 +208,7 @@ def validation_failures(data, expected_scenarios=()):
     count = metrics.get("http_reqs", {}).get("count", 0)
     if not isinstance(count, (int, float)) or not math.isfinite(count) or count <= 0:
         failures.append("no completed requests")
-    classified = classifies_errors(metrics)
-    failures.extend(_classified_error_failures(metrics) if classified else _zero_error_failures(metrics))
+    failures.extend(answer_failures(metrics) + _incomplete_rows(metrics))
     for name, metric in metrics.items():
         if name == "http_req_duration" or name.startswith("http_req_duration{"):
             for field in ("min", "med", "p(95)", "p(99)", "max"):
@@ -233,7 +239,7 @@ def validation_failures(data, expected_scenarios=()):
                         and value >= 0 for value in observations)
                     and sum(observations) == count and count > 0):
                 failures.append(f"missing or incomplete workload error samples: {dict(sorted(tags))}")
-            elif not classified and (rate_value(errors) != 0 or errors["passes"] != 0):
+            elif not classifies_errors(metrics) and (rate_value(errors) != 0 or errors["passes"] != 0):
                 # k6 Rate passes count true samples: here true means a failed request.
                 failures.append(f"failed workload response checks: {dict(sorted(tags))}")
     if not measured:

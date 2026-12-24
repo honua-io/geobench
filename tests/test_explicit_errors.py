@@ -158,6 +158,18 @@ reply.status = 500;
 assert.deepEqual(outcome(small, small), explicit);
 """, {})
 
+    def test_the_preflight_and_the_timed_windows_measure_the_same_utf8_bytes(self):
+        run_node(CAMPAIGN + r"""
+for (const text of ['', 'road', '\u00e9t\u00e9', '\u9053\u8def', 'a\ud83d\ude00b', '\u07ff\u0800\uffff']) {
+  const bytes = Uint8Array.from(Buffer.from(text)).buffer;
+  assert.equal(loop.responseByteLength({body: text, headers: {}}), bytes.byteLength, JSON.stringify(text));
+  assert.equal(loop.responseByteLength({body: bytes, headers: {}}), bytes.byteLength);
+}
+const answer = '{"type":"FeatureCollection","features":["' + '\u9053'.repeat(400) + '"]}';
+assert.deepEqual(outcome(answer, answer), [[0], undefined]);
+assert.deepEqual(outcome(answer, '{"type":"FeatureCollection","features":["' + 'a'.repeat(400) + '"]}'), [[0], [1]]);
+""", {})
+
     def test_a_preflight_answer_without_a_leading_member_stops_the_campaign(self):
         run_node(CAMPAIGN + r"""
 for (const text of ['[]', ' ', '{}', '<a/>']) assert.throws(() => validate(text), /Corpus validation failed/);

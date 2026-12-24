@@ -1,4 +1,4 @@
-"""Generate the small-fixture range count index consumed by k6 point-counts.js."""
+"""Generate the small-fixture binaries consumed by k6 point-counts.js and fixture-lookup.js."""
 
 import hashlib
 import os
@@ -83,15 +83,23 @@ def build(rows):
             data.append(word if word < 1 << 31 else word - (1 << 32))
         data[level] = len(zeros)
         ranks = zeros + ones
+    return little_endian(data)
+
+
+def little_endian(data):
     if data.itemsize != 4:
-        raise ValueError("Point index requires 32-bit integers")
+        raise ValueError("Point fixtures require 32-bit integers")
     if sys.byteorder != "little":
         data.byteswap()
     return data.tobytes()
 
 
-def generate(source, output):
-    payload = build(fixture(source.read_bytes()))
+def positions(rows):
+    """Encode longitude and latitude in microdegrees, in order of the feature number."""
+    return little_endian(array("i", [value for x, y, *_ in rows for value in (x, y)]))
+
+
+def write_payload(output, payload):
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temp:
         temp.write(payload)
     try:
@@ -100,7 +108,13 @@ def generate(source, output):
         os.replace(temp.name, output)
     finally:
         Path(temp.name).unlink(missing_ok=True)
-    print(f"Point index sha256: {hashlib.sha256(payload).hexdigest()}")
+    print(f"{output.name} sha256: {hashlib.sha256(payload).hexdigest()}")
+
+
+def generate(source, directory):
+    rows = list(fixture(source.read_bytes()))
+    write_payload(directory / "point-counts.bin", build(rows))
+    write_payload(directory / "point-positions.bin", positions(rows))
 
 
 if __name__ == "__main__":

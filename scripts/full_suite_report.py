@@ -384,7 +384,7 @@ def flag_endpoint_differences(primary, tile_tiers):
                             "feature-wms/mixed:")):
             row["diagnostic_reason"] = "Includes a map lookup with server-specific feature selection"
         elif name.startswith("benchmark-geoservices-identify/"):
-            row["diagnostic_reason"] = "Identify checks the response format without comparing selected features"
+            row["diagnostic_reason"] = "Identify checks features against the fixture. The servers can differ within one pixel of the search edge"
 
 
 def flag_conflicts(primary, additional, shared):

@@ -184,7 +184,10 @@ the same single feature for all five 0.1° views. Counts differed by at
 most two in the 5° views. All five 30° views hit the ten-feature cap on
 both servers and the returned IDs differed. No sort was requested. This
 track measures the same user action with each product's own selection
-rules. It does not establish identical feature selection.
+rules. Every timed response is checked against the fixture, allowing one
+pixel of rounding around the three-pixel search. See
+[Error Threshold](../METHODOLOGY.md#error-threshold). This does not establish
+identical feature selection.
 
 When launching the tiles group with `run-standard-campaign.py`, explicitly
 append both feature identification options above to the existing JVM flags
@@ -441,8 +444,8 @@ at 0 seconds and measurements start at 90, 240 and 390 seconds. After the
 last window, k6 waits only for in-flight work, up to the same 30-second limit.
 The same scheduling rule applies to smoke tests and both calibration quotas.
 
-Each scenario's throughput is the count of its tagged requests divided by
-the scheduled measurement duration. Warm-up requests and the time reserved
+Each scenario's throughput is the count of its successful requests divided by
+the scheduled measurement duration. Explicit errors do not count. Warm-up requests and the time reserved
 for draining are excluded from that calculation. Requests started in the
 measurement window can finish during the drain and still count. Each request
 times out after 25 seconds, before the drain ends, and then counts as an explicit

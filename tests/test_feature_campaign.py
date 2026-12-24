@@ -190,16 +190,18 @@ class GsrDiagnosticLoggingTests(unittest.TestCase):
 
 
 class FeatureCampaignTests(unittest.TestCase):
-    def test_wms_feature_info_checks_preflight_and_every_timed_response(self):
+    def test_wms_feature_info_checks_the_features_of_every_response(self):
         subprocess.run(['node', '--input-type=module', '-e', r'''
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const source = fs.readFileSync('src/tests/raster-campaign.js', 'utf8')
- .replace(/^import .*;$/gm, '').replace('export default function (digests)', 'function iterate(digests)')
+ .replace(/^import .*;$/gm, '').replace('export default function (preflight)', 'function iterate(preflight)')
  .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ')
+ + fs.readFileSync('src/tests/feature-lookup.js', 'utf8').replaceAll('export function ', 'function ')
  + fs.readFileSync('src/tests/explicit-errors.js', 'utf8').replaceAll('export function ', 'function ');
-const request = {id:'wms-getfeatureinfo-small', operation:'GetFeatureInfo', url:'http://test'};
+const request = {id:'wms-getfeatureinfo-small', operation:'GetFeatureInfo', url:'http://test',
+ feature_count:3, required_ids:[7], allowed_ids:[5,7,9,11]};
 const config = {scenario:request.id, requests:[request], duration:1, phase:'measurement', vus:1, validation_sample_rate:100};
 const exec = {scenario:{progress:0.5,iterationInTest:0}};
 const metrics = new Map();
@@ -209,7 +211,9 @@ class Metric {
 }
 const json = 'application/json';
 const empty = {type:'FeatureCollection',features:[]};
-let body = JSON.stringify(empty), mime = json;
+const hit = (...ids) => ({...empty, features: ids.map(id => ({type:'Feature',geometry:null,
+ properties:{feature_name:'feature_' + id,error:'attribute'}}))});
+let body = JSON.stringify(hit(7)), mime = json;
 const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(config), Counter:Metric, Trend:Metric,
  console:{log(){},error(){}}, http:{get:(_,opts)=>{
   assert.equal(opts.responseType,'text');
@@ -218,12 +222,13 @@ const context = {exec, __ENV:{CAMPAIGN_INPUT:'input'}, open:()=>JSON.stringify(c
   return {status:200,headers:{'content-type':mime},body,json:()=>JSON.parse(body)};
  }}};
 vm.runInNewContext(source, context);
-const digests = context.setup();
-const hit = {type:'Feature',properties:{error:'attribute'},geometry:null};
+let preflight = context.setup();
 for (const [valid,contentType,payload] of [
- [true,json,empty],
- [true,'Application/Geo+JSON; charset=UTF-8',{...empty,features:[hit]}],
- [true,json,{...empty,features:[{...hit,geometry:{type:'Point',coordinates:[1,2]}}]}],
+ [true,json,hit(7)], [true,json,hit(9,7)], [true,json,hit(5,9,11)],
+ [true,'Application/Geo+JSON; charset=UTF-8',hit(7)],
+ [false,json,empty], [false,json,hit(5)], [false,json,hit(7,8)], [false,json,hit(7,7)], [false,json,hit(5,7,9,11)],
+ [false,json,{...empty,features:[{type:'Feature',properties:{}}]}],
+ [false,json,hit('7x')],
  [false,'text/xml','<ServiceExceptionReport/>'],
  [false,'text/plain; note=application/json',empty],
  [false,json,'<ServiceExceptionReport/>'], [false,json,''], [false,json,'{"features":'],
@@ -235,17 +240,26 @@ for (const [valid,contentType,payload] of [
 ]) {
  mime = contentType;
  body = typeof payload === 'string' ? payload : JSON.stringify(payload);
- if (valid) context.setup();
+ if (valid) preflight = context.setup();
  else assert.throws(()=>context.setup(), /Raster corpus validation failed/);
  for (const iteration of [0,1]) {
   exec.scenario.iterationInTest = iteration;
   metrics.clear();
-  context.iterate(digests);
+  context.iterate(preflight);
   assert.equal(metrics.get('feature_invalid').value, valid ? 0 : 1, body);
   assert.equal(metrics.get('feature_completed').tags.valid,String(valid),body);
   assert.equal(metrics.has('feature_wrong_answer'),!valid&&!metrics.get('feature_explicit_error').value,body);
   assert.equal(metrics.has('feature_validated_full'),iteration===0);
  }
+}
+mime = json;
+for (const [recorded, timed, valid] of [[[7],[7],true], [[7],[7,9],false], [[7,9],[7],false],
+ [[5,9,11],[5,7,9],true], [[5,9,11],[7],false]]) {
+ body = JSON.stringify(hit(...recorded));
+ preflight = context.setup();
+ body = JSON.stringify(hit(...timed));
+ context.iterate(preflight);
+ assert.equal(metrics.get('feature_invalid').value, valid ? 0 : 1, body);
 }
 '''], cwd=ROOT, check=True)
 

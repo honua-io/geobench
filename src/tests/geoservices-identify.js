@@ -125,6 +125,7 @@ function runIdentify(sizeKey, scenario) {
     imageHeight: "256",
     dpi: "96",
     srid: "4326",
+    lookup: { bbox: bbox, imageSize: 256, column: 128, row: 128, tolerance: scenario.tolerance, limit: Infinity },
   });
   var res = http.get(req.url, startRequest({
     tags: { name: req.name },

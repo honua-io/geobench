@@ -10,6 +10,7 @@ import runpy
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -24,6 +25,7 @@ from error_budget import (
     budget_failure,
     error_counts,
 )
+from error_disclosure import responsibility
 from error_record import require_error_record
 from k6_results import (
     budget_failures,
@@ -31,6 +33,7 @@ from k6_results import (
     record_exit_status,
     validation_failures,
 )
+from ledger_record import require_ledger_record
 from run_scores import median_bound, median_scores
 
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
@@ -39,25 +42,26 @@ LEDGER = runpy.run_path(str(ROOT / "scripts/generate-loss-ledger.py"))
 PUBLISHER = runpy.run_path(str(ROOT / "scripts/publish-results.py"))
 SCENARIOS = ("equality", "range", "like")
 TRACK = "wms-filtered"
+FIRST_TIMESTAMP = "2026-01-01T00:00:00+00:00"
 
 
 def rate(true, total):
     return {"passes": true, "fails": total - true, "value": true / total}
 
 
-def summary(errors=None, *, warmup_errors=0, wrong=0, requests=10_000):
+def summary(errors=None, *, warmup_errors=0, wrong=0, requests=10_000, scenarios=SCENARIOS, tag_key="query_type"):
     """Build a k6 summary. errors maps a scenario to its explicit errors."""
     errors = errors or {}
     trend = {"avg": 1.0, "med": 1.0, "p(95)": 2.0, "p(99)": 3.0, "min": 0.5, "max": 4.0}
     metrics = {}
-    for name in SCENARIOS:
-        tag, explicit, bad = f"{{query_type:{name}}}", errors.get(name, 0), wrong if name == "range" else 0
+    for name in scenarios:
+        tag, explicit, bad = f"{{{tag_key}:{name}}}", errors.get(name, 0), wrong if name == "range" else 0
         metrics.update({
             "http_reqs" + tag: {"count": requests, "rate": 1}, "requests_started" + tag: {"count": requests}, "http_req_duration" + tag: {**trend, "p(95)": 900.0},
             "successful_duration" + tag: trend, "http_req_failed" + tag: rate(explicit, requests),
             "errors" + tag: rate(explicit + bad, requests), "explicit_errors" + tag: rate(explicit, requests),
             "wrong_answers" + tag: rate(bad, requests)})
-    total, explicit = requests * len(SCENARIOS) + 100, sum(errors.values()) + warmup_errors
+    total, explicit = requests * len(scenarios) + 100, sum(errors.values()) + warmup_errors
     metrics.update({
         "http_reqs": {"count": total, "rate": 1}, "requests_started": {"count": total}, "http_req_duration": trend,
         "successful_duration": trend, "http_req_failed": rate(explicit, total),
@@ -169,7 +173,7 @@ class ReportTests(unittest.TestCase):
         servers = {"honua": None, "geoserver": None, **errors}
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         metadata = {BUDGET_KEY: MAX_EXPLICIT_ERROR_RATE, "servers": list(servers), "runs": 1,
-                    "tests": {TRACK: {"scenario_duration_seconds": 100, "selected_scenarios": list(SCENARIOS)}}}
+                    "tests": {TRACK: {"scenario_duration_seconds": 100, "vus": 10, "selected_scenarios": list(SCENARIOS)}}}
         (folder / "benchmark-metadata.json").write_text(json.dumps(metadata))
         for server, found in servers.items():
             path = folder / f"{server}-{TRACK}-run1.json"
@@ -233,7 +237,7 @@ class ReportTests(unittest.TestCase):
         paths = []
         for number, report in enumerate(reports):
             path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "report.json"
-            path.write_text(json.dumps({**report, "timestamp": f"2026-01-0{number + 1}T00:00:00+00:00"}))
+            path.write_text(json.dumps({**report, "timestamp": FIRST_TIMESTAMP.replace("01T", f"0{number + 1}T")}))
             paths.append(str(path))
         output = Path(self.enterContext(tempfile.TemporaryDirectory()))
         argv = ["ledger", *paths, "--output-dir", str(output), "--dedupe", dedupe, "--include-wins"]
@@ -250,7 +254,7 @@ class ReportTests(unittest.TestCase):
 
         def check(changed, source=report):
             PUBLISHER["check_packaged_ledger"](
-                {"loss-ledger.json": json.dumps(changed).encode(), "report.json": json.dumps(source).encode()}, run_id)
+                {"loss-ledger.json": json.dumps(changed).encode(), "report.json": json.dumps({**source, "timestamp": FIRST_TIMESTAMP}).encode()}, run_id)
 
         check(ledger)
         for field in ("invalid_by_responsible_server", "superseded_invalid_by_responsible_server"):
@@ -259,6 +263,38 @@ class ReportTests(unittest.TestCase):
         for source in (self.report()[0], self.report(geoserver={"range": 100, "like": 100}, honua={"like": 100})[0]):
             with self.assertRaisesRegex(ValueError, "differ from report.json"):
                 check(ledger, source)
+        with self.assertRaisesRegex(ValueError, "summary totals that differ"):
+            check({**ledger, "summary": {**ledger["summary"], "loss": 7}})
+        with self.assertRaisesRegex(ValueError, "does not contain the run"):
+            check({**ledger, "metadata": {**ledger["metadata"], "reports": ["/results/another/report.json"]}})
+
+    def test_the_rows_of_a_packaged_ledger_must_follow_from_the_report(self):
+        report = self.report(honua={"range": 100})[0]
+        for dedupe in ("all", "latest"):
+            ledger, _ = self.ledger_file(report, dedupe=dedupe)
+            run_id = ledger["rows"][0]["report_id"]
+            report["timestamp"] = FIRST_TIMESTAMP
+            require_ledger_record(ledger, report, run_id)
+            for change in (lambda rows: rows[0].update(competitor_value=1), lambda rows: rows[-1].update(status="win"),
+                           lambda rows: rows.pop()):
+                changed = copy.deepcopy(ledger)
+                change(changed["rows"])
+                changed["summary"] = dict(Counter(row["status"] for row in changed["rows"]))
+                changed["invalid_by_responsible_server"] = responsibility([r for r in changed["rows"] if r["status"] == "invalid"])
+                with self.subTest(dedupe=dedupe), self.assertRaisesRegex(ValueError, "rows that differ from report.json"):
+                    require_ledger_record(changed, report, run_id)
+            with self.assertRaisesRegex(ValueError, "superseded runs"):
+                require_ledger_record(ledger, {**report, "superseded_runs": [{"run": "run1"}]}, run_id)
+
+    def test_only_a_newer_report_can_replace_the_rows_of_a_run(self):
+        failed, clean = self.report(honua={"range": 100})[0], self.report()[0]
+        ledger, _ = self.ledger_file(failed, clean, dedupe="latest")
+        run_id = Path(ledger["metadata"]["reports"][0]).parent.name
+        failed["timestamp"] = FIRST_TIMESTAMP
+        require_ledger_record(ledger, failed, run_id)
+        with self.assertRaisesRegex(ValueError, "rows that differ from report.json"):
+            require_ledger_record({**ledger, "superseded_invalid_rows": [], "superseded_invalid_by_responsible_server": {}},
+                                  failed, run_id)
 
     def test_the_latest_report_replaces_every_older_row_of_a_comparison(self):
         clean, failed = self.report()[0], self.report(honua={"range": 100})[0]
@@ -347,12 +383,15 @@ class ReportTests(unittest.TestCase):
             ("more scored requests", "rps", {"scored_requests": 20_000, "rps": 200.0}),
             ("fewer scored requests", "rps", {"scored_requests": 9000, "rps": 90.0}),
             ("percentiles out of order", "p50", {"p50": 2.5}),
+            ("percentiles out of order", "p99", {"longest_ms": 2.0}),
+            ("mean latency over its longest", "p50", {"mean_ms": 1e9}),
+            ("more successful time than its clients had", "p50", {"mean_ms": 200.0, "longest_ms": 25_000.0}),
         ):
             changed = copy.deepcopy(report)
             row = changed["results"]["honua"][TRACK]["range"]
-            if isinstance(value, dict) and field in ("rps", "p50", "p95"):
+            if isinstance(value, dict) and field in ("rps", "p50", "p95", "p99"):
                 row["score_by_run"]["run1"].update(value)
-                row[field] = value[field]
+                row[field] = value.get(field, row[field])
             else:
                 row[field] = value
             with self.subTest(message=message, value=value), self.assertRaisesRegex(ValueError, message):

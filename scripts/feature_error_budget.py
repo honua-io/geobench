@@ -1,6 +1,5 @@
 """Apply the explicit-error budget to feature campaign windows and scenarios."""
 
-import math
 from collections import defaultdict
 from statistics import median
 
@@ -18,6 +17,7 @@ from error_disclosure import (
     describe_servers,
     pair_verdicts,
 )
+from feature_scores import paired_ratios, score_problem
 
 INVALID_RESPONSES = "invalid responses or cancelled requests"
 LATENCY_MISMATCH = "completion/latency evidence mismatch"
@@ -169,36 +169,20 @@ def summary_of_repetitions(rows):
     return summary
 
 
-def _has_worse_bound(row):
-    """Return whether a row with errors has a finite bound that is nowhere better than its plain score."""
-    bound, plain = row.get("error_bound"), _score(row)
-    return isinstance(bound, dict) and all(
-        isinstance(bound.get(name), (int, float)) and math.isfinite(bound[name])
-        and not leads(name, (bound[name], plain[name])) for name in SCORED_METRICS)
-
-
-def _has_finite_score(row):
-    latencies = row.get("latency_ms")
-    return isinstance(latencies, dict) and all(
-        isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
-        for value in (row.get("throughput"), *map(latencies.get, QUANTILES)))
-
-
-def _cell_problem(cell, repetitions):
+def _cell_problem(cell, campaign):
     """Return why a server's counts cannot support the status of its cell, or None."""
     if not is_error_counts(cell.get("explicit_errors")):
         return "no explicit error counts"
     if cell.get("status") == "failed":
         return None
     counts = [row.get("explicit_errors") for row in cell.get("repetitions", [])]
-    if len(counts) != repetitions or not all(map(is_error_counts, counts)) or combine_counts(counts) != cell["explicit_errors"]:
+    if len(counts) != campaign["repetitions"] or not all(map(is_error_counts, counts)) or combine_counts(counts) != cell["explicit_errors"]:
         return "no matching explicit error counts for every repetition"
     if any(map(budget_failure, counts)):
         return "a score over the explicit error budget"
-    if not all(map(_has_finite_score, cell["repetitions"])):
-        return "no finite score for every repetition"
-    if any(row["explicit_errors"]["errors"] and not _has_worse_bound(row) for row in cell["repetitions"]):
-        return "explicit errors but no error bound at or below its score"
+    for row in cell["repetitions"]:
+        if problem := score_problem(row, campaign["measurement"]):
+            return problem
     if cell.get("summary_of_repetitions") != summary_of_repetitions(cell["repetitions"]):
         return "a summary that differs from its repetitions"
     return None
@@ -216,7 +200,7 @@ def require_feature_error_record(campaign, report):
     """Refuse a feature report whose cells and verdicts do not follow from the counts of its attempts."""
     problems = [f"{problem} for {server}/{name}" for name, servers in report["scenarios"].items()
                 for server in campaign["servers"]
-                if (problem := _cell_problem(servers.get(server, {}), campaign["repetitions"]))]
+                if (problem := _cell_problem(servers.get(server, {}), campaign))]
     if problems:
         raise ValueError(f"report.json has {', '.join(problems)}")
     if differing := _displayed_problems(report):
@@ -228,12 +212,25 @@ def require_feature_error_record(campaign, report):
         raise ValueError("report.json lists failed cells or invalid rows that differ from its attempts")
     if report.get("leads_within_error_bound", {}) != _all_leads_within_error_bound(report["scenarios"]):
         raise ValueError("report.json lists leads within the error bound that differ from its rows")
+    if _listed_ratios(report) != [pair for name, rows in _scored_pairs(report["scenarios"]).items()
+                                  for pair in paired_ratios(name, rows)]:
+        raise ValueError("report.json lists paired ratios that differ from its rows")
+
+
+def _scored_pairs(scenarios):
+    """Return the repetitions of both servers for every scenario that both scored."""
+    return {name: {server: cell["repetitions"] for server, cell in servers.items()} for name, servers in scenarios.items()
+            if len(servers) == 2 and all("repetitions" in cell for cell in servers.values())}
 
 
 def _all_leads_within_error_bound(scenarios):
-    scored = {name: {server: cell["repetitions"] for server, cell in servers.items()} for name, servers in scenarios.items()
-              if len(servers) == 2 and all("repetitions" in cell for cell in servers.values())}
-    return {name: metrics for name, rows in scored.items() if (metrics := leads_within_error_bound(rows))}
+    return {name: metrics for name, rows in _scored_pairs(scenarios).items() if (metrics := leads_within_error_bound(rows))}
+
+
+def _listed_ratios(report):
+    """Return the paired ratios without the cache tier, which labels every row of a campaign."""
+    return [{key: value for key, value in pair.items() if not key.startswith("cache_tier")}
+            for pair in report.get("paired_ratios", [])]
 
 
 def report_lines(scenarios, failed, rows):

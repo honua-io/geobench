@@ -67,6 +67,8 @@ class WmsReplayTests(unittest.TestCase):
                 data = req["id"].encode()
                 check.update(contentType="image/png", png=base64.b64encode(data).decode(),
                              sha256=hashlib.sha256(data).hexdigest())
+            else:
+                check["feature_ids"] = req["required_ids"][:req["feature_count"]]
             checks.append(check)
         self.attempt = {"id": self.folder.name, "server": "geoserver", "status": "passed", "rows": {},
                         "response_contract": RUNNER["response_contract"]("wms", checks)}
@@ -177,3 +179,16 @@ class WmsReplayTests(unittest.TestCase):
         self.rehash()
         with self.assertRaisesRegex(ValueError, "invalid WMS preflight"):
             self.replay()
+
+    def test_rehashed_preflight_cannot_hide_a_wrong_lookup(self):
+        path = self.folder / f"{self.fixed}-measurement-preflight.json"
+        original = path.read_text()
+        for change, problem in ((lambda check: check.pop("feature_ids"), "no record"),
+                                (lambda check: check.update(feature_ids=[]), "missed a feature"),
+                                (lambda check: check["feature_ids"].append(1), "outside the lookup position")):
+            checks = json.loads(original)
+            change(next(check for check in checks if check["id"] == "wms-getfeatureinfo-medium"))
+            write(path, checks)
+            self.rehash()
+            with self.subTest(problem=problem), self.assertRaisesRegex(ValueError, problem):
+                self.replay()

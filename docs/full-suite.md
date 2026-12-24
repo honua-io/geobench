@@ -262,11 +262,14 @@ checks coverage without requiring identical styles. The standard map
 tracks use the same coverage check on the first three measured responses
 and then every 256th iteration starting at index 256. The filtered track
 also checks the requested subset. A missing or invalid sample disqualifies
-the run. For sustained GetFeatureInfo requests, the client parses every
-JSON response and rejects malformed feature collections and error or
-exception responses, including those with HTTP 200. Empty collections and
-null geometries are valid. These checks do not establish that both servers
-selected the same features. Imagery from a raster source has separate
+the run. For GetFeatureInfo requests, the client parses every JSON
+response and rejects malformed feature collections and error or exception
+responses, including those with HTTP 200. It then checks the returned
+features against the [fixture](../METHODOLOGY.md#error-threshold): features
+within two pixels are required and features more than four pixels away
+are wrong. The small lookup has none within four pixels, so its only
+correct answer is empty. Null geometries are valid. At the limit of ten
+features, both servers can be right with different features. Imagery from a raster source has separate
 pixel checks.
 
 Point symbols centered just outside a map can still be visible at its

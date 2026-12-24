@@ -8,6 +8,7 @@ import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { parsePngDimensions, toBytes } from './raster-helpers.js';
+import { listedOracle, lookupFailure, lookupSignature, returnedIds } from './feature-lookup.js';
 import { isExplicitError } from './explicit-errors.js';
 
 const config = JSON.parse(open(__ENV.CAMPAIGN_INPUT));
@@ -66,7 +67,6 @@ function validateRasterResponse(response, request, fullValidate) {
   const contentType = headerValue(response.headers, 'Content-Type').toLowerCase();
   if (request.operation === 'GetFeatureInfo') {
     // A WMS exception can arrive as HTTP 200. Check every small lookup body.
-    // Hits are unsorted, so valid JSON need not match preflight byte for byte.
     const mediaType = contentType.split(';', 1)[0].trim();
     if (mediaType !== 'application/json' && mediaType !== 'application/geo+json') return 'unexpected content-type';
     if (!response.body) return 'empty response body';
@@ -82,7 +82,7 @@ function validateRasterResponse(response, request, fullValidate) {
     for (const feature of parsed.features) {
       if (!feature || feature.type !== 'Feature') return 'malformed feature';
     }
-    return null;
+    return lookupFailure(lookupIds(response), listedOracle(request));
   }
   // GetMap / WMS Reprojection
   if (!contentType.includes('image/png')) return 'unexpected content-type';
@@ -93,6 +93,18 @@ function validateRasterResponse(response, request, fullValidate) {
     if (!dims || dims.width !== request.width || dims.height !== request.height) return 'invalid PNG dimensions';
   }
   return null;
+}
+
+function lookupIds(response) {
+  return returnedIds(response.json().features.map(feature => feature.properties));
+}
+
+function differsFromPreflight(response, request, preflight) {
+  if (request.operation === 'GetFeatureInfo') {
+    return lookupSignature(lookupIds(response), request.feature_count) !== preflight[request.id]
+      && 'features differ from preflight';
+  }
+  return crypto.sha256(response.body, 'hex') !== preflight[request.id] && 'PNG differs from preflight';
 }
 
 function requestParams(request) {
@@ -106,13 +118,10 @@ function requestParams(request) {
   };
 }
 
-function query(request, fullValidate, digests) {
-  const isJson = request.operation === 'GetFeatureInfo';
+function query(request, fullValidate, preflight) {
   const response = http.get(request.url, requestParams(request));
   let failure = validateRasterResponse(response, request, fullValidate);
-  if (!failure && !isJson && digests && crypto.sha256(response.body, 'hex') !== digests[request.id]) {
-    failure = 'PNG differs from preflight';
-  }
+  if (!failure && preflight) failure = differsFromPreflight(response, request, preflight) || null;
   return {response, failure};
 }
 
@@ -143,7 +152,7 @@ function conditionRenderers(passes) {
 
 export function setup() {
   if (config.renderer_passes) conditionRenderers(config.renderer_passes);
-  const digests = {};
+  const preflight = {};
   const results = config.requests.map(request => {
     const result = query(request, true);
     const evidence = {};
@@ -151,7 +160,11 @@ export function setup() {
       const body = result.response.body;
       evidence.sha256 = crypto.sha256(body, 'hex');
       evidence.png = encoding.b64encode(body);
-      digests[request.id] = evidence.sha256;
+      preflight[request.id] = evidence.sha256;
+    }
+    if (request.operation === 'GetFeatureInfo' && !result.failure) {
+      evidence.feature_ids = lookupIds(result.response);
+      preflight[request.id] = lookupSignature(evidence.feature_ids, request.feature_count);
     }
     return {
       ...evidence,
@@ -165,16 +178,16 @@ export function setup() {
   });
   console.log('PREFLIGHT ' + JSON.stringify(results));
   if (results.some(r => r.failure)) throw new Error('Raster corpus validation failed');
-  return digests;
+  return preflight;
 }
 
-export default function (digests) {
+export default function (preflight) {
   const iteration = exec.scenario.iterationInTest;
   const request = requests[selected[iteration % selected.length]];
   const fullValidate = shouldFullValidate(iteration);
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate, digests || {});
+  const result = query(request, fullValidate, preflight || {});
   const finish = exec.scenario.progress;
   const phase = finish < 1 ? config.phase : 'drain';
   const tags = {phase, request: request.id, valid: String(!result.failure)};

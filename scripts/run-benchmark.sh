@@ -138,7 +138,18 @@ if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" ]]; then
     echo "Point fixture differs from the pinned campaign data" >&2
     exit 1
   fi
-  python3 -B scripts/point_counts.py data/small/init.sql src/tests/point-counts.bin
+  python3 -B scripts/point_counts.py data/small/init.sql src/tests
+fi
+
+# The lookup oracle allows three pixels. Without these options GeoServer would
+# search a different distance and its correct answers would be marked wrong.
+if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" && " ${TESTS[*]} " == *" wms-getfeatureinfo "* && " ${SERVERS[*]} " == *" geoserver "* ]]; then
+  for option in featureinfo.render.enabled=false featureinfo.minBuffer=3; do
+    if [[ " ${GEOSERVER_EXTRA_JAVA_OPTS:-} " != *" -Dorg.geoserver.wms.${option} "* ]]; then
+      echo "wms-getfeatureinfo requires -Dorg.geoserver.wms.${option} in GEOSERVER_EXTRA_JAVA_OPTS" >&2
+      exit 2
+    fi
+  done
 fi
 
 case " ${TESTS[*]} " in
@@ -146,6 +157,11 @@ case " ${TESTS[*]} " in
     export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}${COMPOSE_PATH_SEPARATOR:-:}config/docker-compose.tiles.yml"
     ;;
 esac
+
+if [[ "${RESUME_EXISTING}" != 1 ]] && compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null; then
+  echo "${RESULTS_DIR} already holds measurements. Set RESUME_EXISTING=1 or choose another RESULT_TIMESTAMP" >&2
+  exit 2
+fi
 
 STACK_ACTIVE=0
 DIAGNOSTICS_MONITOR_PID=""
@@ -473,6 +489,7 @@ build_k6_env_flags() {
   case "${1:-}" in
     wfs-getfeature|wfs-filtered) names+=(HONUA_WFS_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
     attribute-filter|spatial-bbox|concurrent|pagination) names+=(HONUA_NUMBER_MATCHED_POLICY GEOBENCH_POINT_FIXTURE_SHA256) ;;
+    wms-getfeatureinfo|geoservices-identify) names+=(GEOBENCH_POINT_FIXTURE_SHA256) ;;
   esac
   if [[ "${1:-}" == wms-* ]]; then
     names+=(
@@ -1033,6 +1050,14 @@ for server in "${SERVERS[@]}"; do
       if [ "${RESUME_EXISTING}" = "1" ] && result_file_successful "${HOST_RESULT_PATH}"; then
         echo "    Existing successful result found, skipping"
         continue
+      fi
+      if ! python3 "${SCRIPT_DIR}/superseded_runs.py" --results-dir "${RESULTS_DIR}" \
+        --server "${server}" --test "${test}" --run "${run}"; then
+        FAILED_RUNS=$((FAILED_RUNS + 1))
+        if [ "${CONTINUE_ON_K6_FAILURE:-0}" = "1" ]; then
+          continue
+        fi
+        exit 1
       fi
 
       cleanup_k6_runs
