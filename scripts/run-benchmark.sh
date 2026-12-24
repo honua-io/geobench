@@ -26,7 +26,7 @@ RESULTS_DIR="${PROJECT_DIR}/results/${TIMESTAMP}"
 IFS=' ' read -r -a SERVERS <<< "${SERVERS:-honua geoserver qgis}"
 # Fresh observations cannot certify measurements from a previous container.
 if [[ " ${SERVERS[*]} " == *" geoserver "* ]] && {
-  compgen -G "${RESULTS_DIR}/geoserver-*-run*.json" >/dev/null ||
+  compgen -G "${RESULTS_DIR}/geoserver-*-run[0-9]*.json" >/dev/null ||
     compgen -G "${RESULTS_DIR}/geoserver-logging-*.json" >/dev/null
 }; then
   echo "GeoServer logging verification needs a fresh result directory" >&2
@@ -42,7 +42,7 @@ if [[ -n "${GEOBENCH_RASTER_GENERATOR_HOST:-}${GEOBENCH_RASTER_SUT_HOST:-}${GEOB
     echo "Isolated raster k6 needs both generator and SUT hosts" >&2
     exit 2
   fi
-  if compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null; then
+  if compgen -G "${RESULTS_DIR}/*-run[0-9]*.json" >/dev/null; then
     echo "Isolated raster measurements need a fresh result directory" >&2
     exit 2
   fi
@@ -60,7 +60,7 @@ if [[ -n "${GEOBENCH_GENERATOR_HOST:-}${GEOBENCH_SUT_HOST:-}${GEOBENCH_GENERATOR
     echo "Choose one isolated runner and supply both generator and SUT hosts" >&2
     exit 2
   fi
-  if compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null || [[ "${RESUME_EXISTING:-0}" != 0 ]]; then
+  if compgen -G "${RESULTS_DIR}/*-run[0-9]*.json" >/dev/null || [[ "${RESUME_EXISTING:-0}" != 0 ]]; then
     echo "Isolated measurements need a fresh result directory" >&2
     exit 2
   fi
@@ -141,16 +141,8 @@ if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" ]]; then
   python3 -B scripts/point_counts.py data/small/init.sql src/tests
 fi
 
-# The lookup oracle allows three pixels. Without these options GeoServer would
-# search a different distance and its correct answers would be marked wrong.
-if [[ -n "${GEOBENCH_POINT_FIXTURE_SHA256:-}" && " ${TESTS[*]} " == *" wms-getfeatureinfo "* && " ${SERVERS[*]} " == *" geoserver "* ]]; then
-  for option in featureinfo.render.enabled=false featureinfo.minBuffer=3; do
-    if [[ " ${GEOSERVER_EXTRA_JAVA_OPTS:-} " != *" -Dorg.geoserver.wms.${option} "* ]]; then
-      echo "wms-getfeatureinfo requires -Dorg.geoserver.wms.${option} in GEOSERVER_EXTRA_JAVA_OPTS" >&2
-      exit 2
-    fi
-  done
-fi
+GEOSERVER_EXTRA_JAVA_OPTS="$(python3 "${SCRIPT_DIR}/geoserver_options.py")"
+export GEOSERVER_EXTRA_JAVA_OPTS
 
 case " ${TESTS[*]} " in
   *" wmts "*|*" mvt-tiles "*)
@@ -158,10 +150,18 @@ case " ${TESTS[*]} " in
     ;;
 esac
 
-if [[ "${RESUME_EXISTING}" != 1 ]] && compgen -G "${RESULTS_DIR}/*-run*.json" >/dev/null; then
-  echo "${RESULTS_DIR} already holds measurements. Set RESUME_EXISTING=1 or choose another RESULT_TIMESTAMP" >&2
-  exit 2
-fi
+# A resumed server starts in another container. A comparison therefore starts again for every server.
+for result in "${RESULTS_DIR}"/*-run[0-9]*.json; do
+  [[ -e "${result}" ]] || continue
+  if [[ "${#SERVERS[@]}" -gt 1 || "${result##*/}" != "${SERVERS[0]}"-* ]]; then
+    echo "${RESULTS_DIR} already holds measurements, and a comparison cannot resume. Choose another RESULT_TIMESTAMP" >&2
+    exit 2
+  fi
+  if [[ "${RESUME_EXISTING}" != 1 ]]; then
+    echo "${RESULTS_DIR} already holds measurements. Set RESUME_EXISTING=1 or choose another RESULT_TIMESTAMP" >&2
+    exit 2
+  fi
+done
 
 STACK_ACTIVE=0
 DIAGNOSTICS_MONITOR_PID=""
@@ -549,6 +549,14 @@ get_server_probe_url() {
   esac
 }
 
+get_base_url() {
+  case "$1" in
+    honua)     echo "http://localhost:${HONUA_PORT:-8081}" ;;
+    geoserver) echo "${GEOSERVER_URL}" ;;
+    qgis)      echo "http://localhost:${QGIS_PORT:-8083}" ;;
+  esac
+}
+
 get_pgurl() {
   echo "postgresql://geobench:geobench_pass@postgis-$1:5432/geobench"
 }
@@ -712,7 +720,7 @@ write_run_metadata() {
   GEOBENCH_GEOSERVER_MIN_CONNECTIONS="${GEOSERVER_MIN_CONNECTIONS:-3}" \
   GEOBENCH_GEOSERVER_PREPARED_STATEMENTS="${GEOSERVER_PREPARED_STATEMENTS:-true}" \
   GEOBENCH_GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS="${GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS:-50}" \
-  GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS="${GEOSERVER_EXTRA_JAVA_OPTS:--Xms2g -Xmx2g -XX:+UseG1GC}" \
+  GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS="${GEOSERVER_EXTRA_JAVA_OPTS}" \
   GEOBENCH_HONUA_IMAGE="${HONUA_IMAGE:-ghcr.io/honua-io/honua-server:nightly-aot}" \
   GEOBENCH_GEOSERVER_IMAGE="${GEOSERVER_IMAGE:-docker.osgeo.org/geoserver:3.0.1}" \
   GEOBENCH_QGIS_IMAGE="${QGIS_IMAGE:-qgis/qgis-server:3.38}" \
@@ -904,7 +912,7 @@ metadata = {
             "min_connections": int(os.environ.get("GEOBENCH_GEOSERVER_MIN_CONNECTIONS", "3")),
             "prepared_statements": env_bool("GEOBENCH_GEOSERVER_PREPARED_STATEMENTS", True),
             "max_open_prepared_statements": int(os.environ.get("GEOBENCH_GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS", "50")),
-            "extra_java_opts": os.environ.get("GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS", "-Xms2g -Xmx2g -XX:+UseG1GC"),
+            "extra_java_opts": os.environ["GEOBENCH_GEOSERVER_EXTRA_JAVA_OPTS"],
         },
     },
     "tests": test_metadata,
@@ -1028,6 +1036,10 @@ for server in "${SERVERS[@]}"; do
     # The same requests, without tracing, so every server starts the load after equal traffic.
     python3 "${SCRIPT_DIR}/table_total_evidence.py" match-requests --server "${server}" --results-dir "${RESULTS_DIR}"
   fi
+  if [[ " ${TESTS[*]} " == *" geoservices-identify "* ]] && supports_test_for_server "${server}" geoservices-identify; then
+    python3 "${SCRIPT_DIR}/identify_tolerance.py" probe --server "${server}" --url "$(get_base_url "${server}")" \
+      --results-dir "${RESULTS_DIR}"
+  fi
   start_diagnostics_monitor "${server}"
 
   # 3. Run benchmarks
@@ -1036,6 +1048,13 @@ for server in "${SERVERS[@]}"; do
     if ! supports_test_for_server "${server}" "${test}"; then
       echo "  Skipping unsupported combination: ${server}/${test}"
       continue
+    fi
+    if [ "${test}" = geoservices-identify ]; then
+      unsupported="$(python3 "${SCRIPT_DIR}/identify_tolerance.py" reason --server "${server}" --results-dir "${RESULTS_DIR}")"
+      if [ -n "${unsupported}" ]; then
+        echo "  Skipping ${server}/${test}: ${unsupported}"
+        continue
+      fi
     fi
 
     for run in $(seq 1 "${RUNS}"); do

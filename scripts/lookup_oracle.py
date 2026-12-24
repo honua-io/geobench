@@ -1,28 +1,28 @@
 """Decide which fixture features a WMS lookup in the raster corpus may and must return.
 
 Both servers search three pixels around the centre of the requested pixel. Each one rounds
-the position and the edge of the search its own way, so features within two pixels are
-required and features more than four pixels away are wrong.
+the position and the edge of the search its own way, and a search may be a circle or a square.
+Features within a circle of two pixels are required. Features outside a square of four pixels
+to each side are wrong.
 """
+
+from math import hypot
 
 TOLERANCE_PIXELS = 3
 ROUNDING_PIXELS = 1
 
 
-def ids_within(request, points, radius):
-    """Return the numbers of the (number, longitude, latitude) points in the square around the lookup."""
+def expected_features(request, points):
+    """Return the numbers of the (number, longitude, latitude) points that a lookup must and may return."""
     west, south, east, north = request["bbox"]
     size = request.get("width", 256)
     pixel_width, pixel_height = (east - west) / size, (north - south) / size
     x = west + (request["i"] + 0.5) * pixel_width
     y = north - (request["j"] + 0.5) * pixel_height
-    return sorted(number for number, lon, lat in points
-                  if abs(lon - x) <= radius * pixel_width and abs(lat - y) <= radius * pixel_height)
-
-
-def expected_features(request, points):
-    return {"required_ids": ids_within(request, points, TOLERANCE_PIXELS - ROUNDING_PIXELS),
-            "allowed_ids": ids_within(request, points, TOLERANCE_PIXELS + ROUNDING_PIXELS)}
+    distances = [(number, abs(lon - x) / pixel_width, abs(lat - y) / pixel_height) for number, lon, lat in points]
+    inner, outer = TOLERANCE_PIXELS - ROUNDING_PIXELS, TOLERANCE_PIXELS + ROUNDING_PIXELS
+    return {"required_ids": sorted(number for number, *offset in distances if hypot(*offset) <= inner),
+            "allowed_ids": sorted(number for number, *offset in distances if max(offset) <= outer)}
 
 
 def lookup_problem(ids, request):

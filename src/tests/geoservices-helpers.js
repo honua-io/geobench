@@ -148,11 +148,14 @@ function identifiesExpectedFeatures(results, lookup) {
   return lookupFailure(ids, fixtureOracle(lookup)) === null;
 }
 
-function identifyPayloadHasResults(payload) {
-  return !!payload && !payload.error && Array.isArray(payload.results) &&
+// Returns the results of a valid identify answer, or null.
+export function identifyResults(response) {
+  var payload = parsePayload(response);
+  var valid = !!payload && !payload.error && Array.isArray(payload.results) &&
     payload.results.every(function (result) {
       return result !== null && typeof result === "object" && !Array.isArray(result);
     });
+  return valid ? payload.results : null;
 }
 
 export function buildGeoservicesIdentifyRequest(params) {
@@ -191,9 +194,8 @@ export function buildGeoservicesIdentifyRequest(params) {
     url: url,
     name: server.name + ":identify",
     validate: function (response) {
-      var payload = parsePayload(response);
-      return identifyPayloadHasResults(payload) &&
-        (!hasLookupOracle() || identifiesExpectedFeatures(payload.results, params.lookup));
+      var results = identifyResults(response);
+      return results !== null && (!hasLookupOracle() || identifiesExpectedFeatures(results, params.lookup));
     },
   };
 }

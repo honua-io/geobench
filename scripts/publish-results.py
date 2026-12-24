@@ -16,13 +16,16 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+import identify_tolerance
 import table_total_evidence
 from benchmark_config import CACHE_ASSISTED, OMITTED_TOTALS, UNVERIFIED, omitted_totals
 from error_budget import require_current_budget
 from error_record import require_error_record
 from feature_error_budget import require_feature_error_record
+from feature_markdown import render_feature_report
 from feature_sql_evidence import redact_probe_log
-from ledger_record import require_ledger_record
+from ledger_record import render_markdown, require_ledger_record
+from lookup_rows import require_checked_lookups
 from point_query_evidence import POLICIES
 from summary_archive import ARCHIVE as SUMMARIES
 from summary_archive import archive, restore
@@ -49,6 +52,7 @@ TOP_LEVEL = {
     "loss-ledger.md", "loss-ledger.json", "calibration.json",
     "honua-baseline.json", "honua-cold-start.json",
     PROBE_LOG, PROBE_RECEIPT, requests_name("geoserver"), requests_name("qgis"), SUMMARIES,
+    *map(identify_tolerance.receipt_name, identify_tolerance.SERVERS),
 }
 RESERVED = {"baselines", "releases", "con", "prn", "aux", "nul"}
 SECRET_KEYS = {
@@ -238,6 +242,7 @@ def validate_evidence(directory, contents):
                 or campaign.get("mode") != "comparison"):
             raise ValueError("feature campaign publication gates have not passed")
         check_feature_errors(campaign, report)
+        require_rendered("report.md", contents, render_feature_report(campaign, report))
         if "v2_ogc_work_mem_mib" in campaign:
             raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
     else:
@@ -264,8 +269,17 @@ def validate_evidence(directory, contents):
         check_same_run(metadata, report)
         check_reported_errors(metadata, report)
         check_packaged_summaries(contents, report)
+        require_checked_lookups(metadata)
+        identify_tolerance.require_packaged_probe(contents, metadata, report["run_metadata"])
+        require_rendered("report.md", contents, REPORT["render_report"](report))
     if "v2_ogc_work_mem_mib" in report:
         raise ValueError("Tuned OGC work_mem requires full-suite verification and operator review")
+
+
+def require_rendered(name, contents, expected):
+    """Refuse Markdown that says anything other than the JSON beside it."""
+    if contents[name].decode("utf-8") != expected:
+        raise ValueError(f"{name} differs from the JSON record that it was rendered from")
 
 
 def check_reported_errors(metadata, report):
@@ -290,10 +304,14 @@ def check_feature_errors(campaign, report):
 def check_packaged_ledger(contents, run_id):
     """Require the rows and totals of a packaged ledger to follow from this run's report."""
     if "loss-ledger.json" not in contents:
+        if "loss-ledger.md" in contents:
+            raise ValueError("loss-ledger.md needs loss-ledger.json beside it")
         return
     ledger = parse_json(contents["loss-ledger.json"])
     require_current_budget(ledger.get("metadata") if isinstance(ledger, dict) else None, "loss-ledger.json")
     require_ledger_record(ledger, parse_json(contents["report.json"]), run_id)
+    if "loss-ledger.md" in contents:
+        require_rendered("loss-ledger.md", contents, render_markdown(ledger))
 
 
 def check_packaged_summaries(contents, report):

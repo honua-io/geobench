@@ -131,6 +131,7 @@ TESTS="wfs-getfeature wfs-filtered" SERVERS="honua geoserver" ./scripts/run-benc
 GEOSERVER_IMAGE=docker.osgeo.org/geoserver:3.0.x \
 COMPOSE_FILE=docker-compose.yml:docker-compose.gsr.yml \
 GEOSERVER_GSR_ENABLED=1 \
+GEOBENCH_POINT_FIXTURE_SHA256=152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276 \
 TESTS="geoservices-query geoservices-identify" \
 SERVERS="honua geoserver" \
 ./scripts/run-benchmark.sh
@@ -424,6 +425,7 @@ GEOSERVER_COMMUNITY_EXTENSIONS=gsr \
 GEOSERVER_GSR_ENABLED=1 \
 GEOSERVER_MAX_CONNECTIONS=6 \
 GEOSERVER_MIN_CONNECTIONS=3 \
+GEOBENCH_POINT_FIXTURE_SHA256=152549bbc9e9f65977dab2612d35f9cfeae39e1e9674f468e90071073175d276 \
 SERVERS="honua geoserver" \
 TESTS="attribute-filter spatial-bbox concurrent wms-getmap wms-reprojection wfs-getfeature wfs-filtered wms-getfeatureinfo wms-filtered geoservices-query geoservices-export geoservices-identify" \
 RUNS=5 \

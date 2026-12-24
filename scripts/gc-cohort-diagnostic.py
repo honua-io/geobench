@@ -359,7 +359,7 @@ def metric(m, key, field):
 
 def summarize(results_dir, levels, duration_s, expected_runs):
     per_level = {}
-    runs = sorted(results_dir.glob("honua-concurrent-run*.json"))
+    runs = sorted(results_dir.glob("honua-concurrent-run[0-9]*.json"))
     for lvl in levels:
         p95s, p99s, rps, err, failed = [], [], [], [], []
         for r in runs:

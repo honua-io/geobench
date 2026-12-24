@@ -15,6 +15,7 @@ class BenchmarkFindings:
 
     def __init__(self):
         self.map_samples = defaultdict(dict)
+        self.unsupported = {}
         self.failures = defaultdict(lambda: defaultdict(list))
         self.counts = defaultdict(lambda: defaultdict(list))
 

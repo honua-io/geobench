@@ -26,6 +26,7 @@ from error_disclosure import (
     responsibility,
 )
 from error_record import require_error_record
+from lookup_rows import unscored_lookup
 from superseded_runs import describe
 
 BASELINE_SERVER = "honua"
@@ -34,6 +35,8 @@ CONFIRMED_TILE_TIERS = {"warm_tile_cache", "render_per_request"}
 METRICS = ("rps", "p50", "p95", "p99", "error_rate_pct")
 LATENCY_METRICS = {"p50", "p95", "p99"}
 TAIL_METRICS = {"p95", "p99"}
+STATUS_ORDER = ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "supported", "within-error-bound",
+                "diagnostic", "invalid")
 NOT_LISTED_BY_DEFAULT = {"win", "supported"}
 
 SERVER_LABELS = {
@@ -319,7 +322,7 @@ def support_status_row(pairing: Pairing, cell: tuple[str, str], statuses: tuple[
         "metric": "support",
         "baseline_value": statuses[0],
         "competitor_value": statuses[1],
-        "winner": {"unsupported": competitor, "competitor-unsupported": baseline}.get(status),
+        "winner": None,
         "metric_direction": "2xx status",
         "competitor_advantage_ratio": None,
         "competitor_advantage_pct": None,
@@ -453,7 +456,7 @@ def metric_row(pairing: Pairing, cell: tuple[str, str, str], limits: LeadLimits,
     near_tie = (abs(advantage) if is_number(advantage) else math.inf) <= near_tie_threshold
     baseline, competitor = pairing.servers
     leader, other = (competitor, baseline) if better_server(metric, *map(float, values)) == "competitor" else (baseline, competitor)
-    note = limits.diagnostic(metric, leader, near_tie)
+    note = unscored_lookup(pairing.report["run_metadata"], test, scored) or limits.diagnostic(metric, leader, near_tie)
     if note:
         status, winner, advantage = "diagnostic", None, None
     elif near_tie:
@@ -526,7 +529,7 @@ def compare_report(
 ) -> list[dict[str, Any]]:
     results = report["results"]
     others = competitors or [server for server in sorted(results) if server != baseline]
-    return [row for competitor in others if results.get(baseline) and results.get(competitor)
+    return [row for competitor in others if baseline in results and competitor in results
             for row in compare_servers(Pairing(report_path, report, baseline, competitor), near_tie_threshold)]
 
 
@@ -555,20 +558,15 @@ def invalid_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for row in rows if row["status"] == "invalid"]
 
 
-def write_json(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]],
-               superseded_runs: list[dict[str, Any]]) -> None:
-    payload = {
+def ledger_record(metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
         "metadata": metadata,
         "summary": dict(Counter(row["status"] for row in rows)),
         "invalid_by_responsible_server": responsibility(invalid_only(rows)),
         "superseded_invalid_by_responsible_server": responsibility(superseded),
         "superseded_invalid_rows": superseded,
-        "superseded_runs": superseded_runs,
         "rows": rows,
     }
-    with (output_dir / "loss-ledger.json").open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2)
-        handle.write("\n")
 
 
 def superseded_lines(rows: list[dict[str, Any]]) -> list[str]:
@@ -580,108 +578,92 @@ def superseded_lines(rows: list[dict[str, Any]]) -> list[str]:
             *(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in rows)]
 
 
-def write_markdown(output_dir: Path, metadata: dict[str, Any], rows: list[dict[str, Any]], superseded: list[dict[str, Any]],
-                   superseded_runs: list[dict[str, Any]]) -> None:
-    lines = [
-        "# GeoBench Loss Ledger",
-        "",
+NOTES = (
+    "- Positive gap means the competitor is better for that metric.",
+    "- `unsupported` rows mean that Honua does not run the track in this configuration, so only the competitor has a result.",
+    ("- `competitor-unsupported` rows mean that the competitor does not run the track, by configuration or because a probe before "
+     "the load showed that it ignores a parameter. Only Honua has a result, and it is not a win. A row that both servers scored "
+     "is always compared."),
+    ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
+     "one and an explicit cache miss for every sample on the other. They have no winner or gap. Explicit errors are always listed. "
+     "If headers confirm no tier for either server, contradict its declaration or are missing, Honua's losses are listed and its "
+     "leads and near-ties are `diagnostic`."),
+    ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
+     "with the reason in `notes`. Losses are listed. `unverified` rows follow the same rule: the container receipt or the "
+     "table total probe is missing or failed."),
+    ("- `omitted_totals` rows come from a diagnostic configuration in which Honua left out page totals that GeoServer counts "
+     "for every page. They follow the same rule."),
+    ("- `invalid` rows had a server over the explicit error budget. They have no winner, and the summary counts them "
+     "for each responsible server. The other server's measurement stays in the report. "
+     "Errors within the budget are listed for each server and are not scored."),
+    ("- `within-error-bound` rows have a leader with explicit errors. Its lead shrinks to a near-tie or less when each "
+     "error of its clients is charged the longest latency, so the row has no winner. The workloads of a concurrency "
+     "level share its clients, so their rows list and charge the errors of the whole level."),
+    ("- `diagnostic` map lookup rows had answers that were not checked against the pinned fixture, or correct answers without "
+     "a feature. They have no winner on either side."),
+    "- `supported` rows record that both servers answered the audit request. They have no winner.",
+    ("- `Superseded Invalid Rows` appear with `--dedupe latest`. They are failures whose comparison has a newer report."),
+    "- JSON output contains all retained rows, even when Markdown is truncated.",
+)
+
+
+def report_settings(metadata: dict[str, Any]) -> list[str]:
+    return [
+        "# GeoBench Loss Ledger", "",
         f"Generated: {metadata['generated_at']}",
         f"Baseline: `{metadata['baseline']}`",
         f"Near-tie threshold: `{metadata['near_tie_threshold']}`",
-        f"Row retention: `{metadata['dedupe']}`",
-        "",
-        "## Reports",
-        "",
+        f"Row retention: `{metadata['dedupe']}`", "",
+        "## Reports", "",
+        *(f"- `{report}`" for report in metadata["reports"]),
     ]
-    for report in metadata["reports"]:
-        lines.append(f"- `{report}`")
 
+
+def ranked_row(index: int, row: dict[str, Any]) -> list[str]:
+    gap = row.get("competitor_advantage_pct")
+    return [
+        str(index),
+        row["status"],
+        format_value(row["priority_score"]),
+        row["confidence"],
+        row["report_id"],
+        row["test"],
+        row["scenario"],
+        row["metric"],
+        format_value(row["baseline_value"]),
+        f"{row['competitor_label']} {format_value(row['competitor_value'])}",
+        "-" if gap is None else f"{gap:+.2f}%",
+        row["bottleneck_class"],
+        describe_servers(row.get("explicit_errors") or {}) or "-",
+    ]
+
+
+def ranked_lines(rows: list[dict[str, Any]], limit: int) -> list[str]:
+    lines = ["", "## Ranked Rows", ""]
+    if not rows:
+        return [*lines, "No losses, near-ties, or support gaps found."]
+    if len(rows) > limit:
+        lines += [f"The table shows {limit} of {len(rows)} rows. The JSON output holds them all.", ""]
+    header = ["Rank", "Status", "Score", "Confidence", "Report", "Row", "Scenario", "Metric", "Honua", "Competitor", "Gap",
+              "Class", "Explicit errors"]
+    return lines + markdown_table([header, *(ranked_row(index, row) for index, row in enumerate(rows[:limit], start=1))])
+
+
+def render_markdown(ledger: dict[str, Any]) -> str:
+    """Render loss-ledger.md from the content of loss-ledger.json alone, so that a publication can render it again."""
+    metadata, rows = ledger["metadata"], ledger["rows"]
     counts = Counter(row["status"] for row in rows)
-    lines.extend(["", "## Summary", ""])
-    summary_rows = [["Status", "Count"]]
-    for status in ("unsupported", "competitor-unsupported", "loss", "near-tie", "win", "supported", "within-error-bound", "diagnostic", "invalid"):
-        if counts.get(status):
-            summary_rows.append([status, str(counts[status])])
-    lines.extend(markdown_table(summary_rows))
-    lines.extend(["", describe_responsibility(invalid_only(rows))])
-
-    top_rows = rows[:metadata["max_markdown_rows"]]
-    lines.extend(["", "## Ranked Rows", ""])
-    if not top_rows:
-        lines.append("No losses, near-ties, or support gaps found.")
-    else:
-        table = [[
-            "Rank",
-            "Status",
-            "Score",
-            "Confidence",
-            "Report",
-            "Row",
-            "Scenario",
-            "Metric",
-            "Honua",
-            "Competitor",
-            "Gap",
-            "Class",
-            "Explicit errors",
-        ]]
-        for index, row in enumerate(top_rows, start=1):
-            gap = row.get("competitor_advantage_pct")
-            gap_text = "-" if gap is None else f"{gap:+.2f}%"
-            table.append([
-                str(index),
-                row["status"],
-                format_value(row["priority_score"]),
-                row["confidence"],
-                row["report_id"],
-                row["test"],
-                row["scenario"],
-                row["metric"],
-                format_value(row["baseline_value"]),
-                f"{row['competitor_label']} {format_value(row['competitor_value'])}",
-                gap_text,
-                row["bottleneck_class"],
-                describe_servers(row.get("explicit_errors") or {}) or "-",
-            ])
-        lines.extend(markdown_table(table))
+    statuses = [[status, str(counts[status])] for status in STATUS_ORDER if counts.get(status)]
+    lines = [*report_settings(metadata), "", "## Summary", "", *markdown_table([["Status", "Count"], *statuses]),
+             "", describe_responsibility(invalid_only(rows)), *ranked_lines(rows, metadata["max_markdown_rows"])]
     if invalid := invalid_only(rows):
         lines.extend(["", "## Invalid Rows", ""])
         lines.extend(f"- `{row['test']}/{row['scenario']}` in `{row['report_id']}`: {row['notes']}" for row in invalid)
-    lines.extend(superseded_lines(superseded))
-    if superseded_runs:
+    lines.extend(superseded_lines(ledger["superseded_invalid_rows"]))
+    if runs := ledger["superseded_runs"]:
         lines.extend(["", "## Superseded Runs", "", "These runs were cut short and measured again.", "",
-                      *(f"- `{run['report_id']}` {describe(run)}" for run in superseded_runs)])
-
-    lines.extend([
-        "",
-        "## Notes",
-        "",
-        "- Positive gap means the competitor is better for that metric.",
-        "- `unsupported` rows mean the harness has no request for Honua in this configuration, so only the competitor has a result.",
-        "- `competitor-unsupported` rows mean the harness has no request for the competitor in this configuration, so only Honua has a result. A row that both servers scored is always compared.",
-        ("- `diagnostic` tile rows have different cache tiers on the two servers. Sampled response headers showed cache hits on "
-         "one and an explicit cache miss for every sample on the other. They have no winner or gap. Explicit errors are always listed. "
-         "If headers confirm no tier for either server, contradict its declaration or are missing, Honua's losses are listed and its "
-         "leads and near-ties are `diagnostic`."),
-        ("- `cache_assisted` rows ran with Honua's remembered table totals on. A Honua lead or near-tie is `diagnostic` "
-         "with the reason in `notes`. Losses are listed. `unverified` rows follow the same rule: the container receipt or the "
-         "table total probe is missing or failed."),
-        ("- `omitted_totals` rows come from a diagnostic configuration in which Honua left out page totals that GeoServer counts "
-         "for every page. They follow the same rule."),
-        ("- `invalid` rows had a server over the explicit error budget. They have no winner, and the summary counts them "
-         "for each responsible server. The other server's measurement stays in the report. "
-         "Errors within the budget are listed for each server and are not scored."),
-        ("- `within-error-bound` rows have a leader with explicit errors. Its lead shrinks to a near-tie or less when each "
-         "error of its clients is charged the longest latency, so the row has no winner. The workloads of a concurrency "
-         "level share its clients, so their rows list and charge the errors of the whole level."),
-        "- `supported` rows record that both servers answered the audit request. They have no winner.",
-        ("- `Superseded Invalid Rows` appear with `--dedupe latest`. They are failures whose comparison has a newer report."),
-        "- JSON output contains all retained rows, even when Markdown is truncated.",
-        "",
-    ])
-
-    with (output_dir / "loss-ledger.md").open("w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines))
+                      *(f"- `{run['report_id']}` {describe(run)}" for run in runs)])
+    return "\n".join([*lines, "", "## Notes", "", *NOTES, ""])
 
 
 def main() -> int:
@@ -737,8 +719,9 @@ def main() -> int:
         "max_markdown_rows": args.max_markdown_rows,
         "reports": report_paths,
     }
-    write_json(output_dir, metadata, rows, superseded, superseded_runs)
-    write_markdown(output_dir, metadata, rows, superseded, superseded_runs)
+    data = json.dumps({**ledger_record(metadata, rows, superseded), "superseded_runs": superseded_runs}, indent=2) + "\n"
+    (output_dir / "loss-ledger.json").write_text(data, encoding="utf-8")
+    (output_dir / "loss-ledger.md").write_text(render_markdown(json.loads(data)), encoding="utf-8")
 
     print(f"Wrote {output_dir / 'loss-ledger.json'}")
     print(f"Wrote {output_dir / 'loss-ledger.md'}")

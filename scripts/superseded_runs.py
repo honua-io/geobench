@@ -1,7 +1,7 @@
 """Decide what a resumed campaign may measure again, and keep a record of every run it replaced.
 
-A run that may hold a wrong answer is never measured again: it stays failed, and so does its
-campaign. A run that was cut short is moved to superseded/ and listed with its reasons.
+Only a run whose summary counts no wrong answer is measured again: it is moved to superseded/
+and listed with its reasons. Any other run stays failed, and so does its campaign.
 """
 
 import argparse
@@ -34,17 +34,13 @@ def _files(result):
 
 
 def may_hold_wrong_answer(result):
-    """A run is clear of wrong answers only if its summary counts none, or if it left no summary at all."""
+    """A run is clear of wrong answers only if its summary counts none. A run without a summary shows nothing."""
     receipt = _load(result.parent / EXIT_STATUS_DIRECTORY / result.name)
     if isinstance(receipt, dict) and receipt.get("k6_status") == WRONG_ANSWER_STATUS:
         return True
-    if not result.exists() or not result.read_bytes().strip():
-        return False
     summary = _load(result)
     metrics = summary.get("metrics") if isinstance(summary, dict) else None
-    if not isinstance(metrics, dict) or not metrics:
-        return True
-    return bool(answer_failures(metrics))
+    return not isinstance(metrics, dict) or not metrics or bool(answer_failures(metrics))
 
 
 def read_record(results_dir):
@@ -55,7 +51,7 @@ def read_record(results_dir):
 def supersede(result, identity):
     """Move the files of a run that was cut short out of the way and list the run."""
     files, directory = _files(result), result.parent
-    reasons = integrity_failures(result) if result.exists() else ["k6 left no summary"]
+    reasons = integrity_failures(result)
     listed = read_record(directory)
     target = directory / ARCHIVE / str(len(listed) + 1)
     entry = {**identity, "reasons": reasons, "files": str(target.relative_to(directory))}

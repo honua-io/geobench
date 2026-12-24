@@ -115,9 +115,12 @@ function endsWithBrace(body) {
 }
 
 // validated describes the preflight answer. Without it, the response is validated in full.
-function query(request, validated) {
-  const response = http.get(request.url, {headers: {'Accept': 'application/geo+json, application/json',
+function send(request, validated) {
+  return http.get(request.url, {headers: {'Accept': 'application/geo+json, application/json',
     'Accept-Encoding': compressionPolicy}, timeout: '30s', responseType: validated ? 'binary' : 'text', redirects: 0});
+}
+
+function judge(response, request, validated) {
   let failure = response.status !== 200 ? 'HTTP ' + response.status : null;
   const encoding = headerValue(response.headers, 'Content-Encoding').toLowerCase();
   if (!allowedEncodings.has(encoding)) failure = failure || 'unexpected compression';
@@ -154,7 +157,7 @@ function orderEvidence(request, payload) {
 export function setup() {
   const validated = {};
   const results = [...config.requests, ...(config.preflight_requests || [])].map(request => {
-    const result = query(request);
+    const result = judge(send(request), request);
     validated[request.id] = {bytes: responseByteLength(result.response), start: answerStart(result.response.body)};
     if (!validated[request.id].start) result.failure = result.failure || 'no leading member to recognize later answers by';
     return {id: request.id, failure: result.failure,
@@ -182,23 +185,25 @@ export default function (data) {
   // Executor progress uses Go time.Since (monotonic), unlike JS wall time.
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate ? null : data.validated[request.id]);
+  const validated = fullValidate ? null : data.validated[request.id];
+  const response = send(request, validated);
   const finish = exec.scenario.progress;
+  const {failure} = judge(response, request, validated);
   const phase = finish < 1 ? config.phase : 'drain';
-  const tags = {phase, request: request.id, valid: String(!result.failure)};
+  const tags = {phase, request: request.id, valid: String(!failure)};
   completed.add(1, tags);
-  invalid.add(result.failure ? 1 : 0, tags);
-  const explicit = Boolean(result.failure) && isExplicitError(result.response);
+  invalid.add(failure ? 1 : 0, tags);
+  const explicit = Boolean(failure) && isExplicitError(response);
   explicitErrors.add(explicit ? 1 : 0, tags);
-  if (result.failure && !explicit) wrongAnswers.add(1, tags);
+  if (failure && !explicit) wrongAnswers.add(1, tags);
   if (fullValidate) validatedFull.add(1, tags);
   // Progress is capped at 1 during drain: record late counts, never a truncated latency.
   if (phase !== 'drain') {
     latency.add((finish - begin) * config.duration * 1000, tags);
-    const serverMs = result.response && result.response.timings ? result.response.timings.duration : undefined;
+    const serverMs = response.timings ? response.timings.duration : undefined;
     if (typeof serverMs === 'number' && Number.isFinite(serverMs) && serverMs >= 0) {
       httpDuration.add(serverMs, tags);
     }
   }
-  if (result.failure && iteration < 3) console.error(result.failure);
+  if (failure && iteration < 3) console.error(failure);
 }

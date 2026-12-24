@@ -22,6 +22,8 @@ const latency = new Trend('feature_latency', true);
 const httpDuration = new Trend('feature_http_req_duration', true);
 const selected = config.scenario === 'mixed' ? config.mixed : [config.scenario];
 const requests = Object.fromEntries(config.requests.map(r => [r.id, r]));
+const lookupOracles = Object.fromEntries(config.requests.filter(r => r.operation === 'GetFeatureInfo')
+  .map(r => [r.id, listedOracle(r)]));
 const validationSampleRate = Number.isInteger(config.validation_sample_rate) && config.validation_sample_rate > 0
   ? config.validation_sample_rate : 100;
 const compressionPolicy = String(config.compression || 'identity').toLowerCase();
@@ -82,7 +84,7 @@ function validateRasterResponse(response, request, fullValidate) {
     for (const feature of parsed.features) {
       if (!feature || feature.type !== 'Feature') return 'malformed feature';
     }
-    return lookupFailure(lookupIds(response), listedOracle(request));
+    return lookupFailure(lookupIds(response), lookupOracles[request.id]);
   }
   // GetMap / WMS Reprojection
   if (!contentType.includes('image/png')) return 'unexpected content-type';
@@ -118,11 +120,8 @@ function requestParams(request) {
   };
 }
 
-function query(request, fullValidate, preflight) {
-  const response = http.get(request.url, requestParams(request));
-  let failure = validateRasterResponse(response, request, fullValidate);
-  if (!failure && preflight) failure = differsFromPreflight(response, request, preflight) || null;
-  return {response, failure};
+function send(request) {
+  return http.get(request.url, requestParams(request));
 }
 
 // Both renderers get the same untimed traffic, once per fresh fixture. A JVM
@@ -154,16 +153,17 @@ export function setup() {
   if (config.renderer_passes) conditionRenderers(config.renderer_passes);
   const preflight = {};
   const results = config.requests.map(request => {
-    const result = query(request, true);
+    const response = send(request);
+    const failure = validateRasterResponse(response, request, true);
     const evidence = {};
-    if (request.operation === 'GetMap' && !result.failure) {
-      const body = result.response.body;
+    if (request.operation === 'GetMap' && !failure) {
+      const body = response.body;
       evidence.sha256 = crypto.sha256(body, 'hex');
       evidence.png = encoding.b64encode(body);
       preflight[request.id] = evidence.sha256;
     }
-    if (request.operation === 'GetFeatureInfo' && !result.failure) {
-      evidence.feature_ids = lookupIds(result.response);
+    if (request.operation === 'GetFeatureInfo' && !failure) {
+      evidence.feature_ids = lookupIds(response);
       preflight[request.id] = lookupSignature(evidence.feature_ids, request.feature_count);
     }
     return {
@@ -171,9 +171,9 @@ export function setup() {
       id: request.id,
       operation: request.operation,
       crs: request.crs,
-      failure: result.failure,
-      encoding: headerValue(result.response.headers, 'Content-Encoding') || 'identity',
-      contentType: headerValue(result.response.headers, 'Content-Type').split(';')[0].trim().toLowerCase(),
+      failure,
+      encoding: headerValue(response.headers, 'Content-Encoding') || 'identity',
+      contentType: headerValue(response.headers, 'Content-Type').split(';')[0].trim().toLowerCase(),
     };
   });
   console.log('PREFLIGHT ' + JSON.stringify(results));
@@ -187,22 +187,24 @@ export default function (preflight) {
   const fullValidate = shouldFullValidate(iteration);
   const begin = exec.scenario.progress;
   started.add(1, {phase: config.phase, request: request.id});
-  const result = query(request, fullValidate, preflight || {});
+  const response = send(request);
   const finish = exec.scenario.progress;
+  const failure = validateRasterResponse(response, request, fullValidate)
+    || differsFromPreflight(response, request, preflight || {});
   const phase = finish < 1 ? config.phase : 'drain';
-  const tags = {phase, request: request.id, valid: String(!result.failure)};
+  const tags = {phase, request: request.id, valid: String(!failure)};
   completed.add(1, tags);
-  invalid.add(result.failure ? 1 : 0, tags);
-  const explicit = Boolean(result.failure) && isExplicitError(result.response);
+  invalid.add(failure ? 1 : 0, tags);
+  const explicit = Boolean(failure) && isExplicitError(response);
   explicitErrors.add(explicit ? 1 : 0, tags);
-  if (result.failure && !explicit) wrongAnswers.add(1, tags);
+  if (failure && !explicit) wrongAnswers.add(1, tags);
   if (fullValidate) validatedFull.add(1, tags);
   if (phase !== 'drain') {
     latency.add((finish - begin) * config.duration * 1000, tags);
-    const serverMs = result.response && result.response.timings ? result.response.timings.duration : undefined;
+    const serverMs = response.timings ? response.timings.duration : undefined;
     if (typeof serverMs === 'number' && Number.isFinite(serverMs) && serverMs >= 0) {
       httpDuration.add(serverMs, tags);
     }
   }
-  if (result.failure && iteration < 3) console.error(result.failure);
+  if (failure && iteration < 3) console.error(failure);
 }

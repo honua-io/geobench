@@ -1102,6 +1102,7 @@ class MatrixTest(unittest.TestCase):
             map_failures = {}
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
                                              ({p.name for p in dirs}, map_failures, {})))
+            stack.enter_context(patch.object(suite, "measured_support_gaps", return_value=[]))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             stack.enter_context(patch.object(suite, "recorded_tile_tiers", return_value={"wmts": {"honua": "x"}}))

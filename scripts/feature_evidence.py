@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import gsr_page_gap
 from benchmark_config import CACHE_ASSISTED, REMEMBERED_TOTALS_REASON
-from error_budget import BUDGET_KEY, describe_counts
+from error_budget import BUDGET_KEY
 from evidence_json import unique_json
 from feature_contract import (
     ARRIVAL_RATES,
@@ -39,12 +39,12 @@ from feature_error_budget import (
     invalid_rows,
     leads_within_error_bound,
     over_budget,
-    report_lines,
     server_errors,
     summary_of_repetitions,
     tolerate_explicit_errors,
 )
 from feature_managed_kms import require_managed_source
+from feature_markdown import render_feature_report
 from feature_runtime import validate_ogc_work_mem
 from feature_scores import bounded_throughput, paired_ratios
 from feature_sql_evidence import source_trace_options, validate_source_trace
@@ -883,8 +883,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
             reason = f"{scenario}: " + "; ".join(reasons)
             failures.append(reason)
             publication_failures.append(reason)
-    complex_data = manifest.get("corpus_key") == "v2"
-    dataset = manifest["corpus"]["dataset"] if complex_data else "100K points only"
+    dataset = manifest["corpus"]["dataset"] if manifest.get("corpus_key") == "v2" else "100K points only"
     result = {"valid": not failures, "publishable": not publication_failures, "failures": failures,
               "publication_failures": publication_failures, "dataset": dataset,
               "server_database_budget": manifest.get("budget", BUDGET),
@@ -897,7 +896,7 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
     if "v2_ogc_work_mem_mib" in manifest:
         result["v2_ogc_work_mem_mib"] = manifest["v2_ogc_work_mem_mib"]
     if budgeted(manifest):
-        result.update({BUDGET_KEY: manifest[BUDGET_KEY], "invalid_rows": invalid_pairs,
+        result.update({BUDGET_KEY: manifest[BUDGET_KEY], "query_plan_shapes": plan_shapes, "invalid_rows": invalid_pairs,
                        "leads_within_error_bound": within_error_bound})
     if recording:
         result.update(accounted=accounted, invalid_scenarios=dict(invalid_scenarios))
@@ -908,39 +907,6 @@ def report(directory, manifest, attempts, *, write=True, replay_workers=1, verif
         return result
     directory = Path(directory)
     (directory / "report.json").write_text(json.dumps(result, indent=2) + "\n")
-    headline = dataset if complex_data else "100K points"
-    lines = [f"GeoBench {manifest['mode']}: {headline}, {manifest['profile']}", "",
-             f"Valid: {result['valid']}. Publishable: {result['publishable']}.", "",
-             f"Server/database budget (each): {json.dumps(result['server_database_budget'], sort_keys=True)}.",
-             f"Generator budget (same for both products): {json.dumps(result['generator_budget'], sort_keys=True)}.", ""]
-    if "v2_ogc_work_mem_mib" in result:
-        lines += [f"OGC v2 specifies PostgreSQL `work_mem` of {result['v2_ogc_work_mem_mib']} MiB on each database.", ""]
-    if "cache_tier" in result:
-        lines += [(f"Cache tier: `{result['cache_tier']}`. {result['cache_tier_reason']}. "
-                  "These rows are diagnostic and never a win over the other server."), ""]
-    lines.extend(f"- {reason}" for reason in dict.fromkeys(publication_failures))
-    lines.extend(f"- unsupported in pair {gap['repetition']}: {gap['reason']} ({', '.join(gap['requests'])})"
-                 for gap in unsupported)
-    lines += report_lines(by_scenario, failed_cells, invalid_pairs)
-    lines += [f"- no lead in `{scenario}` for {', '.join(metrics)}: it is within the error bound of the leading server"
-              for scenario, metrics in within_error_bound.items()]
-    if plan_shapes:
-        lines += ["", "Preflight query plans (auto_explain, diagnostic):"] + [f"- {shape}" for shape in plan_shapes]
-    lines += ["", "| Scenario | Server | Repetition | Offered req/s | Valid req/s | p50 ms | p95 ms | p99 ms | HTTP p50 ms | HTTP p95 ms | HTTP p99 ms | Late | Dropped |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    for scenario, servers in by_scenario.items():
-        for server, data in servers.items():
-            if data.get("status") == "failed":
-                lines.append(f"| {scenario} | {server} | all | failed: {describe_counts(data['explicit_errors'])} explicit errors |"
-                             + " — |" * 9)
-                continue
-            for row in data["repetitions"]:
-                latency = row["latency_ms"]
-                http_dur = row.get("http_req_duration_ms")
-                http_cols = (
-                    f"{http_dur['p50']:.2f} | {http_dur['p95']:.2f} | {http_dur['p99']:.2f}"
-                    if http_dur else "n/a | n/a | n/a"
-                )
-                lines.append(f"| {scenario} | {server} | {row['repetition']} | {row.get('offered_rate') or 'closed loop'} | {row['throughput']:.2f} | {latency['p50']:.2f} | {latency['p95']:.2f} | {latency['p99']:.2f} | {http_cols} | {row['counts'].get('drain', 0)} | {row['counts'].get('dropped', 0)} |")
-    lines += ["", "Per-repetition medians, ranges, paired ratios, failures and warmup/drain accounting are in report.json. No combined percentile or cross-protocol winner is computed."]
-    (directory / "report.md").write_text("\n".join(lines) + "\n")
+    (directory / "report.md").write_text(
+        render_feature_report(manifest, {**result, "query_plan_shapes": plan_shapes}))
     return result

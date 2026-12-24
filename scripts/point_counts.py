@@ -15,6 +15,7 @@ from point_query_evidence import SMALL
 
 CATEGORIES = ("park", "building", "road", "bridge", "water",
               "forest", "farm", "commercial", "residential", "industrial")
+STRIP_MICRODEGREES = 100_000  # as in fixture-lookup.js
 POINT = re.compile(r"SRID=4326;POINT\((-?[0-9.]+) (-?[0-9.]+)\)")
 
 
@@ -95,8 +96,11 @@ def little_endian(data):
 
 
 def positions(rows):
-    """Encode longitude and latitude in microdegrees, in order of the feature number."""
-    return little_endian(array("i", [value for x, y, *_ in rows for value in (x, y)]))
+    """Encode longitude and latitude in microdegrees by feature number, then the numbers by longitude strip and latitude."""
+    points = [(x, y) for x, y, *_ in rows]
+    ranked = sorted(range(1, len(points) + 1),
+                    key=lambda number: (points[number - 1][0] // STRIP_MICRODEGREES, points[number - 1][1], number))
+    return little_endian(array("i", [*(value for point in points for value in point), *ranked]))
 
 
 def write_payload(output, payload):

@@ -38,6 +38,7 @@ from error_disclosure import (
     values_by_run,
 )
 from error_record import unsupported_cells
+from identify_tolerance import REPORT_KEY, measured_unsupported, unmeasured_lines
 from k6_results import (
     classifies_errors,
     client_pool_suffix,
@@ -49,6 +50,7 @@ from k6_results import (
     scored_successes,
     validation_failures,
 )
+from lookup_rows import SHARE, lookup_lines
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 from raster_window import DRAIN_COUNTS, window_counts
 from run_scores import median_bound, round_metric, run_bound
@@ -440,6 +442,8 @@ def successful_metrics(metrics, tags, seconds):
     latency = metric_for_tags(metrics, "successful_duration", tags)
     parsed = metrics_from_summary(latency, {"count": succeeded, "rate": rate}, seconds) or {}
     row = {**parsed, "error_rate_pct": round(100 * counts["rate"], 4), "explicit_errors": counts}
+    if (share := rate_value(metric_for_tags(metrics, "empty_answers", tags))) is not None:
+        row[SHARE] = share
     if not parsed:
         return row
     score = {**{name: parsed[name] for name in BOUNDED_METRICS}, "scored_requests": succeeded, "measured_seconds": seconds,
@@ -805,6 +809,9 @@ def aggregate_runs(raw):
                     if values:
                         scenario_metrics[key] = round_metric(statistics.median(values))
                 scenario_metrics.update(aggregate_errors(runs))
+                shares = [m[SHARE] for m in run_metrics if SHARE in m]
+                if shares and len(shares) == len(run_metrics):
+                    scenario_metrics[SHARE] = max(shares)
 
                 if test in RASTER_TRACKS:
                     for key in RASTER_METRICS:
@@ -1311,6 +1318,7 @@ def missing_runs(results_dir, run_metadata, servers, runs):
     # Old receipts did not record this flag. Require GSR evidence when unknown;
     # only an explicitly disabled profile may skip the GeoServer GSR tracks.
     geoserver_gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
+    measured = measured_unsupported(results_dir, run_metadata)
     for server in servers:
         for test in run_metadata.get("tests", {}):
             try:
@@ -1318,7 +1326,7 @@ def missing_runs(results_dir, run_metadata, servers, runs):
             except ValueError as exc:
                 missing[f"{server}-{test}"] = [str(exc)]
                 continue
-            if not supported:
+            if not supported or test in measured.get(server, {}):
                 continue
             for run in range(1, runs + 1):
                 name = f"{server}-{test}-run{run}.json"
@@ -1386,128 +1394,133 @@ def add_raster_delivery_section(lines, raster_delivery):
         lines.append("")
 
 
-def generate_report(results_dir, output_path, runs, selected_servers=None):
-    run_metadata = load_run_metadata(results_dir)
-    aggregated, aggregated_overall, failed_cells = collect_results(results_dir, run_metadata)
-    shape_audits = collect_shape_audits(results_dir)
-    discovered_servers = set(aggregated.keys()) | set(aggregated_overall.keys()) | set(shape_audits.keys())
-    invalid_runs = {}
-    if (Path(results_dir) / "benchmark-metadata.json").exists() and run_metadata.get("runs") != runs:
-        invalid_runs["campaign-runs"] = [f"the report covers {runs} runs, but {run_metadata.get('runs')!r} were scheduled"]
-    k6_exit_status = {}
-    raster_delivery = []
-    for path in sorted(Path(results_dir).glob("*-run*.json")):
+def scheduled_results(results_dir, selected_servers):
+    """Yield the path and track of every k6 result of the selected servers."""
+    for path in sorted(Path(results_dir).glob("*-run[0-9]*.json")):
         parsed_name = parse_result_filename(path.name)
-        if not parsed_name:
-            continue
-        if selected_servers and path.name.split("-", 1)[0] not in selected_servers:
-            continue
-        if parsed_name[1] in RASTER_TRACKS:
-            raster_delivery.extend(raster_delivery_rows(path, parsed_name[1]))
-        k6_exit_status[path.name] = exit_status(path)
-        reasons = integrity_failures(path, allow_point_stream=True)
-        if reasons:
-            invalid_runs[path.name] = reasons
-        discovered_servers.add(path.name.split("-", 1)[0])
-    expected_servers = selected_servers or run_metadata.get("servers", [])
-    discovered_servers.update(expected_servers)
-    invalid_runs.update(missing_runs(results_dir, run_metadata, expected_servers, runs))
-    scored = any(scenarios for tests in aggregated.values() for scenarios in tests.values())
-    if not invalid_runs and not scored and not aggregated_overall:
-        invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
-    if selected_servers:
-        servers = [server for server in selected_servers if server in discovered_servers]
-    else:
-        servers = [server for server in SERVERS if server in discovered_servers]
-        servers.extend(sorted(discovered_servers - set(servers)))
+        if parsed_name and not (selected_servers and parsed_name[0] not in selected_servers):
+            yield path, parsed_name[1]
 
+
+def reported_servers(run_metadata, observed, selected_servers):
+    """Return the servers of a report in display order."""
+    discovered = observed | set(selected_servers or run_metadata.get("servers", []))
+    if selected_servers:
+        return [server for server in selected_servers if server in discovered]
+    known = [server for server in SERVERS if server in discovered]
+    return known + sorted(discovered - set(known))
+
+
+def verified_metadata(results_dir, run_metadata, aggregated):
+    """Return what the receipts of a run prove about its configuration, and what contradicts the declared one."""
+    found = {}
+    if measured := measured_unsupported(results_dir, run_metadata):
+        found[REPORT_KEY] = measured
+    if "honua" not in aggregated:
+        return found, None
+    reuse = table_total_evidence.verify(results_dir, run_metadata)
+    found["verified_table_total_reuse"] = reuse
+    problem = table_total_evidence.contradiction(reuse, run_metadata)
+    if not problem and PAGE_TRACKS.intersection(run_metadata.get("tests", {})) and (gap := omitted_totals(reuse)):
+        found["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
+    return found, problem
+
+
+def reported_cache_tiers(metadata, aggregated):
+    """Return the cache tier of each track, which a limit on Honua's leads replaces."""
+    return {test: ((honua_lead_limit(metadata, test) if "honua" in aggregated else None) or [entry.get("cache_tier")])[0]
+            for test, entry in metadata.get("tests", {}).items()}
+
+
+def derive_report(results_dir, runs, selected_servers=None):
+    """Derive the content of report.json from the files of a run."""
+    run_metadata = load_run_metadata(results_dir)
+    aggregated, overall, failed_cells = collect_results(results_dir, run_metadata)
+    shape_audits = collect_shape_audits(results_dir)
+    paths = dict(scheduled_results(results_dir, selected_servers))
+    observed = {*aggregated, *overall, *shape_audits, *(path.name.split("-", 1)[0] for path in paths)}
+    servers = reported_servers(run_metadata, observed, selected_servers)
     if not servers:
         print("No results found in " + results_dir, file=sys.stderr)
         sys.exit(1)
-
-    report_metadata = dict(run_metadata)
-    report_metadata["servers"] = servers
+    invalid_runs = {path.name: reasons for path in paths if (reasons := integrity_failures(path, allow_point_stream=True))}
+    if (Path(results_dir) / "benchmark-metadata.json").exists() and run_metadata.get("runs") != runs:
+        invalid_runs["campaign-runs"] = [f"the report covers {runs} runs, but {run_metadata.get('runs')!r} were scheduled"]
+    invalid_runs.update(missing_runs(results_dir, run_metadata, selected_servers or run_metadata.get("servers", []), runs))
+    if not invalid_runs and not overall and not any(rows for tests in aggregated.values() for rows in tests.values()):
+        invalid_runs["campaign"] = ["no valid measurements for supported server/test pairs"]
+    verified, problem = verified_metadata(results_dir, run_metadata, aggregated)
+    if problem:
+        invalid_runs["honua-table-total-reuse"] = [problem]
     # Kept apart from the declarations in "tests", which must match the run metadata.
-    report_metadata["confirmed_tile_cache_tiers"] = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
-    if "honua" in aggregated:
-        reuse = table_total_evidence.verify(results_dir, run_metadata)
-        report_metadata["verified_table_total_reuse"] = reuse
-        problem = table_total_evidence.contradiction(reuse, run_metadata)
-        if problem:
-            invalid_runs["honua-table-total-reuse"] = [problem]
+    tiers = verified_tile_cache_tiers(results_dir, run_metadata, aggregated, runs)
+    metadata = {**run_metadata, "servers": servers, "confirmed_tile_cache_tiers": tiers, **verified}
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "dataset": "small",
+        "runs": runs,
+        "valid": not invalid_runs,
+        "invalid_runs": invalid_runs,
+        "k6_exit_status": {path.name: exit_status(path) for path in paths},
+        "superseded_runs": superseded_runs.read_record(results_dir),
+        "failed_cells": failed_cells,
+        "invalid_rows": invalid_rows(aggregated, failed_cells),
+        "unsupported_cells": unsupported_cells(metadata),
+        "raster_delivery": [row for path, track in paths.items() if track in RASTER_TRACKS
+                            for row in raster_delivery_rows(path, track)],
+        "run_metadata": metadata,
+        "cache_tiers": reported_cache_tiers(metadata, aggregated),
+        "results": {server: aggregated.get(server, {}) for server in servers},
+        "overall_results": {server: overall.get(server, {}) for server in servers},
+        "response_shape_audits": {server: shape_audits.get(server, []) for server in servers},
+    }
 
-    unsupported = unsupported_cells(report_metadata)
-    shown = with_failed_cells(aggregated, failed_cells)
 
+def validity_lines(report):
+    """State what keeps a report from being evidence, or from holding a win."""
     lines = []
-    lines.append("# GeoBench Results")
-    lines.append("")
-    lines.append(
-        f"Generated: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}"
-    )
-    lines.append(f"Dataset: Small (100K points) | Runs: {runs} (median reported)")
-    lines.append("")
-    if invalid_runs:
-        lines.append("**INVALID / INCOMPLETE EVIDENCE — failed runs are excluded from performance tables.**")
-        lines.append("Do not publish comparisons or promote a baseline from this campaign.")
-        lines.append("")
-        for name, reasons in sorted(invalid_runs.items()):
-            lines.append(f"- `{name}`: {'; '.join(reasons)}")
-        lines.append("")
-    if "honua" in aggregated and not problem and PAGE_TRACKS.intersection(run_metadata.get("tests", {})) and (gap := omitted_totals(reuse)):
-        report_metadata["diagnostic_configuration"] = {"name": OMITTED_TOTALS, "reason": gap}
-        lines.append(f"**DIAGNOSTIC CONFIGURATION `{OMITTED_TOTALS}`** — {gap}. Honua leads and ties on page tracks are not wins.")
-        lines.append("")
-    lines.extend(disclosure_lines(aggregated, failed_cells))
-    superseded = superseded_runs.read_record(results_dir)
-    lines.extend(superseded_runs.report_lines(superseded))
-    add_benchmark_semantics_section(lines, report_metadata)
+    if report["invalid_runs"]:
+        lines += ["**INVALID / INCOMPLETE EVIDENCE — failed runs are excluded from performance tables.**",
+                  "Do not publish comparisons or promote a baseline from this campaign.", "",
+                  *(f"- `{name}`: {'; '.join(reasons)}" for name, reasons in sorted(report["invalid_runs"].items())), ""]
+    if configuration := report["run_metadata"].get("diagnostic_configuration"):
+        lines += [(f"**DIAGNOSTIC CONFIGURATION `{configuration['name']}`** — {configuration['reason']}. "
+                   "Honua leads and ties on page tracks are not wins."), ""]
+    return lines
 
-    add_measurement_tables(lines, shown, aggregated_overall, report_metadata)
-    add_raster_delivery_section(lines, raster_delivery)
-    add_cache_tier_section(lines, report_metadata)
-    add_server_images_section(lines, report_metadata, servers)
-    add_server_tuning_section(lines, report_metadata, servers)
-    add_payload_comparability_section(lines, shape_audits, servers)
-    add_audit_findings_section(lines, shape_audits, servers)
-    add_shape_audit_section(lines, shape_audits, servers)
 
-    report = "\n".join(lines)
+def render_report(report):
+    """Render report.md from the content of report.json alone, so that a publication can render it again."""
+    metadata, servers, audits = report["run_metadata"], report["run_metadata"]["servers"], report["response_shape_audits"]
+    lines = ["# GeoBench Results", "",
+             f"Generated: {datetime.fromisoformat(report['timestamp']).strftime('%Y-%m-%d %H:%M UTC')}",
+             f"Dataset: Small (100K points) | Runs: {report['runs']} (median reported)", "",
+             *validity_lines(report),
+             *disclosure_lines(report["results"], report["failed_cells"]),
+             *superseded_runs.report_lines(report["superseded_runs"]),
+             *unmeasured_lines(metadata), *lookup_lines(report["results"], metadata)]
+    add_benchmark_semantics_section(lines, metadata)
+    add_measurement_tables(lines, with_failed_cells(report["results"], report["failed_cells"]), report["overall_results"], metadata)
+    add_raster_delivery_section(lines, report["raster_delivery"])
+    add_cache_tier_section(lines, metadata)
+    add_server_images_section(lines, metadata, servers)
+    add_server_tuning_section(lines, metadata, servers)
+    add_payload_comparability_section(lines, audits, servers)
+    add_audit_findings_section(lines, audits, servers)
+    add_shape_audit_section(lines, audits, servers)
+    return "\n".join(lines)
 
-    with open(output_path, "w") as f:
-        f.write(report)
+
+def generate_report(results_dir, output_path, runs, selected_servers=None):
+    # The saved JSON is the only input of the Markdown.
+    data = json.dumps(derive_report(results_dir, runs, selected_servers), indent=2)
+    report = json.loads(data)
+    Path(output_path).write_text(render_report(report))
     print(f"Report written to {output_path}", file=sys.stderr)
-
-    json_path = output_path.replace(".md", ".json")
-    with open(json_path, "w") as f:
-        json.dump(
-            {
-                "timestamp": datetime.now(UTC).isoformat(),
-                "dataset": "small",
-                "runs": runs,
-                "valid": not invalid_runs,
-                "invalid_runs": invalid_runs,
-                "k6_exit_status": k6_exit_status,
-                "superseded_runs": superseded,
-                "failed_cells": failed_cells,
-                "invalid_rows": invalid_rows(aggregated, failed_cells),
-                "unsupported_cells": unsupported,
-                "raster_delivery": raster_delivery,
-                "run_metadata": report_metadata,
-                "cache_tiers": {
-                    test: ((honua_lead_limit(report_metadata, test) if "honua" in aggregated else None)
-                           or [entry.get("cache_tier")])[0]
-                    for test, entry in report_metadata.get("tests", {}).items()
-                },
-                "results": {server: aggregated.get(server, {}) for server in servers},
-                "overall_results": {server: aggregated_overall.get(server, {}) for server in servers},
-                "response_shape_audits": {server: shape_audits.get(server, []) for server in servers},
-            },
-            f,
-            indent=2,
-        )
+    json_path = Path(output_path).with_suffix(".json")
+    json_path.write_text(data)
     print(f"JSON written to {json_path}", file=sys.stderr)
-    summary_archive.write_archive(results_dir, k6_exit_status)
+    summary_archive.write_archive(results_dir, report["k6_exit_status"])
 
 
 def ordered_tests(test_entries):
@@ -1537,7 +1550,7 @@ def load_run_metadata(results_dir):
     raw_tests = metadata.get("tests") if isinstance(metadata.get("tests"), dict) else {}
 
     observed_tests = []
-    for path in sorted(results_path.glob("*-run*.json")):
+    for path in sorted(results_path.glob("*-run[0-9]*.json")):
         parsed = parse_result_filename(path.name)
         if not parsed:
             continue

@@ -551,9 +551,9 @@ for (const [valid, cases] of [
 }
 headers = {...json,'Content-Crs':geographic};
 const defaultRequest = {...request,output_crs:undefined,bbox_crs:'EPSG:3857'};
-assert.equal(context.query(defaultRequest).failure, null);
+assert.equal(context.judge(context.send(defaultRequest), defaultRequest).failure, null);
 headers = {...json,'Content-Crs':mercator};
-assert.ok(context.query(defaultRequest,data.validated[request.id]).failure);
+assert.ok(context.judge(context.send(defaultRequest,data.validated[request.id]),defaultRequest,data.validated[request.id]).failure);
 '''], cwd=ROOT, check=True)
 
     def test_k6_completion_boundary_uses_executor_progress_not_wall_clock(self):

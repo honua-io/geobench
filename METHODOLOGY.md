@@ -329,18 +329,34 @@ checks on samples run after the measurement or reject the evidence.
 The scripts of the other tracks in `src/tests/` state their own checks.
 
 **Map lookups must return the right features.** Both servers search three pixels around the requested position.
-Each rounds the position and the edge of that search its own way. The pinned fixture therefore gives one oracle for
-both: features within two pixels are required, and features more than four pixels away are wrong. Every response
+Each rounds the position and the edge of that search its own way, and a search may cover a circle or a square. The
+pinned fixture therefore gives one oracle for both: features within a true distance of two pixels are required, and
+features more than four pixels away on either axis are wrong. Every response
 of `wms-getfeatureinfo` and of the WMS campaigns must hold distinct features from the allowed set, at most ten, and
-every required feature unless it reached that limit. An empty answer is correct only where no feature is required.
+every required feature unless it reached that limit.
 `geoservices-identify` follows the same rule with its own tolerance of two, three or five pixels and no limit.
-The source of GeoServer 3.0 does not read the `tolerance` parameter of this operation. If it returns no feature where one
-is required, that is a wrong answer. The servers are not compared with each other: no order is requested, so at the limit both can be right with different features.
+The servers are not compared with each other: no order is requested, so at the limit both can be right with different features.
 WMS campaigns also record the features of each preflight lookup. Each timed response must return the same set, or ten
-allowed features if the preflight reached the limit. The small lookup of the WMS corpus has no feature within four
-pixels, so its correct answer is empty and its timing covers an empty search. The oracle needs the pinned fixture
-and covers Honua and GeoServer. Without the fixture, and for QGIS, a lookup only has to be a well-formed collection.
-The runner refuses the pinned lookup track if GeoServer lacks the two options for its three-pixel search.
+allowed features if the preflight reached the limit.
+
+Every timed lookup has something to find. Its position lies within half a pixel, on each axis, of a fixture feature
+near one of the five cities, so at least one feature is required and an empty answer is wrong. The view sizes are
+fixed, the choice is seeded, and every server receives the same requests. The report lists the share of correct
+answers without a feature for each row. A row with any is `diagnostic` in the loss ledger.
+
+The oracle needs the pinned fixture (`GEOBENCH_POINT_FIXTURE_SHA256`) and covers Honua and GeoServer. Without the
+fixture, and for QGIS, a lookup only has to be a well-formed collection. The report then says `features not checked`,
+the ledger lists the rows as `diagnostic`, and the publisher refuses a run without the pin. The runner gives every
+GeoServer container the two options for its three-pixel search and refuses any other value for them.
+
+**A server that ignores the identify tolerance does not support the track.** Before the load, each server that runs
+`geoservices-identify` on the pinned fixture answers three requests: one at an isolated feature, and two at 1.5 pixels
+from it with a tolerance of zero and of five pixels. If it finds the feature at its own position and the two other
+answers are identical and lack the feature, the server ignores the tolerance. The runner records the answers in
+`<server>-identify-tolerance.json`, skips the track for that server and continues with the rest of the campaign.
+The report and the ledger list the track as unsupported with that reason. The other server's rows have no comparison
+and are not wins. The rule applies to every server alike. Any other answer leaves the track supported, and a wrong
+answer during the load is then a wrong answer.
 
 **Feature campaigns validate one response in 100 in full.** Before each phase, the preflight validates the
 answer to every request in full and records its size and its start: the opening brace and the name of the
@@ -394,12 +410,18 @@ server, track and client count, with no override.
   window. It recomputes the paired ratios. It recomputes the bounded throughput from the stored latency sum and
   longest latency. A bounded percentile can only be limited by its rank there. Replaying the samples recomputes it exactly.
 - A packaged loss ledger must contain the published run. The publisher compares the servers of its report again,
-  requires identical rows, and counts the summary totals again. It cannot check the rows of other reports.
+  requires identical rows, and counts the summary totals again. The ledger must use Honua as its baseline, every
+  other server of the report as a competitor, and the near-tie threshold of 0.02. It cannot check the rows of other reports.
+- The publisher renders `report.md` and `loss-ledger.md` again from their JSON files and refuses any difference.
 - A row that both servers scored is always compared. A failed request of the shape audit cannot replace it.
-- A run that may hold a wrong answer is never measured again. `RESUME_EXISTING=1` keeps its files, and the campaign stays
-  invalid and names the run and its server. A run that was cut short without a wrong answer is measured again. Its
-  files move to `superseded/`, and the report, the ledger and the publication list it with its server and reasons
-  under `superseded_runs`. Without `RESUME_EXISTING=1`, the runner refuses a directory that already holds measurements.
+- A comparison never resumes. If it is interrupted, every server is measured again in a new directory. The runner
+  refuses a directory that already holds measurements when it selects several servers or another server.
+  GeoServer runs always need a new directory, because the logging evidence covers one container.
+- `RESUME_EXISTING=1` continues an interrupted run of one other server. A run that may hold a wrong answer is not measured
+  again: its files stay, and the campaign stays invalid and names the run. This includes every run without a k6 summary,
+  since nothing then shows what it had answered. A run that was cut short and whose summary counts no wrong answer is
+  measured again. Its files move to `superseded/`, and the report, the ledger and the publication list it with its
+  reasons under `superseded_runs`.
 - A rerun does not erase a failure. `--dedupe latest` scores the newest report and lists the older failures
   under `superseded_invalid_rows`, counted by responsible server.
 - Every summary shows the number of invalid rows by responsible server beside the wins and losses, so

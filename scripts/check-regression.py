@@ -146,7 +146,7 @@ def save_baseline(
 ) -> None:
     metrics: dict[str, dict[str, float]] = {}
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             print(f"  WARNING: no result files found for {server}/{test}, skipping", file=sys.stderr)
             continue
@@ -204,7 +204,7 @@ def validate_results_complete(
     failures: list[str] = []
 
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             failures.append(f"MISSING {server}/{test}: no result files found")
             continue
@@ -255,7 +255,7 @@ def check_regression(
     regressions: list[str] = []
 
     for test in tests:
-        run_files = sorted(results_dir.glob(f"{server}-{test}-run*.json"))
+        run_files = sorted(results_dir.glob(f"{server}-{test}-run[0-9]*.json"))
         if not run_files:
             print(f"  WARNING: no result files for {server}/{test}, skipping regression check")
             continue

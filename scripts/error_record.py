@@ -8,6 +8,7 @@ from error_disclosure import (
     scored_cells,
     take_failed_cells,
 )
+from identify_tolerance import REPORT_KEY
 from run_scores import (
     client_time_problem,
     median_bound,
@@ -123,11 +124,13 @@ def _scheduled_scenarios(test, entry, observed):
 
 
 def unsupported_cells(run_metadata):
-    """Return every track that the harness does not run on a server of this configuration, with the reason."""
+    """Return every track that does not run on a server, because of its configuration or of a probe before the load."""
     # An unknown setting counts as enabled, so only an explicit profile can skip the tracks behind it.
     gsr = run_metadata.get("server_tuning", {}).get("geoserver", {}).get("gsr_enabled", True)
+    measured = run_metadata.get(REPORT_KEY, {})
     return [{"server": server, "test": test, "reason": reason} for server in run_metadata.get("servers", [])
-            for test in run_metadata.get("tests", {}) if test in KNOWN_TRACKS and (reason := unsupported_reason(server, test, gsr))]
+            for test in run_metadata.get("tests", {}) if test in KNOWN_TRACKS
+            and (reason := unsupported_reason(server, test, gsr) or measured.get(server, {}).get(test))]
 
 
 def _coverage_problems(report, accounted):

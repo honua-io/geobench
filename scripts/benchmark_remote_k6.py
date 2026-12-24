@@ -17,7 +17,8 @@ from generator_ssh import K6_IMAGE, generator_config, probe_generator, run_k6
 
 SUPPORT_SCRIPTS = ("helpers", "point-counts", "deterministic", "duration-helpers", "wms-helpers",
                    "wfs-helpers", "geoservices-helpers", "raster-helpers", "map-samples", "tile-samples",
-                   "explicit-errors", "response-outcome", "feature-lookup", "fixture-lookup")
+                   "explicit-errors", "response-outcome", "feature-lookup", "fixture-lookup",
+                   "lookup-outcome")
 READ_ONLY = KNOWN_TRACKS - {"mixed-read-write", "rbac-rls", "wcs", "cog-export"}
 
 

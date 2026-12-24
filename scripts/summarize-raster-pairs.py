@@ -341,7 +341,7 @@ def read_pair(directory, plan, manifest):
                 if expected in manifest and settings.get(field) != manifest[expected]:
                     pair["issues"].append(f"{track} {field} differs from manifest")
             for server in SERVERS:
-                if len(list(directory.glob(f"{server}-{track}-run*.json"))) != 1 or not (
+                if len(list(directory.glob(f"{server}-{track}-run[0-9]*.json"))) != 1 or not (
                     directory / f"{server}-{track}-run1.json"
                 ).is_file():
                     pair["issues"].append(f"{server}/{track} lacks exactly one raw k6 run")

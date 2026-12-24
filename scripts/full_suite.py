@@ -56,6 +56,7 @@ from urllib.parse import parse_qs, urlparse
 import benchmark_config
 import feature_evidence
 import gsr_page_gap
+import identify_tolerance
 import k6_results
 import paired_features
 import point_map_evidence
@@ -87,6 +88,7 @@ from feature_contract import (
 )
 from feature_runtime import validate_ogc_work_mem
 from geoserver_logging import require_geoserver_logging, verified_geoserver_logging
+from geoserver_options import has_lookup_options
 from geoserver_plugins import plugin_inventory
 from point_map_evidence import MissingSamples
 from raster_product_checks import HTTP_COMPLETE_CHECK, audit_file
@@ -466,7 +468,9 @@ def check_raw(directory, metadata, *, raster_failures=None):
     require(results.keys() <= set(SERVERS) and {s: results.get(s, {}) for s in SERVERS} == report["results"],
             "results differ from raw k6 evidence")
     require({s: overall.get(s, {}) for s in SERVERS} == report["overall_results"], "overall results differ")
-    names = {f"{s}-{track}-run1.json" for s in SERVERS for track in metadata["tests"]}
+    measured = identify_tolerance.measured_unsupported(directory, metadata)
+    require(report["run_metadata"].get(identify_tolerance.REPORT_KEY, {}) == measured, "unsupported tracks differ from the probes")
+    names = {f"{s}-{track}-run1.json" for s in SERVERS for track in metadata["tests"] if track not in measured.get(s, {})}
     require(names == {p.name for p in directory.glob("*-run[0-9]*.json")}, "missing or extra k6 results")
     if raster_failures is None:
         for name in names:
@@ -639,15 +643,19 @@ def benchmark(directory, jobs, cpus=None, *, findings=None):
     require(honua.get("reuse_table_totals") is False, "Honua container was not told to turn remembered table totals off")
     reuse = table_total_evidence.verify(directory, metadata)
     require(reuse["tier"] in {"baseline", benchmark_config.NOT_APPLICABLE}, reuse["reason"])
+    if "wms-getfeatureinfo" in metadata["tests"]:
+        require(has_lookup_options(tuning["geoserver"]["extra_java_opts"]), "GeoServer ran without the three-pixel lookup radius")
     if any(point_query_evidence.query_env(track) for track in metadata["tests"]):
         point_query_evidence.verify(metadata["tests"], honua)
     if tile_evidence.TRACKS.intersection(metadata["tests"]):
         require(honua.get("tile_settings") == tile_evidence.TILE_SETTINGS,
                 "missing or incorrect Honua tile size and buffer controls")
     hashes = {}
+    measured = identify_tolerance.measured_unsupported(directory, metadata)
     for server in SERVERS:
-        require(results[server].keys() == metadata["tests"].keys(), f"{server} track mismatch")
-        for track, entry in metadata["tests"].items():
+        supported = {track: entry for track, entry in metadata["tests"].items() if track not in measured.get(server, {})}
+        require(results[server].keys() == supported.keys(), f"{server} track mismatch")
+        for track, entry in supported.items():
             job = jobs["benchmark-" + track]
             if track in benchmark_config.GSR_TRACKS:
                 require(tuning["geoserver"]["gsr_enabled"] is True, "GeoServer GSR plugin disabled")
@@ -670,6 +678,7 @@ def benchmark(directory, jobs, cpus=None, *, findings=None):
                            entry.get("server_cache_tiers", {}).get(server), findings)
             check_usage(receipt["utilization"], elapsed)
             hashes.setdefault(job["id"], []).append(digest)
+        findings.unsupported.update({"benchmark-" + track: server for track in measured.get(server, {})})
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),
                             "--servers", ",".join(SERVERS), "--min-runs", "1", "--strict-equal-db-budget",
                             "--strict-payload-comparable"], text=True, capture_output=True, check=False)
@@ -1086,7 +1095,8 @@ def benchmark_series(directories, jobs):
         servers, digests = benchmark(directory, jobs, findings=findings)
         found.append(findings)
         for job_id, hashes in digests.items():
-            require(len(set(hashes)) == len(SERVERS) and seen.isdisjoint(hashes), f"reused k6 evidence in {job_id}")
+            expected = len(SERVERS) - (job_id in findings.unsupported)
+            require(len(set(hashes)) == expected and seen.isdisjoint(hashes), f"reused k6 evidence in {job_id}")
             seen.update(hashes)
             runs.setdefault(job_id, []).append(servers)
         for job_id, samples in findings.map_samples.items():
@@ -1103,6 +1113,24 @@ def benchmark_series(directories, jobs):
     for name, verdict in verdicts.items():
         withheld.setdefault(name, []).extend(verdict["reasons"])
     return set(runs), withheld, verdicts
+
+
+def measured_support_gaps(directories):
+    """Return the tracks that a server cannot answer, as its own probe showed before every run of the series."""
+    observed = {}
+    for directory in directories:
+        metadata = load(directory / "benchmark-metadata.json")
+        measured = identify_tolerance.measured_unsupported(directory, metadata)
+        for track in metadata["tests"]:
+            found = [(server, tracks[track]) for server, tracks in measured.items() if track in tracks]
+            observed.setdefault(track, []).append((directory.name, found))
+    gaps = []
+    for track, pairs in observed.items():
+        name, found = pairs[0]
+        require(all(other == found for _, other in pairs), f"the runs of {track} disagree on what a server supports")
+        gaps += [{"job": f"benchmark-{track}", "server": server, "scenarios": PLAN["benchmark"]["tracks"][track],
+                  "reason": reason, "receipt": f"{name}/{identify_tolerance.receipt_name(server)}"} for server, reason in found]
+    return gaps
 
 
 def preflight_hashes(directory, attempt, names):
@@ -2035,9 +2063,12 @@ def verify(index_path, *, replay_workers=1, require_release=False):
 
     def series():
         measured, withheld, verdicts = benchmark_series(benchmark_dirs, jobs)
-        for job_id in measured:
+        for gap in measured_support_gaps(benchmark_dirs):
+            claim({f"{gap['job']}/{s}" for s in gap["scenarios"]}, unsupported_cells)
+            gaps.append(gap)
+        for job_id in measured - {gap["job"] for gap in gaps}:
             add(job_id)
-        failed_measurements.update({name: reasons for name, reasons in withheld.items() if name in planned})
+        failed_measurements.update({name: reasons for name, reasons in withheld.items() if name in planned - unsupported_cells})
         over_budget_benchmarks.update(verdicts)
         tile_tiers.update(recorded_tile_tiers(benchmark_dirs))
 

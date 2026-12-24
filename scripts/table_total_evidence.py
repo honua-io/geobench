@@ -246,7 +246,7 @@ def contradiction(found, metadata):
 def check_resume(directory, reuse, environment):
     """Refuse to add to results that were measured with another or an unproven setting."""
     directory = Path(directory)
-    if not any(directory.glob("honua-*-run*.json")):
+    if not any(directory.glob("honua-*-run[0-9]*.json")):
         return None
     metadata = load(directory, "benchmark-metadata.json")
     tuning = metadata["server_tuning"]["honua"]

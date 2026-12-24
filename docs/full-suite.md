@@ -267,8 +267,8 @@ response and rejects malformed feature collections and error or exception
 responses, including those with HTTP 200. It then checks the returned
 features against the [fixture](../METHODOLOGY.md#error-threshold): features
 within two pixels are required and features more than four pixels away
-are wrong. The small lookup has none within four pixels, so its only
-correct answer is empty. Null geometries are valid. At the limit of ten
+are wrong. Each lookup of the corpus has at least one required feature,
+so an empty answer is wrong. Null geometries are valid. At the limit of ten
 features, both servers can be right with different features. Imagery from a raster source has separate
 pixel checks.
 
@@ -556,6 +556,16 @@ images used for the standard GeoServices query. A failed ordering check
 without that paired evidence excludes the associated campaign, even if a
 subset of filters returned the requested page. Report the failed requests separately from the cases
 that never ran.
+
+### Checking a server that ignores the identify tolerance
+
+Before the load, the runner probes each server with a
+[position beside an isolated feature](../METHODOLOGY.md#error-threshold).
+A server whose answer does not change with the tolerance is skipped for
+`geoservices-identify`, and the rest of its group still runs. The verifier
+derives the reason from the saved answers. It records the three identify rows
+as `unsupported` only if the probe of every run of the series agrees. The
+timings of the other server stay in its reports without a comparison.
 
 ## Reviewing the evidence
 

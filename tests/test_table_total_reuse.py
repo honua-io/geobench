@@ -677,7 +677,7 @@ class BenchmarkRunTests(RunEvidence, unittest.TestCase):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
                 program = (f'set -eu\nPROJECT_DIR={ROOT}\nSCRIPT_DIR={ROOT}/scripts\nRESULTS_DIR={temp}\n'
                            'SERVERS=(honua)\nTESTS=(pagination wmts)\nRUNS=1\nAUDIT_SHAPES=0\nDIAGNOSTICS=0\n'
-                           'RESUME_EXISTING=0\nCACHE_TIER_DEFAULT=baseline\n'
+                           'RESUME_EXISTING=0\nCACHE_TIER_DEFAULT=baseline\nGEOSERVER_EXTRA_JAVA_OPTS=-Xmx2g\n'
                            'WMTS_CACHE_TIER=native_tile_delivery\nWMTS_CACHE_POLICY=warm\nRASTER_WINDOW_MODE=moving\n'
                            f'{setup}\n{body}\nwrite_run_metadata\ncopy_system_cards\n')
                 env = {k: v for k, v in os.environ.items() if k != "HONUA_REUSE_TABLE_TOTALS"}

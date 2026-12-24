@@ -419,7 +419,7 @@ class ReportTests(unittest.TestCase):
             compare()
         report["unsupported_cells"] = [{"server": "geoserver", "test": "rbac-rls", "reason": "no request"}]
         row, = compare()
-        self.assertEqual(("competitor-unsupported", "honua"), (row["status"], row["winner"]))
+        self.assertEqual(("competitor-unsupported", None), (row["status"], row["winner"]))
 
     def test_the_fixed_scenarios_of_a_track_are_scheduled(self):
         script = (ROOT / "scripts/run-benchmark.sh").read_text()

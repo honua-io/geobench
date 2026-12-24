@@ -8,13 +8,15 @@ import http from "k6/http";
 import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
+import { lookupBbox } from "./fixture-lookup.js";
 import {
   buildGeoservicesIdentifyRequest,
   GEOSERVICES_QUERY_SIZES,
   geoservicesIdentifyChecks,
-  randomGeoservicesBbox,
+  identifyResults,
 } from "./geoservices-helpers.js";
-import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
+import { lookupThresholds, recordFoundFeatures } from "./lookup-outcome.js";
+import { recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("geoservices_identify_response_time", true);
 var scenarioDuration = __ENV.GEOSERVICES_IDENTIFY_DURATION || "120s";
@@ -64,7 +66,7 @@ if (SCENARIOS.length === 0) {
   throw new Error("No identify scenarios selected");
 }
 
-var scenarioThresholds = outcomeThresholds(SCENARIOS.map(function (scenario) {
+var scenarioThresholds = lookupThresholds(SCENARIOS.map(function (scenario) {
   return "bbox_size:" + scenario.id;
 }));
 
@@ -116,7 +118,8 @@ export var options = {
 };
 
 function runIdentify(sizeKey, scenario) {
-  var bbox = randomGeoservicesBbox(scenario.bboxSize, scenario.salt);
+  var position = { imageSize: 256, column: 128, row: 128 };
+  var bbox = lookupBbox(Object.assign({ sizeDeg: scenario.bboxSize, salt: scenario.salt }, position));
   var req = buildGeoservicesIdentifyRequest({
     geometry: parseBboxCenter(bbox),
     mapExtent: bbox,
@@ -125,7 +128,7 @@ function runIdentify(sizeKey, scenario) {
     imageHeight: "256",
     dpi: "96",
     srid: "4326",
-    lookup: { bbox: bbox, imageSize: 256, column: 128, row: 128, tolerance: scenario.tolerance, limit: Infinity },
+    lookup: Object.assign({ bbox: bbox, tolerance: scenario.tolerance, limit: Infinity }, position),
   });
   var res = http.get(req.url, startRequest({
     tags: { name: req.name },
@@ -134,6 +137,7 @@ function runIdentify(sizeKey, scenario) {
 
   var ok = check(res, geoservicesIdentifyChecks(req));
   recordOutcome(res, ok);
+  if (ok) recordFoundFeatures(identifyResults(res).length);
   responseTime.add(res.timings.duration);
 }
 

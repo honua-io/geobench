@@ -16,6 +16,7 @@ import table_total_evidence
 from benchmark_config import OMITTED_TOTALS, PAGE_TRACKS, omitted_totals
 from evidence_json import unique_json
 from geoserver_logging import verified_geoserver_logging
+from identify_tolerance import measured_unsupported
 from raster_source_evidence import audited_shape_entries, compare_raster_evidence
 
 # Replay the same fixture contract without consulting the replay host's scenario overrides.
@@ -372,11 +373,12 @@ def audit_run_counts(
     min_runs: int,
 ) -> None:
     tests = metadata.get("tests") if isinstance(metadata.get("tests"), dict) else {}
+    measured = measured_unsupported(results_dir, metadata)
     for server in servers:
         for test in tests:
-            if not supports_test(server, test):
+            if not supports_test(server, test) or test in measured.get(server, {}):
                 continue
-            count = len(list(results_dir.glob(f"{server}-{test}-run*.json")))
+            count = len(list(results_dir.glob(f"{server}-{test}-run[0-9]*.json")))
             if count < min_runs:
                 add(findings, "WARN", f"incomplete run count for {server}/{test}: {count}/{min_runs}")
 
@@ -391,7 +393,7 @@ def audit_nonzero_scenario_samples(
     zero_runs: dict[tuple[str, str, tuple[tuple[str, str], ...]], list[str]] = defaultdict(list)
 
     for server in servers:
-        for path in sorted(results_dir.glob(f"{server}-*-run*.json")):
+        for path in sorted(results_dir.glob(f"{server}-*-run[0-9]*.json")):
             rest = path.name[len(server) + 1:]
             if "-run" not in rest:
                 continue
@@ -437,7 +439,7 @@ def audit_run_errors(
     servers: list[str],
 ) -> None:
     for server in servers:
-        for path in sorted(results_dir.glob(f"{server}-*-run*.json")):
+        for path in sorted(results_dir.glob(f"{server}-*-run[0-9]*.json")):
             rest = path.name[len(server) + 1:]
             if "-run" not in rest:
                 continue

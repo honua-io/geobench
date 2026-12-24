@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -17,6 +18,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 from error_budget import BUDGET_KEY, MAX_EXPLICIT_ERROR_RATE, error_counts
 from feature_error_budget import summary_of_repetitions
 from feature_scores import bounded_throughput
+from feature_markdown import render_feature_report
 from feature_sql_evidence import redact_probe_log
 from k6_results import record_exit_status
 from test_error_budget import summary
@@ -43,7 +45,8 @@ def scored_under_budget(name, value):
     """State the current error budget, so that each test reaches the check it names."""
     value = scheduled(value)
     if name == "campaign.json":
-        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, "measurement": 100, **value}
+        return {"servers": ["honua", "geoserver"], "scenarios": ["equality"], "repetitions": 1, "measurement": 100,
+                "mode": "comparison", "profile": "source", **value}
     if name == "report.json" and "run_metadata" in value:
         value["run_metadata"] = scheduled(value["run_metadata"])
         return with_scored_rows(value)
@@ -56,6 +59,8 @@ def scored_under_budget(name, value):
         servers = ("honua", "geoserver")
         return {"scenarios": {"equality": {server: {
             **row, "repetitions": [{"repetition": 1, **row}], "summary_of_repetitions": summary_of_repetitions([row])} for server in servers}}, "invalid_rows": [],
+                "valid": True, "publishable": True, "publication_failures": [], "dataset": "100K points only",
+                "server_database_budget": {}, "generator_budget": {},
                 "paired_ratios": [{"scenario": "equality", "repetition": 1, **ratios}],
                 "attempts": [{"server": server, "repetition": 1, "rows": {"equality": row}} for server in servers], **value}
     return value
@@ -72,6 +77,7 @@ def with_scored_rows(report):
     rows = {test: {name: row for name in entry.get("selected_scenarios", [definition["id"] for definition in SCENARIOS[test]])} for test, entry in tests.items()}
     return {"failed_cells": [], "invalid_rows": [], "unsupported_cells": [], "runs": len(runs),
             "k6_exit_status": {f"{server}-{test}-{run}.json": 0 for server in report["results"] for test in tests for run in runs},
+            "timestamp": "2026-10-07T00:00:00+00:00", "invalid_runs": {}, "raster_delivery": [], "response_shape_audits": {},
             "superseded_runs": [], "overall_results": {server: {} for server in report["results"]},
             **report, "results": {server: {**rows, **given} for server, given in report["results"].items()}}
 
@@ -88,7 +94,6 @@ class PublicationTests(unittest.TestCase):
             "report.md", "report.json", "benchmark-metadata.json",
             "fairness-audit.txt", "system-cards/honua.json", "k6-summaries.json",
         ]
-        self.write("report.md", "Reviewed benchmark report\n")
         metadata = {"servers": ["honua"], "runs": 5, "tests": {"wmts": {}}}
         self.write("report.json", {"results": {"honua": {}}, "run_metadata": metadata})
         self.write("benchmark-metadata.json", metadata)
@@ -105,7 +110,17 @@ class PublicationTests(unittest.TestCase):
         path.write_text(json.dumps(value) if isinstance(value, (dict, list)) else value)
         if name == "report.json" and isinstance(value, dict) and "run_metadata" in value:
             self.write_summaries(value)
+        if name in ("report.json", "campaign.json"):
+            self.render()
         return path
+
+    def render(self):
+        """Render report.md from the records on disk, as the harness does. A malformed report keeps the previous one."""
+        report, campaign = (json.loads(path.read_text()) if (path := self.raw / name).exists() else None
+                            for name in ("report.json", "campaign.json"))
+        with contextlib.suppress(KeyError):
+            (self.raw / "report.md").write_text(render_feature_report(campaign, report) if campaign and "scenarios" in report
+                                                else publisher.REPORT["render_report"](report))
 
     def write_summaries(self, report):
         """Write the raw k6 summaries behind the clean rows of the report, and package them."""
@@ -139,7 +154,6 @@ class PublicationTests(unittest.TestCase):
         self.assertIsNone(plan["approved_by"])
         self.assertEqual(self.promote()["mode"], "dry-run")
         self.assertFalse((self.root / "published").exists())
-        self.assertEqual((self.raw / "report.md").read_text(), "Reviewed benchmark report\n")
 
     def add_probe(self, log=None, **receipt):
         run = RunEvidence()
@@ -162,6 +176,17 @@ class PublicationTests(unittest.TestCase):
         (self.raw / "report.json").write_text(json.dumps(report))
         with self.assertRaisesRegex(ValueError, "differs from the packaged k6 summaries in results"):
             self.approve()
+
+    def test_edited_markdown_is_refused(self):
+        def edit_and_approve(names):
+            self.write("report.md", (self.raw / "report.md").read_text() + "\nHonua won every row.\n")
+            with self.assertRaisesRegex(ValueError, "report.md differs"):
+                self.approve(names)
+
+        edit_and_approve(self.names)
+        self.write("campaign.json", {})
+        self.write("report.json", {})
+        edit_and_approve(["report.md", "report.json", "campaign.json"])
 
     def test_the_packaged_summaries_and_superseded_runs_must_match_the_raw_run(self):
         raw = self.raw / "honua-wmts-run1.json"
@@ -186,7 +211,7 @@ class PublicationTests(unittest.TestCase):
         self.write("report.json", {"results": {"honua": {}, "geoserver": {}}, "run_metadata": tiles})
         self.approve(names)
         approval = json.loads(self.approval.read_text())
-        diagnostic = {"diagnostic_configuration": {"name": "omitted_totals"}}
+        diagnostic = {"diagnostic_configuration": {"name": "omitted_totals", "reason": "totals left out"}}
 
         def attempt(metadata, report):
             self.write("benchmark-metadata.json", metadata)
@@ -350,7 +375,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(json.loads((package / "publication.json").read_text())["harness_revision"], "a" * 40)
 
     def test_approval_binds_reviewed_bytes(self):
-        self.write("report.md", "Changed after approval")
+        self.write("system-cards/honua.json", {"server": "honua", "image": "example:2.0"})
         with self.assertRaisesRegex(ValueError, "changed after review"):
             self.promote(apply=True)
         self.assertFalse((self.root / "published").exists())
@@ -374,7 +399,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_source_changes_during_staging_abort_and_remove_only_owned_stage(self):
         with self.assertRaisesRegex(ValueError, "changed during promotion"):
-            self.promote(apply=True, before_commit=lambda: self.write("report.md", "Changed while staging"))
+            self.promote(apply=True, before_commit=lambda: self.write("system-cards/honua.json", {"image": "changed"}))
         self.assertEqual(list((self.root / "published").iterdir()), [])
         self.assertTrue(self.raw.exists())
 
@@ -419,7 +444,7 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked path"):
             self.promote(apply=True)
         (self.raw / "report.md").unlink()
-        self.write("report.md", "Reviewed benchmark report\n")
+        self.render()
         self.raw.rename(self.root / "original")
         self.raw.symlink_to(self.root / "original", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "linked path"):
@@ -494,10 +519,11 @@ class PublicationTests(unittest.TestCase):
                 publisher.collect(self.root, self.run_id, self.names)
 
     def test_large_artifacts_and_package_are_refused(self):
+        reviewed = (self.raw / "report.md").read_text()
         self.write("report.md", "x" * (publisher.MAX_FILE_BYTES + 1))
         with self.assertRaisesRegex(ValueError, "small regular file"):
             publisher.collect(self.root, self.run_id, self.names)
-        self.write("report.md", "Reviewed benchmark report\n")
+        self.write("report.md", reviewed)
         with patch.object(publisher, "MAX_PACKAGE_BYTES", 16), self.assertRaisesRegex(ValueError, "16 MiB"):
             publisher.collect(self.root, self.run_id, self.names)
 

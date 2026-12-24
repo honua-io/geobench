@@ -1,4 +1,4 @@
-"""Refuse a loss ledger whose rows for a report, or whose totals, do not follow from that report."""
+"""Refuse a loss ledger whose rows for a report, totals or Markdown do not follow from that report."""
 
 import json
 import runpy
@@ -9,6 +9,7 @@ from error_disclosure import responsibility
 
 LEDGER = runpy.run_path(str(Path(__file__).with_name("generate-loss-ledger.py")))
 SOURCE = "loss-ledger.json"
+render_markdown = LEDGER["render_markdown"]
 
 
 def _canonical(rows):
@@ -25,13 +26,24 @@ def _require_totals(ledger):
         raise ValueError(f"{SOURCE} has summary totals that differ from its rows")
 
 
+def _require_settings(metadata, servers):
+    """A ledger chooses which wins to list, never what counts as a loss."""
+    baseline, threshold = LEDGER["BASELINE_SERVER"], LEDGER["NEAR_TIE_THRESHOLD"]
+    others, compared = servers - {baseline}, metadata.get("competitors")
+    if metadata.get("baseline") != baseline or metadata.get("near_tie_threshold") != threshold:
+        raise ValueError(f"{SOURCE} must compare {baseline} with a near-tie threshold of {threshold}")
+    if compared is not None and set(compared) != others:
+        raise ValueError(f"{SOURCE} must compare {baseline} with every other server of the report: {', '.join(sorted(others))}")
+
+
 def _rows_of(metadata, report, run_id):
-    """Compare the servers of a report again under the settings of the ledger."""
+    """Compare the servers of a report again under the published settings."""
     paths = [path for path in map(Path, metadata.get("reports", [])) if path.parent.name == run_id]
     if len(paths) != 1 or not isinstance(report.get("results"), dict):
         raise ValueError(f"{SOURCE} does not contain the run {run_id}")
-    rows = LEDGER["compare_report"](paths[0], report, metadata["baseline"], metadata["competitors"],
-                                    metadata["near_tie_threshold"], metadata["include_wins"])
+    _require_settings(metadata, set(report["results"]))
+    rows = LEDGER["compare_report"](paths[0], report, LEDGER["BASELINE_SERVER"], None,
+                                    LEDGER["NEAR_TIE_THRESHOLD"], metadata["include_wins"])
     if not rows:
         raise ValueError(f"{SOURCE} does not compare the servers of the run {run_id}")
     return [row for row in rows if metadata["include_wins"] or row["status"] not in LEDGER["NOT_LISTED_BY_DEFAULT"]]

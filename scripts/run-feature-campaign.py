@@ -92,6 +92,7 @@ from feature_sql_evidence import (
 )
 from generator_ssh import cleanup_generator, copy_verified, scp_base_args, ssh_base_args
 from geoserver_logging import geoserver_logging, require_geoserver_logging_env
+from geoserver_options import with_lookup_options
 from geoserver_runtime import runtime_jars
 from honua_runtime import coreclr_mapped, require_audit_chain_key
 from sql_tracing import psql, traced_statements
@@ -274,11 +275,7 @@ def make_compose(owner, server, images, honua_profile="baseline", generator_cpus
     if server == "geoserver" and corpus_key == "raster":
         # The renderer can fail while clearing concurrent GetFeatureInfo layers.
         # Use GeoServer's bounding-box path with a three-pixel hit radius.
-        services[server]["environment"]["EXTRA_JAVA_OPTS"] = (
-            GEOSERVER_EXTRA_JAVA_OPTS
-            + " -Dorg.geoserver.wms.featureinfo.render.enabled=false"
-            + " -Dorg.geoserver.wms.featureinfo.minBuffer=3"
-        )
+        services[server]["environment"]["EXTRA_JAVA_OPTS"] = with_lookup_options(GEOSERVER_EXTRA_JAVA_OPTS)
     # Compare the same exact count-metadata policy unless OmitWhenExpensive is explicitly selected.
     if server == "honua":
         # Record only the placeholder in the manifest and per-attempt Compose files.

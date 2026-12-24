@@ -11,9 +11,10 @@ import { check } from "k6";
 import { Trend } from "k6/metrics";
 import { isolatedSchedule } from "./duration-helpers.js";
 import { lookupFailure, returnedIds } from "./feature-lookup.js";
-import { fixtureOracle, hasLookupOracle } from "./fixture-lookup.js";
-import { buildBbox, buildGetFeatureInfoRequest, RASTER_SIZES } from "./raster-helpers.js";
-import { outcomeThresholds, recordOutcome, startRequest } from "./response-outcome.js";
+import { fixtureOracle, hasLookupOracle, lookupBbox } from "./fixture-lookup.js";
+import { lookupThresholds, recordFoundFeatures } from "./lookup-outcome.js";
+import { buildGetFeatureInfoRequest, RASTER_SIZES } from "./raster-helpers.js";
+import { recordOutcome, startRequest } from "./response-outcome.js";
 
 var responseTime = new Trend("wms_getfeatureinfo_response_time", true);
 var scenarioDuration = __ENV.WMS_GETFEATUREINFO_DURATION || "120s";
@@ -51,7 +52,7 @@ if (BBOX_VARIANTS.length === 0) {
   throw new Error("No WMS GetFeatureInfo scenarios selected");
 }
 
-var scenarioThresholds = outcomeThresholds(BBOX_VARIANTS.map(function (variant) {
+var scenarioThresholds = lookupThresholds(BBOX_VARIANTS.map(function (variant) {
   return "bbox_size:" + variant.id;
 }));
 
@@ -85,16 +86,24 @@ export var options = {
 };
 
 // Both servers search three pixels around the centre of pixel (128, 128).
+var LOOKUP = { imageSize: 256, column: 128.5, row: 128.5, tolerance: 3, limit: 10 };
+
 function selectsExpectedFeatures(features, bbox) {
-  var oracle = fixtureOracle({
-    bbox: bbox, imageSize: 256, column: 128.5, row: 128.5, tolerance: 3, limit: 10,
-  });
   var ids = returnedIds(features.map(function (feature) { return feature.properties; }));
-  return lookupFailure(ids, oracle) === null;
+  return lookupFailure(ids, fixtureOracle(Object.assign({ bbox: bbox }, LOOKUP))) === null;
+}
+
+function returnedFeatures(response) {
+  try {
+    var parsed = response.json();
+    return parsed !== null && typeof parsed === "object" && Array.isArray(parsed.features) ? parsed.features : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
-  var bbox = buildBbox(sizeDeg, salt);
+  var bbox = lookupBbox(Object.assign({ sizeDeg: sizeDeg, salt: salt }, LOOKUP));
   var req = buildGetFeatureInfoRequest(SERVER_NAME, {
     bbox: bbox,
     width: 256,
@@ -108,6 +117,7 @@ function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
 
   var res = http.get(req.url, startRequest({ tags: { name: req.name }, responseType: "text" }));
   var contentType = (res.headers["Content-Type"] || res.headers["content-type"] || "").toLowerCase();
+  var features = returnedFeatures(res);
   var ok = check(res, {
     "status is 200": function () {
       return res.status === 200;
@@ -116,20 +126,12 @@ function runGetFeatureInfo(sizeDeg, salt, bboxSize) {
       return contentType.indexOf("json") !== -1;
     },
     "body holds the expected features": function () {
-      if (!res.body || res.body.length === 0) {
-        return false;
-      }
-      try {
-        var parsed = res.json();
-        return parsed !== null && typeof parsed === "object" && Array.isArray(parsed.features) &&
-          (!hasLookupOracle() || selectsExpectedFeatures(parsed.features, bbox));
-      } catch (_) {
-        return false;
-      }
+      return features !== null && (!hasLookupOracle() || selectsExpectedFeatures(features, bbox));
     },
   });
 
   recordOutcome(res, ok);
+  if (ok) recordFoundFeatures(features.length);
   responseTime.add(res.timings.duration, { bbox_size: bboxSize });
 }
 

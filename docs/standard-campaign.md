@@ -172,27 +172,34 @@ For both the GeoServices and tiles groups, the Honua Compose override sets
 render slots. These changes preserve the CPU and database budgets.
 
 The default GeoServer GetFeatureInfo renderer intermittently returned a
-service exception in an HTTP 200 response. On the tiles host only,
-`GEOSERVER_EXTRA_JAVA_OPTS` appends
+service exception in an HTTP 200 response. The runner therefore appends
 `-Dorg.geoserver.wms.featureinfo.render.enabled=false` and
-`-Dorg.geoserver.wms.featureinfo.minBuffer=3` to use a bounding-box search
-with the same nominal three-pixel tolerance as Honua. The request uses a
-256 by 256 map in CRS:84, pixel (128, 128) and a ten-feature limit.
+`-Dorg.geoserver.wms.featureinfo.minBuffer=3` to `GEOSERVER_EXTRA_JAVA_OPTS`
+to use a bounding-box search with the same nominal three-pixel tolerance as
+Honua. The request uses a 256 by 256 map in CRS:84, pixel (128, 128) and a
+ten-feature limit.
 
-The response probes centered on five fixture points. Both servers returned
-the same single feature for all five 0.1° views. Counts differed by at
-most two in the 5° views. All five 30° views hit the ten-feature cap on
-both servers and the returned IDs differed. No sort was requested. This
+The original response probes centered on five fixture points. Both servers
+returned the same single feature for all five 0.1° views. Counts differed
+by at most two in the 5° views. All five 30° views hit the ten-feature cap
+on both servers and the returned IDs differed. No sort was requested.
+The timed requests of that time did not center on features: of the first
+4,000 positions in 0.1° views, 3,998 have no fixture feature that a server
+must return. Timed lookups now lie within half a
+pixel of a fixture feature on each axis, so every one has a feature to find.
+Most 30° views still reach the ten-feature cap. This
 track measures the same user action with each product's own selection
 rules. Every timed response is checked against the fixture, allowing one
 pixel of rounding around the three-pixel search. See
 [Error Threshold](../METHODOLOGY.md#error-threshold). This does not establish
 identical feature selection.
 
-When launching the tiles group with `run-standard-campaign.py`, explicitly
-append both feature identification options above to the existing JVM flags
-in `GEOSERVER_EXTRA_JAVA_OPTS`. Check the requested arguments in
-`benchmark-metadata.json` under `server_tuning.geoserver.extra_java_opts`.
+The runner adds both options to every GeoServer container of every group, so
+that calibration and measurement use the same deployment. They only affect
+GetFeatureInfo. Other JVM flags in `GEOSERVER_EXTRA_JAVA_OPTS` are kept. The
+runner refuses any other value for the two options, including a later
+duplicate. `benchmark-metadata.json` records the arguments under
+`server_tuning.geoserver.extra_java_opts`.
 
 If k6 or summary validation fails for GeoServer GetFeatureInfo, the runner
 tries to save `diagnostics/geoserver/wms-getfeatureinfo-runN.signals.json`
@@ -358,7 +365,11 @@ below the 1,000-record default. This workload does not test pagination
 or field selection.
 
 The GeoServices query probe returned the same 35 IDs, in different order.
-The identify probe returned the same single ID. Before comparing the
+The identify probe returned the same single ID. It asked for the exact
+position of a feature, so it does not show that either server honours the
+search tolerance. The runner checks that before the load and lists the track as
+[unsupported](../METHODOLOGY.md#error-threshold) for a server that ignores it.
+Before comparing the
 source attributes, check that duplicate ID fields and any synthetic
 GeoServer ID agree with the source ID. The export probe returned two
 256 by 256 PNGs with the same dominant marker color and 152 versus 171
