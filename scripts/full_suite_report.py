@@ -242,7 +242,7 @@ def reason(cell, coverage, *, supplemental=False):
     if cell in coverage.get("untimed", {}):
         reasons.append(coverage["untimed"][cell])
     for entry in coverage.get("unsupported", []):
-        if entry["job"] == family and scenario in entry["scenarios"]:
+        if entry["job"] == family and scenario in entry["scenarios"] and entry["reason"] not in reasons:
             reasons.append(entry["reason"])
     for entry in coverage.get("invalid_feature", []):
         if entry["job"] == family and scenario in entry["scenarios"]:

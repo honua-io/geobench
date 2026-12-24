@@ -32,7 +32,7 @@
     "stdOutLogging": true,
     "sha256": "d3ab7d61a32dad96d7b597f9cb33af9ec60f1028ec196c5eb85ee6c57d0f791e"
   },
-  "jvmFlags": "-Xms2g -Xmx2g -XX:+UseG1GC",
+  "jvmFlags": "-Xms2g -Xmx2g -XX:+UseG1GC -Dorg.geoserver.wms.featureinfo.render.enabled=false -Dorg.geoserver.wms.featureinfo.minBuffer=3",
   "extensions": {
     "stable": [
       "ogcapi-features"

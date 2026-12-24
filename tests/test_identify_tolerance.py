@@ -101,9 +101,25 @@ class ToleranceTests(unittest.TestCase):
             gap, = suite.measured_support_gaps(directories)
             self.assertEqual({"job": "benchmark-geoservices-identify", "server": "geoserver", "scenarios": ["small", "medium", "large"],
                               "reason": tolerance.REASON, "receipt": "one/geoserver-identify-tolerance.json"}, gap)
+            for directory in directories:
+                (directory / tolerance.receipt_name("honua")).write_text(json.dumps(probe(FOUND, NOTHING, NOTHING, server="honua")))
+            self.assertEqual({"honua", "geoserver"}, {gap["server"] for gap in suite.measured_support_gaps(directories)})
             (directories[1] / tolerance.receipt_name("geoserver")).write_text(json.dumps(probe(FOUND, NOTHING, FOUND)))
             with self.assertRaisesRegex(ValueError, "disagree"):
                 suite.measured_support_gaps(directories)
+
+    def test_the_probe_uses_the_address_of_the_timed_requests(self):
+        script = (ROOT / "scripts/run-benchmark.sh").read_text()
+        start = script.index("get_identify_base_url() {")
+        function = script[start:script.index("\n}\n", start) + 3]
+        published, own = "http://127.0.0.1:39127", "http://gsr.test:8080"
+        for server, settings, expected in (("honua", {}, "http://localhost:8081"), ("geoserver", {}, published),
+                                           ("geoserver", {"GEOSERVER_GSR_URL": own}, own),
+                                           ("geoserver", {"GEOSERVER_GSR_URL": own, "GEOBENCH_GENERATOR_HOST": "generator"}, published)):
+            with self.subTest(server=server, settings=settings):
+                found = subprocess.check_output(["bash", "-euc", f"{function}get_identify_base_url {server}"], text=True,
+                                                env={"PATH": "/usr/bin:/bin", "GEOSERVER_URL": published, **settings})
+                self.assertEqual(expected, found.strip())
 
     def test_the_runner_skips_the_track_and_continues(self):
         script = (ROOT / "scripts/run-benchmark.sh").read_text()

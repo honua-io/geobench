@@ -368,7 +368,8 @@ Each scenario runs warmup and measurement in separate k6 processes, with a
 starts until its predecessor exits. Only successful, semantically valid
 completions before the measurement deadline count toward throughput and latency.
 The custom latency ends when the response has arrived. The client checks the response after that, outside the
-latency. In a closed loop, the checks still delay the client's next request, equally for every server. Measurement
+latency. In a closed loop, the checks still delay the client's next request. The same checks run for every server, and their cost depends on
+the size of the response. Measurement
 boundaries and latency use monotonic executor progress; progress is capped at
 the deadline, so late requests contribute counts, never truncated latencies.
 [k6 executor progress](https://github.com/grafana/k6/blob/v0.54.0/lib/executor/constant_vus.go)

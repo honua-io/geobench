@@ -29,8 +29,7 @@ OFFSET_PIXELS = 1.5
 TOLERANCES = (0, 5)
 # Each request: name, distance from the feature in pixels, tolerance in pixels.
 REQUESTS = (("at feature", 0, TOLERANCES[1]), *((f"tolerance {pixels}", OFFSET_PIXELS, pixels) for pixels in TOLERANCES))
-REASON = (f"ignores tolerance: {OFFSET_PIXELS} pixels from an isolated feature, a tolerance of {TOLERANCES[0]} and of "
-          f"{TOLERANCES[1]} pixels gave the same answer without that feature")
+REASON = f"a tolerance of {TOLERANCES[1]} pixels did not find a feature {OFFSET_PIXELS} pixels away"
 
 
 def receipt_name(server):

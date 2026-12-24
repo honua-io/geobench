@@ -354,7 +354,9 @@ GeoServer container the two options for its three-pixel search and refuses any o
 from it with a tolerance of zero and of five pixels. If it finds the feature at its own position and the two other
 answers are identical and lack the feature, the server ignores the tolerance. The runner records the answers in
 `<server>-identify-tolerance.json`, skips the track for that server and continues with the rest of the campaign.
-The report and the ledger list the track as unsupported with that reason. The other server's rows have no comparison
+The probe uses the address of the timed requests, so `GEOSERVER_GSR_URL`, if set, must also be reachable from the host.
+The report and the ledger list the track as unsupported, because the five-pixel tolerance did not find the feature 1.5
+pixels away. The other server's rows have no comparison
 and are not wins. The rule applies to every server alike. Any other answer leaves the track supported, and a wrong
 answer during the load is then a wrong answer.
 

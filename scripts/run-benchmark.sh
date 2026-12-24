@@ -549,11 +549,16 @@ get_server_probe_url() {
   esac
 }
 
-get_base_url() {
+# Only a local k6 receives GEOSERVER_GSR_URL. An isolated generator uses the published port.
+get_identify_base_url() {
   case "$1" in
-    honua)     echo "http://localhost:${HONUA_PORT:-8081}" ;;
-    geoserver) echo "${GEOSERVER_URL}" ;;
-    qgis)      echo "http://localhost:${QGIS_PORT:-8083}" ;;
+    honua) echo "http://localhost:${HONUA_PORT:-8081}" ;;
+    geoserver)
+      if [[ -n "${GEOBENCH_GENERATOR_HOST:-}" ]]; then
+        echo "${GEOSERVER_URL}"
+      else
+        echo "${GEOSERVER_GSR_URL:-${GEOSERVER_URL}}"
+      fi ;;
   esac
 }
 
@@ -1037,7 +1042,7 @@ for server in "${SERVERS[@]}"; do
     python3 "${SCRIPT_DIR}/table_total_evidence.py" match-requests --server "${server}" --results-dir "${RESULTS_DIR}"
   fi
   if [[ " ${TESTS[*]} " == *" geoservices-identify "* ]] && supports_test_for_server "${server}" geoservices-identify; then
-    python3 "${SCRIPT_DIR}/identify_tolerance.py" probe --server "${server}" --url "$(get_base_url "${server}")" \
+    python3 "${SCRIPT_DIR}/identify_tolerance.py" probe --server "${server}" --url "$(get_identify_base_url "${server}")" \
       --results-dir "${RESULTS_DIR}"
   fi
   start_diagnostics_monitor "${server}"

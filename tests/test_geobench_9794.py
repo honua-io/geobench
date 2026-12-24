@@ -19,6 +19,7 @@ from feature_contract import (
 )
 from feature_evidence import report, summarize
 from feature_sql_evidence import validate_source_trace
+from geoserver_options import with_lookup_options
 
 
 def load_script(name):
@@ -38,7 +39,7 @@ class GeoBench9794Tests(unittest.TestCase):
         self.assertIn('EXTRA_JAVA_OPTS: "${GEOSERVER_EXTRA_JAVA_OPTS:--Xms2g -Xmx2g -XX:+UseG1GC}"', compose)
         card = json.loads((ROOT / "system-cards/geoserver.json").read_text())
         self.assertEqual("3.0.1", card["version"])
-        self.assertEqual(GEOSERVER_EXTRA_JAVA_OPTS, card["jvmFlags"])
+        self.assertEqual(with_lookup_options(GEOSERVER_EXTRA_JAVA_OPTS), card["jvmFlags"])
         self.assertTrue(card["connectionPooling"]["preparedStatements"])
         self.assertEqual(GEOSERVER_MAX_OPEN_PREPARED_STATEMENTS, card["connectionPooling"]["maxOpenPreparedStatements"])
         self.assertFalse(card["connectionPooling"]["looseBbox"])

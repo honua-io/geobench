@@ -63,13 +63,16 @@ def build(path, *, replay_workers=1):
                   "inconsistent verifier decision")
 
     # Only the verifier's accepted, paired support probes can explain exclusions.
+    receipts = {}
     for gap in coverage["unsupported"]:
         for scenario in gap["scenarios"]:
             name = f"{gap['job']}/{scenario}"
-            suite.require(name in unsupported, "duplicate or unexpected support receipt")
-            unsupported.remove(name)
-            cells[name].update(status="unsupported", server=gap["server"], receipt=gap["receipt"])
-    suite.require(not unsupported, "missing verified support receipt")
+            found = receipts.setdefault(name, {})
+            suite.require(name in unsupported and gap["server"] not in found, "duplicate or unexpected support receipt")
+            found[gap["server"]] = gap["receipt"]
+    suite.require(receipts.keys() == unsupported, "missing verified support receipt")
+    for name, found in receipts.items():
+        cells[name].update(status="unsupported", receipts=found)
 
     for status, names in (("invalid", invalid), ("untimed", untimed)):
         for name in names:

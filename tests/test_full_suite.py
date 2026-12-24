@@ -978,7 +978,7 @@ class MatrixTest(unittest.TestCase):
         result = readiness.build(index)
         self.assertEqual(result["counts"], {"timed": 0, "unsupported": 1, "invalid": 0, "untimed": 0, "missing": 187})
         self.assertEqual(result["cells"]["benchmark-geoservices-pbf/small"],
-                         {"status": "unsupported", "server": "geoserver", "receipt": "gap.json", "clients": 10})
+                         {"status": "unsupported", "receipts": {"geoserver": "gap.json"}, "clients": 10})
         self.assertEqual(result["cells"]["benchmark-geoservices-pbf/medium"]["status"], "missing")
         (self.root / "geoserver.bin").write_text("changed")
         result = readiness.build(index)
@@ -1102,12 +1102,22 @@ class MatrixTest(unittest.TestCase):
             map_failures = {}
             stack.enter_context(patch.object(suite, "benchmark_series", side_effect=lambda dirs, jobs:
                                              ({p.name for p in dirs}, map_failures, {})))
-            stack.enter_context(patch.object(suite, "measured_support_gaps", return_value=[]))
+            support = stack.enter_context(patch.object(suite, "measured_support_gaps", return_value=[]))
             stack.enter_context(patch.object(suite, "raster_calibration", side_effect=calibration))
             standard = stack.enter_context(patch.object(suite, "benchmark_calibration"))
             stack.enter_context(patch.object(suite, "recorded_tile_tiers", return_value={"wmts": {"honua": "x"}}))
             self.assertTrue(verify()["complete"])
             self.assertEqual(verify()["tile_cache_tiers"], {"wmts": {"honua": "x"}})
+
+            identify = {"job": "benchmark-geoservices-identify", "scenarios": ["small", "medium", "large"], "reason": "x"}
+            support.return_value = [{**identify, "server": server, "receipt": server} for server in suite.SERVERS]
+            both = verify()
+            self.assertEqual((True, [], support.return_value), (both["accounted"], both["issues"], both["unsupported"]))
+            self.assertEqual([f"benchmark-geoservices-identify/{size}" for size in ("large", "medium", "small")], both["unsupported_cells"])
+            with patch.object(suite, "verify", return_value=both), patch.object(readiness.report, "measurements", return_value={}):
+                cell = readiness.build("unused")["cells"]["benchmark-geoservices-identify/small"]
+            self.assertEqual({"honua": "honua", "geoserver": "geoserver"}, cell["receipts"])
+            support.return_value = []
 
             map_failures["benchmark-geoservices-export/small"] = ["pair 2: point map sample 1 differs"]
             clipped = verify()

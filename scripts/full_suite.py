@@ -650,7 +650,7 @@ def benchmark(directory, jobs, cpus=None, *, findings=None):
     if tile_evidence.TRACKS.intersection(metadata["tests"]):
         require(honua.get("tile_settings") == tile_evidence.TILE_SETTINGS,
                 "missing or incorrect Honua tile size and buffer controls")
-    hashes = {}
+    hashes = {f"benchmark-{track}": [] for track in metadata["tests"]}
     measured = identify_tolerance.measured_unsupported(directory, metadata)
     for server in SERVERS:
         supported = {track: entry for track, entry in metadata["tests"].items() if track not in measured.get(server, {})}
@@ -677,8 +677,9 @@ def benchmark(directory, jobs, cpus=None, *, findings=None):
             record_samples(TrackRun(directory, server, track, job, receipt, summary),
                            entry.get("server_cache_tiers", {}).get(server), findings)
             check_usage(receipt["utilization"], elapsed)
-            hashes.setdefault(job["id"], []).append(digest)
-        findings.unsupported.update({"benchmark-" + track: server for track in measured.get(server, {})})
+            hashes[job["id"]].append(digest)
+        for track in measured.get(server, {}):
+            findings.unsupported[f"benchmark-{track}"].add(server)
     audit = subprocess.run([sys.executable, str(HERE / "audit-fairness.py"), "--results-dir", str(directory),
                             "--servers", ",".join(SERVERS), "--min-runs", "1", "--strict-equal-db-budget",
                             "--strict-payload-comparable"], text=True, capture_output=True, check=False)
@@ -1095,7 +1096,7 @@ def benchmark_series(directories, jobs):
         servers, digests = benchmark(directory, jobs, findings=findings)
         found.append(findings)
         for job_id, hashes in digests.items():
-            expected = len(SERVERS) - (job_id in findings.unsupported)
+            expected = len(SERVERS) - len(findings.unsupported[job_id])
             require(len(set(hashes)) == expected and seen.isdisjoint(hashes), f"reused k6 evidence in {job_id}")
             seen.update(hashes)
             runs.setdefault(job_id, []).append(servers)
@@ -2063,9 +2064,10 @@ def verify(index_path, *, replay_workers=1, require_release=False):
 
     def series():
         measured, withheld, verdicts = benchmark_series(benchmark_dirs, jobs)
-        for gap in measured_support_gaps(benchmark_dirs):
-            claim({f"{gap['job']}/{s}" for s in gap["scenarios"]}, unsupported_cells)
-            gaps.append(gap)
+        found = measured_support_gaps(benchmark_dirs)
+        for job_id, scenarios in {gap["job"]: gap["scenarios"] for gap in found}.items():
+            claim({f"{job_id}/{s}" for s in scenarios}, unsupported_cells)
+        gaps.extend(found)
         for job_id in measured - {gap["job"] for gap in gaps}:
             add(job_id)
         failed_measurements.update({name: reasons for name, reasons in withheld.items() if name in planned - unsupported_cells})
