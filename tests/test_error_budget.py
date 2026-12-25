@@ -33,6 +33,7 @@ from k6_results import (
     validation_failures,
 )
 from ledger_record import require_ledger_record
+from regression_metrics import successful_traffic
 from run_scores import median_bound, median_scores
 
 REPORT = runpy.run_path(str(ROOT / "scripts/generate-report.py"))
@@ -454,7 +455,7 @@ class ReportTests(unittest.TestCase):
     def test_the_regression_gate_scores_successes(self):
         data = summary({"range": 10})["metrics"]
         data["http_req_duration"] = {**data["http_req_duration"], "p(95)": 900.0}
-        scored = REGRESSION["successful_traffic"](data)
+        scored = successful_traffic(data)
         self.assertEqual(2.0, scored["http_req_duration"]["p(95)"])
         self.assertAlmostEqual(1 - 10 / 30_100, scored["http_reqs"]["rate"])
 

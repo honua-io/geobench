@@ -121,13 +121,11 @@ markers, live run/process activity and retention instructions. Preserve locked
 or active run trees even when their outputs are ignored. An ignore rule marks
 local output; it does not authorize deletion or establish that a run is idle.
 
-Release automation uploads raw workflow artifacts, including an optional
-honua-baseline.json candidate and honua-cold-start.json record, without Git
-commits or publication. Those small records may be explicitly selected with the
-broad-run evidence set after review. Downloaded raw artifacts belong in a new
-results/<run-id>/ directory. The existing tracked baseline is still the input
-to regression checks; replacing that legacy baseline is a separate reviewed
-source change and must not be inferred from a candidate being generated.
+Release automation uploads raw workflow artifacts, including a
+honua-cold-start.json record, without Git commits or publication. That record
+may be explicitly selected with the broad-run evidence set after review. Downloaded raw artifacts belong in a new
+results/<run-id>/ directory. The tracked baseline is the input to regression
+checks; replacing it is a separate reviewed source change.
 
 ## Working checkout placement
 

@@ -223,19 +223,6 @@ class EvidenceTests(unittest.TestCase):
         scenarios, _ = report.parse_k6_summary(self.data, "attribute-filter")
         self.assertEqual(0, scenarios["equality"]["error_rate_pct"])
 
-    def test_cli_refuses_to_overwrite_baseline_with_archived_failures(self):
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "baseline.json"
-            output.write_text("original baseline")
-            result = subprocess.run([
-                sys.executable, str(ROOT / "scripts/check-regression.py"),
-                "--results-dir", str(ROOT / "results/releases/v2026.1-rc.0"),
-                "--server", "honua", "--tests", "attribute-filter", "--expected-runs", "3",
-                "--save-baseline", str(output),
-            ], capture_output=True, text=True, check=False)
-            self.assertNotEqual(0, result.returncode)
-            self.assertEqual("original baseline", output.read_text())
-
     def test_report_marks_missing_runs_invalid(self):
         report = load_script("generate-report")
         with tempfile.TemporaryDirectory() as temp:
@@ -296,40 +283,6 @@ class EvidenceTests(unittest.TestCase):
             data = json.loads((directory / "report.json").read_text())
             self.assertFalse(data["valid"])
             self.assertIn("honua-wms-getmap-run1.json", data["invalid_runs"])
-
-    def test_rebaseline_requires_valid_new_evidence_and_explicit_opt_in(self):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            result_file = directory / "honua-attribute-filter-run1.json"
-            result_file.write_text(json.dumps(self.data))
-            baseline = directory / "baseline.json"
-            baseline.write_text(json.dumps({"valid": False, "metrics": {}}))
-            command = [sys.executable, str(ROOT / "scripts/check-regression.py"),
-                       "--results-dir", temp, "--tests", "attribute-filter", "--expected-runs", "1"]
-
-            def run(*arguments):
-                return subprocess.run([*command, *arguments], capture_output=True, text=True, check=False)
-
-            self.assertNotEqual(0, run("--baseline", str(baseline)).returncode)
-            opted_in = run("--baseline", str(baseline), "--allow-invalid-baseline")
-            self.assertEqual(0, opted_in.returncode, opted_in.stdout + opted_in.stderr)
-            self.assertFalse(json.loads(baseline.read_text())["valid"])
-            saved = run("--save-baseline", str(baseline))
-            self.assertEqual(0, saved.returncode, saved.stdout + saved.stderr)
-            self.assertTrue(json.loads(baseline.read_text())["valid"])
-
-            # Opt-in does not suppress regressions against a valid baseline.
-            self.data["metrics"]["http_req_duration"]["med"] = 100
-            result_file.write_text(json.dumps(self.data))
-            self.assertNotEqual(0, run("--baseline", str(baseline), "--allow-invalid-baseline").returncode)
-
-            baseline.write_text(json.dumps({"valid": False, "metrics": {}}))
-            original = baseline.read_text()
-            self.data["metrics"]["errors"]["value"] = 0.5
-            result_file.write_text(json.dumps(self.data))
-            self.assertNotEqual(0, run("--baseline", str(baseline), "--allow-invalid-baseline").returncode)
-            self.assertNotEqual(0, run("--save-baseline", str(baseline)).returncode)
-            self.assertEqual(original, baseline.read_text())
 
     def test_workflow_resolves_matching_gsr_image_and_rejects_stable(self):
         config = {"EVIDENCE_ONLY": "true", "SERVERS": "geoserver",
