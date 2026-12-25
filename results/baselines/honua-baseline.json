@@ -4,38 +4,1118 @@
   "server": "honua",
   "release_tag": "candidate-45d2e6e",
   "image": "ghcr.io/honua-io/honua-server@sha256:834d2eda858b78b4130bb3a7ffef2dba056093ac35040ff69cf755106633c1db",
-  "harness_commit": "33173f5b8f7217735e2177f77f97bd1e026a920f",
-  "workflow_run": "51660117543",
-  "measured_at": "2026-12-24T21:09:16.276671+00:00",
+  "harness_commit": "24e047293d20d2b2d52595182941769459d228a9",
+  "recorded_at": "2026-12-24T23:59:30.929723+00:00",
   "purpose": "Regression detection on GitHub-hosted runners only. Not a published comparison result.",
+  "cold_start": {
+    "cold_start_healthy.median_ms": 1110.0,
+    "cold_start_first_request.median_ms": 33.0
+  },
   "metrics": {
     "attribute-filter": {
-      "http_req_duration.med": 29.798057,
-      "http_req_duration.p(95)": 49.918379,
-      "http_req_duration.p(99)": 62.384789,
-      "http_reqs.rate": 169.058228,
+      "http_req_duration.med": 23.386413500000003,
+      "http_req_duration.p(95)": 38.70909799999999,
+      "http_req_duration.p(99)": 48.08570108000003,
+      "http_reqs.rate": 225.21522740428793,
       "errors.rate": 0.0,
       "http_req_failed.rate": 0.0
     },
     "spatial-bbox": {
-      "http_req_duration.med": 23.907804,
-      "http_req_duration.p(95)": 130.376902,
-      "http_req_duration.p(99)": 163.282968,
-      "http_reqs.rate": 140.890638,
+      "http_req_duration.med": 18.838308,
+      "http_req_duration.p(95)": 98.2276692999999,
+      "http_req_duration.p(99)": 123.98790212000011,
+      "http_reqs.rate": 186.74592454722404,
       "errors.rate": 0.0,
       "http_req_failed.rate": 0.0
     },
-    "concurrent": {
-      "http_req_duration.med": 115.161821,
-      "http_req_duration.p(95)": 718.150105,
-      "http_req_duration.p(99)": 950.555913,
-      "http_reqs.rate": 97.541052,
+    "concurrent{concurrency:1}": {
+      "http_req_duration.med": 6.234177000000001,
+      "http_req_duration.p(95)": 21.834949249999998,
+      "http_req_duration.p(99)": 24.662270290000002,
+      "http_reqs.rate": 13.375319915442674,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+      "http_req_duration.med": 36.549276,
+      "http_req_duration.p(95)": 74.58557174999997,
+      "http_req_duration.p(99)": 91.03606419999996,
+      "http_reqs.rate": 33.23161602083394,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+      "http_req_duration.med": 223.460318,
+      "http_req_duration.p(95)": 324.267045,
+      "http_req_duration.p(99)": 550.76983166,
+      "http_reqs.rate": 32.48705213425741,
+      "errors.rate": 0.0,
+      "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+      "http_req_duration.med": 466.47374149999996,
+      "http_req_duration.p(95)": 710.9049551999999,
+      "http_req_duration.p(99)": 893.9940051199998,
+      "http_reqs.rate": 31.7084283681888,
       "errors.rate": 0.0,
       "http_req_failed.rate": 0.0
     }
   },
-  "cold_start": {
-    "cold_start_healthy.median_ms": 1139.0,
-    "cold_start_first_request.median_ms": 46.0
-  }
+  "by_cpu_model": {
+    "AMD EPYC 7763 64-Core Processor": {
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1132.0,
+        "cold_start_first_request.median_ms": 41.0
+      },
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 30.1243,
+          "http_req_duration.p(95)": 50.3264321,
+          "http_req_duration.p(99)": 62.674274200000035,
+          "http_reqs.rate": 168.85394834461218,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 24.527626,
+          "http_req_duration.p(95)": 131.4504274,
+          "http_req_duration.p(99)": 165.45635631999994,
+          "http_reqs.rate": 139.55261505136193,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 7.426324,
+          "http_req_duration.p(95)": 26.3000025,
+          "http_req_duration.p(99)": 29.104980400000002,
+          "http_reqs.rate": 11.129913310565685,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 45.58728,
+          "http_req_duration.p(95)": 98.79046810000001,
+          "http_req_duration.p(99)": 120.28097740000005,
+          "http_reqs.rate": 25.448238725142016,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 295.80566,
+          "http_req_duration.p(95)": 442.65185525,
+          "http_req_duration.p(99)": 571.6190544500002,
+          "http_reqs.rate": 24.423203900140084,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 627.073418,
+          "http_req_duration.p(95)": 906.8612802000001,
+          "http_req_duration.p(99)": 1055.37507848,
+          "http_reqs.rate": 23.80154279072858,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      }
+    },
+    "AMD EPYC 9V74 80-Core Processor": {
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1113.5,
+        "cold_start_first_request.median_ms": 34.5
+      },
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 24.6410665,
+          "http_req_duration.p(95)": 40.82578762499999,
+          "http_req_duration.p(99)": 50.69586798999999,
+          "http_reqs.rate": 213.3840216070385,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 18.653592500000002,
+          "http_req_duration.p(95)": 102.1993593,
+          "http_req_duration.p(99)": 129.39588500000002,
+          "http_reqs.rate": 184.1395928188432,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 6.774863,
+          "http_req_duration.p(95)": 22.669924099999996,
+          "http_req_duration.p(99)": 25.202810035,
+          "http_reqs.rate": 12.777048825224188,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 37.72186525,
+          "http_req_duration.p(95)": 77.348266975,
+          "http_req_duration.p(99)": 95.0989478750001,
+          "http_reqs.rate": 32.335379409759746,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 235.31016,
+          "http_req_duration.p(95)": 337.316241775,
+          "http_req_duration.p(99)": 575.2408112300004,
+          "http_reqs.rate": 30.93414008948527,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 489.468237,
+          "http_req_duration.p(95)": 739.0293573749984,
+          "http_req_duration.p(99)": 945.8815095200002,
+          "http_reqs.rate": 30.274888306688908,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      }
+    },
+    "Intel(R) Xeon(R) 6975P-C": {
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1088.0,
+        "cold_start_first_request.median_ms": 28.0
+      },
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.210614,
+          "http_req_duration.p(95)": 34.23767419999999,
+          "http_req_duration.p(99)": 41.01402644000002,
+          "http_reqs.rate": 253.37672484325964,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 17.602106499999998,
+          "http_req_duration.p(95)": 84.96629859999999,
+          "http_req_duration.p(99)": 105.44121247999998,
+          "http_reqs.rate": 205.13521228174957,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.4635195,
+          "http_req_duration.p(95)": 20.439129700000002,
+          "http_req_duration.p(99)": 22.39436304,
+          "http_reqs.rate": 15.16649736137729,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 32.282123,
+          "http_req_duration.p(95)": 62.19484539999998,
+          "http_req_duration.p(99)": 73.93918453999994,
+          "http_reqs.rate": 38.888203067028314,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 198.839957,
+          "http_req_duration.p(95)": 282.2170006,
+          "http_req_duration.p(99)": 487.83132768000013,
+          "http_reqs.rate": 36.81533039292717,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 411.5711775,
+          "http_req_duration.p(95)": 611.5637501499998,
+          "http_req_duration.p(99)": 759.62496808,
+          "http_reqs.rate": 35.95474285807204,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      }
+    }
+  },
+  "campaigns": [
+    {
+      "workflow_run": "51676371812",
+      "measured_at": "2026-12-24T22:14:43.956702+00:00",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 24.518476,
+          "http_req_duration.p(95)": 40.605603399999985,
+          "http_req_duration.p(99)": 50.36694470999999,
+          "http_reqs.rate": 213.82385915603322,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 18.468877,
+          "http_req_duration.p(95)": 98.2276692999999,
+          "http_req_duration.p(99)": 123.98790212000011,
+          "http_reqs.rate": 186.76608687160066,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 6.531363,
+          "http_req_duration.p(95)": 22.271920899999998,
+          "http_req_duration.p(99)": 24.707372319999994,
+          "http_reqs.rate": 13.060189397955638,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 37.209453499999995,
+          "http_req_duration.p(95)": 76.30108345000001,
+          "http_req_duration.p(99)": 92.76671571000017,
+          "http_reqs.rate": 32.77982034026991,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 235.177178,
+          "http_req_duration.p(95)": 334.8458895499999,
+          "http_req_duration.p(99)": 587.4503043600001,
+          "http_reqs.rate": 30.968809661760606,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 489.093415,
+          "http_req_duration.p(95)": 738.9282393499981,
+          "http_req_duration.p(99)": 948.5075016,
+          "http_reqs.rate": 30.305581674173585,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1114.0,
+        "cold_start_first_request.median_ms": 33.0
+      }
+    },
+    {
+      "workflow_run": "51676375501",
+      "measured_at": "2026-12-24T22:14:39.979735+00:00",
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 30.1243,
+          "http_req_duration.p(95)": 50.3264321,
+          "http_req_duration.p(99)": 62.674274200000035,
+          "http_reqs.rate": 168.85394834461218,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 24.527626,
+          "http_req_duration.p(95)": 130.64626339999998,
+          "http_req_duration.p(99)": 162.65485178,
+          "http_reqs.rate": 139.62205269200328,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 7.426324,
+          "http_req_duration.p(95)": 26.215849,
+          "http_req_duration.p(99)": 29.000812,
+          "http_reqs.rate": 11.193648343033692,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 46.288917,
+          "http_req_duration.p(95)": 97.6544824,
+          "http_req_duration.p(99)": 118.79125816000007,
+          "http_reqs.rate": 25.28996290893191,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 295.80566,
+          "http_req_duration.p(95)": 443.68012849999997,
+          "http_req_duration.p(99)": 571.6190544500002,
+          "http_reqs.rate": 24.423203900140084,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 627.597598,
+          "http_req_duration.p(95)": 906.8612802000001,
+          "http_req_duration.p(99)": 1055.37507848,
+          "http_reqs.rate": 23.7368854933835,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1132.0,
+        "cold_start_first_request.median_ms": 41.0
+      }
+    },
+    {
+      "workflow_run": "51676379317",
+      "measured_at": "2026-12-24T22:14:34.574806+00:00",
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 30.383401,
+          "http_req_duration.p(95)": 51.19639599999999,
+          "http_req_duration.p(99)": 63.29473768,
+          "http_reqs.rate": 167.2288984375045,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 24.557727999999997,
+          "http_req_duration.p(95)": 131.4504274,
+          "http_req_duration.p(99)": 165.45635631999994,
+          "http_reqs.rate": 139.27199383880622,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 7.3937635,
+          "http_req_duration.p(95)": 26.3000025,
+          "http_req_duration.p(99)": 29.104980400000002,
+          "http_reqs.rate": 11.129913310565685,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 45.58728,
+          "http_req_duration.p(95)": 98.79046810000001,
+          "http_req_duration.p(99)": 121.15629014999998,
+          "http_reqs.rate": 25.448238725142016,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 300.7058905,
+          "http_req_duration.p(95)": 442.65185525,
+          "http_req_duration.p(99)": 581.7825367999998,
+          "http_reqs.rate": 24.160917237132622,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 627.073418,
+          "http_req_duration.p(95)": 923.8755786,
+          "http_req_duration.p(99)": 1057.2866666200005,
+          "http_reqs.rate": 23.80154279072858,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1137.0,
+        "cold_start_first_request.median_ms": 43.0
+      }
+    },
+    {
+      "workflow_run": "51676383228",
+      "measured_at": "2026-12-24T22:14:41.865847+00:00",
+      "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 25.5971865,
+          "http_req_duration.p(95)": 42.23538285,
+          "http_req_duration.p(99)": 50.717553219999985,
+          "http_reqs.rate": 208.9368931485215,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 18.787736,
+          "http_req_duration.p(95)": 93.49001464999995,
+          "http_req_duration.p(99)": 116.6703948999999,
+          "http_reqs.rate": 189.39202947602615,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 6.544518999999999,
+          "http_req_duration.p(95)": 21.834949249999998,
+          "http_req_duration.p(99)": 24.662270290000002,
+          "http_reqs.rate": 13.375319915442674,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 37.2351335,
+          "http_req_duration.p(95)": 74.58557174999997,
+          "http_req_duration.p(99)": 91.03606419999996,
+          "http_reqs.rate": 33.04641469725036,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 220.57572,
+          "http_req_duration.p(95)": 321.2738900499999,
+          "http_req_duration.p(99)": 621.043609759999,
+          "http_reqs.rate": 32.65807543090131,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 441.626518,
+          "http_req_duration.p(95)": 696.914324599999,
+          "http_req_duration.p(99)": 918.2808561599996,
+          "http_reqs.rate": 33.20265646569961,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1101.0,
+        "cold_start_first_request.median_ms": 32.0
+      }
+    },
+    {
+      "workflow_run": "51676387425",
+      "measured_at": "2026-12-24T22:14:39.023777+00:00",
+      "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.404880499999997,
+          "http_req_duration.p(95)": 35.48266415,
+          "http_req_duration.p(99)": 42.58847722000001,
+          "http_reqs.rate": 246.6164016436698,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 19.507266,
+          "http_req_duration.p(95)": 84.61931539999998,
+          "http_req_duration.p(99)": 103.8020492,
+          "http_reqs.rate": 194.59638841602379,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.589781,
+          "http_req_duration.p(95)": 20.16651595,
+          "http_req_duration.p(99)": 23.022117570000006,
+          "http_reqs.rate": 14.859584223123361,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 33.040103,
+          "http_req_duration.p(95)": 64.8031385,
+          "http_req_duration.p(99)": 77.44719493999999,
+          "http_reqs.rate": 37.36578462594672,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 204.3651275,
+          "http_req_duration.p(95)": 299.2815055,
+          "http_req_duration.p(99)": 512.0430546400004,
+          "http_reqs.rate": 35.64684581585415,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 426.918403,
+          "http_req_duration.p(95)": 650.6390449999999,
+          "http_req_duration.p(99)": 823.68536908,
+          "http_reqs.rate": 34.569029297000604,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1102.0,
+        "cold_start_first_request.median_ms": 33.0
+      }
+    },
+    {
+      "workflow_run": "51683421161",
+      "measured_at": "2026-12-24T23:07:20.239794+00:00",
+      "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.316325,
+          "http_req_duration.p(95)": 34.23767419999999,
+          "http_req_duration.p(99)": 41.01402644000002,
+          "http_reqs.rate": 250.5232691326428,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 17.783031,
+          "http_req_duration.p(95)": 85.883332,
+          "http_req_duration.p(99)": 106.89660660000003,
+          "http_reqs.rate": 202.32483085135013,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.4635195,
+          "http_req_duration.p(95)": 20.528895750000004,
+          "http_req_duration.p(99)": 22.42556766000002,
+          "http_reqs.rate": 15.16649736137729,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 32.678901,
+          "http_req_duration.p(95)": 63.635803399999986,
+          "http_req_duration.p(99)": 77.03494099999998,
+          "http_reqs.rate": 38.28772011246345,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 204.338542,
+          "http_req_duration.p(95)": 290.01564689999987,
+          "http_req_duration.p(99)": 487.83132768000013,
+          "http_reqs.rate": 35.864154824648764,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 416.48855249999997,
+          "http_req_duration.p(95)": 620.2533933,
+          "http_req_duration.p(99)": 794.0446171500001,
+          "http_reqs.rate": 35.50292574898083,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1094.0,
+        "cold_start_first_request.median_ms": 29.0
+      }
+    },
+    {
+      "workflow_run": "51683424813",
+      "measured_at": "2026-12-24T23:07:16.816692+00:00",
+      "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.210614,
+          "http_req_duration.p(95)": 34.40321409999999,
+          "http_req_duration.p(99)": 41.285153019999974,
+          "http_reqs.rate": 253.37672484325964,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 17.602106499999998,
+          "http_req_duration.p(95)": 84.96629859999999,
+          "http_req_duration.p(99)": 105.44121247999998,
+          "http_reqs.rate": 205.13521228174957,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.475349,
+          "http_req_duration.p(95)": 20.439129700000002,
+          "http_req_duration.p(99)": 22.39436304,
+          "http_reqs.rate": 15.052548267690662,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 32.282123,
+          "http_req_duration.p(95)": 62.19484539999998,
+          "http_req_duration.p(99)": 73.93918453999994,
+          "http_reqs.rate": 38.888203067028314,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 198.839957,
+          "http_req_duration.p(95)": 282.2170006,
+          "http_req_duration.p(99)": 491.016972,
+          "http_reqs.rate": 36.81533039292717,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 411.5711775,
+          "http_req_duration.p(95)": 611.5637501499998,
+          "http_req_duration.p(99)": 759.62496808,
+          "http_reqs.rate": 35.95474285807204,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1088.0,
+        "cold_start_first_request.median_ms": 28.0
+      }
+    },
+    {
+      "workflow_run": "51683429074",
+      "measured_at": "2026-12-24T23:07:14.027214+00:00",
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 29.839511,
+          "http_req_duration.p(95)": 49.977495399999995,
+          "http_req_duration.p(99)": 62.18721276000003,
+          "http_reqs.rate": 170.24907086043123,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 24.4223695,
+          "http_req_duration.p(95)": 132.75094665000003,
+          "http_req_duration.p(99)": 166.3583010599999,
+          "http_reqs.rate": 139.55261505136193,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 7.502465,
+          "http_req_duration.p(95)": 26.66140445,
+          "http_req_duration.p(99)": 29.56958932000005,
+          "http_reqs.rate": 11.011099663441177,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 45.318221,
+          "http_req_duration.p(95)": 98.83317435,
+          "http_req_duration.p(99)": 120.28097740000005,
+          "http_reqs.rate": 25.507709060732783,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 295.25050450000003,
+          "http_req_duration.p(95)": 437.6571871499999,
+          "http_req_duration.p(99)": 562.9487842800014,
+          "http_reqs.rate": 24.580325703766245,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 619.3188,
+          "http_req_duration.p(95)": 901.4736032999998,
+          "http_req_duration.p(99)": 1049.2801616699996,
+          "http_reqs.rate": 24.004224320084226,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1127.0,
+        "cold_start_first_request.median_ms": 38.0
+      }
+    },
+    {
+      "workflow_run": "51683432574",
+      "measured_at": "2026-12-24T23:07:15.416004+00:00",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 23.327861,
+          "http_req_duration.p(95)": 38.70909799999999,
+          "http_req_duration.p(99)": 48.08570108000003,
+          "http_reqs.rate": 225.21522740428793,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 18.141927000000003,
+          "http_req_duration.p(95)": 100.3260356,
+          "http_req_duration.p(99)": 127.1572094,
+          "http_reqs.rate": 186.74592454722404,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.990599,
+          "http_req_duration.p(95)": 20.6179702,
+          "http_req_duration.p(99)": 23.343898079999985,
+          "http_reqs.rate": 14.171444236607647,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 36.549276,
+          "http_req_duration.p(95)": 74.88806679999999,
+          "http_req_duration.p(99)": 91.80826241,
+          "http_reqs.rate": 33.23161602083394,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 224.053919,
+          "http_req_duration.p(95)": 324.267045,
+          "http_req_duration.p(99)": 539.5343479399972,
+          "http_reqs.rate": 32.43443668028968,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 467.215385,
+          "http_req_duration.p(95)": 739.1304753999987,
+          "http_req_duration.p(99)": 893.9940051199998,
+          "http_reqs.rate": 31.625617620567034,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1110.0,
+        "cold_start_first_request.median_ms": 34.0
+      }
+    },
+    {
+      "workflow_run": "51683436739",
+      "measured_at": "2026-12-24T23:07:14.112063+00:00",
+      "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.063348,
+          "http_req_duration.p(95)": 34.94524710000002,
+          "http_req_duration.p(99)": 42.14530662000002,
+          "http_reqs.rate": 250.1648328709332,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 19.0879985,
+          "http_req_duration.p(95)": 94.55224779999999,
+          "http_req_duration.p(99)": 121.38094240000005,
+          "http_reqs.rate": 184.80814683587207,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 6.234177000000001,
+          "http_req_duration.p(95)": 22.626530399999996,
+          "http_req_duration.p(99)": 25.579274759999997,
+          "http_reqs.rate": 13.300464578040284,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 33.556484499999996,
+          "http_req_duration.p(95)": 65.8815005,
+          "http_req_duration.p(99)": 80.47899439999995,
+          "http_reqs.rate": 36.702773930319744,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 212.233247,
+          "http_req_duration.p(95)": 314.0477147999999,
+          "http_req_duration.p(99)": 550.76983166,
+          "http_reqs.rate": 33.95051175900768,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 425.665016,
+          "http_req_duration.p(95)": 644.6927325,
+          "http_req_duration.p(99)": 835.50815564,
+          "http_reqs.rate": 34.604813862694684,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1099.0,
+        "cold_start_first_request.median_ms": 30.0
+      }
+    },
+    {
+      "workflow_run": "51683440779",
+      "measured_at": "2026-12-24T23:07:15.860006+00:00",
+      "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 21.409634,
+          "http_req_duration.p(95)": 35.5256124,
+          "http_req_duration.p(99)": 43.89818847999991,
+          "http_reqs.rate": 247.06467105139953,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 15.624893,
+          "http_req_duration.p(95)": 81.13552139999999,
+          "http_req_duration.p(99)": 104.58706258,
+          "http_reqs.rate": 220.6908140301867,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 4.938793,
+          "http_req_duration.p(95)": 17.120229249999994,
+          "http_req_duration.p(99)": 19.71671074,
+          "http_reqs.rate": 17.057857527506137,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 32.113804,
+          "http_req_duration.p(95)": 62.916125199999996,
+          "http_req_duration.p(99)": 76.24251331999997,
+          "http_reqs.rate": 39.05911797270588,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 188.699554,
+          "http_req_duration.p(95)": 275.35158164999996,
+          "http_req_duration.p(99)": 536.8800491999992,
+          "http_reqs.rate": 38.439317972432875,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 385.167677,
+          "http_req_duration.p(95)": 569.4314525,
+          "http_req_duration.p(99)": 848.9505571999998,
+          "http_reqs.rate": 37.945918870515676,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1115.0,
+        "cold_start_first_request.median_ms": 32.0
+      }
+    },
+    {
+      "workflow_run": "51683444441",
+      "measured_at": "2026-12-24T23:07:24.919534+00:00",
+      "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 20.707709,
+          "http_req_duration.p(95)": 33.246267,
+          "http_req_duration.p(99)": 39.65323088999996,
+          "http_reqs.rate": 260.9624886965095,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 17.254559,
+          "http_req_duration.p(95)": 82.02578885,
+          "http_req_duration.p(99)": 101.24245391999999,
+          "http_reqs.rate": 210.11442355477604,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.034167999999999,
+          "http_req_duration.p(95)": 18.1166066,
+          "http_req_duration.p(99)": 19.914955339999995,
+          "http_reqs.rate": 16.80553144117282,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 31.422999,
+          "http_req_duration.p(95)": 59.2217097,
+          "http_req_duration.p(99)": 71.04700572,
+          "http_reqs.rate": 40.38111278119922,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 188.60747800000001,
+          "http_req_duration.p(95)": 267.6765308,
+          "http_req_duration.p(99)": 433.73423952,
+          "http_reqs.rate": 38.83636806210621,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 396.461285,
+          "http_req_duration.p(95)": 579.7052129999998,
+          "http_req_duration.p(99)": 719.88482273,
+          "http_reqs.rate": 37.68101172991558,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1084.0,
+        "cold_start_first_request.median_ms": 27.0
+      }
+    },
+    {
+      "workflow_run": "51683448249",
+      "measured_at": "2026-12-24T23:07:25.354883+00:00",
+      "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 23.386413500000003,
+          "http_req_duration.p(95)": 38.5064365,
+          "http_req_duration.p(99)": 46.32593810000005,
+          "http_reqs.rate": 225.9510375690682,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 20.05287,
+          "http_req_duration.p(95)": 100.4178446,
+          "http_req_duration.p(99)": 124.02121088999998,
+          "http_reqs.rate": 177.11020792097125,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 5.895223,
+          "http_req_duration.p(95)": 21.0784146,
+          "http_req_duration.p(99)": 23.866534819999995,
+          "http_reqs.rate": 14.120681511567511,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 35.991997999999995,
+          "http_req_duration.p(95)": 71.14485365,
+          "http_req_duration.p(99)": 86.72062874000001,
+          "http_reqs.rate": 33.93160412130575,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 223.460318,
+          "http_req_duration.p(95)": 332.09789255,
+          "http_req_duration.p(99)": 454.40417563999966,
+          "http_reqs.rate": 32.48705213425741,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 466.47374149999996,
+          "http_req_duration.p(95)": 710.9049551999999,
+          "http_req_duration.p(99)": 840.31010293,
+          "http_reqs.rate": 31.7084283681888,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1093.0,
+        "cold_start_first_request.median_ms": 30.0
+      }
+    },
+    {
+      "workflow_run": "51683452325",
+      "measured_at": "2026-12-24T23:07:36.331196+00:00",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 24.763657000000002,
+          "http_req_duration.p(95)": 41.045971849999994,
+          "http_req_duration.p(99)": 51.02479126999999,
+          "http_reqs.rate": 212.94418405804376,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 18.838308,
+          "http_req_duration.p(95)": 104.072683,
+          "http_req_duration.p(99)": 131.63456060000001,
+          "http_reqs.rate": 181.53326109046236,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 7.018363,
+          "http_req_duration.p(95)": 23.067927299999997,
+          "http_req_duration.p(99)": 25.69824775,
+          "http_reqs.rate": 12.49390825249274,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 38.234277000000006,
+          "http_req_duration.p(95)": 78.3954505,
+          "http_req_duration.p(99)": 97.43118004000004,
+          "http_reqs.rate": 31.890938479249588,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 235.443142,
+          "http_req_duration.p(95)": 339.786594,
+          "http_req_duration.p(99)": 563.0313181000006,
+          "http_reqs.rate": 30.899470517209934,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 489.843059,
+          "http_req_duration.p(95)": 735.3829086999996,
+          "http_req_duration.p(99)": 943.2555174400005,
+          "http_reqs.rate": 30.244194939204235,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1113.0,
+        "cold_start_first_request.median_ms": 35.0
+      }
+    },
+    {
+      "workflow_run": "51683455876",
+      "measured_at": "2026-12-24T23:07:20.974078+00:00",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "metrics": {
+        "attribute-filter": {
+          "http_req_duration.med": 29.781635,
+          "http_req_duration.p(95)": 49.464281399999976,
+          "http_req_duration.p(99)": 61.77312832000001,
+          "http_reqs.rate": 174.28645360150765,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "spatial-bbox": {
+          "http_req_duration.med": 25.348554999999998,
+          "http_req_duration.p(95)": 131.0966185,
+          "http_req_duration.p(99)": 161.53631289999998,
+          "http_reqs.rate": 138.50930227714537,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:1}": {
+          "http_req_duration.med": 8.010807,
+          "http_req_duration.p(95)": 26.9992292,
+          "http_req_duration.p(99)": 30.30324869,
+          "http_reqs.rate": 10.751876508326738,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:10}": {
+          "http_req_duration.med": 45.598398,
+          "http_req_duration.p(95)": 97.1649788,
+          "http_req_duration.p(99)": 116.79449075,
+          "http_reqs.rate": 25.928435704528827,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:50}": {
+          "http_req_duration.med": 288.7917625,
+          "http_req_duration.p(95)": 416.96631654999976,
+          "http_req_duration.p(99)": 632.8273002900002,
+          "http_reqs.rate": 25.23735447993744,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        },
+        "concurrent{concurrency:100}": {
+          "http_req_duration.med": 605.324685,
+          "http_req_duration.p(95)": 891.7429516000003,
+          "http_req_duration.p(99)": 1064.0612871999997,
+          "http_reqs.rate": 24.65109416588736,
+          "errors.rate": 0.0,
+          "http_req_failed.rate": 0.0
+        }
+      },
+      "cold_start": {
+        "cold_start_healthy.median_ms": 1133.0,
+        "cold_start_first_request.median_ms": 45.0
+      }
+    }
+  ]
 }
