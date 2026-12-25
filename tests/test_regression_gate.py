@@ -4,6 +4,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import runpy
 import statistics
 import sys
@@ -29,6 +30,7 @@ BASELINE = ROOT / "results/baselines/honua-baseline.json"
 # Three workflow runs of three repetitions each, all of one server image.
 IDENTICAL_IMAGE_RUNS = ROOT / "tests/fixtures/identical-image-concurrent-runs.json"
 THRESHOLD = 0.20
+DISTURBED_BASELINE_CAMPAIGNS = ["51683455876"]
 
 
 def latency(median):
@@ -100,6 +102,14 @@ class GateTests(TemporaryDirectoryCase):
         with patch.object(sys, "argv", arguments), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             return GATE["main"](), output.getvalue()
 
+    def edit_runs(self, campaign, change, runs=(1, 2, 3)):
+        for run in runs:
+            path = campaign.directory / f"honua-concurrent-run{run}.json"
+            document = json.loads(path.read_text())
+            change(document["metrics"])
+            path.write_text(json.dumps(document))
+            record_exit_status(path, 0)
+
     def test_the_same_results_pass_at_every_level(self):
         status, output = self.check(Campaign(self.root))
         self.assertEqual(0, status, output)
@@ -112,9 +122,47 @@ class GateTests(TemporaryDirectoryCase):
                 status, output = self.check(Campaign(self.root, f"slow{level}", slowdown={level: 1.25}))
                 self.assertEqual(1, status)
                 failed = [line for line in output.splitlines() if line.startswith("  REGRESSION")]
-                for statistic in ("med", "p(95)", "p(99)"):
-                    self.assertTrue(any(f"http_req_duration.{statistic}" in line for line in failed), output)
+                for statistic in ("http_req_duration.med", "http_req_duration.p(95)", "http_req_duration.p(99)"):
+                    self.assertTrue(any(statistic in line for line in failed), output)
                 self.assertTrue(all(f"{{concurrency:{level}}}" in line for line in failed), failed)
+
+    def test_a_lower_request_rate_alone_fails(self):
+        campaign = Campaign(self.root)
+        self.edit_runs(campaign, lambda metrics: metrics["http_reqs{concurrency:50}"].update(
+            rate=metrics["http_reqs{concurrency:50}"]["rate"] * 0.75))
+        status, output = self.check(campaign)
+        self.assertEqual(1, status)
+        self.assertIn("REGRESSION honua/concurrent{concurrency:50} http_reqs.rate", output)
+        self.assertIn("1 regression(s)", output)
+
+    def test_latency_is_judged_on_successful_requests(self):
+        campaign = Campaign(self.root)
+        self.edit_runs(campaign, lambda metrics: metrics.update({"successful_duration{concurrency:50}": latency(230 * 1.25)}))
+        status, output = self.check(campaign)
+        self.assertEqual(1, status)
+        self.assertIn("REGRESSION honua/concurrent{concurrency:50} http_req_duration.med", output)
+
+    def test_a_run_without_a_level_a_statistic_or_a_repetition_fails(self):
+        def without_level(metrics):
+            for name in [name for name in metrics if name.endswith("{concurrency:50}")]:
+                del metrics[name]
+
+        def without_statistic(metrics):
+            del metrics["successful_duration{concurrency:50}"]["p(99)"]
+
+        for change, message in ((without_level, "runs without the same measured rows"),
+                                (without_statistic, "concurrent{concurrency:50} http_req_duration.p(99)")):
+            with self.subTest(change=change.__name__):
+                campaign = Campaign(self.root, change.__name__)
+                self.edit_runs(campaign, change, runs=(1,))
+                status, output = self.check(campaign)
+                self.assertEqual(1, status)
+                self.assertRegex(output, "MISSING .*" + re.escape(message))
+        campaign = Campaign(self.root, "short")
+        (campaign.directory / "honua-concurrent-run3.json").unlink()
+        status, output = self.check(campaign)
+        self.assertEqual(1, status)
+        self.assertIn("expected 3 result files, found 2", output)
 
     def test_a_regression_that_the_mixed_median_hides_fails(self):
         hidden = Campaign(self.root, slowdown={100: 1.5}, mixed=100.0)
@@ -159,7 +207,7 @@ class GateTests(TemporaryDirectoryCase):
             with self.subTest(cpu=cpu):
                 status, output = self.check(Campaign(self.root, f"on-{cpu}", cpu=cpu, slowdown=everywhere), baseline)
                 self.assertEqual(1, status)
-                self.assertIn("all campaigns", output)
+                self.assertIn("NOTICE: too few campaigns", output)
 
     def test_an_error_over_the_budget_in_a_cpu_median_makes_the_baseline_unusable(self):
         broken = copy.deepcopy(self.baseline)
@@ -203,6 +251,10 @@ class RecorderTests(TemporaryDirectoryCase):
             self.record([*good, Campaign(self.root, "sixth")])
         with self.assertRaisesRegex(ValueError, "listed twice"):
             RECORDER["record_baseline"]([("1", campaign.directory) for campaign in good], "tag")
+        metadata = json.loads((good[4].directory / "benchmark-metadata.json").read_text())
+        good[4].write("benchmark-metadata.json", {**metadata, "runs": 5})
+        with self.assertRaisesRegex(ValueError, "run 5: not a default regression campaign"):
+            self.record(good)
         for options, message in (({"image": "other@sha256:2"}, "differ in image"), ({"commit": "b" * 40}, "differ in harness_commit"),
                                  ({"cpu": None}, "run 5: no CPU model recorded"),
                                  ({"dirty": True}, "run 5: the harness had uncommitted changes"),
@@ -221,7 +273,7 @@ class RecorderTests(TemporaryDirectoryCase):
 
 
 class MeasuredSpreadTests(unittest.TestCase):
-    def test_identical_images_pass_per_level_although_their_mixed_medians_differ(self):
+    def test_repetitions_on_one_host_pass_per_level_although_their_mixed_medians_differ(self):
         campaigns = json.loads(IDENTICAL_IMAGE_RUNS.read_text())
         mixed_failures, level_failures = 0, []
         for repetitions in campaigns.values():
@@ -234,6 +286,17 @@ class MeasuredSpreadTests(unittest.TestCase):
                         level_failures += GATE["compare_row"](level, values, usual[level], THRESHOLD)
         self.assertGreater(mixed_failures, 0)
         self.assertEqual([], level_failures)
+
+    def test_the_tracked_campaigns_pass_except_on_a_disturbed_host(self):
+        baseline = json.loads(BASELINE.read_text())
+        failed = []
+        for campaign in baseline["campaigns"]:
+            medians, _ = GATE["matching_baseline"](baseline, campaign["cpu_model"])
+            with contextlib.redirect_stdout(io.StringIO()):
+                if any([GATE["compare_row"](row, values, medians["metrics"][row], THRESHOLD)
+                        for row, values in campaign["metrics"].items()]):
+                    failed.append(campaign["workflow_run"])
+        self.assertEqual(DISTURBED_BASELINE_CAMPAIGNS, failed)
 
     def test_the_tracked_baseline_holds_the_medians_of_its_campaigns(self):
         baseline = json.loads(BASELINE.read_text())

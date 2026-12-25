@@ -360,13 +360,15 @@ hide one slow level.
 Hosted runners have different CPU models, and the same image can be more than
 20% slower on one than on another. A run is therefore compared with the median
 of the baseline campaigns on its own CPU model. A model with fewer than three
-campaigns is compared with the median of all of them, so a slow model that is
-new can fail without a regression. The output names the comparison. The file
-keeps the values, the CPU model and the workflow run of each campaign.
+campaigns is compared with the median of all of them. A slow machine can then
+fail without a regression, and a fast one can hide a regression of more than
+20%: up to 53% in the current baseline. The output prints a notice in this
+case. The file keeps the values, the CPU model and the workflow run of each
+campaign.
 
 A disturbed host can still fail the gate. One of the fifteen campaigns in the
-current baseline was 20% to 36% slower than the median of its own CPU model,
-with the same image. Dispatch the workflow a second time to tell the two apart:
+current baseline was up to 36% slower than the median of its own CPU model, with
+the same image. Dispatch the workflow a second time to tell the two apart:
 a regression of the server fails again, and two failures count as one until
 they are explained.
 
@@ -377,14 +379,17 @@ Replace it after an intended performance change or a change to the workload:
 1. Dispatch `benchmark-on-release.yml` an odd number of times, at least five,
    for one image digest and one harness commit. Decide the number first. The
    fifteen of the current baseline gave three of six CPU models their own
-   median. Runs with different `release_tag` values run in parallel.
+   median. Give each run its own `release_tag`: GitHub cancels waiting runs that
+   have the same one.
 2. Download the artifact of every run. A run that failed only its regression
    check counts like any other. Do not leave out a slow or a fast run.
 3. Run `scripts/record-baseline.py` with one `--campaign <run id>=<directory>`
    for each run. It refuses failed requests above the error budget, missing
    repetitions, a modified harness, and campaigns with different images,
    datasets or settings.
-4. Open a pull request with the new `results/baselines/honua-baseline.json`.
+4. Update the campaigns that `tests/test_regression_gate.py` expects to fail
+   against the new medians.
+5. Open a pull request with the new `results/baselines/honua-baseline.json`.
    The reviewer checks that the listed runs are the complete series and that
    the reason for the replacement is stated. A slower baseline accepts a
    regression, so it needs an explanation.

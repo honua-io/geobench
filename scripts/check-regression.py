@@ -51,10 +51,11 @@ def usable_baseline(baseline: dict) -> bool:
 
 
 def matching_baseline(baseline: dict, cpu_model: str | None) -> tuple[dict, str]:
-    """Return the baseline of the same CPU model, or else of all campaigns, and its description."""
+    """Return the medians of the same CPU model, or else of all campaigns, and a description."""
     if cpu_model in baseline.get("by_cpu_model", {}):
-        return baseline["by_cpu_model"][cpu_model], f"campaigns on {cpu_model}"
-    return baseline, f"all campaigns, because it has too few on {cpu_model or 'an unknown CPU model'}"
+        return baseline["by_cpu_model"][cpu_model], f"Compared with the median of the campaigns on {cpu_model}."
+    return baseline, (f"NOTICE: too few campaigns on {cpu_model or 'an unknown CPU model'}. Compared with the median of all "
+                      "campaigns, so a slow machine can fail and a fast one can hide a regression.")
 
 
 def measured_cpu_model(results_dir: Path, server: str) -> str | None:
@@ -175,7 +176,7 @@ def main() -> int:
 
     reference, description = matching_baseline(baseline, measured_cpu_model(results_dir, args.server))
     print(f"Checking {args.server} results in {results_dir} (threshold={args.threshold*100:.0f}%)...")
-    print(f"Compared with the baseline median of {description}.")
+    print(description)
     print()
 
     regressions = check_regression(
