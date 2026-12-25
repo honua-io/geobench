@@ -569,12 +569,11 @@ class PublicationIgnoreTests(unittest.TestCase):
     def test_release_automation_uploads_raw_evidence_without_git_publication(self):
         workflow = (ROOT / ".github/workflows/benchmark-on-release.yml").read_text()
         self.assertIn("--baseline \"results/baselines/honua-baseline.json\"", workflow)
-        self.assertIn('--save-baseline "results/${RESULT_TIMESTAMP}/honua-baseline.json"', workflow)
         self.assertIn("actions/upload-artifact@", workflow)
         self.assertIn("path: results/${{ steps.ts.outputs.ts }}/", workflow)
         self.assertNotIn("GEOBENCH_RESULTS_PUSH_TOKEN", workflow)
         self.assertNotIn("results/releases/", workflow)
-        for command in ("git add", "git commit", "git push", "publish-results.py promote"):
+        for command in ("git add", "git commit", "git push", "publish-results.py promote", "record-baseline.py"):
             with self.subTest(command=command):
                 self.assertNotIn(command, workflow)
 

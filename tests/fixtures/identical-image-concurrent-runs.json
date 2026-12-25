@@ -1,0 +1,341 @@
+{
+ "51652422428": [
+  {
+   "mixed_median": 162.49,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 7.103,
+     "http_req_duration.p(95)": 23.163,
+     "http_req_duration.p(99)": 25.77,
+     "http_reqs.rate": 12.473,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 40.312,
+     "http_req_duration.p(95)": 80.375,
+     "http_req_duration.p(99)": 97.854,
+     "http_reqs.rate": 30.626,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 231.59,
+     "http_req_duration.p(95)": 333.15,
+     "http_req_duration.p(99)": 424.358,
+     "http_reqs.rate": 31.538,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 494.179,
+     "http_req_duration.p(95)": 757.924,
+     "http_req_duration.p(99)": 907.924,
+     "http_reqs.rate": 30.022,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 139.26,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 7.075,
+     "http_req_duration.p(95)": 22.992,
+     "http_req_duration.p(99)": 26.061,
+     "http_reqs.rate": 12.458,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 38.101,
+     "http_req_duration.p(95)": 79.003,
+     "http_req_duration.p(99)": 94.577,
+     "http_reqs.rate": 31.977,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 233.303,
+     "http_req_duration.p(95)": 340.135,
+     "http_req_duration.p(99)": 562.028,
+     "http_reqs.rate": 31.185,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 482.1,
+     "http_req_duration.p(95)": 713.175,
+     "http_req_duration.p(99)": 895.434,
+     "http_reqs.rate": 30.829,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 123.28,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 6.164,
+     "http_req_duration.p(95)": 20.914,
+     "http_req_duration.p(99)": 23.85,
+     "http_reqs.rate": 13.912,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 38.546,
+     "http_req_duration.p(95)": 78.36,
+     "http_req_duration.p(99)": 95.328,
+     "http_reqs.rate": 31.779,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 224.859,
+     "http_req_duration.p(95)": 324.781,
+     "http_req_duration.p(99)": 558.204,
+     "http_reqs.rate": 32.329,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 500.768,
+     "http_req_duration.p(95)": 747.867,
+     "http_req_duration.p(99)": 939.662,
+     "http_reqs.rate": 29.622,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  }
+ ],
+ "51660117543": [
+  {
+   "mixed_median": 115.16,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 7.509,
+     "http_req_duration.p(95)": 26.56,
+     "http_req_duration.p(99)": 28.725,
+     "http_reqs.rate": 11.105,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 45.248,
+     "http_req_duration.p(95)": 97.529,
+     "http_req_duration.p(99)": 118.222,
+     "http_reqs.rate": 25.529,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 293.506,
+     "http_req_duration.p(95)": 436.351,
+     "http_req_duration.p(99)": 551.161,
+     "http_reqs.rate": 24.71,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 617.798,
+     "http_req_duration.p(95)": 913.261,
+     "http_req_duration.p(99)": 1080.192,
+     "http_reqs.rate": 23.983,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 142.66,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 7.811,
+     "http_req_duration.p(95)": 27.508,
+     "http_req_duration.p(99)": 30.246,
+     "http_reqs.rate": 10.656,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 45.996,
+     "http_req_duration.p(95)": 97.691,
+     "http_req_duration.p(99)": 119.542,
+     "http_reqs.rate": 25.421,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 292.326,
+     "http_req_duration.p(95)": 431.321,
+     "http_req_duration.p(99)": 545.36,
+     "http_reqs.rate": 24.779,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 616.298,
+     "http_req_duration.p(95)": 919.474,
+     "http_req_duration.p(99)": 1082.982,
+     "http_reqs.rate": 24.126,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 111.35,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 7.404,
+     "http_req_duration.p(95)": 26.369,
+     "http_req_duration.p(99)": 29.135,
+     "http_reqs.rate": 11.247,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 45.198,
+     "http_req_duration.p(95)": 96.585,
+     "http_req_duration.p(99)": 117.652,
+     "http_reqs.rate": 25.831,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 295.28,
+     "http_req_duration.p(95)": 444.478,
+     "http_req_duration.p(99)": 597.075,
+     "http_reqs.rate": 24.551,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 611.914,
+     "http_req_duration.p(95)": 908.438,
+     "http_req_duration.p(99)": 1080.679,
+     "http_reqs.rate": 24.218,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  }
+ ],
+ "51668876827": [
+  {
+   "mixed_median": 94.94,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 6.271,
+     "http_req_duration.p(95)": 21.01,
+     "http_req_duration.p(99)": 24.477,
+     "http_reqs.rate": 13.759,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 36.766,
+     "http_req_duration.p(95)": 74.14,
+     "http_req_duration.p(99)": 90.0,
+     "http_reqs.rate": 33.34,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 226.264,
+     "http_req_duration.p(95)": 324.353,
+     "http_req_duration.p(99)": 541.464,
+     "http_reqs.rate": 32.169,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 485.059,
+     "http_req_duration.p(95)": 727.003,
+     "http_req_duration.p(99)": 908.878,
+     "http_reqs.rate": 30.532,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 120.37,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 6.684,
+     "http_req_duration.p(95)": 22.566,
+     "http_req_duration.p(99)": 25.383,
+     "http_reqs.rate": 12.834,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 39.213,
+     "http_req_duration.p(95)": 79.654,
+     "http_req_duration.p(99)": 97.328,
+     "http_reqs.rate": 31.181,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 243.492,
+     "http_req_duration.p(95)": 349.462,
+     "http_req_duration.p(99)": 581.045,
+     "http_reqs.rate": 29.965,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 500.637,
+     "http_req_duration.p(95)": 744.762,
+     "http_req_duration.p(99)": 919.576,
+     "http_reqs.rate": 29.696,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  },
+  {
+   "mixed_median": 109.22,
+   "levels": {
+    "concurrent{concurrency:1}": {
+     "http_req_duration.med": 6.422,
+     "http_req_duration.p(95)": 21.58,
+     "http_req_duration.p(99)": 24.794,
+     "http_reqs.rate": 13.361,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:10}": {
+     "http_req_duration.med": 39.682,
+     "http_req_duration.p(95)": 80.052,
+     "http_req_duration.p(99)": 97.276,
+     "http_reqs.rate": 30.785,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:50}": {
+     "http_req_duration.med": 242.762,
+     "http_req_duration.p(95)": 347.103,
+     "http_req_duration.p(99)": 566.312,
+     "http_reqs.rate": 29.95,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    },
+    "concurrent{concurrency:100}": {
+     "http_req_duration.med": 497.469,
+     "http_req_duration.p(95)": 744.129,
+     "http_req_duration.p(99)": 943.244,
+     "http_reqs.rate": 29.822,
+     "errors.rate": 0.0,
+     "http_req_failed.rate": 0.0
+    }
+   }
+  }
+ ]
+}

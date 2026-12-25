@@ -11,12 +11,11 @@ run-name: Benchmark ${{ github.event.client_payload.release_tag || github.event.
 #   2. Measure cold-start latency (server startup → first successful request).
 #   3. Compare p50/p95/p99 latency, RPS, and error rate against the stored
 #      baseline and fail the job when any metric regresses beyond the threshold.
-#   4. Upload raw results and any requested baseline candidate as workflow
-#      artifacts for operator review. Never approve, commit or push results.
+#   4. Upload raw results as workflow artifacts for operator review.
+#      Never approve, commit or push results.
 #
-# The baseline JSON is stored at results/baselines/honua-baseline.json and
-# remains tracked for compatibility. New approved records use published/;
-# replacing this legacy baseline requires a separately reviewed source change.
+# The baseline is results/baselines/honua-baseline.json. README.md explains how
+# to record a new one from several runs and replace it in a reviewed change.
 
 on:
   repository_dispatch:
@@ -39,12 +38,8 @@ on:
         description: 'k6 runs per test category (default 3).'
         required: false
         default: '3'
-      save_baseline:
-        description: 'Generate an unapproved baseline candidate in raw artifacts (true/false); never replaces the tracked baseline.'
-        required: false
-        default: 'false'
       evidence_only:
-        description: 'Diagnostic campaign: skip Honua release regression/cold-start and baseline candidate checks.'
+        description: 'Diagnostic campaign: skip Honua release regression/cold-start checks.'
         type: boolean
         default: false
       servers:
@@ -79,7 +74,6 @@ env:
   HONUA_IMAGE_INPUT: ${{ github.event.client_payload.honua_image || github.event.inputs.honua_image || '' }}
   REGRESSION_THRESHOLD: ${{ github.event.client_payload.regression_threshold || github.event.inputs.regression_threshold || '0.20' }}
   RUNS: ${{ github.event.client_payload.runs || github.event.inputs.runs || '3' }}
-  SAVE_BASELINE: ${{ github.event.client_payload.save_baseline || github.event.inputs.save_baseline || 'false' }}
   # Release regression checks remain Honua/core only; all outputs are raw evidence.
   EVIDENCE_ONLY: ${{ inputs.evidence_only && 'true' || 'false' }}
   SERVERS: ${{ inputs.servers || 'honua' }}
@@ -216,14 +210,9 @@ jobs:
           # steps (artifact upload, summary) still run.  The "Fail on regression"
           # step below will surface the failure with a clear message.
           set +e
-          baseline_options=()
-          if [ "${SAVE_BASELINE}" = "true" ]; then
-            baseline_options+=(--allow-invalid-baseline)
-          fi
           python3 scripts/check-regression.py \
             --results-dir "results/${RESULT_TIMESTAMP}" \
             --baseline "results/baselines/honua-baseline.json" \
-            "${baseline_options[@]}" \
             --server honua \
             --tests attribute-filter spatial-bbox concurrent \
             --expected-runs "${RUNS}" \
@@ -231,21 +220,6 @@ jobs:
             --cold-start "results/${RESULT_TIMESTAMP}/honua-cold-start.json"
           exit_code=$?
           echo "exit_code=${exit_code}" >> "$GITHUB_OUTPUT"
-
-      - name: Generate unapproved baseline candidate
-        if: ${{ !inputs.evidence_only && env.SAVE_BASELINE == 'true' && steps.regression.outputs.exit_code == '0' }}
-        env:
-          RESULT_TIMESTAMP: ${{ steps.ts.outputs.ts }}
-        run: |
-          python3 scripts/check-regression.py \
-            --results-dir "results/${RESULT_TIMESTAMP}" \
-            --server honua \
-            --tests attribute-filter spatial-bbox concurrent \
-            --expected-runs "${RUNS}" \
-            --cold-start "results/${RESULT_TIMESTAMP}/honua-cold-start.json" \
-            --save-baseline "results/${RESULT_TIMESTAMP}/honua-baseline.json" \
-            --release-tag "${{ steps.image.outputs.tag }}"
-          echo "Unapproved baseline candidate generated; operator review is required."
 
       - name: Upload benchmark artifacts
         if: ${{ always() && steps.ts.outputs.ts != '' }}

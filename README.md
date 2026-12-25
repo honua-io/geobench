@@ -346,12 +346,50 @@ benchmarking that pinned image by digest. Each run measures the core feature tra
 cold-start measurement, compares p50/p95/p99, req/s, and error rate against the
 stored baseline (`results/baselines/honua-baseline.json`) with
 `scripts/check-regression.py`, and uploads raw results as workflow artifacts.
-The save_baseline input produces an unapproved honua-baseline.json candidate
-inside the raw run; it does not replace the tracked baseline. The workflow never
-commits or publishes results. Review downloaded evidence and use the explicit
-[promotion workflow](published/README.md) for new approved records. Historical
-[results/releases/](results/releases/) archives stay at their existing paths.
+The workflow never commits or publishes results. Review downloaded evidence and
+use the explicit [promotion workflow](published/README.md) for new approved
+records. Historical [results/releases/](results/releases/) archives stay at
+their existing paths.
 This is a single-server regression gate, not a cross-server comparison.
+
+The gate fails when a statistic is more than 20% worse than the baseline. It
+compares the `concurrent` track at each concurrency level, without the warmup,
+because a median over all levels moves when their request counts shift and can
+hide one slow level.
+
+Hosted runners have different CPU models, and the same image can be more than
+20% slower on one than on another. A run is therefore compared with the median
+of the baseline campaigns on its own CPU model. A model with fewer than three
+campaigns is compared with the median of all of them, so a slow model that is
+new can fail without a regression. The output names the comparison. The file
+keeps the values, the CPU model and the workflow run of each campaign.
+
+A disturbed host can still fail the gate. One of the fifteen campaigns in the
+current baseline was 20% to 36% slower than the median of its own CPU model,
+with the same image. Dispatch the workflow a second time to tell the two apart:
+a regression of the server fails again, and two failures count as one until
+they are explained.
+
+#### Replacing the regression baseline
+
+Replace it after an intended performance change or a change to the workload:
+
+1. Dispatch `benchmark-on-release.yml` an odd number of times, at least five,
+   for one image digest and one harness commit. Decide the number first. The
+   fifteen of the current baseline gave three of six CPU models their own
+   median. Runs with different `release_tag` values run in parallel.
+2. Download the artifact of every run. A run that failed only its regression
+   check counts like any other. Do not leave out a slow or a fast run.
+3. Run `scripts/record-baseline.py` with one `--campaign <run id>=<directory>`
+   for each run. It refuses failed requests above the error budget, missing
+   repetitions, a modified harness, and campaigns with different images,
+   datasets or settings.
+4. Open a pull request with the new `results/baselines/honua-baseline.json`.
+   The reviewer checks that the listed runs are the complete series and that
+   the reason for the replacement is stated. A slower baseline accepts a
+   regression, so it needs an explanation.
+
+The old baseline does not have to pass first, and no workflow replaces it.
 
 ## Published Comparison Snapshots
 
