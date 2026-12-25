@@ -362,9 +362,9 @@ Hosted runners have different CPU models, and the same image can be more than
 of the baseline campaigns on its own CPU model. A model with fewer than three
 campaigns is compared with the median of all of them. A slow machine can then
 fail without a regression, and a fast one can hide a regression of more than
-20%: up to 53% in the current baseline. The output prints a notice in this
-case. The file keeps the values, the CPU model and the workflow run of each
-campaign.
+20%: up to 53% in the current baseline. The workflow run shows a warning in
+this case. The file keeps the values, the CPU model and the workflow run of
+each campaign.
 
 A disturbed host can still fail the gate. One of the fifteen campaigns in the
 current baseline was up to 36% slower than the median of its own CPU model, with

@@ -207,7 +207,7 @@ class GateTests(TemporaryDirectoryCase):
             with self.subTest(cpu=cpu):
                 status, output = self.check(Campaign(self.root, f"on-{cpu}", cpu=cpu, slowdown=everywhere), baseline)
                 self.assertEqual(1, status)
-                self.assertIn("NOTICE: too few campaigns", output)
+                self.assertIn("::warning::Too few baseline campaigns", output)
 
     def test_an_error_over_the_budget_in_a_cpu_median_makes_the_baseline_unusable(self):
         broken = copy.deepcopy(self.baseline)
